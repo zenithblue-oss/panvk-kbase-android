@@ -1,4 +1,4 @@
-From 64fb3d5fb1cbbabfe27962bd87c335722e66d7a7 Mon Sep 17 00:00:00 2001
+From 1d9f4db44d0c8d882c5a863ad60f4a5b4c9d720b Mon Sep 17 00:00:00 2001
 From: Thimsy OS <thimsy@localhost>
 Date: Tue, 1 Dec 2026 11:59:58 -0800
 Subject: [PATCH] vulkan/android: swapchains on Arm gralloc4 without a mapper
@@ -32,6 +32,16 @@ gralloc4 with only the HIDL IMapper@4.0, vendor API < 34.
    semaphores on the CPU and returns no release fence (-1). Devices whose
    sync type exports sync_files keep the normal path.
 
+3. Host-coherent memory on ION. PanVK allocated every host-visible BO
+   from ION with ION_FLAG_CACHED, so v9 cleaned each one in full before
+   every submit (PANVK_KBASE_IMPORT_SYNC): 190 ms of every second of
+   hakuX submits in video scenes, which hitched. With ION and no IO
+   coherency, BOs without WB_MMAP are allocated without ION_FLAG_CACHED
+   (write-combined CPU mapping) and leave the per-submit clean list; a
+   dsb st before each submit drains the CPU write buffers. HOST_CACHED
+   memory keeps its explicit flush/invalidate. PANVK_KBASE_ION_UNCACHED=0
+   restores the old behaviour.
+
 Source/Reference: Arm gralloc4 usage properties (ro.vendor.arm.gralloc.*);
 VkNativeBufferANDROID (vk_android_native_buffer.h); vk_semaphore.c rules.
 Tested GPU: Mali-G57 MC4 (Anbernic RG Cube): hakuX shows the game, about
@@ -43,9 +53,107 @@ Validation test: logcat "Arm gralloc linear swapchain buffer ... -> LINEAR",
 "Android acquire: sync_file imported", "Android present: CPU wait"; a
 hakuX game shows a picture on the Cube.
 ---
- src/vulkan/runtime/vk_android.c | 353 +++++++++++++++++++++++++++++++-
- 1 file changed, 350 insertions(+), 3 deletions(-)
+ src/panfrost/lib/kmod/kbase_kmod.c |  38 +++-
+ src/vulkan/runtime/vk_android.c    | 353 ++++++++++++++++++++++++++++-
+ 2 files changed, 387 insertions(+), 4 deletions(-)
 
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index aad56a3..6e78ca8 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -195,6 +195,11 @@ struct kbase_kmod_dev {
+    /* CSF, no IO coherency and no uncached heap: PANVK_KBASE_IMPORT_SYNC
+     * default (clean CPU-mapped imports before each submit). */
+    bool csf_import_sync;
++   /* ION (4.14/5.4 kernels), no IO coherency: BOs without WB_MMAP come from
++    * ION without ION_FLAG_CACHED (write-combined CPU mapping), so the CPU's
++    * writes reach memory without a cache clean and they skip the per-submit
++    * clean list (PANVK_KBASE_ION_UNCACHED=0: cached, cleaned per submit). */
++   bool ion_uncached;
+ 
+    /* Kernels without dma-heap (4.14/5.4 ION) use /dev/ion through the same
+     * fd field; ion_heap_mask is the system heap id mask. */
+@@ -2291,6 +2296,20 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
+       }
+    }
+ 
++   /* The same for ION (4.14/5.4 kernels): ION maps a buffer allocated
++    * without ION_FLAG_CACHED write-combined, so HOST_COHERENT BOs need no
++    * per-submit clean. Without this, v9 cleaned every such BO in full before
++    * each submit (PANVK_KBASE_IMPORT_SYNC): 190 ms/s of hakuX's submits in
++    * video scenes on the Anbernic RG Cube (Unisoc UMS9620, Mali-G57). */
++   if (kbase_dev->heap_is_ion &&
++       kbase_dev->coherency_mode == DRM_PANTHOR_GPU_COHERENCY_NONE &&
++       debug_get_bool_option("PANVK_KBASE_ION_UNCACHED", true)) {
++      kbase_dev->ion_uncached = true;
++      mesa_logi("kbase: GPU not IO-coherent, ION: HOST_COHERENT BOs uncached "
++                "(write-combined), no per-submit clean "
++                "(PANVK_KBASE_ION_UNCACHED=0 = cached and cleaned)");
++   }
++
+    if (!kbase_dev->base.props.gpu_id) {
+       mesa_loge("kbase: failed to determine GPU ID from properties");
+       if (kbase_dev->dma_heap_fd >= 0)
+@@ -2528,6 +2547,11 @@ kbase_kmod_bo_import_host(struct pan_kmod_dev *dev, void *host_ptr,
+    return &kbase_bo->base;
+ }
+ 
++/* Set by kbase_kmod_bo_alloc_dmabuf around its import: the dma-buf it just
++ * allocated from ION without ION_FLAG_CACHED (kbase_kmod_dev::ion_uncached),
++ * which needs no per-submit clean. */
++static __thread bool t_kbase_alloc_uncached;
++
+ static struct pan_kmod_bo *
+ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+                          struct pan_kmod_vm *exclusive_vm, int fd,
+@@ -2701,6 +2725,7 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+    const unsigned bo_arch = pan_arch(dev->props.gpu_id);
+    if ((kbase_dev->is_csf || bo_arch <= 9) &&
+        !kbase_bo->cpu_gpu_coherent && kbase_bo->cpu_ptr &&
++       !(t_kbase_alloc_uncached && !external_import) &&
+        !(kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP) &&
+        debug_get_bool_option("PANVK_KBASE_IMPORT_SYNC",
+                              kbase_dev->is_csf ? kbase_dev->csf_import_sync
+@@ -2746,11 +2771,13 @@ kbase_kmod_bo_alloc_dmabuf(struct pan_kmod_dev *dev, uint64_t size,
+       .fd_flags = O_RDWR | O_CLOEXEC,
+    };
+ 
++   const bool ion_uncached = kbase_dev->heap_is_ion && kbase_dev->ion_uncached &&
++                             !(kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP);
+    if (kbase_dev->heap_is_ion) {
+       struct kbase_ion_alloc ia = {
+          .len = alloc.len,
+          .heap_id_mask = kbase_dev->ion_heap_mask,
+-         .flags = 1, /* ION_FLAG_CACHED */
++         .flags = ion_uncached ? 0 : 1, /* ION_FLAG_CACHED */
+       };
+       if (ioctl(kbase_dev->dma_heap_fd, KBASE_ION_IOC_ALLOC, &ia)) {
+          mesa_loge("kbase: ION_IOC_ALLOC failed: %s", strerror(errno));
+@@ -2766,8 +2793,10 @@ kbase_kmod_bo_alloc_dmabuf(struct pan_kmod_dev *dev, uint64_t size,
+       return NULL;
+    }
+ 
++   t_kbase_alloc_uncached = ion_uncached;
+    struct pan_kmod_bo *bo = kbase_kmod_import_dmabuf(
+       dev, NULL, alloc.fd, alloc.len, kmod_flags, false);
++   t_kbase_alloc_uncached = false;
+    close(alloc.fd);
+    return bo;
+ }
+@@ -3928,6 +3957,13 @@ kbase_kmod_jm_clean_imports(struct pan_kmod_dev *dev)
+ {
+    struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
+ 
++   /* Write-combined CPU writes (ion_uncached BOs) must have left the CPU's
++    * write buffers before the GPU reads memory. */
++#if defined(__aarch64__)
++   if (kd->ion_uncached)
++      __asm__ volatile("dsb st" ::: "memory");
++#endif
++
+    simple_mtx_lock(&kd->nc_lock);
+    list_for_each_entry(struct kbase_kmod_bo, bo, &kd->nc_bos, nc_link) {
+       struct dma_buf_sync sync = {
 diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
 index 97637ed..a00b60b 100644
 --- a/src/vulkan/runtime/vk_android.c
