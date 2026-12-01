@@ -1,4 +1,4 @@
-From 1d9f4db44d0c8d882c5a863ad60f4a5b4c9d720b Mon Sep 17 00:00:00 2001
+From 9e5dbb2f28b7c50b10a2488dd392b774f14999f7 Mon Sep 17 00:00:00 2001
 From: Thimsy OS <thimsy@localhost>
 Date: Tue, 1 Dec 2026 11:59:58 -0800
 Subject: [PATCH] vulkan/android: swapchains on Arm gralloc4 without a mapper
@@ -41,6 +41,13 @@ gralloc4 with only the HIDL IMapper@4.0, vendor API < 34.
    dsb st before each submit drains the CPU write buffers. HOST_CACHED
    memory keeps its explicit flush/invalidate. PANVK_KBASE_ION_UNCACHED=0
    restores the old behaviour.
+4. Imports on JM. A dma-buf imported from outside (an app AHB, a
+   swapchain buffer) is no longer cleaned before every submit: the writer
+   keeps it coherent (AHB lock/unlock, or its own cache maintenance;
+   hakuX cleans the guest RAM pages it dirtied). Cleaning hakuX 64 MiB
+   guest RAM per submit cost 60-150 ms/s. PANVK_KBASE_IMPORT_SYNC_EXTERNAL=1
+   cleans them again. With 3 and 4, hakuX submits take 3-14 ms/s and its
+   report gate waited 0.75 s in a Halo 2 session instead of 34.9 s.
 
 Source/Reference: Arm gralloc4 usage properties (ro.vendor.arm.gralloc.*);
 VkNativeBufferANDROID (vk_android_native_buffer.h); vk_semaphore.c rules.
@@ -53,12 +60,12 @@ Validation test: logcat "Arm gralloc linear swapchain buffer ... -> LINEAR",
 "Android acquire: sync_file imported", "Android present: CPU wait"; a
 hakuX game shows a picture on the Cube.
 ---
- src/panfrost/lib/kmod/kbase_kmod.c |  38 +++-
+ src/panfrost/lib/kmod/kbase_kmod.c |  46 +++-
  src/vulkan/runtime/vk_android.c    | 353 ++++++++++++++++++++++++++++-
- 2 files changed, 387 insertions(+), 4 deletions(-)
+ 2 files changed, 395 insertions(+), 4 deletions(-)
 
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index aad56a3..6e78ca8 100644
+index aad56a3..d369c84 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -195,6 +195,11 @@ struct kbase_kmod_dev {
@@ -106,15 +113,23 @@ index aad56a3..6e78ca8 100644
  static struct pan_kmod_bo *
  kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
                           struct pan_kmod_vm *exclusive_vm, int fd,
-@@ -2701,6 +2725,7 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+@@ -2701,6 +2725,15 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
     const unsigned bo_arch = pan_arch(dev->props.gpu_id);
     if ((kbase_dev->is_csf || bo_arch <= 9) &&
         !kbase_bo->cpu_gpu_coherent && kbase_bo->cpu_ptr &&
 +       !(t_kbase_alloc_uncached && !external_import) &&
++       /* JM: a dma-buf imported from outside (an app's AHB, a swapchain
++        * buffer) is the writer's to keep coherent: AHB lock/unlock, or the
++        * app's own cache maintenance (hakuX cleans the guest RAM pages it
++        * dirtied before the GPU reads them). Cleaning hakuX's 64 MiB guest
++        * RAM before every submit cost 60-150 ms/s on the RG Cube.
++        * PANVK_KBASE_IMPORT_SYNC_EXTERNAL=1 cleans them again. */
++       (!external_import || kbase_dev->is_csf ||
++        debug_get_bool_option("PANVK_KBASE_IMPORT_SYNC_EXTERNAL", false)) &&
         !(kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP) &&
         debug_get_bool_option("PANVK_KBASE_IMPORT_SYNC",
                               kbase_dev->is_csf ? kbase_dev->csf_import_sync
-@@ -2746,11 +2771,13 @@ kbase_kmod_bo_alloc_dmabuf(struct pan_kmod_dev *dev, uint64_t size,
+@@ -2746,11 +2779,13 @@ kbase_kmod_bo_alloc_dmabuf(struct pan_kmod_dev *dev, uint64_t size,
        .fd_flags = O_RDWR | O_CLOEXEC,
     };
  
@@ -129,7 +144,7 @@ index aad56a3..6e78ca8 100644
        };
        if (ioctl(kbase_dev->dma_heap_fd, KBASE_ION_IOC_ALLOC, &ia)) {
           mesa_loge("kbase: ION_IOC_ALLOC failed: %s", strerror(errno));
-@@ -2766,8 +2793,10 @@ kbase_kmod_bo_alloc_dmabuf(struct pan_kmod_dev *dev, uint64_t size,
+@@ -2766,8 +2801,10 @@ kbase_kmod_bo_alloc_dmabuf(struct pan_kmod_dev *dev, uint64_t size,
        return NULL;
     }
  
@@ -140,7 +155,7 @@ index aad56a3..6e78ca8 100644
     close(alloc.fd);
     return bo;
  }
-@@ -3928,6 +3957,13 @@ kbase_kmod_jm_clean_imports(struct pan_kmod_dev *dev)
+@@ -3928,6 +3965,13 @@ kbase_kmod_jm_clean_imports(struct pan_kmod_dev *dev)
  {
     struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
  
