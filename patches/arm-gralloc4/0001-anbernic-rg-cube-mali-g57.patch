@@ -1,6 +1,6 @@
-From 63bc2be048d27f94bfc54405a87bb6e7a7d926c4 Mon Sep 17 00:00:00 2001
+From 1cad7654a819ca90adea76100416313557165ff4 Mon Sep 17 00:00:00 2001
 From: Thimsy OS <thimsy@localhost>
-Date: Tue, 1 Dec 2026 22:22:23 +0000
+Date: Tue, 1 Dec 2026 23:06:18 +0000
 Subject: [PATCH] panvk: the Anbernic RG Cube (Mali-G57, stock kbase, Arm
  gralloc4)
 
@@ -54,10 +54,19 @@ Arm reference gralloc4 with only the HIDL IMapper@4.0, vendor API < 34.
    pipelines in the background, as on Arm's driver, which offers no GPL.
    PANVK_GPL=1 turns it on; PANVK_EDS3=0 and PANVK_M5=0 turn those
    extensions off (on Android also debug.mesa.panvk.gpl/.eds3/.m5).
+6. Occlusion query ends on v9. vkCmdEndQuery closed the current batch on
+   v9, so each query end split the render pass (fragment job, tile
+   writeback and reload). hakuX's Fable ends thousands a second and ran at
+   13-25 fps, froze once results came too late, and held 30 fps with
+   hakuX's GPU queries off. jm-v7 100 (deferred query ends: the counter is
+   turned off, availability written when the batch closes) and jm-v7 088
+   (BeginQuery without after_frag) now cover v9 too, with up to 256
+   deferred ends per batch. Fable: a steady 30 fps with queries on, no
+   freeze in 2,400+ frames and 568k visibility tests.
 
 Source/Reference: Arm gralloc4 usage properties (ro.vendor.arm.gralloc.*);
 VkNativeBufferANDROID (vk_android_native_buffer.h); vk_semaphore.c rules.
-Tested GPU: Mali-G57 MC4 (Anbernic RG Cube): hakuX runs Halo 2 and Conker
+Tested GPU: Mali-G57 MC4 (Anbernic RG Cube): hakuX runs Halo 2, Conker and Fable
 at their 30 / 60 fps, no GPU faults
 Tested Kbase UAPI: JM 11.36 (stock r40p0)
 Mesa base range: 5a07217f + prepare-rc5-tree.sh defaults (p0175)
@@ -68,9 +77,12 @@ Validation test: logcat "Arm gralloc linear swapchain buffer ... -> LINEAR",
 ms/s; a hakuX game shows a picture on the Cube.
 ---
  src/panfrost/lib/kmod/kbase_kmod.c            |  46 ++-
+ src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c  |   2 +-
+ src/panfrost/vulkan/jm/panvk_vX_cmd_query.c   |   8 +-
+ src/panfrost/vulkan/panvk_cmd_draw.h          |   9 +-
  .../vulkan/panvk_vX_physical_device.c         |  17 +
  src/vulkan/runtime/vk_android.c               | 353 +++++++++++++++++-
- 3 files changed, 412 insertions(+), 4 deletions(-)
+ 6 files changed, 424 insertions(+), 11 deletions(-)
 
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
 index aad56a3..d369c84 100644
@@ -177,6 +189,81 @@ index aad56a3..d369c84 100644
     simple_mtx_lock(&kd->nc_lock);
     list_for_each_entry(struct kbase_kmod_bo, bo, &kd->nc_bos, nc_link) {
        struct dma_buf_sync sync = {
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index e5239dc..68f9feb 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -95,7 +95,7 @@ static void cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf);
+ void
+ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
+ {
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+    /* jm-v7 100: availability of the occlusion queries ended in this batch,
+     * in an after_frag batch of its own so it follows the fragment job that
+     * finished counting.
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+index 4d88ee7..6b18893 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+@@ -68,7 +68,7 @@ static struct panvk_batch *
+ open_batch_flags(struct panvk_cmd_buffer *cmd, bool *had_batch,
+                  bool after_frag)
+ {
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+    /* jm-v7 100: deferred occlusion ends become available before any
+     * timestamp, copy, reset or non-deferred end that follows them.
+     */
+@@ -97,7 +97,7 @@ open_batch(struct panvk_cmd_buffer *cmd, bool *had_batch)
+    return open_batch_flags(cmd, had_batch, true);
+ }
+ 
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+ /* jm-v7 088 (review M9): BeginQuery only zeroes the reports of the query
+  * it begins, and the batch is usually the render pass batch holding the
+  * counted draws, so after_frag there turned PANVK_OVERLAP off for every
+@@ -278,7 +278,7 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
+ 
+    bool had_batch;
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+    struct panvk_batch *batch =
+       open_batch_flags(cmd, &had_batch, panvk_v7_begin_query_serial());
+ #else
+@@ -381,7 +381,7 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
+    VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
+ 
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+    /* jm-v7 100: an occlusion query ended in an open batch (usually the
+     * render pass batch holding its draws) no longer splits it. Draws count
+     * through their own DCD pointer, so turning the counter off here is
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 5947c04..a0fabe8 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -194,10 +194,15 @@ struct panvk_cmd_graphics_state {
+     */
+    uint32_t v7_dirty_sets;
+    bool v7_dirty_sets_valid;
++#endif
++#if PAN_ARCH <= 9
+    /* jm-v7 100: availability words of occlusion queries ended in the
+-    * current batch, written once it closes (after its fragment job).
++    * current batch, written once it closes (after its fragment job). Also
++    * on v9 (JM): hakuX's Fable ends thousands of occlusion queries a
++    * second, and splitting the render pass batch at each end held it at
++    * 13-25 fps (30 with hakuX's queries off).
+     */
+-#define PANVK_V7_MAX_DEFERRED_QUERY_ENDS 64
++#define PANVK_V7_MAX_DEFERRED_QUERY_ENDS 256
+    uint64_t v7_query_ends[PANVK_V7_MAX_DEFERRED_QUERY_ENDS];
+    uint32_t v7_query_end_count;
+ #endif
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
 index e4bebf3..9e40b3c 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
