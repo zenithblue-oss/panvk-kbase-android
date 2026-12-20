@@ -66,12 +66,12 @@ A patch and build layer around pinned upstream Mesa. It produces one **universal
 |---|---|---|
 | v6, v7 | Bifrost | Mali-G72, Mali-G52 |
 | v9 | Valhall, 1st gen (JM) | Mali-G57, Mali-G78 |
-| v10 | Valhall, 3rd gen (CSF) | Mali-G710 |
+| v10 | Valhall, 3rd gen (CSF) | Mali-G710, Mali-G610 |
 | v11 | Valhall, 4th gen | Mali-G715, Mali-G615 |
 | v12, v13 | 5th Gen | Immortalis-G720, G925 |
 | v14 | 5th Gen | Mali-G1-Ultra |
 
-v15 is not fully supported. Mali-G610, G510, G620, G625 and other models outside the [release runs](docs/universal/DEVICES.md) share an arch with tested GPUs but were not part of those runs.
+v15 is not fully supported. G510, G620, G625 and other models outside the [release runs](docs/universal/DEVICES.md) share an arch with tested GPUs but were not part of those runs.
 
 PanProbe passed 41/41 on the maintainer devices of v6, v7 and v9 to v14 with builds 115 to 122i (some on a 122 build earlier than 122i). See [per-device results](docs/universal/DEVICES.md#maintainer-release-runs-builds-115-to-122i), [Mali architectures](docs/MALI-GPU-ARCHITECTURES.md) and [Kbase profiles](docs/KBASE-PROFILES.md).
 
