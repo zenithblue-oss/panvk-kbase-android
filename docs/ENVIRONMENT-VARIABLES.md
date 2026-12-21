@@ -123,6 +123,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | Parameter | Default | Values / Purpose |
 |---|---|---|
 | `PANVK_BC_MODE` | `lowmem` | `lowmem` (ETC2/EAC transcode, v10+) or `exact` |
+| `PANVK_BC_NATIVE` | `1` | Use native hardware BC formats reported by `texture_features` (`0` forces emulation) |
 | `PANVK_BC_AFRC` | `16` / `24` / `32` | AFRC bitrate target for BC8 / BC12 / other formats (`0` = exact decode) |
 | `PANVK_BC_BC6H` | `exact` | `astc`, `astc_sf` or `exact` |
 | `PANVK_BC_BC6H_DECODE` | `block` | `block` or `fragment` |
