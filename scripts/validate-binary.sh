@@ -16,6 +16,12 @@ if [ "$ABI" = "android" ]; then
   $NM -D "$SO" 2>/dev/null | grep -q "vk_icdGetInstanceProcAddr" || { echo "FAIL: missing vk_icdGetInstanceProcAddr" >&2; FAIL=1; }
   $NM -D "$SO" 2>/dev/null | grep -q "vk_icdNegotiateLoaderICDInterfaceVersion" || { echo "FAIL: missing vk_icdNegotiateLoaderICDInterfaceVersion" >&2; FAIL=1; }
   readelf -d "$SO" | grep -qi "libX11" && { echo "FAIL: android .so depends on X11" >&2; FAIL=1; }
+  for lib in $(readelf -d "$SO" | awk '/NEEDED/{print $5}' | tr -d '[]'); do
+    case "$lib" in
+      liblog.so|libnativewindow.so|libsync.so|libm.so|libz.so|libdl.so|libc.so|libandroid.so|libvulkan.so) ;;
+      *) echo "FAIL: android .so depends on non-NDK library $lib" >&2; FAIL=1 ;;
+    esac
+  done
 fi
 if [ "$ABI" = "glibc" ]; then
   readelf -d "$SO" | grep -q "libc.so.6" || { echo "FAIL: glibc .so missing libc.so.6" >&2; FAIL=1; }
