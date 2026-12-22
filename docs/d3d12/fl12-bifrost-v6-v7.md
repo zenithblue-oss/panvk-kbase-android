@@ -1,0 +1,82 @@
+# D3D12 feature levels 12_0 and 12_1 on Bifrost (v6 and v7)
+
+State on 2026-12-22. "Device" below means a real Mali-G72 (v6) or Mali-G52 (v7).
+
+Neither feature level is proven on v6 or v7 yet. Every piece is in a driver that builds, and everything is off by default on these two architectures.
+
+## What vkd3d-proton asks for
+
+This was read from `device.c` of the bundled vkd3d-proton (commit 22307558).
+
+- 12_0 needs feature level 11_1, tiled resources tier 2, resource binding tier 2, and typed UAV loads of the additional formats.
+- 12_1 needs 12_0, pixel and sample fragment shader interlock, and `VK_EXT_conservative_rasterization`. The extension alone gives tier 1. Tier 2 also needs `degenerateTrianglesRasterized`, and tier 3 needs `fullyCoveredFragmentShaderInputVariable`.
+
+## Gap table
+
+v6 and v7 have the same answer in every row unless it says otherwise.
+
+| Piece | Level | Hardware | How it is done | State |
+|---|---|---|---|---|
+| Logic op, vertex stage stores, 64 storage buffers and images per stage | 11_1 | yes | Native; image and buffer descriptors through the attribute tables | In the driver |
+| Typed UAV loads, 18 formats | 12_0 | yes | Native `LD_ATTR_TEX` with a conversion | In the driver |
+| Min/max sampler reduction | 12_0 | no, starts at v10 | Shader emulation on the GPU | In the driver |
+| Sparse buffers and images, aliasing | 12_0 | page tables yes, no user interface for binding | Address arena, rebound with `KBASE_IOCTL_MEM_ALIAS` | Aliasing test passed 11/11 on v7; arena mapped on v6 |
+| Non-resident reads return 0, writes are dropped | 12_0 | no | Separate read, write and resident slices of the arena; shaders send stores to the write slice | Not proven on a device |
+| Residency feedback | 12_0 | no | A second texture access to the resident slice | Failed on the device in the last run; since fixed, not rerun |
+| Fragment shader interlock | 12_1 | the wait exists, used by framebuffer fetch | Clause dependencies on slots 6 and 7 | New, patch 0177, not run on a device |
+| Conservative rasterization, tier 1 | 12_1 | no, starts at v11 | Grown triangles from the compute job that emulates geometry shaders | New, patch 0178, not run on a device |
+| Conservative rasterization, tiers 2 and 3 | not needed | no | Not attempted | Not advertised |
+
+No piece turned out to have no workable route. The older plan in `worklogs/g615-dxvk/sparse-kbase-2026-10-27/README.md` and `docs/KBASE-SPARSE-FEASIBILITY.md` say that real aliasing cannot be done on these GPUs. The device result above shows that it can.
+
+## 12_0
+
+The code is the sparse residency work from the separate tree `panvk-kbase-android`, enabled with `PANVK_SPARSE_SHADOW=1`. It covers v6 to v14 and sits on a newer Mesa base than the patch stack in this repository. Of its 15 patches, 4 apply to this stack; the others conflict in dozens of places.
+
+The last device run failed at the residency tests: job event 0x4 on v7 and a DATA_INVALID fault (0xc0058) at the texture descriptor on v6. Two causes were found and fixed afterwards. The hardware checks the upper half of the last descriptor word, where the residency index was kept. The compiler also dropped a 32-bit store that was read back through a 64-bit pointer. The fixed code passes `fl12_0_exec` on v9 hardware with 50 of 50 cases. It has not run on v6 or v7.
+
+## 12_1: interlock (patch 0177)
+
+`begin_invocation_interlock` only stopped the compiler from moving instructions across it. Nothing waited at run time.
+
+The clause that starts the critical section now depends on slot 6 (eldest depth) and slot 7 (eldest colour). A thread passes when every older fragment of the same pixel went through ATEST and BLEND. In a shader with an interlock, ATEST and BLEND also wait for slot 0, which all memory accesses use, so the stores land before the next fragment starts.
+
+The wait covers samples that both fragments touch. Pixel interlock must also order two triangles that share a pixel but no sample, so `DRAW.primitive_barrier` is set for those shaders with MSAA. The CSF backend does the same.
+
+## 12_1: conservative rasterization (patch 0178)
+
+Each triangle is replaced by the convex hull of a pixel-sized box centred on each vertex. A pixel centre lies in that hull exactly when the pixel's square touches the triangle. The hull has nine vertices and is drawn as seven triangles.
+
+- Vertices are taken on the 1/256 pixel grid, and the sign of the area comes from an exact 64-bit product.
+- The box is 2/256 pixel larger than a pixel on each side. That covers the fill rule and rounding, and it is the advertised `primitiveOverestimationSize`.
+- Smooth varyings and depth are extrapolated along the triangle's plane. Flat varyings take the provoking vertex's value.
+- The draw is rasterized single-sampled, so a touched pixel is shaded once with full coverage.
+- `gl_PrimitiveID` is divided by the number of triangles drawn per input triangle.
+- An application geometry shader has its output triangles grown at compile time.
+
+Known limits:
+
+- Transform feedback wins: a draw that captures is not rasterized conservatively.
+- For a triangle that reaches behind the eye, the grown edges meet at three corners. Pixels more than half a pixel away can be covered beyond acute corners.
+- With an application geometry shader, pipeline statistics count the added triangles.
+- Each input triangle runs a compute shader of about 1,600 to 2,300 instruction pairs, part of it nine times, with register spilling. It is correct first, not fast.
+
+## Results so far
+
+Compiled: the universal driver, v6 to v14. The versions of 0177 and 0178 in `patches/jm-v7-wip` were ported to this repository's stack. They apply in order after 0176. They were syntax-checked with generated headers from the newer tree, and never built or run.
+
+Tested without v6/v7 hardware:
+
+- A float32 model of the hull was compared with exact coverage for 5,519 triangles. No pixel was missed, drawn twice, or drawn too far away.
+- The tests' v6 and v7 shaders compile on a phone that reports a fake GPU ID and refuses every job. The disassembly has the intended waits.
+- On a v9 phone, `fl12_0_exec` passes 50 of 50 with this driver.
+
+Tested on v6/v7 hardware: nothing from this work.
+
+## Tests
+
+`tests/vkd3d/fl12/fl12_1_exec.c` covers both 12_1 pieces. The new `conservative.attributes.vs` and `conservative.attributes.gs` cases check varyings, depth and `gl_PrimitiveID` on the added pixels.
+
+## Turning it on
+
+Set `PANVK_SPARSE_SHADOW=1` for 12_0 and `PANVK_BIFROST_FL12_1=1` for 12_1. Make either one the default on an architecture only after `fl12_0_exec` or `fl12_1_exec` has passed there.

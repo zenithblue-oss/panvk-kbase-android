@@ -1,0 +1,1071 @@
+From 2da0190497671238901f1ac32ff1bb9a202edf88 Mon Sep 17 00:00:00 2001
+From: abhay-byte <abhay02delhi@gmail.com>
+Date: Tue, 22 Dec 2026 20:58:10 +0530
+Subject: [PATCH 178/178] panvk/jm: conservative rasterization on v6/v7 through
+ the GS emulation
+
+Purpose: D3D12 conservative rasterization tier 1 (feature level 12_1) on
+v6/v7, whose rasterizer has no such mode. It is done on the GPU.
+
+The compute job that emulates geometry shaders replaces each triangle by
+the convex hull of a pixel-sized box centred on each of its vertices
+(Hasselgren et al., GPU Gems 2, chapter 42). A pixel centre is inside
+that nine-sided polygon exactly when the pixel's square touches the
+triangle. Edges are chosen on the 1/256 pixel grid with an exact 64-bit
+area, attributes and depth are extrapolated along the triangle's plane,
+flat varyings take the provoking vertex's value, and zero-area triangles
+are culled. The draw is rasterized single-sampled, so that each touched
+pixel is shaded once with full coverage. A draw without a geometry
+shader uses a passthrough one, as polygon mode does. The application's
+own geometry shader has its triangles grown when it is compiled for a
+conservative pipeline.
+
+The fragment shader divides the hardware primitive index by the number
+of triangles emitted per input triangle. This also corrects
+gl_PrimitiveID in line and point polygon mode, only when the knob is on.
+
+Limits: transform feedback wins over conservative rasterization. Beyond
+the acute corners of a triangle that crosses the eye plane, pixels more
+than half a pixel away are covered. The primitive counts of a pipeline
+statistics query include the added triangles when the application has a
+geometry shader.
+
+Only advertised with PANVK_BIFROST_FL12_1=1, until the test has passed
+on v6 and v7 hardware.
+
+Tested GPU: none yet for v6/v7. Compiled for v6-v14. The v6 (Mali-G72)
+and v7 (Mali-G52) shaders were compiled on an Android phone with a fake
+GPU ID and every job refused.
+Tested kbase UAPI: none for this patch.
+Mesa base range: 5a07217 stack up to jm-v7-wip 0176, and the Mesa 27
+rebase with the sparse residency work.
+Dependencies: the interlock patch before it (the knob), jm-v7 018 (polygon mode)
+Validation test: tests/vkd3d/fl12/fl12_1_exec.c (conservative.*)
+
+---
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c    |  47 +-
+ src/panfrost/vulkan/panvk_gs.h                |  12 +
+ src/panfrost/vulkan/panvk_shader.h            |  25 +
+ src/panfrost/vulkan/panvk_v7_knobs.h          |   4 +-
+ src/panfrost/vulkan/panvk_vX_cmd_draw.c       |  10 +
+ .../vulkan/panvk_vX_physical_device.c         |   7 +-
+ src/panfrost/vulkan/panvk_vX_shader.c         | 616 +++++++++++++++++-
+ 7 files changed, 707 insertions(+), 14 deletions(-)
+
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 43449286d31..ebbf818552a 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -340,7 +340,8 @@ static VkResult
+ panvk_draw_prepare_fs_rsd(struct panvk_cmd_buffer *cmdbuf,
+                           struct panvk_draw_data *draw)
+ {
+-   bool dirty = dyn_gfx_state_dirty(cmdbuf, RS_RASTERIZER_DISCARD_ENABLE) ||
++   bool dirty = gfx_state_dirty(cmdbuf, GS) ||
++                dyn_gfx_state_dirty(cmdbuf, RS_RASTERIZER_DISCARD_ENABLE) ||
+                 dyn_gfx_state_dirty(cmdbuf, RS_DEPTH_CLAMP_ENABLE) ||
+                 dyn_gfx_state_dirty(cmdbuf, RS_DEPTH_CLIP_ENABLE) ||
+                 dyn_gfx_state_dirty(cmdbuf, RS_DEPTH_BIAS_ENABLE) ||
+@@ -410,6 +411,13 @@ panvk_draw_prepare_fs_rsd(struct panvk_cmd_buffer *cmdbuf,
+       msaa = false;
+    }
+ 
++   /* The grown triangle covers the centre of every pixel to draw, and all of
++    * the pixel's samples belong to it.
++    */
++   const struct panvk_shader *emu = cmdbuf->state.gfx.gs.emu;
++   if (emu && panvk_shader_only_variant(emu)->gs.conservative)
++      msaa = false;
++
+    struct pan_ptr ptr = panvk_cmd_alloc_desc_aggregate(
+       cmdbuf, PAN_DESC(RENDERER_STATE), PAN_DESC_ARRAY(bd_count, BLEND));
+    if (!ptr.gpu)
+@@ -2027,6 +2035,23 @@ v7_polygon_mode_draw(const struct panvk_cmd_buffer *cmdbuf, enum mesa_prim prim)
+           !cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable;
+ }
+ 
++/* Conservative rasterization of a triangle topology without a geometry shader.
++ * Transform feedback needs the capturing passthrough and wins over it.
++ */
++static bool
++v7_conservative_draw(const struct panvk_cmd_buffer *cmdbuf, enum mesa_prim prim)
++{
++   const struct vk_rasterization_state *rs =
++      &cmdbuf->vk.dynamic_graphics_state.rs;
++   const int cls = panvk_xfb_gs_class(prim);
++
++   return rs->conservative_mode ==
++             VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT &&
++          rs->polygon_mode == VK_POLYGON_MODE_FILL &&
++          (cls == PANVK_XFB_GS_TRIANGLES || cls == PANVK_XFB_GS_TRIANGLES_ADJ) &&
++          !rs->rasterizer_discard_enable && !cmdbuf->state.gfx.xfb.active;
++}
++
+ /* Job indices a draw may use (the JM job index is 16 bits). Per layer, the
+  * worst case is a GS + xfb draw split per viewport: descriptor copy, vertex,
+  * restart list, GS, the xfb scan/copy jobs (up to 8) and one tiler job per
+@@ -2096,6 +2121,15 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+    if (draw->tess_phase == PANVK_TESS_PHASE_VS_TCS) {
+       /* The geometry shader runs after the tess eval shader. */
+       emu = NULL;
++   } else if (!emu && v7_conservative_draw(cmdbuf, draw->info.prim)) {
++      emu = panvk_per_arch(conservative_gs)(
++         to_panvk_device(cmdbuf->vk.base.device), cmdbuf->state.gfx.vs.shader,
++         draw->info.prim);
++      if (!emu) {
++         vk_command_buffer_set_error(&cmdbuf->vk,
++                                     VK_ERROR_OUT_OF_DEVICE_MEMORY);
++         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++      }
+    } else if (!emu && vs->gs.vs_clip_space) {
+       emu = panvk_per_arch(passthrough_gs)(
+          to_panvk_device(cmdbuf->vk.base.device), cmdbuf->state.gfx.vs.shader,
+@@ -2615,6 +2649,9 @@ emit_gs_job(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw,
+    sysvals.local_group_size.x = PANVK_GS_WORKGROUP_SIZE;
+    sysvals.local_group_size.y = 1;
+    sysvals.local_group_size.z = 1;
++   const struct panvk_shader *fs_shader = cmdbuf->state.gfx.fs.shader;
++   const uint64_t fs_flat_slots =
++      fs_shader ? panvk_shader_only_variant(fs_shader)->fs.flat_slots : 0;
+    sysvals.gs = (struct panvk_gs_push){
+       .in_pos = draw->position,
+       .in_general = cmdbuf->state.gfx.gs.in_general,
+@@ -2667,6 +2704,11 @@ emit_gs_job(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw,
+       .xfb_invocations = cmdbuf->state.gfx.gs.xfb_invocations,
+       .in_screen_space = !vs->gs.vs_clip_space,
+       .pstats = pstats,
++      .flat_slots = {fs_flat_slots, fs_flat_slots >> 32},
++      .provoking = cmdbuf->vk.dynamic_graphics_state.rs.provoking_vertex ==
++                         VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT
++                      ? 2
++                      : 0,
+       .polygon_cull = gs->gs.polygon ? v7_polygon_cull(cmdbuf) : 0,
+       .viewports = viewports,
+       .out_viewport = draw->gs_out_viewport,
+@@ -3765,7 +3807,8 @@ panvk_tess_draw(struct panvk_cmd_buffer *cmdbuf,
+     * PANVK_TESS_GS_MAX_PRIMS input primitives, keep no more indices.
+     */
+    const bool nested = gfx->gs.shader || tes_v->gs.vs_clip_space ||
+-                       v7_polygon_mode_draw(cmdbuf, out_prim);
++                       v7_polygon_mode_draw(cmdbuf, out_prim) ||
++                       v7_conservative_draw(cmdbuf, out_prim);
+    uint32_t max_indices = PANVK_TESS_MAX_INDICES;
+    if (nested) {
+       max_indices = MIN2(max_indices, PANVK_TESS_GS_MAX_PRIMS * vpp);
+diff --git a/src/panfrost/vulkan/panvk_gs.h b/src/panfrost/vulkan/panvk_gs.h
+index c776602f055..e7b2e94960f 100644
+--- a/src/panfrost/vulkan/panvk_gs.h
++++ b/src/panfrost/vulkan/panvk_gs.h
+@@ -181,6 +181,12 @@ struct panvk_gs_push {
+    uint64_t in_psiz;
+    uint64_t in_psiz_desc;
+    uint64_t out_psiz;
++   /* Conservative rasterization: the varying slots the fragment shader reads
++    * flat, and which vertex of a triangle (0 or 2) provokes.
++    */
++   uint32_t flat_slots[2];
++   uint32_t provoking;
++   uint32_t pad5;
+ };
+ 
+ /* gl_ViewportIndex, carried from the emulation to the fragment shader in a
+@@ -199,6 +205,12 @@ struct panvk_gs_push {
+ #define PANVK_GS_MAX_VIEWPORTS       16
+ #define PANVK_GS_VIEWPORT_STRIDE     40
+ 
++/* Conservative rasterization draws a triangle as a hull of nine vertices, one
++ * strip of seven triangles (panvk_emit_conservative_tri()).
++ */
++#define PANVK_CONSERVATIVE_VERTS 9
++#define PANVK_CONSERVATIVE_PRIMS (PANVK_CONSERVATIVE_VERTS - 2)
++
+ #define PANVK_GS_CULL_FRONT (1u << 0)
+ #define PANVK_GS_CULL_BACK  (1u << 1)
+ #define PANVK_GS_FRONT_CCW  (1u << 2)
+diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
+index ba7b4748fd1..23e9c841493 100644
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -241,6 +241,12 @@ struct panvk_graphics_sysvals {
+     * memory, 0 otherwise (jm-v7 046, panvk_v7_lower_vs_ref_guard()).
+     */
+    aligned_u64 vs_ref_bitmap;
++
++   /* Triangles drawn per application triangle when conservative
++    * rasterization replaces them, else 0 (panvk_v7_lower_fs_prim_id()).
++    */
++   uint32_t prim_id_div;
++   uint32_t _pad3;
+ #endif
+ } __attribute__((aligned(FAU_WORD_SIZE)));
+ 
+@@ -492,6 +498,12 @@ struct panvk_shader_variant {
+          bool depth_bounds_app_mask;
+          /* device->depth_bounds_fs: only needed while the test is on. */
+          bool depth_bounds_only;
++#if PAN_ARCH < 9
++         /* Input slots without interpolation, for the conservative
++          * rasterization geometry shader.
++          */
++         uint64_t flat_slots;
++#endif
+       } fs;
+    };
+ 
+@@ -514,6 +526,10 @@ struct panvk_shader_variant {
+        * panvk_gs_push::polygon_cull.
+        */
+       bool polygon;
++      /* Emits triangles grown for conservative rasterization: sample them at
++       * the pixel centre, with full coverage.
++       */
++      bool conservative;
+       /* multiViewport (jm-v7 017): the generic slot the emulation writes the
+        * four scissor edge distances of the selected viewport to, for the
+        * FS clip-distance kill. 0 when none.
+@@ -635,6 +651,11 @@ struct panvk_shader {
+     * (line, point) and class (triangles, triangles with adjacency).
+     */
+    struct panvk_shader *polygon_gs[2][2];
++
++   /* The same for conservative rasterization: [triangles, triangles with
++    * adjacency], see panvk_conservative_gs().
++    */
++   struct panvk_shader *conservative_gs[2];
+ #endif
+ 
+    /* jm-v7 076: another compile of the same shader, which the draw picks
+@@ -844,6 +865,10 @@ const struct panvk_shader *panvk_per_arch(passthrough_gs)(
+ const struct panvk_shader *panvk_per_arch(polygon_gs)(
+    struct panvk_device *dev, const struct panvk_shader *vs,
+    enum mesa_prim prim, VkPolygonMode mode);
++
++const struct panvk_shader *panvk_per_arch(conservative_gs)(
++   struct panvk_device *dev, const struct panvk_shader *vs_shader,
++   enum mesa_prim prim);
+ #endif
+ 
+ #endif
+diff --git a/src/panfrost/vulkan/panvk_v7_knobs.h b/src/panfrost/vulkan/panvk_v7_knobs.h
+index 25c6d11bc91..2b94be77b5e 100644
+--- a/src/panfrost/vulkan/panvk_v7_knobs.h
++++ b/src/panfrost/vulkan/panvk_v7_knobs.h
+@@ -31,8 +31,8 @@ panvk_v7_knob_tex_waterfall(void)
+    return v;
+ }
+ 
+-/* PANVK_BIFROST_FL12_1: advertise VK_EXT_fragment_shader_interlock on
+- * v6/v7. Off until fl12_1_exec has passed
++/* PANVK_BIFROST_FL12_1: advertise VK_EXT_fragment_shader_interlock and
++ * VK_EXT_conservative_rasterization on v6/v7. Off until fl12_1_exec has passed
+  * on hardware.
+  */
+ static inline bool
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+index d0c097e9601..e5d1a8f749b 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "panvk_gs.h"
+ #include "panvk_buffer.h"
+ #include "panvk_cmd_alloc.h"
+ #include "panvk_cmd_buffer.h"
+@@ -1179,6 +1180,15 @@ panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
+ #if PAN_ARCH < 9
+    set_gfx_sysval(cmdbuf, dirty_sysvals, vs.raw_vertex_offset,
+                   info->vertex.raw_offset);
++
++   const struct panvk_shader *emu = cmdbuf->state.gfx.gs.emu;
++   const struct panvk_shader_variant *emu_v =
++      emu ? panvk_shader_only_variant(emu) : NULL;
++   set_gfx_sysval(cmdbuf, dirty_sysvals, prim_id_div,
++                  !emu_v                    ? 0
++                  : emu_v->gs.conservative  ? PANVK_CONSERVATIVE_PRIMS
++                  : emu_v->gs.polygon       ? emu_v->gs.max_output_prims
++                                            : 0);
+ #endif
+ #if PAN_ARCH <= 9
+    set_gfx_sysval(cmdbuf, dirty_sysvals, layer_id, info->layer_id);
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index 1efe40835e4..b22fa3c3a5f 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -149,7 +149,8 @@ panvk_per_arch(get_physical_device_extensions)(
+          device->kmod.dev->props.gpu_can_query_timestamp,
+       .EXT_conditional_rendering = true,
+       .EXT_color_write_enable = true,
+-      .EXT_conservative_rasterization = PAN_ARCH >= 11,
++      .EXT_conservative_rasterization =
++         PAN_ARCH >= 11 || (PAN_ARCH < 9 && panvk_v7_knob_fl12_1()),
+       .EXT_custom_border_color = true,
+       .EXT_debug_marker = true,
+       .EXT_depth_bias_control = true,
+@@ -1362,7 +1363,9 @@ panvk_per_arch(get_physical_device_properties)(
+       .defaultVertexAttributeValue = VK_DEFAULT_VERTEX_ATTRIBUTE_VALUE_ZERO_ZERO_ZERO_ZERO_KHR,
+ 
+       /* VK_EXT_conservative_rasterization */
+-      .primitiveOverestimationSize = 1.0f / 512.0f,
++      /* v6/v7: PANVK_CONSERVATIVE_GROW in panvk_vX_shader.c */
++      .primitiveOverestimationSize =
++         PAN_ARCH < 9 ? 2.0f / 256.0f : 1.0f / 512.0f,
+       .maxExtraPrimitiveOverestimationSize = 0.0f,
+       .extraPrimitiveOverestimationSizeGranularity = 0.0f,
+       .primitiveUnderestimation = false,
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 55e2a6f1f63..78730884d87 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2635,6 +2635,37 @@ panvk_v7_vs_may_draw_nonfill(const struct vk_features *features,
+            BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_RS_POLYGON_MODE) ||
+            state->rs->polygon_mode != VK_POLYGON_MODE_FILL);
+ }
++
++/* Whether the pipeline may rasterize conservatively. Dynamic state is not
++ * exposed on v6/v7. The vertex shader then feeds the conservative passthrough
++ * and keeps no_idvs too, and a geometry shader grows its own triangles.
++ */
++static bool
++panvk_v7_may_be_conservative(const struct vk_graphics_pipeline_state *state)
++{
++   return panvk_v7_knob_fl12_1() &&
++          (!state || !state->rs ||
++           state->rs->conservative_mode ==
++              VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT);
++}
++
++/* The primitive index the hardware counts is that of the triangles the
++ * passthrough geometry shader emitted, a fixed number per input primitive.
++ */
++static bool
++panvk_v7_lower_fs_prim_id(nir_builder *b, nir_intrinsic_instr *intr,
++                          UNUSED void *data)
++{
++   if (intr->intrinsic != nir_intrinsic_load_primitive_id)
++      return false;
++
++   b->cursor = nir_after_instr(&intr->instr);
++   nir_def *div = load_sysval(b, graphics, 32, prim_id_div);
++   nir_def *id = nir_bcsel(b, nir_ieq_imm(b, div, 0), &intr->def,
++                           nir_udiv(b, &intr->def, nir_umax_imm(b, div, 1)));
++   nir_def_rewrite_uses_after(&intr->def, id);
++   return true;
++}
+ #endif
+ 
+ static void
+@@ -2670,7 +2701,8 @@ panvk_hash_state(struct vk_physical_device *device,
+     * setting. The tag versions the knob set.
+     */
+    const int32_t v7_knobs[] = {
+-      0x76370116, /* knob set version (116: + texel width) */
++      0x76370117, /* knob set version (117: + fl12_1) */
++      panvk_v7_knob_fl12_1(),
+       panvk_v7_knob_tex_waterfall(),
+       panvk_v7_knob_idvs(),
+       panvk_v7_knob_desc_reorder(),
+@@ -2692,6 +2724,11 @@ panvk_hash_state(struct vk_physical_device *device,
+                            panvk_v7_vs_may_draw_nonfill(enabled_features,
+                                                         state);
+    _mesa_blake3_update(&blake3_ctx, &v7_nonfill, sizeof(v7_nonfill));
++
++   const bool v7_conservative =
++      (stages & (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_GEOMETRY_BIT)) &&
++      panvk_v7_may_be_conservative(state);
++   _mesa_blake3_update(&blake3_ctx, &v7_conservative, sizeof(v7_conservative));
+ #endif
+ 
+    if (state != NULL) {
+@@ -4011,6 +4048,10 @@ panvk_shader_destroy(struct vk_device *vk_dev, struct vk_shader *vk_shader,
+             panvk_shader_destroy(vk_dev, &shader->polygon_gs[m][c]->vk, NULL);
+       }
+    }
++   for (unsigned c = 0; c < ARRAY_SIZE(shader->conservative_gs); c++) {
++      if (shader->conservative_gs[c])
++         panvk_shader_destroy(vk_dev, &shader->conservative_gs[c]->vk, NULL);
++   }
+ #endif
+    if (shader->alt)
+       panvk_shader_destroy(vk_dev, &shader->alt->vk, pAllocator);
+@@ -4137,6 +4178,475 @@ panvk_vs_store_xfb(struct panvk_shader_variant *variant,
+    variant->gs.xfb_output_count = n;
+ }
+ 
++/* Conservative rasterization (VK_EXT_conservative_rasterization, overestimate)
++ * for v6/v7, whose rasterizer has none. The geometry emulation replaces each
++ * triangle by the convex hull of a pixel-sized box centred on each of its
++ * vertices (Hasselgren et al., GPU Gems 2, chapter 42). A pixel centre is
++ * inside that polygon exactly when the pixel's square touches the triangle.
++ * Attributes and depth are extrapolated along the triangle's plane.
++ */
++
++/* Half a pixel plus 2/256: one step so that a pixel only touched by an edge
++ * does not depend on the fill rule, one for rounding in the viewport
++ * transform. In 1/256 pixels.
++ */
++#define PANVK_CONSERVATIVE_GROW (128 + 2)
++
++/* One varying of the triangle: element `elem` (-1: the variable itself) of
++ * out, and where the three input vertices hold it.
++ */
++struct panvk_conservative_slot {
++   nir_variable *in[3], *out;
++   int in_elem[3], elem;
++};
++
++static nir_deref_instr *
++conservative_deref(nir_builder *b, nir_variable *var, int elem)
++{
++   nir_deref_instr *d = nir_build_deref_var(b, var);
++   return elem < 0 ? d : nir_build_deref_array_imm(b, d, elem);
++}
++
++static nir_def *
++conservative_load(nir_builder *b, const struct panvk_conservative_slot *slot,
++                  unsigned v)
++{
++   nir_def *val =
++      nir_load_deref(b, conservative_deref(b, slot->in[v], slot->in_elem[v]));
++   if (val->bit_size != 16)
++      return val;
++
++   /* The emulation only carries 32-bit outputs. */
++   switch (glsl_get_base_type(glsl_without_array(slot->in[v]->type))) {
++   case GLSL_TYPE_FLOAT16:
++      return nir_f2f32(b, val);
++   case GLSL_TYPE_INT16:
++      return nir_i2i32(b, val);
++   default:
++      return nir_u2u32(b, val);
++   }
++}
++
++static nir_def *
++conservative_sel(nir_builder *b, nir_def *i, nir_def *const v[3])
++{
++   return nir_bcsel(b, nir_ieq_imm(b, i, 0), v[0],
++                    nir_bcsel(b, nir_ieq_imm(b, i, 1), v[1], v[2]));
++}
++
++/* Emits the grown triangle. slots[0] is gl_Position. swap: the triangle is
++ * (0, 2, 1), an odd one of a strip.
++ */
++static void
++panvk_emit_conservative_tri(nir_builder *b,
++                            const struct panvk_conservative_slot *slots,
++                            unsigned nslots, nir_def *swap)
++{
++#define LOAD3(dst, slot)                                                       \
++   do {                                                                        \
++      nir_def *raw1 = conservative_load(b, slot, 1);                           \
++      nir_def *raw2 = conservative_load(b, slot, 2);                           \
++      dst[0] = conservative_load(b, slot, 0);                                  \
++      dst[1] = nir_bcsel(b, swap, raw2, raw1);                                 \
++      dst[2] = nir_bcsel(b, swap, raw1, raw2);                                 \
++      last = raw2;                                                             \
++   } while (0)
++   nir_def *last;
++   nir_def *first_provokes =
++      nir_ieq_imm(b, load_sysval(b, compute, 32, gs.provoking), 0);
++
++   /* The transform of the viewport the triangle selects. */
++   nir_def *vp_scale = nir_trim_vector(
++      b, load_sysval(b, compute, 32, gs.viewport_scale), 2);
++   nir_def *vp_offset = nir_trim_vector(
++      b, load_sysval(b, compute, 32, gs.viewport_offset), 2);
++   for (unsigned s = 1; s < nslots; s++) {
++      if (slots[s].out->data.location != VARYING_SLOT_VIEWPORT)
++         continue;
++      nir_def *v[3];
++      LOAD3(v, &slots[s]);
++      nir_def *idx = nir_umin(b, nir_bcsel(b, first_provokes, v[0], last),
++                              nir_imm_int(b, PANVK_GS_MAX_VIEWPORTS - 1));
++      nir_def *xf = nir_iadd(
++         b, load_sysval(b, compute, 64, gs.viewports),
++         nir_u2u64(b, nir_imul_imm(b, idx, PANVK_GS_VIEWPORT_STRIDE)));
++      nir_def *c[4];
++      static const uint8_t off[4] = {0, 4, 12, 16};
++      for (unsigned k = 0; k < 4; k++)
++         c[k] = nir_load_global(b, 1, 32, nir_iadd_imm(b, xf, off[k]),
++                                .align_mul = 4);
++      vp_scale = nir_vec2(b, c[0], c[1]);
++      vp_offset = nir_vec2(b, c[2], c[3]);
++   }
++
++   nir_def *p[3], *rw[3], *x[3], *y[3];
++   LOAD3(p, &slots[0]);
++
++   /* Screen positions on the rasterizer's 1/256 pixel grid. The hull needs
++    * all of them in front of the eye.
++    */
++   nir_def *use_hull = nir_imm_true(b);
++   nir_def *grid = nir_imm_float(b, 256.0f);
++   for (unsigned v = 0; v < 3; v++) {
++      nir_def *w = nir_channel(b, p[v], 3);
++      rw[v] = nir_frcp(b, w);
++      nir_def *screen = nir_fadd(
++         b,
++         nir_fmul(b, nir_fmul(b, nir_trim_vector(b, p[v], 2),
++                              nir_replicate(b, rw[v], 2)),
++                  vp_scale),
++         vp_offset);
++      nir_def *lim = nir_imm_float(b, 1048576.0f);
++      nir_def *sx = nir_channel(b, screen, 0), *sy = nir_channel(b, screen, 1);
++      use_hull = nir_iand(b, use_hull, nir_fgt_imm(b, w, 0.0f));
++      use_hull = nir_iand(b, use_hull, nir_flt(b, nir_fabs(b, sx), lim));
++      use_hull = nir_iand(b, use_hull, nir_flt(b, nir_fabs(b, sy), lim));
++      x[v] = nir_f2i32(b, nir_fround_even(b, nir_fmul(b, sx, grid)));
++      y[v] = nir_f2i32(b, nir_fround_even(b, nir_fmul(b, sy, grid)));
++   }
++
++   /* Twice the signed area, exact: its sign decides which way every edge
++    * moves.
++    */
++   nir_def *cross = nir_isub(
++      b,
++      nir_imul_2x32_64(b, nir_isub(b, x[1], x[0]), nir_isub(b, y[2], y[0])),
++      nir_imul_2x32_64(b, nir_isub(b, y[1], y[0]), nir_isub(b, x[2], x[0])));
++   nir_def *neg = nir_ilt_imm(b, nir_unpack_64_2x32_split_y(b, cross), 0);
++   nir_def *mag = nir_bcsel(b, neg, nir_ineg(b, cross), cross);
++   nir_def *area = nir_fadd(
++      b,
++      nir_fmul_imm(b, nir_u2f32(b, nir_unpack_64_2x32_split_y(b, mag)),
++                   4294967296.0),
++      nir_u2f32(b, nir_unpack_64_2x32_split_x(b, mag)));
++   nir_def *sign = nir_bcsel(b, neg, nir_imm_float(b, -1.0f),
++                             nir_imm_float(b, 1.0f));
++   nir_def *rcp_area = nir_fmul(b, nir_frcp(b, area), sign);
++
++   /* Edge t is the one opposite vertex t. (gx, gy) / area is the gradient of
++    * vertex t's barycentric; the outward normal is its negative for a
++    * positive area. cx, cy: the box corner furthest along that normal.
++    */
++   nir_def *gx[3], *gy[3], *cx[3], *cy[3];
++   nir_def *grow = nir_imm_float(b, PANVK_CONSERVATIVE_GROW);
++   for (unsigned t = 0; t < 3; t++) {
++      const unsigned k = (t + 1) % 3, l = (t + 2) % 3;
++      gx[t] = nir_i2f32(b, nir_isub(b, y[k], y[l]));
++      gy[t] = nir_i2f32(b, nir_isub(b, x[l], x[k]));
++      cx[t] = nir_bcsel(b, nir_fle_imm(b, nir_fmul(b, gx[t], sign), 0.0f), grow,
++                        nir_fneg(b, grow));
++      cy[t] = nir_bcsel(b, nir_fle_imm(b, nir_fmul(b, gy[t], sign), 0.0f), grow,
++                        nir_fneg(b, grow));
++   }
++
++   /* Box corners at vertex i: that of the edge before it, that of the edge
++    * after it, and between them the one of the outward bisector. The latter
++    * is only a third corner when the two are diagonally opposite.
++    */
++   nir_def *ox[3][3], *oy[3][3];
++   for (unsigned i = 0; i < 3; i++) {
++      const unsigned j = (i + 1) % 3, k = (i + 2) % 3;
++      nir_def *u = nir_vec2(b, nir_fneg(b, gy[k]), gx[k]); /* i - j */
++      nir_def *w = nir_vec2(b, gy[j], nir_fneg(b, gx[j])); /* i - k */
++      nir_def *bis = nir_fadd(b, nir_normalize(b, u), nir_normalize(b, w));
++      nir_def *opposite = nir_iand(b, nir_fneu(b, cx[j], cx[k]),
++                                   nir_fneu(b, cy[j], cy[k]));
++      ox[i][0] = cx[j];
++      oy[i][0] = cy[j];
++      ox[i][2] = cx[k];
++      oy[i][2] = cy[k];
++      ox[i][1] = nir_bcsel(
++         b, opposite,
++         nir_bcsel(b, nir_fge_imm(b, nir_channel(b, bis, 0), 0.0f), grow,
++                   nir_fneg(b, grow)),
++         cx[j]);
++      oy[i][1] = nir_bcsel(
++         b, opposite,
++         nir_bcsel(b, nir_fge_imm(b, nir_channel(b, bis, 1), 0.0f), grow,
++                   nir_fneg(b, grow)),
++         cy[j]);
++   }
++
++   /* A triangle that reaches behind the eye has no screen-space hull: move
++    * its edge planes in homogeneous coordinates (x, y, w) instead and use the
++    * three corners where they meet.
++    * shortcut: covers pixels more than half a pixel away beyond acute
++    * corners. Clip to the near plane first if that ever matters.
++    */
++   nir_def *h[3], *edge[3], *moved[3], *corner[3];
++   for (unsigned v = 0; v < 3; v++)
++      h[v] = nir_vec3(b, nir_channel(b, p[v], 0), nir_channel(b, p[v], 1),
++                      nir_channel(b, p[v], 3));
++   for (unsigned t = 0; t < 3; t++)
++      edge[t] = nir_cross3(b, h[(t + 1) % 3], h[(t + 2) % 3]);
++   nir_def *det = nir_fdot3(b, edge[0], h[0]);
++   nir_def *half = nir_fdiv(
++      b, nir_imm_vec2(b, PANVK_CONSERVATIVE_GROW / 256.0f,
++                      PANVK_CONSERVATIVE_GROW / 256.0f),
++      nir_fabs(b, vp_scale));
++   for (unsigned t = 0; t < 3; t++) {
++      nir_def *by = nir_fdot2(b, half,
++                              nir_fabs(b, nir_trim_vector(b, edge[t], 2)));
++      by = nir_bcsel(b, nir_flt_imm(b, det, 0.0f), nir_fneg(b, by), by);
++      moved[t] = nir_vec3(b, nir_channel(b, edge[t], 0),
++                          nir_channel(b, edge[t], 1),
++                          nir_fadd(b, nir_channel(b, edge[t], 2), by));
++   }
++   nir_def *rcp_det = nir_frcp(b, det);
++   for (unsigned i = 0; i < 3; i++)
++      corner[i] =
++         nir_fmul(b, nir_cross3(b, moved[(i + 1) % 3], moved[(i + 2) % 3]),
++                  nir_replicate(b, rcp_det, 3));
++
++   /* Normalized depth, for the hull's extrapolation. */
++   nir_def *z[3], *zmin = nir_imm_float(b, 0.0f), *zmax = nir_imm_float(b, 1.0f);
++   nir_def *rw_min = rw[0];
++   for (unsigned v = 0; v < 3; v++) {
++      z[v] = nir_fmul(b, nir_channel(b, p[v], 2), rw[v]);
++      zmin = nir_fmin(b, zmin, z[v]);
++      zmax = nir_fmax(b, zmax, z[v]);
++      rw_min = nir_fmin(b, rw_min, rw[v]);
++   }
++
++   /* Zero area: a degenerate triangle, culled (degenerateTrianglesRasterized
++    * is false).
++    */
++   nir_push_if(b, nir_bcsel(b, use_hull, nir_ine_imm(b, cross, 0),
++                            nir_fneu_imm(b, det, 0.0f)));
++
++   nir_variable *n_var =
++      nir_local_variable_create(b->impl, glsl_uint_type(), "conservative_n");
++   nir_store_var(b, n_var, nir_imm_int(b, 0), 1);
++   nir_loop *loop = nir_push_loop(b);
++   /* Unrolled, this spills over a thousand times. */
++   loop->control = nir_loop_control_dont_unroll;
++   {
++      nir_def *n = nir_load_var(b, n_var);
++      nir_push_if(b, nir_uge_imm(b, n, PANVK_CONSERVATIVE_VERTS));
++      nir_jump(b, nir_jump_break);
++      nir_pop_if(b, NULL);
++
++      /* Strip order over the polygon's vertices: 0 1 8 2 7 3 6 4 5. */
++      nir_def *half_n = nir_ushr_imm(b, n, 1);
++      nir_def *poly = nir_bcsel(
++         b, nir_ine_imm(b, nir_iand_imm(b, n, 1), 0), nir_iadd_imm(b, half_n, 1),
++         nir_bcsel(b, nir_ieq_imm(b, n, 0), nir_imm_int(b, 0),
++                   nir_isub_imm(b, PANVK_CONSERVATIVE_VERTS, half_n)));
++      nir_def *i = nir_udiv_imm(b, poly, 3);
++      nir_def *c = nir_isub(b, poly, nir_imul_imm(b, i, 3));
++
++      nir_def *hull_pos, *hull_m1, *hull_m2;
++      nir_def *cone_pos, *cone_m1, *cone_m2, *cone_sum;
++      nir_if *nif = nir_push_if(b, use_hull);
++      {
++         nir_def *by_c[2][3];
++         for (unsigned k = 0; k < 3; k++) {
++            nir_def *vx[3] = {ox[0][k], ox[1][k], ox[2][k]};
++            nir_def *vy[3] = {oy[0][k], oy[1][k], oy[2][k]};
++            by_c[0][k] = conservative_sel(b, i, vx);
++            by_c[1][k] = conservative_sel(b, i, vy);
++         }
++         nir_def *dx = conservative_sel(b, c, by_c[0]);
++         nir_def *dy = conservative_sel(b, c, by_c[1]);
++
++         /* Screen-space barycentrics of vertices 1 and 2. */
++         nir_def *beta[3];
++         for (unsigned t = 1; t < 3; t++) {
++            beta[t] = nir_fadd(
++               b, nir_b2f32(b, nir_ieq_imm(b, i, t)),
++               nir_fmul(b,
++                        nir_fadd(b, nir_fmul(b, gx[t], dx),
++                                 nir_fmul(b, gy[t], dy)),
++                        rcp_area));
++         }
++#define PLANE(v)                                                               \
++   nir_fadd(b, v[0],                                                           \
++            nir_fadd(b, nir_fmul(b, beta[1], nir_fsub(b, v[1], v[0])),         \
++                     nir_fmul(b, beta[2], nir_fsub(b, v[2], v[0]))))
++         /* 1/w stays positive where a steep plane would cross the horizon
++          * within that half pixel.
++          */
++         nir_def *q = nir_fmax(b, PLANE(rw), nir_fmul_imm(b, rw_min, 1.0 / 1024));
++         nir_def *w = nir_frcp(b, q);
++         nir_def *zn = nir_fmin(b, nir_fmax(b, PLANE(z), zmin), zmax);
++#undef PLANE
++         hull_m1 = nir_fmul(b, nir_fmul(b, beta[1], rw[1]), w);
++         hull_m2 = nir_fmul(b, nir_fmul(b, beta[2], rw[2]), w);
++
++         nir_def *screen = nir_fmul_imm(
++            b,
++            nir_vec2(b, nir_fadd(b, nir_i2f32(b, conservative_sel(b, i, x)), dx),
++                     nir_fadd(b, nir_i2f32(b, conservative_sel(b, i, y)), dy)),
++            1.0 / 256);
++         nir_def *ndc = nir_fdiv(b, nir_fsub(b, screen, vp_offset), vp_scale);
++         hull_pos = nir_vec4(b, nir_fmul(b, nir_channel(b, ndc, 0), w),
++                             nir_fmul(b, nir_channel(b, ndc, 1), w),
++                             nir_fmul(b, zn, w), w);
++      }
++      nir_push_else(b, nif);
++      {
++         nir_def *at = conservative_sel(b, i, corner);
++         nir_def *m[3];
++         for (unsigned t = 0; t < 3; t++)
++            m[t] = nir_fmul(b, nir_fdot3(b, edge[t], at), rcp_det);
++         cone_m1 = m[1];
++         cone_m2 = m[2];
++         cone_sum = nir_fadd(b, m[0], nir_fadd(b, m[1], m[2]));
++         cone_pos = nir_fmul(b, p[0], nir_replicate(b, m[0], 4));
++         cone_pos = nir_fadd(b, cone_pos,
++                             nir_fmul(b, p[1], nir_replicate(b, m[1], 4)));
++         cone_pos = nir_fadd(b, cone_pos,
++                             nir_fmul(b, p[2], nir_replicate(b, m[2], 4)));
++      }
++      nir_pop_if(b, nif);
++      nir_def *pos = nir_if_phi(b, hull_pos, cone_pos);
++      nir_def *m1 = nir_if_phi(b, hull_m1, cone_m1);
++      nir_def *m2 = nir_if_phi(b, hull_m2, cone_m2);
++      nir_def *sum = nir_if_phi(b, nir_imm_float(b, 1.0f), cone_sum);
++
++      nir_store_deref(b, conservative_deref(b, slots[0].out, slots[0].elem), pos,
++                      0xf);
++      nir_def *flat_mask = load_sysval(b, compute, 32, gs.flat_slots);
++      for (unsigned s = 1; s < nslots; s++) {
++         const unsigned loc =
++            slots[s].out->data.location + MAX2(slots[s].elem, 0);
++         nir_def *v[3];
++         LOAD3(v, &slots[s]);
++         nir_def *val;
++         if (loc == VARYING_SLOT_CULL_DIST0 || loc == VARYING_SLOT_CULL_DIST1) {
++            /* Kill flags: the fragment shader kills where all three are set,
++             * which must not depend on the extrapolation.
++             */
++            val = nir_fmin(b, v[0], nir_fmin(b, v[1], v[2]));
++         } else {
++            val = nir_bcsel(b, first_provokes, v[0], last);
++            if (glsl_get_base_type(glsl_without_array(slots[s].out->type)) ==
++                GLSL_TYPE_FLOAT) {
++               const unsigned nc = val->num_components;
++               nir_def *smooth = nir_fadd(
++                  b, nir_fmul(b, v[0], nir_replicate(b, sum, nc)),
++                  nir_fadd(b,
++                           nir_fmul(b, nir_fsub(b, v[1], v[0]),
++                                    nir_replicate(b, m1, nc)),
++                           nir_fmul(b, nir_fsub(b, v[2], v[0]),
++                                    nir_replicate(b, m2, nc))));
++               nir_def *flat = nir_test_mask(
++                  b, nir_channel(b, flat_mask, loc / 32), BITFIELD_BIT(loc % 32));
++               val = nir_bcsel(b, flat, val, smooth);
++            }
++         }
++         nir_store_deref(b, conservative_deref(b, slots[s].out, slots[s].elem),
++                         val, nir_component_mask(val->num_components));
++      }
++      nir_emit_vertex(b, 0);
++      nir_store_var(b, n_var, nir_iadd_imm(b, n, 1), 1);
++   }
++   nir_pop_loop(b, NULL);
++   nir_end_primitive(b, 0);
++   nir_pop_if(b, NULL);
++#undef LOAD3
++}
++
++/* The application's own geometry shader under conservative rasterization: every
++ * triangle of its strips is emitted grown, as a strip of its own. Returns false
++ * when it was left alone: it emits no triangles, or its output is captured by
++ * transform feedback, which must see the original vertices.
++ */
++static bool
++panvk_lower_conservative_gs(nir_shader *nir)
++{
++   if (nir->info.gs.output_primitive != MESA_PRIM_TRIANGLE_STRIP ||
++       nir->info.gs.vertices_out < 3 || nir->xfb_info)
++      return false;
++
++   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
++   nir_builder b = nir_builder_at(nir_before_impl(impl));
++
++   struct panvk_conservative_slot slots[PAN_MAX_VARYINGS + 2];
++   unsigned n = 1;
++   slots[0].out = NULL;
++   nir_foreach_shader_out_variable(var, nir) {
++      const struct glsl_type *type = glsl_without_array(var->type);
++      const bool array = glsl_type_is_array(var->type);
++      if (var->data.compact || !glsl_type_is_vector_or_scalar(type) ||
++          glsl_get_bit_size(type) != 32)
++         continue;
++
++      struct panvk_conservative_slot slot = {.out = var, .elem = -1};
++      for (unsigned v = 0; v < 3; v++)
++         slot.in[v] = nir_local_variable_create(impl, var->type, "conservative_in");
++
++      for (unsigned e = 0; e < (array ? glsl_get_length(var->type) : 1); e++) {
++         if (array)
++            slot.elem = e;
++         for (unsigned v = 0; v < 3; v++)
++            slot.in_elem[v] = slot.elem;
++         if (var->data.location == VARYING_SLOT_POS) {
++            slots[0] = slot;
++         } else {
++            if (n == ARRAY_SIZE(slots))
++               return false;
++            slots[n++] = slot;
++         }
++      }
++   }
++   if (!slots[0].out)
++      return false;
++
++   nir_variable *count =
++      nir_local_variable_create(impl, glsl_uint_type(), "conservative_strip");
++   nir_store_var(&b, count, nir_imm_int(&b, 0), 1);
++
++   struct util_dynarray calls;
++   util_dynarray_init(&calls, NULL);
++   nir_foreach_block(block, impl) {
++      nir_foreach_instr(instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++         if ((intr->intrinsic == nir_intrinsic_emit_vertex ||
++              intr->intrinsic == nir_intrinsic_end_primitive) &&
++             nir_intrinsic_stream_id(intr) == 0)
++            util_dynarray_append(&calls, intr);
++      }
++   }
++
++   util_dynarray_foreach(&calls, nir_intrinsic_instr *, call) {
++      nir_intrinsic_instr *intr = *call;
++      b.cursor = nir_before_instr(&intr->instr);
++      if (intr->intrinsic == nir_intrinsic_end_primitive) {
++         nir_store_var(&b, count, nir_imm_int(&b, 0), 1);
++         nir_instr_remove(&intr->instr);
++         continue;
++      }
++
++      for (unsigned s = 0; s < n; s++) {
++         const struct panvk_conservative_slot *slot = &slots[s];
++         for (unsigned v = 0; v < 3; v++) {
++            nir_def *val = nir_load_deref(
++               &b, v < 2 ? conservative_deref(&b, slot->in[v + 1], slot->elem)
++                         : conservative_deref(&b, slot->out, slot->elem));
++            nir_store_deref(&b, conservative_deref(&b, slot->in[v], slot->elem),
++                            val, nir_component_mask(val->num_components));
++         }
++      }
++      nir_def *have = nir_iadd_imm(&b, nir_load_var(&b, count), 1);
++      nir_store_var(&b, count, have, 1);
++      nir_push_if(&b, nir_uge_imm(&b, have, 3));
++      panvk_emit_conservative_tri(
++         &b, slots, n, nir_ieq_imm(&b, nir_iand_imm(&b, have, 1), 0));
++      nir_pop_if(&b, NULL);
++      nir_instr_remove(&intr->instr);
++   }
++   util_dynarray_fini(&calls);
++
++   nir->info.gs.vertices_out =
++      (nir->info.gs.vertices_out - 2) * PANVK_CONSERVATIVE_VERTS;
++   nir_progress(true, impl, nir_metadata_none);
++   nir_validate_shader(nir, "panvk conservative rasterization");
++   return true;
++}
++
+ /* The passthrough geometry shader for a vertex shader's varying layout:
+  * every generic slot and gl_Position copied from each input vertex to an
+  * output vertex, in primitive order (adjacency vertices dropped), with the
+@@ -4145,7 +4655,8 @@ panvk_vs_store_xfb(struct panvk_shader_variant *variant,
+  */
+ static nir_shader *
+ panvk_build_passthrough_gs(const struct panvk_shader_variant *vs,
+-                           enum panvk_xfb_gs_class cls, VkPolygonMode poly)
++                           enum panvk_xfb_gs_class cls, VkPolygonMode poly,
++                           bool conservative)
+ {
+    static const struct {
+       enum mesa_prim in, out;
+@@ -4177,14 +4688,17 @@ panvk_build_passthrough_gs(const struct panvk_shader_variant *vs,
+     */
+    const bool poly_line = poly == VK_POLYGON_MODE_LINE;
+    const bool poly_point = poly == VK_POLYGON_MODE_POINT;
+-   assert(!(poly_line || poly_point) || classes[cls].nemit == 3);
++   assert(!(poly_line || poly_point || conservative) ||
++          classes[cls].nemit == 3);
+ 
+    nir->info.gs.input_primitive = classes[cls].in;
+    nir->info.gs.output_primitive = poly_line    ? MESA_PRIM_LINE_STRIP
+                                    : poly_point ? MESA_PRIM_POINTS
+                                                 : classes[cls].out;
+    nir->info.gs.vertices_in = classes[cls].vin;
+-   nir->info.gs.vertices_out = classes[cls].nemit + (poly_line ? 1 : 0);
++   nir->info.gs.vertices_out = conservative
++                                  ? PANVK_CONSERVATIVE_VERTS
++                                  : classes[cls].nemit + (poly_line ? 1 : 0);
+    nir->info.gs.invocations = 1;
+    nir->info.gs.active_stream_mask = 1;
+ 
+@@ -4192,7 +4706,7 @@ panvk_build_passthrough_gs(const struct panvk_shader_variant *vs,
+     * objects) still needs the emulation to rasterize, with nothing to
+     * capture.
+     */
+-   if (vs->gs.xfb_passthrough && !poly_line && !poly_point) {
++   if (vs->gs.xfb_passthrough && !poly_line && !poly_point && !conservative) {
+       nir_xfb_info *xfb =
+          rzalloc_size(nir, nir_xfb_info_size(vs->gs.xfb_output_count));
+       xfb->buffers_written = vs->gs.xfb_buffers_written;
+@@ -4279,6 +4793,21 @@ panvk_build_passthrough_gs(const struct panvk_shader_variant *vs,
+       types[n++] = nir_type_float32;
+    }
+ 
++   if (conservative) {
++      struct panvk_conservative_slot slots[PAN_MAX_VARYINGS + 2];
++      for (unsigned j = 0; j < n; j++) {
++         slots[j].out = out_vars[j];
++         slots[j].elem = -1;
++         for (unsigned v = 0; v < 3; v++) {
++            slots[j].in[v] = in_vars[j];
++            slots[j].in_elem[v] = classes[cls].emit[v];
++         }
++      }
++      panvk_emit_conservative_tri(&b, slots, n, nir_imm_false(&b));
++      nir_validate_shader(nir, "panvk conservative passthrough");
++      return nir;
++   }
++
+    /* Polygon mode: the tiler only sees lines or points, so the faces are
+     * culled here, with the Vulkan area rule in framebuffer coordinates
+     * (a = -1/2 sum(x_i y_i+1 - x_i+1 y_i); the viewport offset cancels).
+@@ -4365,7 +4894,7 @@ panvk_per_arch(passthrough_gs)(struct panvk_device *dev,
+    if (gs)
+       return gs;
+ 
+-   nir_shader *nir = panvk_build_passthrough_gs(vs, cls, VK_POLYGON_MODE_FILL);
++   nir_shader *nir = panvk_build_passthrough_gs(vs, cls, VK_POLYGON_MODE_FILL, false);
+    if (!nir)
+       return NULL;
+ 
+@@ -4408,7 +4937,7 @@ panvk_per_arch(polygon_gs)(struct panvk_device *dev,
+    if (gs)
+       return gs;
+ 
+-   nir_shader *nir = panvk_build_passthrough_gs(vs, cls, mode);
++   nir_shader *nir = panvk_build_passthrough_gs(vs, cls, mode, false);
+    if (!nir)
+       return NULL;
+ 
+@@ -4429,6 +4958,45 @@ panvk_per_arch(polygon_gs)(struct panvk_device *dev,
+    return gs;
+ }
+ 
++const struct panvk_shader *
++panvk_per_arch(conservative_gs)(struct panvk_device *dev,
++                                const struct panvk_shader *vs_shader,
++                                enum mesa_prim prim)
++{
++   const struct panvk_shader_variant *vs =
++      panvk_shader_hw_variant(vs_shader);
++   const int cls = panvk_xfb_gs_class(prim);
++   assert(cls == PANVK_XFB_GS_TRIANGLES || cls == PANVK_XFB_GS_TRIANGLES_ADJ);
++
++   /* Created on first use, as panvk_passthrough_gs(). */
++   struct panvk_shader **slot =
++      (struct panvk_shader **)&vs_shader
++         ->conservative_gs[cls == PANVK_XFB_GS_TRIANGLES_ADJ];
++   struct panvk_shader *gs = p_atomic_read(slot);
++   if (gs)
++      return gs;
++
++   nir_shader *nir =
++      panvk_build_passthrough_gs(vs, cls, VK_POLYGON_MODE_FILL, true);
++   if (!nir)
++      return NULL;
++
++   panvk_per_arch(compiler_lock)();
++   VkResult result = panvk_per_arch(create_shader)(dev, nir, &gs);
++   panvk_per_arch(compiler_unlock)();
++   ralloc_free(nir);
++   if (result != VK_SUCCESS)
++      return NULL;
++   gs->variants[0].gs.conservative = true;
++
++   struct panvk_shader *old = p_atomic_cmpxchg_ptr(slot, NULL, gs);
++   if (old) {
++      panvk_shader_destroy(&dev->vk, &gs->vk, NULL);
++      return old;
++   }
++   return gs;
++}
++
+ /* Tessellation (jm-v7 014), see panvk_gs.h. */
+ static void
+ panvk_v7_tess_record_info(struct panvk_tess_info *t, const nir_shader *nir)
+@@ -4801,7 +5369,8 @@ panvk_compile_shader(struct panvk_device *dev,
+       const bool idvs_quirk = PAN_ARCH == 6 || prod == 0x6201 /* G72 */ ||
+                               prod == 0x7201 /* G76 */;
+       const bool polygon_mode =
+-         panvk_v7_vs_may_draw_nonfill(&dev->vk.enabled_features, state);
++         panvk_v7_vs_may_draw_nonfill(&dev->vk.enabled_features, state) ||
++         panvk_v7_may_be_conservative(state);
+       nir_shader_gather_info(info->nir, nir_shader_get_entrypoint(info->nir));
+       const bool writes_memory = info->nir->info.writes_memory;
+ 
+@@ -5243,6 +5812,9 @@ panvk_compile_shader(struct panvk_device *dev,
+          (struct panvk_shader_variant *)panvk_shader_only_variant(shader);
+       nir_shader *nir = info->nir;
+ 
++      if (panvk_v7_may_be_conservative(state))
++         variant->gs.conservative = panvk_lower_conservative_gs(nir);
++
+       const unsigned in_verts =
+          mesa_vertices_per_prim(nir->info.gs.input_primitive);
+       const unsigned out_verts =
+@@ -5256,6 +5828,13 @@ panvk_compile_shader(struct panvk_device *dev,
+          nir->info.gs.vertices_out >= out_verts
+             ? nir->info.gs.vertices_out - (out_verts - 1)
+             : 0;
++      /* Strips of their own: with the exact count, the FS can divide the
++       * primitive index back to the one without conservative rasterization.
++       */
++      if (variant->gs.conservative)
++         variant->gs.max_output_prims = nir->info.gs.vertices_out /
++                                        PANVK_CONSERVATIVE_VERTS *
++                                        PANVK_CONSERVATIVE_PRIMS;
+       variant->gs.output_prim = nir->info.gs.output_primitive;
+       /* From the variables: nothing gathered info on this NIR yet. */
+       variant->gs.outputs_written = 0;
+@@ -5437,6 +6016,19 @@ panvk_compile_shader(struct panvk_device *dev,
+       if (state && state->ms && state->ms->sample_shading_enable)
+          nir->info.fs.uses_sample_shading = true;
+ 
++#if PAN_ARCH < 9
++      if (panvk_v7_knob_fl12_1()) {
++         nir_foreach_shader_in_variable(var, nir) {
++            if (var->data.interpolation == INTERP_MODE_FLAT)
++               variant->fs.flat_slots |= BITFIELD64_RANGE(
++                  var->data.location,
++                  glsl_count_attribute_slots(var->type, false));
++         }
++         NIR_PASS(_, nir, nir_shader_intrinsics_pass, panvk_v7_lower_fs_prim_id,
++                  nir_metadata_control_flow, NULL);
++      }
++#endif
++
+       uint64_t prev_dist_outputs =
+          VARYING_BIT_CLIP_DIST0 | VARYING_BIT_CLIP_DIST1 |
+          panvk_fs_dist_defaults(nir);
+@@ -6103,6 +6695,10 @@ panvk_deserialize_shader_variant(struct vk_device *vk_dev,
+                       sizeof(shader->fs.depth_bounds));
+       blob_copy_bytes(blob, &shader->fs.depth_bounds_app_mask,
+                       sizeof(shader->fs.depth_bounds_app_mask));
++#if PAN_ARCH < 9
++      blob_copy_bytes(blob, &shader->fs.flat_slots,
++                      sizeof(shader->fs.flat_slots));
++#endif
+       break;
+ 
+    default:
+@@ -6300,6 +6896,10 @@ panvk_shader_serialize_variant(struct vk_device *vk_dev,
+                        sizeof(shader->fs.depth_bounds));
+       blob_write_bytes(blob, &shader->fs.depth_bounds_app_mask,
+                        sizeof(shader->fs.depth_bounds_app_mask));
++#if PAN_ARCH < 9
++      blob_write_bytes(blob, &shader->fs.flat_slots,
++                       sizeof(shader->fs.flat_slots));
++#endif
+       break;
+ 
+    default:
+-- 
+2.56.1
+

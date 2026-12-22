@@ -9,6 +9,8 @@
  *   conservative.<1x|4x>.<shape>
  *      Thin triangles that miss every sample: no pixel without the extension, every touched pixel with OVERESTIMATE
  *      (all samples covered), and nothing further than half a pixel away (D3D12 tier 1 limit).
+ *   conservative.attributes.<vs|gs>
+ *      Smooth and flat varyings, depth and gl_PrimitiveID are right on every pixel, the added ones included.
  *
  * SKIP = the driver does not advertise the feature. RESULT PASS only when nothing failed and nothing was skipped.
  * usage: fl12_1_exec <vulkan ICD .so> [case name prefix]
@@ -271,6 +273,59 @@ case_conservative(void)
    }
 }
 
+/* Varyings, depth and gl_PrimitiveID of the pixels only the overestimation adds, with and without a geometry shader. */
+static int attr_gs;
+static void
+case_attributes(void)
+{
+   if (!has_conservative) {
+      report(T_SKIP, cur_case, "VK_EXT_conservative_rasterization not advertised");
+      return;
+   }
+   if (!feat.fragmentStoresAndAtomics || !feat.geometryShader) {
+      report(T_SKIP, cur_case, "fragmentStoresAndAtomics %d, geometryShader %d", feat.fragmentStoresAndAtomics, feat.geometryShader);
+      return;
+   }
+   const uint32_t px = CS * CS;
+   const struct { float v[6][2], size; uint32_t split; } pc = {
+      { { 4.25f, 5.5f }, { 28.75f, 9.f }, { 9.5f, 50.25f }, { 36.f, 40.5f }, { 58.5f, 6.25f }, { 57.25f, 57.f } }, CS, 32 };
+   struct img cnt = storage(CS, 2, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+   struct buf bc = host_buf(px * 8);
+   struct gfx g = { .samples = VK_SAMPLE_COUNT_1_BIT, .conservative = 1 };
+   if (attr_gs) {
+      g.gs = attr_gs_spv;
+      g.gs_size = sizeof(attr_gs_spv);
+   }
+   VkPipeline pipe = GFX_PIPE(attr_vs_spv, attr_fs_spv, g);
+   begin();
+   to_general(cnt.i);
+   clear(cnt);
+   barrier();
+   begin_draw(pipe, VK_NULL_HANDLE, (VkRect2D){ { 0, 0 }, { CS, CS } }, CS, CS, &(struct bnd){ .slot = 1, .view = cnt.v }, 1,
+              &pc, sizeof(pc));
+   p_CmdDraw(cmd, 6, 1, 0, 0);
+   p_CmdEndRendering(cmd);
+   barrier();
+   copy_out(cnt, CS, 2, bc);
+   submit();
+   uint32_t bad = 0, drawn = 0;
+   char msg[160] = "";
+   for (uint32_t i = 0; i < px; i++) {
+      float x = (float)(i % CS), y = (float)(i / CS);
+      const float e = 1.f / 128;
+      int must = touches(pc.v, x + e, y + e, x + 1 - e, y + 1 - e) || touches(pc.v + 3, x + e, y + e, x + 1 - e, y + 1 - e);
+      uint32_t n = bc.map[i], ok = bc.map[px + i];
+      drawn += n != 0;
+      if ((n ? n != 1 || ok != 15 : must) && !bad++)
+         snprintf(msg, sizeof(msg), "pixel %u,%u: %u invocations, right: smooth %u flat %u gl_PrimitiveID %u depth %u", i % CS,
+                  i / CS, n, ok & 1, ok >> 1 & 1, ok >> 2 & 1, ok >> 3 & 1);
+   }
+   if (bad)
+      report(T_FAIL, cur_case, "mismatch=%u of %u drawn, first: %s", bad, drawn, msg);
+   else
+      report(T_PASS, cur_case, "%u pixels, all attributes right", drawn);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -294,5 +349,7 @@ main(int argc, char **argv)
             }
    for (cons_samples = 1; cons_samples <= 4; cons_samples += 3)
       run_case(cons_samples == 1 ? "conservative.1x" : "conservative.4x", case_conservative);
+   for (attr_gs = 0; attr_gs < 2; attr_gs++)
+      run_case(attr_gs ? "conservative.attributes.gs" : "conservative.attributes.vs", case_attributes);
    return finish();
 }

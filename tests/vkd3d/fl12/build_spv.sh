@@ -40,6 +40,9 @@ spv() { # name stage defines...
     spv rov_srate_color_spv frag $S -DSAMPLE_RATE -DCOLOR
     spv cons_vs_spv vert -DCONS_VS
     spv cons_fs_spv frag -DCONS_FS
+    spv attr_vs_spv vert -DATTR_VS
+    spv attr_gs_spv geom -DATTR_GS
+    spv attr_fs_spv frag -DATTR_FS
     printf '#endif\n'
 } > "$T/out.h"
 mv "$T/out.h" fl12_spv.h

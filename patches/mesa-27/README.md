@@ -6,19 +6,22 @@ ID; `sources.lock` still pins the 26.3 series.
 
 - Mesa base: `3d8cf514edb55209111fbda3dbc6d6cb48717af0` (27.0.0-devel)
 - `0001-mesa-27-port.patch`: 135 modified and 69 new files
+- `0002-…`, `0003-…`: feature level 12_1 on v6/v7 (fragment shader interlock,
+  conservative rasterization). Off unless `PANVK_BIFROST_FL12_1=1`. See
+  `docs/d3d12/fl12-bifrost-v6-v7.md`.
 
 ## Apply
 
 ```sh
 git checkout 3d8cf514edb55209111fbda3dbc6d6cb48717af0
-git apply /path/to/patches/mesa-27/0001-mesa-27-port.patch
+git apply /path/to/patches/mesa-27/000[123]-*.patch
 ```
 
 ## State per arch
 
 | Arch | State |
 |------|-------|
-| v6, v7 | The 12_0 fix has not run on hardware. |
+| v6, v7 | The 12_0 fix has not run on hardware. 12_1 has not run on hardware. |
 | v9, v10, v12 | 12_0 passes the PanProbe tests on hardware. |
 | v11 | 12_0 passes the PanProbe tests on hardware. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
 | v13, v14 | Not tested. |

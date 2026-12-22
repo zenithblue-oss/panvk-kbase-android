@@ -253,3 +253,58 @@ void main()
    col = vec4(1);
 }
 #endif
+
+#ifdef ATTR_VS /* two triangles, w differs per vertex: P.v holds pixel positions */
+layout(push_constant) uniform P { vec2 v[6]; float size; };
+layout(location = 0) out vec2 pos;
+layout(location = 1) flat out vec2 fl;
+layout(location = 2) flat out uint id;
+void main()
+{
+   float w = 1.0 + float(gl_VertexIndex % 3);
+   pos = v[gl_VertexIndex];
+   fl = vec2(gl_VertexIndex);
+   id = uint(gl_VertexIndex);
+   gl_Position = vec4((pos * 2 / size - 1) * w, 0.5 * w, w);
+}
+#endif
+
+#ifdef ATTR_GS
+layout(triangles) in;
+layout(triangle_strip, max_vertices = 3) out;
+layout(location = 0) in vec2 ipos[];
+layout(location = 1) flat in vec2 ifl[];
+layout(location = 2) flat in uint iid[];
+layout(location = 0) out vec2 pos;
+layout(location = 1) flat out vec2 fl;
+layout(location = 2) flat out uint id;
+void main()
+{
+   for (int i = 0; i < 3; i++) {
+      gl_Position = gl_in[i].gl_Position;
+      pos = ipos[i];
+      fl = ifl[i];
+      id = iid[i];
+      gl_PrimitiveID = gl_PrimitiveIDIn;
+      EmitVertex();
+   }
+}
+#endif
+
+#ifdef ATTR_FS /* layer 0: invocations; layer 1: 1 = smooth right, 2 = flat right, 4 = gl_PrimitiveID right, 8 = depth right */
+layout(location = 0) in vec2 pos;
+layout(location = 1) flat in vec2 fl;
+layout(location = 2) flat in uint id;
+layout(binding = 1, r32ui) uniform uimage2DArray cnt;
+layout(push_constant) uniform P { vec2 v[6]; float size; uint split; };
+void main()
+{
+   uint prim = gl_FragCoord.x < float(split) ? 0u : 1u;
+   uint ok = all(lessThan(abs(pos - gl_FragCoord.xy), vec2(1.0 / 16))) ? 1u : 0u;
+   ok |= id == prim * 3u && fl == vec2(prim * 3u) ? 2u : 0u;
+   ok |= uint(gl_PrimitiveID) == prim ? 4u : 0u;
+   ok |= abs(gl_FragCoord.z - 0.5) < 1.0 / 1024 ? 8u : 0u;
+   imageAtomicAdd(cnt, ivec3(gl_FragCoord.xy, 0), 1u);
+   imageAtomicOr(cnt, ivec3(gl_FragCoord.xy, 1), ok);
+}
+#endif
