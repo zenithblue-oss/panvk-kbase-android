@@ -1,0 +1,70 @@
+From 52e1e0b5f899314c9d004b134e0c6b1cf804cced Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 02:02:27 +0200
+Subject: [PATCH] panvk/csf: kbase incremental rendering (0161) on by default
+ on v10
+
+0167 enabled 0161 on v11 and v13 and 0174 added v12, leaving v10
+untested. On Mali-G610 MC4 (v10 CSF, Dimensity 7200-Ultra, Android 16)
+with PANVK_KBASE_TILER_IR=1 enabled:
+
+- PanProbe (p0179): 40 PASS / 1 expected FAIL (prebuilt bc_decode on
+  native BC1-BC3) / 0 SKIP, PANPROBE_SPARSE PASS, 4/4 compliance PASS,
+  total_ms 137965 -> 131770 (-4.5%), bc_perf HWM 141.4 -> 129.3 MiB,
+  0 GPU faults / 0 DEVICE_LOST / 0 tiler OOM errors.
+- 3-pair alternating A/B (A1, B1, B2, A2, B3, A3; IR=0 vs default 1):
+  - workload_perf (6/6 PASS, 0 failures, non-overlapping wins):
+    gs_layer 68.4 -> 52.4 us (-23.3%), tex_bgra 71.3 -> 48.4 (-32.1%),
+    ts_pair 405.6 -> 324.3 (-20.0%), pg_query 4.26 -> 3.48 (-18.3%),
+    xfb_vs 97.4 -> 80.7 (-17.1%), cond_false 2.07 -> 1.83 (-11.9%),
+    ts_ref 317.2 -> 283.3 (-10.7%), xfb_gs 162.7 -> 146.2 (-10.1%),
+    msaa_a2one 673.9 -> 665.9 (-1.2%); msaa_sshade 296.9 -> 296.2 (-0.2%).
+  - tess_perf (6/6 PASS, 0 failures, non-overlapping wins):
+    gs=0 L=1 256.0 -> 99.3 us/draw (-61.2%), L=4 212.1 -> 183.8 (-13.4%),
+    L=16 912.5 -> 825.2 (-9.6%), L=mix 760.3 -> 713.0 (-6.2%),
+    gs=1 L=1 357.9 -> 323.5 (-9.6%); gs=1 L=4/16/mix flat within noise.
+  - submit_stress 10000 (A-B-B-A): 8.381 -> 7.744 s wall (-7.6%),
+    1.699 -> 1.476 s sys (-13.1%).
+
+v6/v7/v9 and v14 are untouched; v14 keeps the old layout.
+PANVK_KBASE_TILER_IR=0 restores the old layout on v10.
+---
+ src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c  | 4 ++--
+ src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c | 4 ++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index f6039b68..f67e1da6 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -78,9 +78,9 @@ cmdbuf_skips_gpu_heap_ops(const struct panvk_cmd_buffer *cmdbuf)
+  * Ultra).  On v14 G1-Ultra the first submit hangs (subqueue 1 timeout,
+  * DEVICE_LOST at vkCreateDevice); v10/v12 are untested.  PANVK_KBASE_TILER_IR
+  * =1 forces it on, =0 off.  jm-v7-wip 0174: also on for v12 (SM-X926B
+- * workload_perf: gs_layer -45 %, msaa -8 to -14 %, no failures). */
++ * workload_perf: gs_layer -45 %, msaa -8 to -14 %, no failures); 0181: v10. */
+ DEBUG_GET_ONCE_BOOL_OPTION(kbase_tiler_ir, "PANVK_KBASE_TILER_IR",
+-                           PAN_ARCH == 11 || PAN_ARCH == 12 || PAN_ARCH == 13)
++                           PAN_ARCH >= 10 && PAN_ARCH <= 13)
+ 
+ static bool
+ render_needs_zs_crc_ext(struct panvk_cmd_buffer *cmdbuf)
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index a960824b..cd9d5e19 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -1119,9 +1119,9 @@ kbase_queue_wait_current(struct panvk_gpu_queue *queue,
+  * Ultra).  On v14 G1-Ultra the first submit hangs (subqueue 1 timeout,
+  * DEVICE_LOST at vkCreateDevice); v10/v12 are untested.  PANVK_KBASE_TILER_IR
+  * =1 forces it on, =0 off.  jm-v7-wip 0174: also on for v12 (SM-X926B
+- * workload_perf: gs_layer -45 %, msaa -8 to -14 %, no failures). */
++ * workload_perf: gs_layer -45 %, msaa -8 to -14 %, no failures); 0181: v10. */
+ DEBUG_GET_ONCE_BOOL_OPTION(kbase_one_group, "PANVK_KBASE_TILER_IR",
+-                           PAN_ARCH == 11 || PAN_ARCH == 12 || PAN_ARCH == 13)
++                           PAN_ARCH >= 10 && PAN_ARCH <= 13)
+ 
+ static void
+ kbase_destroy_group(struct panvk_gpu_queue *queue)
+-- 
+2.56.1
+

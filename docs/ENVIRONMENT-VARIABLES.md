@@ -42,7 +42,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_KBASE_JM_WARMUP_MS` | `2000` | JM warm-up duration in ms |
 | `PANVK_KBASE_KCPU_SYNC` | off | `1` enables the kCPU queue sync path (CSF) |
 | `PANVK_KBASE_STRICT_DEVICE_CLOCK` | `1` | Strict `shaderDeviceClock` reporting (`0` = 114 behavior) |
-| `PANVK_KBASE_TILER_IR` | `1` on v11/v12/v13 | Tiler OOM incremental rendering (`0`/`1`) |
+| `PANVK_KBASE_TILER_IR` | `1` on v10/v11/v12/v13 | Tiler OOM incremental rendering (`0`/`1`) |
 | `PANVK_KBASE_TS_CALIBRATE` | CSF: `0`, JM: auto | Timestamp calibration (`0` = keep `cntfrq`, `1` = measure) |
 | `PANVK_KBASE_TS_CAL_MS` | `5` | Timestamp calibration window in ms (`1..1000`) |
 | `PANVK_KBASE_UNCACHED_HEAP` | `1` | Use `/dev/dma_heap/system-uncached` for non-coherent `HOST_COHERENT` BOs |
