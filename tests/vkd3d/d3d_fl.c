@@ -5,10 +5,14 @@
  *
  * Output (checker format, parsed by PanProbe parseComplianceLog):
  *   INFO <text>
- *   HARD ok|FAIL hard D3D12 FL11_0 / D3D11 FL11_0      (the floor: RESULT FAIL when either is missing)
- *   SOFT ok|missing D3D12 FL<x> -- <blocking caps>      (one per level above the floor)
+ *   INFO reported D3D12 FL<x>, expected FL<y> on v<arch>   (what the driver gives today, apart from the verdict)
+ *   HARD ok|FAIL hard D3D12 FL<x>                       (every level up to the expected one, d3d_fl_expected: 12_0 on
+ *                                                        every arch, 12_1 on v11 and newer), D3D11 FL11_0,
+ *                                                        "D3D12 tiled formats" (all that FL12_0 requires)
+ *   SOFT ok|missing D3D12 FL<x> -- <blocking caps>      (one per level above the expected one)
  *   SOFT missing D3D12 FL<x> needs <cap> -- <Vulkan side> | v<arch>: <reachability>
- *   RESULT PASS|FAIL
+ *   RESULT PASS|FAIL                                    (FAIL when any hard line is missing)
+ * PASS means the capability bits are there. Whether they work: tests/vkd3d/fl12/.
  * Usage: d3d_fl <libvulkan_panfrost.so>
  */
 #define _POSIX_C_SOURCE 200809L
@@ -28,6 +32,7 @@ static uint32_t ext_count;
 static PFN_vkGetPhysicalDeviceFeatures2 p_GetPhysicalDeviceFeatures2;
 static PFN_vkGetPhysicalDeviceProperties2 p_GetPhysicalDeviceProperties2;
 static PFN_vkGetPhysicalDeviceFormatProperties2 p_GetPhysicalDeviceFormatProperties2;
+static PFN_vkGetPhysicalDeviceImageFormatProperties2 p_GetPhysicalDeviceImageFormatProperties2;
 static VkPhysicalDevice phys;
 
 static uint32_t
@@ -59,14 +64,63 @@ query_ext_props(const char *ext, void *s)
    p_GetPhysicalDeviceProperties2(phys, &p);
 }
 
-static VkFormatFeatureFlags2
-fmt_features(VkFormat format)
+static VkFormatProperties3
+fmt_props(VkFormat format)
 {
    VkFormatProperties3 fp3 = { .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3 };
    VkFormatProperties2 fp2 = { .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &fp3 };
    p_GetPhysicalDeviceFormatProperties2(phys, format, &fp2);
-   return fp3.optimalTilingFeatures | fp3.linearTilingFeatures;
+   return fp3;
 }
+
+/* Image features and tiling of a format as vkd3d-proton sees them (utils.c:785-839). */
+static VkFormatFeatureFlags2
+vkd3d_features(VkFormat format, VkImageTiling *tiling)
+{
+   const VkFormatFeatureFlags2 mask = VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT |
+                                      VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
+                                      VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+   VkFormatProperties3 p = fmt_props(format);
+   int linear = d3d_fl_vkd3d_linear(p.optimalTilingFeatures, p.linearTilingFeatures, mask);
+   *tiling = linear ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL;
+   return linear ? p.linearTilingFeatures : p.optimalTilingFeatures;
+}
+
+/* D3D12_FORMAT_SUPPORT2_TILED as vkd3d-proton decides it (device.c:4448-4472): sampled 2D image with sparse binding,
+ * residency and aliasing. sparseResidencyImage2D itself is checked by the caller. */
+static int
+vkd3d_tiled(VkFormat format)
+{
+   VkPhysicalDeviceImageFormatInfo2 fi = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+                                           .format = format, .type = VK_IMAGE_TYPE_2D, .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
+                                           .flags = VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_ALIASED_BIT |
+                                                    VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT };
+   VkImageFormatProperties2 fp = { .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2 };
+   return (vkd3d_features(format, &fi.tiling) & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT) &&
+          p_GetPhysicalDeviceImageFormatProperties2(phys, &fi, &fp) == VK_SUCCESS;
+}
+
+/* The formats with "Tiled Resource: required" in Microsoft's "Format support for Direct3D Feature Level 12.0 hardware",
+ * mapped as in vkd3d_formats[] (typeless entries share their typed format). A8_UNORM and R10G10B10_XR_BIAS_A2 are left out:
+ * vkd3d-proton emulates the first with R8 (never tiled then) and does not know the second. D32_FLOAT and D16_UNORM are
+ * required by the table too, but only reported (soft): RADV has neither and vkd3d-proton gives it FL12_1. */
+#define TILED_FORMATS(X)                                                                                              \
+   X(R32G32B32A32_SFLOAT) X(R32G32B32A32_UINT) X(R32G32B32A32_SINT) X(R16G16B16A16_SFLOAT) X(R16G16B16A16_UNORM)      \
+   X(R16G16B16A16_UINT) X(R16G16B16A16_SNORM) X(R16G16B16A16_SINT) X(R32G32_SFLOAT) X(R32G32_UINT) X(R32G32_SINT)     \
+   X(A2B10G10R10_UNORM_PACK32) X(A2B10G10R10_UINT_PACK32) X(B10G11R11_UFLOAT_PACK32) X(R8G8B8A8_UNORM)                \
+   X(R8G8B8A8_SRGB) X(R8G8B8A8_UINT) X(R8G8B8A8_SNORM) X(R8G8B8A8_SINT) X(R16G16_SFLOAT) X(R16G16_UNORM)              \
+   X(R16G16_UINT) X(R16G16_SNORM) X(R16G16_SINT) X(R32_SFLOAT) X(R32_UINT) X(R32_SINT) X(R8G8_UNORM) X(R8G8_UINT)     \
+   X(R8G8_SNORM) X(R8G8_SINT) X(R16_SFLOAT) X(R16_UNORM) X(R16_UINT) X(R16_SNORM) X(R16_SINT) X(R8_UNORM) X(R8_UINT)  \
+   X(R8_SNORM) X(R8_SINT) X(E5B9G9R9_UFLOAT_PACK32) X(BC1_RGBA_UNORM_BLOCK) X(BC1_RGBA_SRGB_BLOCK)                    \
+   X(BC2_UNORM_BLOCK) X(BC2_SRGB_BLOCK) X(BC3_UNORM_BLOCK) X(BC3_SRGB_BLOCK) X(BC4_UNORM_BLOCK) X(BC4_SNORM_BLOCK)    \
+   X(BC5_UNORM_BLOCK) X(BC5_SNORM_BLOCK) X(R5G6B5_UNORM_PACK16) X(A1R5G5B5_UNORM_PACK16) X(B8G8R8A8_UNORM)            \
+   X(B8G8R8A8_SRGB) X(BC6H_UFLOAT_BLOCK) X(BC6H_SFLOAT_BLOCK) X(BC7_UNORM_BLOCK) X(BC7_SRGB_BLOCK)                    \
+   X(A4R4G4B4_UNORM_PACK16)
+static const struct { VkFormat f; const char *n; } tiled_formats[] = {
+#define X(n) { VK_FORMAT_##n, #n },
+   TILED_FORMATS(X)
+#undef X
+};
 
 static int hard_missing = 0;
 
@@ -79,8 +133,11 @@ item(int hard, int ok, const char *name, const char *note)
       printf("SOFT ok %s\n", name);
    else
       printf("SOFT missing %s -- %s\n", name, note);
-   if (hard && !ok)
+   if (hard && !ok) {
       hard_missing++;
+      if (note)
+         printf("INFO %s missing: %s\n", name, note);
+   }
 }
 
 /* "12_0 FAIL: TiledResourcesTier >= 2 (have 0)" text for one level: its own blockers, or the lower level. */
@@ -143,9 +200,11 @@ main(int argc, char **argv)
    p_GetPhysicalDeviceFeatures2 = (PFN_vkGetPhysicalDeviceFeatures2)gipa(inst, "vkGetPhysicalDeviceFeatures2");
    p_GetPhysicalDeviceFormatProperties2 =
       (PFN_vkGetPhysicalDeviceFormatProperties2)gipa(inst, "vkGetPhysicalDeviceFormatProperties2");
+   p_GetPhysicalDeviceImageFormatProperties2 =
+      (PFN_vkGetPhysicalDeviceImageFormatProperties2)gipa(inst, "vkGetPhysicalDeviceImageFormatProperties2");
    if (!p_EnumeratePhysicalDevices || !p_GetPhysicalDeviceQueueFamilyProperties || !p_EnumerateDeviceExtensionProperties ||
        !p_DestroyInstance || !p_GetPhysicalDeviceProperties2 || !p_GetPhysicalDeviceFeatures2 ||
-       !p_GetPhysicalDeviceFormatProperties2) {
+       !p_GetPhysicalDeviceFormatProperties2 || !p_GetPhysicalDeviceImageFormatProperties2) {
       printf("FAIL missing Vulkan 1.1 query entry points\n");
       return 1;
    }
@@ -312,8 +371,21 @@ main(int argc, char **argv)
       VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT, VK_FORMAT_R8_UNORM, VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT,
    };
    for (int i = 0; i < 18; i++) {
-      VkFormatFeatureFlags2 ff = fmt_features(uav[i]);
+      VkImageTiling tiling;
+      VkFormatFeatureFlags2 ff = vkd3d_features(uav[i], &tiling);
+      VkFormatProperties3 fp = fmt_props(uav[i]);
       c.typedUavFormats += (ff & VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT) && (ff & VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT);
+      /* DXVK 3.1.1 d3d11_features.cpp DetermineUavExtendedTypedLoadSupport ORs both tilings. */
+      c.typedUavFormatsDxvk +=
+         ((fp.optimalTilingFeatures | fp.linearTilingFeatures) & VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT) != 0;
+   }
+   char untiled[600] = "not tiled:";
+   for (size_t i = 0; i < sizeof(tiled_formats) / sizeof(tiled_formats[0]); i++) {
+      c.tiledFormatsTotal++;
+      if (f->sparseResidencyImage2D && vkd3d_tiled(tiled_formats[i].f))
+         c.tiledFormats++;
+      else
+         snprintf(untiled + strlen(untiled), sizeof(untiled) - strlen(untiled), " %s", tiled_formats[i].n);
    }
    c.conservativeExt = has_ext("VK_EXT_conservative_rasterization");
    c.degenerateTrianglesRasterized = crp.degenerateTrianglesRasterized;
@@ -357,8 +429,10 @@ main(int argc, char **argv)
    struct d3d_fl_result r;
    d3d_fl_eval(&c, &r);
    int arch = d3d_fl_arch(p->vendorID, p->deviceID, p->deviceName);
-   char av[8];
-   snprintf(av, sizeof(av), arch ? "v%d" : "v?", arch);
+   char av[8] = "v?";
+   if (arch)
+      snprintf(av, sizeof(av), "v%d", arch);
+   int expected = d3d_fl_expected(arch);
 
    /* ---- report ---- */
    char line[1024], note[768];
@@ -380,12 +454,9 @@ main(int argc, char **argv)
                r.d11[i] ? "PASS" : "FAIL");
    printf("INFO D3D11 (DXVK 3.1.1): %s; max %s (tiled tier %d, conservative tier %d, ROVs %s)\n", line,
           r.d11_max ? d3d_fl_d11_names[r.d11_max - 1] : "none", r.d11_tiled, r.cons, c.pixelInterlock ? "yes" : "no");
-   line[0] = '\0';
-   for (int i = D12_110; i <= D12_121; i++)
-      if (!r.d12[i])
-         snprintf(line + strlen(line), sizeof(line) - strlen(line), "%s%s", line[0] ? ", " : "", d3d_fl_d12_names[i]);
-   printf("INFO target D3D12 11_0-12_1 on %s: %s%s; 12_2 out of scope\n", av, line[0] ? "not met, missing " : "met",
-          line);
+   printf("INFO reported D3D12 FL%s, expected FL%s on %s: %s; tiled formats %d/%d; 12_2 out of scope\n",
+          r.d12_max ? d3d_fl_d12_names[r.d12_max - 1] : " none", d3d_fl_d12_names[expected], av,
+          d3d_fl_met(&c, &r, arch) ? "met" : "not met", c.tiledFormats, c.tiledFormatsTotal);
    /* One reachability line per distinct reason that blocks a level up to 12_1. */
    int seen[R_OTHER + 1] = { 0 };
    for (int i = 0; i < r.nblock; i++) {
@@ -399,8 +470,11 @@ main(int argc, char **argv)
    for (int i = 0; i < D12_N; i++) {
       snprintf(line, sizeof(line), "D3D12 FL%s", d3d_fl_d12_names[i]);
       level_note(&r, 12, i, note, sizeof(note));
-      item(i == D12_110, r.d12[i], line, note);
+      item(i <= expected, r.d12[i], line, note);
    }
+   item(1, d3d_fl_tiled_formats_ok(&c), "D3D12 tiled formats", untiled);
+   item(0, f->sparseResidencyImage2D && vkd3d_tiled(VK_FORMAT_D32_SFLOAT) && vkd3d_tiled(VK_FORMAT_D16_UNORM),
+        "D3D12 tiled depth formats", "D32_SFLOAT and D16_UNORM sparse residency");
    for (int i = 0; i < D11_N; i++) {
       snprintf(line, sizeof(line), "D3D11 FL%s", d3d_fl_d11_names[i]);
       level_note(&r, 11, i, note, sizeof(note));
