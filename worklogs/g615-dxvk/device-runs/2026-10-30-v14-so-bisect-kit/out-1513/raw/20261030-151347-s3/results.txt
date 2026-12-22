@@ -1,0 +1,13 @@
+PanPlay game loop, scenario 3 (cube 122f vs 116 cached), run 20261030-151347-s3
+Device: samsung SM-X920 (gts10uwifi), SDK 34, SoC MT6989
+Driver: Mesa 26.3.0-devel (git-e1d5a21c4a, p0171, 2026-10-30), sha256 6ca4bb85e0395ccd
+App: dev.zenithblue.panvklauncher 1.3.0 (44)
+Window: 5 s warm-up, 20 s measured, from the first frame
+
+#   task     env       stat   drv-fps  1s-min  1s-max  max-ms dxvk-fps   1%-low    p50    p95    p99    drawn  test / reason
+01  d3d11    a122f     ok       598.9   346.7  1014.8    33.3    611.3     67.6    1.2    3.7    7.1    119.4  CUBE: PASS api=d3d11 frames=20622 (check pixels)
+02  d3d11    a116      ok       600.2   392.9   988.3    31.8    594.8     76.0    1.3    3.7    6.6    119.8  CUBE: PASS api=d3d11 frames=19166 (check pixels)
+03  d3d11    b122f     ok       590.6   430.3   894.4    40.7    581.8     73.5    1.3    3.8    6.8    119.4  CUBE: PASS api=d3d11 frames=18420 (check pixels)
+04  d3d11    b116      ok       580.3   405.6   927.3    31.7    574.8     69.4    1.4    3.9    6.8    119.7  CUBE: PASS api=d3d11 frames=18520 (check pixels)
+
+A/B d3d11: a122f 598.9 fps, a116 600.2 fps (+0.2%), b122f 590.6 fps (-1.4%), b116 580.3 fps (-3.1%) (change vs a122f)

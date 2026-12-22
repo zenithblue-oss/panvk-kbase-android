@@ -1,0 +1,78 @@
+GAMELOOP scenario=2
+INFO devices=1 exts=188 formats=196
+DRIVER slot=RC5 driverInfo=Mesa 26.3.0-devel (git-e1d5a21c4a, p0171, 2026-10-30)
+COMPLIANCE DXVK compliance PASS items=94 missingHard=[] missingSoft=["tiled resources tier 2 (FL12_0)","fragmentShaderPixelInterlock (FL12_1)","D16_UNORM_S8_UINT (D3D9)","shaderFloat64","VK_EXT_sample_locations"]
+COMPLIANCE Bachata S4 compliance PASS items=114 missingHard=[] missingSoft=["primitiveTopologyPatchListRestart","VK_KHR_fragment_shader_barycentric","VK_AMD_shader_image_load_store_lod","VK_EXT_shader_atomic_float2","VK_EXT_depth_range_unrestricted","shaderFloat64","subgroup_wave64"]
+COMPLIANCE vkd3d compliance PASS items=100 missingHard=[] missingSoft=["viewportSubPixelBits >= 8","VK_EXT_fragment_shader_interlock pixel+sample (ROVs)","VK_EXT_shader_viewport_index_layer","shaderFloat64","proton: tiled resources tier 2 (sparse residency + sparse queue)","proton: ROVs (pixel+sample interlock)","proton: VK_EXT_descriptor_buffer path","proton: VK_KHR_fragment_shading_rate","proton: VK_EXT_mesh_shader","proton: VK_KHR_ray_query + acceleration_structure"]
+COMPLIANCE D3D feature levels PASS items=20 missingHard=[] missingSoft=["D3D12 FL12_0","D3D12 FL12_1","D3D12 FL12_2","D3D11 FL12_0","D3D11 FL12_1","D3D12 FL12_0 needs TiledResourcesTier >= 2 (have 0)","D3D12 FL12_1 needs ROVsSupported","D3D12 FL12_2 needs ConservativeRasterizationTier 3 (have 1)","D3D12 FL12_2 needs TiledResourcesTier >= 3 (have 0)","D3D12 FL12_2 needs RaytracingTier >= 1.1","D3D12 FL12_2 needs VariableShadingRateTier 2","D3D12 FL12_2 needs MeshShaderTier 1","D3D11 FL12_0 needs TiledResourcesTier >= 2 (have 0)","D3D11 FL12_1 needs ROVsSupported"]
+RESULT gpu_prerast_slice PASS mismatch=0 fps=0 ms=69
+RESULT clip_cull PASS mismatch=0 fps=3688.3 ms=1119
+RESULT multi_viewport PASS mismatch=0 fps=4018.3 ms=1083
+RESULT fill_mode PASS mismatch=0 fps=3756.6 ms=1211
+RESULT bc_decode PASS mismatch=0 fps=0 ms=157
+RESULT bc_perf PASS mismatch=0 fps=0 ms=22192
+RESULT tess_perf PASS mismatch=0 fps=5.3 ms=21927 extra=tess_perf opt=default gs=0 L=ref draws=256 patches=4096 ms=0.47 us_draw=1.8 frames=1486 hash=4807f3f5 | tess_perf opt=default gs=0 L=1 draws=256 patches=4096 ms=28.03 us_draw=109.5 frames=26 hash=a03404c5 | tess_perf opt=default gs=0 L=4 draws=256 patches=4096 ms=48.57 us_draw=189.7 frames=15 hash=cec55885 | tess_perf opt=default gs=0 L=16 draws=256 patches=4096 ms=195.58 us_draw=764.0 frames=4 hash=d4463b35 | tess_perf opt=default gs=0 L=mix draws=256 patches=4096 ms=188.93 us_draw=738.0 frames=4 hash=b34a251c | tess_perf opt=default gs=1 L=1 draws=256 patches=4096 ms=36.39 us_draw=142.2 frames=20 hash=a03404c5 | tess_perf opt=default gs=1 L=4 draws=256 patches=4096 ms=80.61 us_draw=314.9 frames=9 hash=cec55885 | tess_perf opt=default gs=1 L=16 draws=256 patches=4096 ms=498.75 us_draw=1948.2 frames=3 hash=d4463b35 | tess_perf opt=default gs=1 L=mix draws=256 patches=4096 ms=269.46 us_draw=1052.6 frames=3 hash=b34a251c | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=ref draws=256 patches=4096 ms=0.48 us_draw=1.9 frames=1449 hash=4807f3f5 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=1 draws=256 patches=4096 ms=35.23 us_draw=137.6 frames=21 hash=a03404c5 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=4 draws=256 patches=4096 ms=58.84 us_draw=229.9 frames=12 hash=cec55885 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=16 draws=256 patches=4096 ms=257.66 us_draw=1006.5 frames=3 hash=d4463b35 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=mix draws=256 patches=4096 ms=223.58 us_draw=873.4 frames=4 hash=b34a251c | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=1 L=1 draws=256 patches=4096 ms=39.28 us_draw=153.4 frames=19 hash=a03404c5 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=1 L=4 draws=256 patches=4096 ms=86.35 us_draw=337.3 frames=9 hash=cec55885 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=1 L=16 draws=256 patches=4096 ms=557.85 us_draw=2179.1 frames=3 hash=d4463b35 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=1 L=mix draws=256 patches=4096 ms=279.52 us_draw=1091.9 frames=3 hash=b34a251c
+RESULT workload_perf PASS mismatch=0 fps=13.3 ms=9388 extra=workload_perf case=bc_level ms=1552.2 us_op=258702 fps=0.64 ops=6 device_ms=6.8 create_ms=1.7 record_ms=1540.5 gpu_wait_ms=10.0 | workload_perf case=ref ms=1.159 us_op=2.26 fps=862.7 ops=512 frames=347 | workload_perf case=gs_pass ms=1.228 us_op=2.40 fps=814.1 ops=512 frames=326 | workload_perf case=gs_layer ms=38.936 us_op=76.05 fps=25.7 ops=512 frames=11 | workload_perf case=xfb_vs ms=53.475 us_op=104.44 fps=18.7 ops=512 frames=8 | workload_perf case=xfb_gs ms=75.406 us_op=147.28 fps=13.3 ops=512 frames=6 | workload_perf case=strip_ref ms=0.798 us_op=3.12 fps=1252.8 ops=256 frames=502 | workload_perf case=strip_gs ms=0.686 us_op=2.68 fps=1457.5 ops=256 frames=584 | workload_perf case=cond_true ms=1.155 us_op=2.26 fps=866.0 ops=512 frames=347 | workload_perf case=cond_false ms=0.454 us_op=0.89 fps=2204.4 ops=512 frames=882 | workload_perf case=pg_query ms=1.113 us_op=2.17 fps=898.7 ops=512 frames=360 | workload_perf case=ts_ref ms=0.237 us_op=236.79 fps=4223.2 ops=1 frames=1690 | workload_perf case=ts_pair ms=0.332 us_op=331.87 fps=3013.2 ops=1 frames=1206 | workload_perf case=msaa_ref ms=0.364 us_op=22.75 fps=2747.0 ops=16 frames=1099 | workload_perf case=msaa_a2one ms=1.869 us_op=116.83 fps=535.0 ops=16 frames=214 | workload_perf case=msaa_sshade ms=1.161 us_op=72.57 fps=861.2 ops=16 frames=345 | workload_perf case=tex_rgba ms=0.381 us_op=23.82 fps=2623.5 ops=16 frames=1050 | workload_perf case=tex_bgra ms=0.443 us_op=27.72 fps=2254.8 ops=16 frames=902
+RESULT geometry PASS mismatch=0 fps=4231.7 ms=1212
+RESULT tessellation PASS mismatch=0 fps=3467.3 ms=1545
+RESULT xfb PASS mismatch=0 fps=0 ms=139
+RESULT pipeline_stats PASS mismatch=0 fps=3421.9 ms=1127
+RESULT vertex_stores PASS mismatch=0 fps=0 ms=84
+RESULT gs_viewport_depth PASS mismatch=0 fps=0 ms=118
+RESULT vs_viewport_index PASS mismatch=0 fps=0 ms=129
+RESULT depth_bounds PASS mismatch=0 fps=0 ms=137
+RESULT large_draw PASS mismatch=0 fps=0 ms=3413
+RESULT vmr_secondary PASS mismatch=0 fps=0 ms=55
+RESULT tess_cond_state PASS mismatch=0 fps=0 ms=103
+RESULT bachata_reqs PASS mismatch=0 fps=0 ms=48
+RESULT bachata_exec PASS mismatch=0 fps=0 ms=68
+RESULT robustness2 PASS mismatch=0 fps=0 ms=69
+RESULT robust_image_access2 PASS mismatch=0 fps=0 ms=290 extra=4096x4096x16 rgba8 loads ria2=11.00ms ria1=11.06ms delta=-0.5% stats(ria2/ria1): Instructions=187/187 Code size=1536/1536 Constant data size=0/0 Threads=2/2 Loops=0/0 Spills=0/0 Fills=0/0 Spill cost=0/0 Registers used=12/12 Uniforms used=3/3
+RESULT blend PASS mismatch=0 fps=0 ms=58
+RESULT occlusion_query PASS mismatch=0 fps=0 ms=36
+RESULT descriptor_model PASS mismatch=0 fps=0 ms=66
+RESULT shader_arith PASS mismatch=0 fps=0 ms=73
+RESULT depth_stencil PASS mismatch=0 fps=0 ms=73
+RESULT sampler PASS mismatch=0 fps=0 ms=59
+RESULT draw_params PASS mismatch=0 fps=0 ms=83
+RESULT submit_stress PASS mismatch=0 fps=0 ms=30057
+RESULT csf_event PASS mismatch=0 fps=0 ms=277
+RESULT gs_tess_primitive_id PASS mismatch=0 fps=0 ms=138
+RESULT bachata_storage_fmtless PASS mismatch=0 fps=0 ms=56
+RESULT bachata_dynamic_render PASS mismatch=0 fps=0 ms=69
+RESULT dxvk_reqs PASS mismatch=0 fps=0 ms=36
+RESULT vkd3d_reqs PASS mismatch=0 fps=0 ms=48
+RESULT d3d_fl PASS mismatch=0 fps=0 ms=29
+RESULT vkd3d_heap PASS mismatch=0 fps=0 ms=150
+RESULT vkd3d_timeline PASS mismatch=0 fps=0 ms=239
+RESULT swapchain_lifecycle PASS mismatch=0 fps=122.5 ms=4946 extra=resized FPS 122.7 | present_main 2449ms, resize 25ms, present_resized 978ms, destroy 21ms, cycle 859ms, teardown 9ms
+SPARSE_KBASE INFO sparse_kbase S0: own /dev/mali0 context, CPU-side kbase ioctls only, no GPU jobs
+SPARSE_KBASE PASS setup CSF uAPI 1.21 gpu_id=0xc8700000 arch=v12 va_bits=48: own kbase context
+SPARSE_KBASE PASS T1 SAME_VA BO H0 at 0x7f20dd9000 (64 KiB), CPU write/readback ok
+SPARSE_KBASE PASS T1 growable SAME_VA BO H1 at 0x7f20db9000 (64 of 128 KiB committed)
+SPARSE_KBASE PASS T2 MEM_ALIAS [H0,sink,H1,sink] created (64 pages)
+SPARSE_KBASE PASS T3 alias at 0x7c2cdd6000: entry 0 reads H0's pages
+SPARSE_KBASE PASS T4 per-entry mmap of alias entry 2 reads H1's pages
+SPARSE_KBASE PASS T5 sink entry CPU mmap refused (Invalid argument): sink contents are GPU-only
+SPARSE_KBASE PASS T6 MEM_COMMIT on an alias source refused while aliased (Invalid argument), accepted once the alias is freed
+SPARSE_KBASE PASS T7 alias dropped BASE_MEM_FIXED (SAME_VA cookie 0x41000): no alias at a fixed VA
+SPARSE_KBASE PASS T8 SAME_VA alloc/munmap x64: first VA came back 63/63 times (quiet process; Wine/ART can take it)
+SPARSE_KBASE PASS T9 arena commit grew 16->1024 pages and shrank back from the end, newest tile CPU-writable
+SPARSE_KBASE BENCH sparse_arena_commit=6.5us sparse_arena_uncommit=2.2us (per 64KiB tile, n=63)
+SPARSE_KBASE PASS T10a MEM_ALLOC_EX FIXED landed at the requested VA 0x800400000000
+SPARSE_KBASE INFO T10a CPU write/readback through mmap(offset=VA) ok
+SPARSE_KBASE PASS T10b overlapping FIXED alloc refused (Out of memory)
+SPARSE_KBASE PASS T10c freed and re-allocated at the same FIXED VA (6.1 us)
+SPARSE_KBASE PASS T10d per-tile commit 0->16->0->16 took effect (MEM_QUERY); re-committed page NOT zero (unbind must zero it)
+SPARSE_KBASE PASS T10e FIXABLE refused while a FIXED alloc is live (Invalid argument)
+SPARSE_KBASE BENCH sparse_tile_bind=2.8us sparse_tile_unbind=1.5us sparse_tile_reserve=1.5us sparse_tile_free=0.5us (64KiB FIXED tiles, n=256 x 8 cycles)
+SPARSE_KBASE PASS T10f 256 tiles x 8 bind/unbind cycles: no commit errors, every tile back at 0 pages
+SPARSE_KBASE BENCH sparse_alias_rebuild24=8.9us (n=256)
+SPARSE_KBASE PASS T11 rebuilt a 24-entry alias 256 times
+SPARSE_KBASE VERDICT v12 lazy-tile possible -- 64 KiB FIXED tiles commit 16->0->16 and re-alloc at the same VA (CSF 1.21)
+SPARSE_KBASE SUMMARY pass=18 fail=0 skip=0
+SPARSE_KBASE status=PASS ms=52 informational (not in pass/fail)
+AUTORUN DONE pass=41 fail=0 skip=0 total=41 (41 pass / 0 fail / 0 skip)
+EXTERNAL READY run=20261030-152250
+AUTOUPLOAD DRYRUN target=https://panvk-upload.panvk.workers.dev/upload-url size=217797 sha256=3926cec64886e42a7ae13843926c95688c623d9902225a1146798c108cf465f4
+AUTOUPLOAD DRYRUN manifest 20261030-152250/gpu_prerast_slice.json:2515 20261030-152250/20261030-152106-gpu_prerast_slice.log:2090 20261030-152250/clip_cull.json:2497 20261030-152250/20261030-152106-clip_cull.log:2096 20261030-152250/multi_viewport.json:2205 20261030-152250/20261030-152107-multi_viewport.log:1850 20261030-152250/fill_mode.json:3382 20261030-152250/20261030-152109-fill_mode.log:2946 20261030-152250/bc_decode.json:1833 20261030-152250/20261030-152110-bc_decode.log:4594 20261030-152250/bc_perf.json:4979 20261030-152250/20261030-152110-bc_perf.log:7751 20261030-152250/tess_perf.json:7561 20261030-152250/20261030-152132-tess_perf.log:10875 20261030-152250/workload_perf.json:5402 20261030-152250/20261030-152154-workload_perf.log:4782 20261030-152250/geometry.json:3313 20261030-152250/20261030-152204-geometry.log:3208 20261030-152250/tessellation.json:3192 20261030-152250/20261030-152205-tessellation.log:3420 20261030-152250/xfb.json:3124 20261030-152250/20261030-152206-xfb.log:2683 20261030-152250/pipeline_stats.json:3398 20261030-152250/20261030-152207-pipeline_stats.log:2987 20261030-152250/vertex_stores.json:2202 20261030-152250/20261030-152208-vertex_stores.log:1813 20261030-152250/gs_viewport_depth.json:2519 20261030-152250/20261030-152208-gs_viewport_depth.log:2148 20261030-152250/vs_viewport_index.json:3342 20261030-152250/20261030-152208-vs_viewport_index.log:2928 20261030-152250/depth_bounds.json:3015 20261030-152250/20261030-152208-depth_bounds.log:2613 20261030-152250/large_draw.json:3265 20261030-152250/20261030-152208-large_draw.log:4674 20261030-152250/vmr_secondary.json:2389 20261030-152250/20261030-152212-vmr_secondary.log:1986 20261030-152250/tess_cond_state.json:2320 20261030-152250/20261030-152212-tess_cond_state.log:1960 20261030-152250/bachata_reqs.json:2409 20261030-152250/20261030-152212-bachata_reqs.log:6021 20261030-152250/bachata_exec.json:1818 20261030-152250/20261030-152212-bachata_exec.log:1494 20261030-152250/robustness2.json:2330 20261030-152250/20261030-152212-robustness2.log:1966 20261030-152250/robust_image_access2.json:2235 20261030-152250/20261030-152212-robust_image_access2.log:4293 20261030-152250/blend.json:2029 20261030-152250/20261030-152213-blend.log:1712 20261030-152250/occlusion_query.json:2321 20261030-152250/20261030-152213-occlusion_query.log:1942 20261030-152250/descriptor_model.json:2044 20261030-152250/20261030-152213-descriptor_model.log:1684 20261030-152250/shader_arith.json:2222 20261030-152250/20261030-152213-shader_arith.log:1849 20261030-152250/depth_stencil.json:2569 20261030-152250/20261030-152213-depth_stencil.log:2166 20261030-152250/sampler.json:2568 20261030-152250/20261030-152213-sampler.log:2156 20261030-152250/draw_params.json:2011 20261030-152250/20261030-152213-draw_params.log:1654 20261030-152250/submit_stress.json:2115 20261030-152250/20261030-152213-submit_stress.log:4394 20261030-152250/csf_event.json:2072 20261030-152250/20261030-152243-csf_event.log:2519 20261030-152250/gs_tess_primitive_id.json:5173 20261030-152250/20261030-152244-gs_tess_primitive_id.log:7314 20261030-152250/bachata_storage_fmtless.json:1883 20261030-152250/20261030-152244-bachata_storage_fmtless.log:1530 20261030-152250/bachata_dynamic_render.json:1848 20261030-152250/20261030-152244-bachata_dynamic_render.log:1504 20261030-152250/dxvk_reqs.json:1967 20261030-152250/20261030-152244-dxvk_reqs.log:4073 20261030-152250/vkd3d_reqs.json:2775 20261030-152250/20261030-152244-vkd3d_reqs.log:6554 20261030-152250/d3d_fl.json:6577 20261030-152250/20261030-152244-d3d_fl.log:6125 20261030-152250/vkd3d_heap.json:3196 20261030-152250/20261030-152244-vkd3d_heap.log:3519 20261030-152250/vkd3d_timeline.json:2060 20261030-152250/20261030-152244-vkd3d_timeline.log:1689 20261030-152250/swapchain_lifecycle.json:824 20261030-152250/20261030-152245-swapchain_lifecycle.log:417 20261030-152250/device_info.json:156421 20261030-152250/vkinfo.log:749 20261030-152250/compliance.json:68217 20261030-152250/compliance-dxvk_reqs.log:4073 20261030-152250/compliance-bachata_reqs.log:6021 20261030-152250/compliance-vkd3d_reqs.log:6554 20261030-152250/compliance-d3d_fl.log:6125 20261030-152250/20261030-152250-sparse_kbase.log:1933 20261030-152250/summary.json:10101 vulkan-info.json:156421 system/props.txt:4413 logcat.txt:901632 driver-load.json:1932 manifest.json:29144
