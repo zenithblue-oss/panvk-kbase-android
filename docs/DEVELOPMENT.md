@@ -36,7 +36,8 @@ PKG_CONFIG_PATH=/var/tmp/panvk/spirv23-install/lib/pkgconfig \
 MESA="$PWD/work/mesa-universal" PANVK_JOBS=2 \
   ./scripts/build-android.sh --profile g615-v11-csf --ndk /opt/android-sdk/ndk/29.0.14206865
 
-# Package standalone launcher driver zips (adrenotools, winlator, bannerlator, cmod, ludashi, gamehub)
+# Package standalone launcher driver zips
+# (adrenotools, winlator, bannerlator, cmod, ludashi, gamehub)
 ./scripts/package-launcher-zips.sh \
   --so dist/android-g615-v11-csf/libvulkan_panfrost.so \
   --version v0.0.0-dev \
@@ -91,7 +92,8 @@ adb -s <SERIAL> shell am start -a com.google.intent.action.TEST_LOOP \
 # Multi-variant driver sweep (directory list holding libvulkan_panfrost.so)
 ./scripts/rtl-v7-panprobe.sh -o test-results/<label> <SERIAL> <dir1> <dir2>
 
-# Firebase Test Lab (scenario 1, the script default = rc5 then rc4; 2 = rc5 only; 3 = env-ab.json passes)
+# Firebase Test Lab (scenario 1, the script default = rc5 then rc4;
+# 2 = rc5 only; 3 = env-ab.json passes)
 ./scripts/firebase-panprobe.sh <model> <api> apps/panvk-test/app/build/outputs/apk/debug/app-debug.apk
 gcloud firebase test android run --project panvk-device-test --type game-loop \
   --app apps/panvk-test/app/build/outputs/apk/debug/app-debug.apk \

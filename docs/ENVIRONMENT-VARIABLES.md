@@ -2,7 +2,9 @@
 
 The patched driver reads these (`src/panfrost/**`, `src/vulkan/wsi/**`, `src/vulkan/runtime/**` in the Mesa tree) at process, instance or device init. Names and defaults were checked against the build 122i (v26.3.1) source, that is the pinned Mesa commit plus `patches/`. Set them in a launcher container environment, a PanPlay `gameloop.json` `envSets` entry, `adb`, or a PanProbe `env-ab.json`.
 
-## Core Performance Knobs (`panvk_perf_knobs.h`, on unless `0`)
+## Core performance knobs
+
+Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 
 | Parameter | Default | Scope & Purpose |
 |---|---|---|
@@ -23,7 +25,7 @@ The patched driver reads these (`src/panfrost/**`, `src/vulkan/wsi/**`, `src/vul
 | `PANVK_V9_JM_MERGE_WG` | `1` | Merge workgroups in v9 JM compute/dispatch jobs |
 | `PANVK_PRERAST_MERGE_WG` | `1` | Merge workgroups in `gpu_prerast` kernels |
 
-## Kbase, Memory, Sync, DVFS & Timestamps
+## Kbase, memory, sync, DVFS and timestamps
 
 | Parameter | Default | Values / Purpose |
 |---|---|---|
@@ -56,7 +58,7 @@ The patched driver reads these (`src/panfrost/**`, `src/vulkan/wsi/**`, `src/vul
 | `PANVK_NULLIMG_INBOUNDS` | `1` | In-bounds null image descriptor handling |
 | `PANVK_UTRACE_CLONE_MEM_SIZE` | `0x10000` | utrace clone buffer size in bytes (`0xa00000` when `MESA_GPU_TRACES` is set or off kbase) |
 
-## CSF Frontend (`v10`–`v14`)
+## CSF frontend (v10 to v14)
 
 | Parameter | Default | Values / Purpose |
 |---|---|---|
@@ -76,7 +78,7 @@ The patched driver reads these (`src/panfrost/**`, `src/vulkan/wsi/**`, `src/vul
 | `PANVK_CS_TRACEBUF_SIZE` | 2 MiB | CSF command stream trace buffer size |
 | `PANVK_DESC_TRACEBUF_SIZE` | 2 MiB | CSF descriptor trace buffer size |
 
-## JM Frontend (`v6`–`v9`), Bifrost v7 & Valhall v9
+## JM frontend (v6, v7 and v9)
 
 | Parameter | Default | Values / Purpose |
 |---|---|---|
@@ -116,7 +118,7 @@ The patched driver reads these (`src/panfrost/**`, `src/vulkan/wsi/**`, `src/vul
 | `PANVK_V9_TESS_EXACT` | `1` | Exact v9 tessellation path |
 | `PANVK_V9_TILER_HEAP_MB` | `512` (per half) | v9 tiler heap size (MiB) |
 
-## BC Emulation, Tessellation, Geometry & Sparse
+## BC emulation, tessellation and geometry
 
 | Parameter | Default | Values / Purpose |
 |---|---|---|
@@ -148,7 +150,7 @@ The patched driver reads these (`src/panfrost/**`, `src/vulkan/wsi/**`, `src/vul
 | `PANVK_TESS_VS_REGION_MB` | `8` | Tessellation VS region size (MiB; `32` = old) |
 | `PANVK_TESS_WINDING_INLINE` | `1` | Inline tessellation winding calculation |
 
-## Command Pools, Logging, WSI & Generic Mesa/Vulkan
+## Command pools, logging, WSI and generic Mesa/Vulkan
 
 | Parameter | Default | Values / Purpose |
 |---|---|---|

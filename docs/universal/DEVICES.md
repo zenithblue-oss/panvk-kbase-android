@@ -1,8 +1,4 @@
-# Tested devices (all tester data)
-
-Snapshot: 2026-10-06. This file lists every device that has sent PanProbe or PanPlay data: 88 records from 19 devices. The records are 86 D1 upload rows (ids 2 to 90; ids 1, 16, 31 and 56 absent) and 2 direct tester zips. Records are named only by their 8-character anonymous ID (see [README.md](README.md#methodology)). The per-arch details are in the arch docs linked in the last column.
-
-"Best" means the best result on any driver build the device ran. "beta.17" is the unreleased beta.17 candidate (csf-v11 108-118, android/014, wsi/017, jm-v9/004-005). No tester has run it yet.
+# Tested devices
 
 ## Maintainer release runs (builds 115 to 122i)
 
@@ -26,7 +22,11 @@ Notes:
 - On v11 the first BC decode with a cold shader cache took about 5 s on build 116; build 122g brings it down to about 0.5 s.
 - No fps comparison against the older RC4 release is claimed here.
 
-The sections below are tester uploads, a separate and older data set.
+## Tester uploads
+
+Snapshot: 2026-10-06. This file lists every device that has sent PanProbe or PanPlay data: 88 records from 19 devices. The records are 86 D1 upload rows (ids 2 to 90; ids 1, 16, 31 and 56 absent) and 2 direct tester zips. Records are named only by their 8-character anonymous ID (see [README.md](README.md#methodology)). The per-arch details are in the arch docs linked in the last column.
+
+"Best" means the best result on any driver build the device ran. "beta.17" is the unreleased beta.17 candidate (csf-v11 108-118, android/014, wsi/017, jm-v9/004-005). No tester has run it yet.
 
 ## Device table
 
