@@ -1,0 +1,77 @@
+panvk: v6-v9: keep no raw blocks of BC4 and BC5 images
+
+A BC4/BC5 image with TRANSFER_SRC usage (DXVK sets it on every texture) kept
+its raw blocks in the image memory next to the EAC shadow: 8 and 16 bits per
+texel for 4 and 8 bit formats. Use what v10+ does: only the shadow.
+
+What becomes lossy: reading the blocks of such an image back. That is a copy
+to a buffer, to a non-BC image, or to a BC image without the same EAC shadow
+(for example a mutable BC5 image). The GPU then fits new blocks to the shadow.
+On pictures the result is 48.8 dB for UNORM (at most 10/255 off) and 42.8 dB
+for SNORM (at most 21/255), against bit-exact blocks before.
+
+Not affected: sampling, uploads, and copies between BC images with the same
+shadow format (the shadow blocks are copied as they are). Images that kept
+exact blocks for another reason still do: MUTABLE images with a view format of
+the other signedness or without a format list, block-texel-view, sparse,
+alias, disjoint, external, host-transfer and 3D images, and images whose
+blocks take less than 64 KiB.
+
+PANVK_BC_RAW=plane restores the raw blocks.
+
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -991,9 +991,9 @@
+ }
+ 
+ /* Raw blocks of an image that can be read back (TRANSFER_SRC, which DXVK sets
+- * on every texture). PANVK_BC_RAW unset: BC1-BC5 keep none on v10+
+- * (lazy) and keep them in the image memory on v6-v9 (4 or 8 bits per texel,
+- * exact readback); BC7 with an ASTC shadow keeps none, other BC7 and BC6H
++ * on every texture). PANVK_BC_RAW unset: BC1-BC5 on v10+ and BC4/BC5 on
++ * v6-v9 keep none (lazy); BC1-BC3 without native support keep them in the
++ * image memory on v6-v9 (4 or 8 bits per texel, exact readback); BC7 with an ASTC shadow keeps none, other BC7 and BC6H
+  * use a raw store. store: BC1-BC5 use a raw
+  * store too: no idle memory, but every upload is written to the spill file by
+  * the CPU. plane: image memory for all. lazy: BC1-BC5 keep none, a readback
+@@ -1010,6 +1010,20 @@
+    return p_atomic_read(&lazy);
+ }
+ 
++/* BC4/BC5 keep no raw blocks on v6-v9 either. False for the images that would
++ * get a raw store instead (see panvk_image_init()): the plane is cheaper than
++ * its spill file. */
++static bool
++panvk_bc_jm_lazy(const struct panvk_image *image)
++{
++   const struct panvk_device *dev = to_panvk_device(image->vk.base.device);
++
++   return image->vk.format >= VK_FORMAT_BC4_UNORM_BLOCK &&
++          image->vk.format <= VK_FORMAT_BC5_SNORM_BLOCK &&
++          image->vk.image_type != VK_IMAGE_TYPE_3D &&
++          !p_atomic_read(&dev->bc_raw.needed);
++}
++
+ /* PANVK_BC_RAW_MIN (bytes, default 64 KiB): raw block planes at least that
+  * big go to the raw store. */
+ static bool
+@@ -1085,6 +1099,7 @@
+       const bool raw_store = !no_raw && panvk_bc_raw_store_wanted(image) &&
+                              (lm_format == VK_FORMAT_UNDEFINED || bc7_astc ||
+                               pan_arch(phys_dev->kmod.dev->props.gpu_id) >= 10 ||
++                              panvk_bc_jm_lazy(image) ||
+                               os_get_option("PANVK_BC_RAW"));
+ 
+       if ((image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
+--- a/src/panfrost/vulkan/panvk_image.h
++++ b/src/panfrost/vulkan/panvk_image.h
+@@ -95,7 +95,8 @@
+    /* Set by panvk_image_init() when the image gets a raw store (bc_raw is
+     * created by vkCreateImage). The raw blocks take no image memory. */
+    bool bc_raw_store;
+-   /* csf-v11/207, PANVK_BC_RAW=lazy (default on v10+ and for ASTC BC7): a readable
++   /* csf-v11/207, PANVK_BC_RAW=lazy (default on v10+, for ASTC BC7 and for
++    * BC4/BC5): a readable
+     * (TRANSFER_SRC) 2D BC1-BC5 or ASTC BC7 lowmem image keeps no raw blocks either
+     * (bc_no_raw is set too). A BC -> BC copy from it copies the shadow
+     * blocks; a read of its raw blocks (copy to memory, to a non-BC or

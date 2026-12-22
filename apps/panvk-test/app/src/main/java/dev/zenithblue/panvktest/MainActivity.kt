@@ -156,6 +156,14 @@ class MainActivity : ComponentActivity() {
         TestCase("d3d_fl", isDraw = false),
         TestCase("vkd3d_heap", isDraw = false),
         TestCase("vkd3d_timeline", isDraw = false),
+        TestCase("upstream_port", isDraw = false),
+        TestCase("dx12_fl12_phase0", isDraw = false),
+        TestCase("s0_gpu_sparse_gate", isDraw = false),
+        TestCase("dx12_fl12_sparse_shadow", isDraw = false),
+        // SKIP when the driver does not advertise a feature the level needs.
+        TestCase("fl12_0_exec", isDraw = false, timeoutMs = 240_000),
+        TestCase("fl12_1_exec", isDraw = false, timeoutMs = 120_000),
+        TestCase("sparse_alias", isDraw = false, timeoutMs = 90_000),
         TestCase("swapchain_lifecycle", isDraw = true)
     )
 
@@ -1019,6 +1027,7 @@ class MainActivity : ComponentActivity() {
         // The lines that made the test fail go first in extra: the RESULT line is cut after
         // some segments, and a long BENCH list (tess_perf on v12) hid the failing check.
         val failLines = mutableListOf<String>()
+        val skipLines = mutableListOf<String>()
         val failLineRegex = Regex("""^(FAIL|MISMATCH|LEVEL_IGNORED|LOWMEM|[A-Z_]+_FAILS=[1-9])""")
         if (logFile.exists()) scanLog(logFile) { line ->
             val trimmed = line.trimStart()
@@ -1026,6 +1035,9 @@ class MainActivity : ComponentActivity() {
             if (failLines.size < 8 && failLineRegex.containsMatchIn(trimmed)) failLines.add(trimmed.take(240))
             if (trimmed.startsWith("BENCH ")) bench.add(trimmed.removePrefix("BENCH "))
             if (trimmed.startsWith("RESULT SKIP")) hasSkip = true
+            // One line per reason: fl12_1_exec skips 14 cases for 3 reasons.
+            if (trimmed.startsWith("SKIP ") && skipLines.size < 6 && skipLines.none { it.substringAfter(": ") == trimmed.take(160).substringAfter(": ") })
+                skipLines.add(trimmed.take(160))
             if (bifrost == null) bifrost = UploadLogs.bifrostMessage(line)
             if (UploadLogs.isBifrost(line)) bifrostGpu = true
             if (trimmed.startsWith("ICD device=")) sawIcd = true
@@ -1064,7 +1076,7 @@ class MainActivity : ComponentActivity() {
             durationMs = durationMs,
             logFile = logFile,
             lastLines = last40.toList(),
-            extra = ((if (status == "PASS") emptyList() else failLines + listOfNotNull(if (res != "exit:0") "exit=$res" else null)) + listOfNotNull(bifrost ?: if (bifrostGpu && (status == "FAIL" || status == "SKIP")) UploadLogs.BIFROST_TAG else null, if (vendorIcd) "VENDOR ICD: test ran on the phone's own Vulkan driver, NOT PanVK (driver .so not used)" else null) + bench)
+            extra = ((if (status == "PASS") emptyList() else failLines + (if (status == "SKIP") skipLines else emptyList()) + listOfNotNull(if (res != "exit:0") "exit=$res" else null)) + listOfNotNull(bifrost ?: if (bifrostGpu && (status == "FAIL" || status == "SKIP")) UploadLogs.BIFROST_TAG else null, if (vendorIcd) "VENDOR ICD: test ran on the phone's own Vulkan driver, NOT PanVK (driver .so not used)" else null) + bench)
                 .takeIf { it.isNotEmpty() }?.joinToString(" | ")
         )
     }
@@ -1223,6 +1235,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val failLine = Regex("^(FAIL|SUMMARY)|DIAG|JM atom|job chain failed|fragment job failed|DEVICE_LOST")
+
     /** S0 sparse-kbase probe: its lines + VERDICT to the autorun log; the result goes to summary.json and the game loop. */
     private suspend fun runSparseKbase() {
         val r = executeTest(sparseKbaseTest)
@@ -1277,6 +1291,11 @@ class MainActivity : ComponentActivity() {
                 updateTestResult(res)
             }
             say("RESULT ${test.name} ${res.status} mismatch=${res.mismatch} fps=${res.fps ?: "0"} ms=${res.durationMs}${if (res.extra != null) " extra=${res.extra}" else ""}${envPass?.let { " pass=${it.name}" } ?: ""}")
+            // On some remote phones autorun.txt is the only file that can be read back.
+            if (res.status != "PASS") {
+                (try { res.logFile?.readLines() } catch (_: Exception) { null } ?: res.lastLines)
+                    .filter { failLine.containsMatchIn(it) }.take(200).forEach { say("  ${test.name}: ${it.take(300)}") }
+            }
             Log.i("PanProbe", "PANPROBE_TEST name=${test.name} status=${res.status}${envPass?.let { " pass=${it.name}" } ?: ""} msg=${oneLine(res.lastLines.lastOrNull())}")
             if (gameLoop) {
                 if (res.status != "PASS") res.lastLines.takeLast(30).forEach { Log.i("PanProbeGameLoop", "TAIL ${test.name}: $it") }
@@ -2811,11 +2830,11 @@ private val TARGET_TAGS: Map<String, List<String>> = run {
     t(listOf(d, s), "geometry", "tessellation", "tess_cond_state", "tess_perf")
     t(listOf(d, v), "xfb", "depth_bounds", "blend", "occlusion_query", "descriptor_model", "shader_arith",
         "depth_stencil", "draw_params", "submit_stress")
-    t(listOf(d, s, v), "robustness2", "robust_image_access2", "sampler")
+    t(listOf(d, s, v), "robustness2", "robust_image_access2", "sampler", "upstream_port", "dx12_fl12_phase0", "s0_gpu_sparse_gate", "dx12_fl12_sparse_shadow")
     t(listOf(s), "bachata_reqs")
     t(listOf(s, v), "bachata_exec", "bachata_storage_fmtless", "bachata_dynamic_render")
     t(listOf(v), "vkd3d_reqs", "vkd3d_heap", "vkd3d_timeline")
-    t(listOf(d, v), "d3d_fl")
+    t(listOf(d, v), "d3d_fl", "fl12_0_exec", "fl12_1_exec", "sparse_alias")
     m
 }
 

@@ -1,0 +1,261 @@
+From 016faed1587206ac3ffbce7634309f4bbdb07074 Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Mon, 21 Dec 2026 12:36:47 +0000
+Subject: [PATCH] panvk: driver perf Phase 7 (D2 JM device-level per-half
+ TLS/WLS, D14 per-process timestamp calibration cache)
+
+---
+ src/panfrost/lib/kmod/kbase_kmod.c           |  32 ++++-
+ src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c | 117 ++++++++++++++-----
+ src/panfrost/vulkan/panvk_device.h           |  10 ++
+ src/panfrost/vulkan/panvk_vX_device.c        |  10 ++
+ 4 files changed, 136 insertions(+), 33 deletions(-)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 7d40b2133..0ad18cd46 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -741,9 +741,13 @@ kbase_ts_set_frequency(struct pan_kmod_dev_props *props, uint64_t freq)
+    props->timestamp_cycles_to_ns_factor = 1000000000.0 / freq;
+ }
+ 
++static simple_mtx_t kbase_ts_cal_lock = SIMPLE_MTX_INITIALIZER;
++static bool kbase_ts_cal_done = false;
++static uint64_t kbase_ts_cal_freq = 0;
++
+ static void
+-kbase_calibrate_timestamp_frequency(int fd, bool is_csf,
+-                                    struct pan_kmod_dev_props *props)
++kbase_calibrate_timestamp_frequency_uncached(int fd, bool is_csf,
++                                             struct pan_kmod_dev_props *props)
+ {
+    const char *env = getenv("PANVK_KBASE_TS_CALIBRATE");
+    const int mode = (env && env[0]) ? atoi(env) : -1;
+@@ -847,6 +851,30 @@ kbase_calibrate_timestamp_frequency(int fd, bool is_csf,
+    kbase_ts_set_frequency(props, freq);
+ }
+ 
++static void
++kbase_calibrate_timestamp_frequency(int fd, bool is_csf,
++                                    struct pan_kmod_dev_props *props)
++{
++   const bool use_cache =
++      debug_get_bool_option("PANVK_KBASE_TS_CACHE", true);
++   if (!use_cache) {
++      kbase_calibrate_timestamp_frequency_uncached(fd, is_csf, props);
++      return;
++   }
++
++   simple_mtx_lock(&kbase_ts_cal_lock);
++   if (kbase_ts_cal_done) {
++      if (kbase_ts_cal_freq)
++         kbase_ts_set_frequency(props, kbase_ts_cal_freq);
++      simple_mtx_unlock(&kbase_ts_cal_lock);
++      return;
++   }
++   kbase_calibrate_timestamp_frequency_uncached(fd, is_csf, props);
++   kbase_ts_cal_freq = props->timestamp_frequency;
++   kbase_ts_cal_done = true;
++   simple_mtx_unlock(&kbase_ts_cal_lock);
++}
++
+ /* -------------------------------------------------------------------------
+  * Device creation / destruction
+  * ---------------------------------------------------------------------- */
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index 20ea9df6d..b981f5d25 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -185,47 +185,102 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+ 
+       unsigned size = pan_get_total_stack_size(batch->tlsinfo.tls.size,
+                                                thread_tls_alloc, core_id_range);
+-      /* jm-v7 107: reuse this half's buffer when it is large enough. */
++      /* Driver perf Phase 7 (D2): prefer device-level per-half TLS so
++       * multiple rotating command buffers share 2 halves (PANVK_JM_DEVICE_TLS=0
++       * restores per-cmdbuf allocation). */
++      static int8_t jm_dev_tls_cached = -1;
++      if (unlikely(jm_dev_tls_cached < 0)) {
++         p_atomic_set(&jm_dev_tls_cached,
++                      debug_get_bool_option("PANVK_JM_DEVICE_TLS", true) ? 1 : 0);
++      }
+       const unsigned h = batch->heap_half & 1;
+-      if (panvk_v7_tls_share() && cmdbuf->tls_half[h].tls_ptr &&
+-          cmdbuf->tls_half[h].tls_size >= size) {
+-         batch->tlsinfo.tls.ptr = cmdbuf->tls_half[h].tls_ptr;
+-      } else {
+-         batch->tlsinfo.tls.ptr = panvk_cmd_alloc_tls_mem(cmdbuf, size);
+-         if (batch->tlsinfo.tls.ptr) {
+-            cmdbuf->tls_half[h].tls_ptr = batch->tlsinfo.tls.ptr;
+-            cmdbuf->tls_half[h].tls_size = size;
++      if (p_atomic_read(&jm_dev_tls_cached) && panvk_v7_tls_share()) {
++         simple_mtx_lock(&dev->jm_tls_lock);
++         if (dev->jm_tls_half[h].tls_ptr && dev->jm_tls_half[h].tls_size >= size) {
++            batch->tlsinfo.tls.ptr = dev->jm_tls_half[h].tls_ptr;
++         } else {
++            struct panvk_priv_bo *bo = NULL;
++            uint32_t bo_flags = panvk_device_adjust_bo_flags(
++               dev, PAN_KMOD_BO_FLAG_NO_MMAP | PAN_KMOD_BO_FLAG_NO_ZERO);
++            if (panvk_priv_bo_create(dev, size, bo_flags,
++                                     VK_SYSTEM_ALLOCATION_SCOPE_DEVICE,
++                                     "JM device TLS", &bo) == VK_SUCCESS && bo) {
++               util_dynarray_append(&dev->jm_tls_bos, bo);
++               dev->jm_tls_half[h].tls_ptr = bo->addr.dev;
++               dev->jm_tls_half[h].tls_size = size;
++               batch->tlsinfo.tls.ptr = bo->addr.dev;
++            }
+          }
+-         static unsigned tls_logged;
+-         if (tls_logged < 4) {
+-            tls_logged++;
+-            mesa_logi("panvk: v%u batch TLS %u KiB (stack %u B/thread), "
+-                      "half %u%s", PAN_ARCH, size >> 10,
+-                      batch->tlsinfo.tls.size, h,
+-                      panvk_v7_tls_share() ? ", shared per half" : "");
++         simple_mtx_unlock(&dev->jm_tls_lock);
++      }
++      if (!batch->tlsinfo.tls.ptr) {
++         if (panvk_v7_tls_share() && cmdbuf->tls_half[h].tls_ptr &&
++             cmdbuf->tls_half[h].tls_size >= size) {
++            batch->tlsinfo.tls.ptr = cmdbuf->tls_half[h].tls_ptr;
++         } else {
++            batch->tlsinfo.tls.ptr = panvk_cmd_alloc_tls_mem(cmdbuf, size);
++            if (batch->tlsinfo.tls.ptr) {
++               cmdbuf->tls_half[h].tls_ptr = batch->tlsinfo.tls.ptr;
++               cmdbuf->tls_half[h].tls_size = size;
++            }
++            static unsigned tls_logged;
++            if (tls_logged < 4) {
++               tls_logged++;
++               mesa_logi("panvk: v%u batch TLS %u KiB (stack %u B/thread), "
++                         "half %u%s", PAN_ARCH, size >> 10,
++                         batch->tlsinfo.tls.size, h,
++                         panvk_v7_tls_share() ? ", shared per half" : "");
++            }
+          }
+       }
+    }
+ 
+    if (batch->tlsinfo.wls.size) {
+       assert(batch->wls_total_size);
++      static int8_t jm_dev_wls_cached = -1;
++      if (unlikely(jm_dev_wls_cached < 0)) {
++         p_atomic_set(&jm_dev_wls_cached,
++                      debug_get_bool_option("PANVK_JM_DEVICE_TLS", true) ? 1 : 0);
++      }
+       const unsigned h = batch->heap_half & 1;
+-      if (panvk_v7_tls_share() && cmdbuf->tls_half[h].wls_ptr &&
+-          cmdbuf->tls_half[h].wls_size >= batch->wls_total_size) {
+-         batch->tlsinfo.wls.ptr = cmdbuf->tls_half[h].wls_ptr;
+-      } else {
+-         batch->tlsinfo.wls.ptr =
+-            panvk_cmd_alloc_tls_mem(cmdbuf, batch->wls_total_size);
+-         if (batch->tlsinfo.wls.ptr) {
+-            cmdbuf->tls_half[h].wls_ptr = batch->tlsinfo.wls.ptr;
+-            cmdbuf->tls_half[h].wls_size = batch->wls_total_size;
++      if (p_atomic_read(&jm_dev_wls_cached) && panvk_v7_tls_share()) {
++         simple_mtx_lock(&dev->jm_tls_lock);
++         if (dev->jm_tls_half[h].wls_ptr &&
++             dev->jm_tls_half[h].wls_size >= batch->wls_total_size) {
++            batch->tlsinfo.wls.ptr = dev->jm_tls_half[h].wls_ptr;
++         } else {
++            struct panvk_priv_bo *bo = NULL;
++            uint32_t bo_flags = panvk_device_adjust_bo_flags(
++               dev, PAN_KMOD_BO_FLAG_NO_MMAP | PAN_KMOD_BO_FLAG_NO_ZERO);
++            if (panvk_priv_bo_create(dev, batch->wls_total_size, bo_flags,
++                                     VK_SYSTEM_ALLOCATION_SCOPE_DEVICE,
++                                     "JM device WLS", &bo) == VK_SUCCESS && bo) {
++               util_dynarray_append(&dev->jm_tls_bos, bo);
++               dev->jm_tls_half[h].wls_ptr = bo->addr.dev;
++               dev->jm_tls_half[h].wls_size = batch->wls_total_size;
++               batch->tlsinfo.wls.ptr = bo->addr.dev;
++            }
+          }
+-         static unsigned wls_logged;
+-         if (wls_logged < 4) {
+-            wls_logged++;
+-            mesa_logi("panvk: v%u batch WLS %u KiB, half %u%s", PAN_ARCH,
+-                      (unsigned)(batch->wls_total_size >> 10), h,
+-                      panvk_v7_tls_share() ? ", shared per half" : "");
++         simple_mtx_unlock(&dev->jm_tls_lock);
++      }
++      if (!batch->tlsinfo.wls.ptr) {
++         if (panvk_v7_tls_share() && cmdbuf->tls_half[h].wls_ptr &&
++             cmdbuf->tls_half[h].wls_size >= batch->wls_total_size) {
++            batch->tlsinfo.wls.ptr = cmdbuf->tls_half[h].wls_ptr;
++         } else {
++            batch->tlsinfo.wls.ptr =
++               panvk_cmd_alloc_tls_mem(cmdbuf, batch->wls_total_size);
++            if (batch->tlsinfo.wls.ptr) {
++               cmdbuf->tls_half[h].wls_ptr = batch->tlsinfo.wls.ptr;
++               cmdbuf->tls_half[h].wls_size = batch->wls_total_size;
++            }
++            static unsigned wls_logged;
++            if (wls_logged < 4) {
++               wls_logged++;
++               mesa_logi("panvk: v%u batch WLS %u KiB, half %u%s", PAN_ARCH,
++                         (unsigned)(batch->wls_total_size >> 10), h,
++                         panvk_v7_tls_share() ? ", shared per half" : "");
++            }
+          }
+       }
+    }
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 061022198..a80f3d6fd 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -235,6 +235,16 @@ struct panvk_device {
+    bool gpu_prerast_wanted;
+    bool gpu_prerast_tess_wanted;
+    simple_mtx_t gpu_prerast_lock;
++
++   /* Driver perf Phase 7 (D2, PANVK_JM_DEVICE_TLS): device-level grow-only
++    * per-half TLS/WLS buffers for JM (v6/v7/v9) so multiple rotating DXVK
++    * command buffers share 2 halves instead of allocating per command buffer. */
++   simple_mtx_t jm_tls_lock;
++   struct {
++      uint64_t tls_ptr, wls_ptr;
++      uint64_t tls_size, wls_size;
++   } jm_tls_half[2];
++   struct util_dynarray jm_tls_bos;
+    /* struct panvk_gpu_prerast_syncs */
+    struct panvk_priv_bo *gpu_prerast_syncs;
+    /* CSF tessellation fast paths, read once at device creation so that a
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index 832ea58d7..8d91a9764 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -1030,6 +1030,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+    device->gpu_prerast_tess_wanted =
+       device->vk.enabled_features.tessellationShader;
+    simple_mtx_init(&device->gpu_prerast_lock, mtx_plain);
++   simple_mtx_init(&device->jm_tls_lock, mtx_plain);
++   util_dynarray_init(&device->jm_tls_bos, NULL);
+    device->tess_opt.fuse = debug_get_num_option("PANVK_TESS_FUSE", 1) != 0;
+    device->tess_opt.fuse_gen_max =
+       debug_get_num_option("PANVK_TESS_FUSE_GEN_MAX", 64);
+@@ -1330,6 +1332,10 @@ err_free_precomp:
+    panvk_precomp_cleanup(device);
+ err_free_priv_bos:
+    panvk_device_cleanup_tls(device);
++   util_dynarray_foreach(&device->jm_tls_bos, struct panvk_priv_bo *, bo)
++      panvk_priv_bo_unref(*bo);
++   util_dynarray_fini(&device->jm_tls_bos);
++   simple_mtx_destroy(&device->jm_tls_lock);
+    panvk_priv_bo_unref(device->gpu_prerast_syncs);
+    panvk_pool_free_mem(&device->gpu_prerast_tess_arena2);
+    panvk_pool_free_mem(&device->gpu_prerast_tess_arena);
+@@ -1415,6 +1421,10 @@ panvk_per_arch(destroy_device)(struct panvk_device *device,
+    panvk_priv_bo_unref(device->tiler_heap2);
+    panvk_priv_bo_unref(device->sample_positions);
+    panvk_device_cleanup_tls(device);
++   util_dynarray_foreach(&device->jm_tls_bos, struct panvk_priv_bo *, bo)
++      panvk_priv_bo_unref(*bo);
++   util_dynarray_fini(&device->jm_tls_bos);
++   simple_mtx_destroy(&device->jm_tls_lock);
+    panvk_priv_bo_unref(device->gpu_prerast_syncs);
+    panvk_pool_free_mem(&device->gpu_prerast_tess_arena2);
+    panvk_pool_free_mem(&device->gpu_prerast_tess_arena);
+-- 
+2.39.5
+

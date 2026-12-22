@@ -1,0 +1,130 @@
+From d342a23896882bbae34547673bd02124bf572c0d Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Mon, 21 Dec 2026 12:47:00 +0000
+Subject: [PATCH] panvk: perf Phase 8 (M2 push-constant memcmp, CSF flush_id
+ self-wait)
+
+- M2 (panvk_vX_cmd_push_constant.c): memcmp push-constant bytes before
+  dirtying VS/FS/compute push uniforms and copying in CmdPushConstants2KHR,
+  avoiding FAU block reallocation and sysval repacking when values are
+  unchanged across draws/dispatches on all Mali arches (v6-v14).
+  Knob: PANVK_PUSH_CMP=1 (=0 restores).
+- CSF flush_id self-wait (csf/panvk_vX_gpu_queue.c): keep flush_id intact
+  when wait_seqnos[i] only references the entry's own subqueue (which emits
+  no SYNC_WAIT because entries on the same ring execute in order), allowing
+  hardware to elide redundant pre-CALL L2/LSC cache flushes on v10-v14.
+  Knob: PANVK_CSF_FLUSH_ID_SELF=1 (=0 restores).
+---
+ src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c  | 24 ++++++++++++--
+ .../vulkan/panvk_vX_cmd_push_constant.c       | 32 +++++++++++++++++--
+ 2 files changed, 51 insertions(+), 5 deletions(-)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 643061782..dd88eae9a 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -105,6 +105,20 @@ kbase_tiler_heap_renew_interval(void)
+    return interval;
+ }
+ 
++static bool
++kbase_flush_id_self_enabled(void)
++{
++   static int cached = -1;
++   int v = p_atomic_read_relaxed(&cached);
++
++   if (v < 0) {
++      v = debug_get_bool_option("PANVK_CSF_FLUSH_ID_SELF", true) ? 1 : 0;
++      p_atomic_set(&cached, v);
++   }
++
++   return v != 0;
++}
++
+ static uint64_t
+ kbase_tiler_heap_renew_work(void)
+ {
+@@ -622,9 +636,15 @@ kbase_subqueue_emit_job(struct panvk_gpu_queue *queue, uint32_t subqueue,
+    for (uint32_t i = 0; wait_seqnos && i < PANVK_SUBQUEUE_COUNT; i++) {
+       if (!wait_seqnos[i])
+          continue;
+-      flush_id = 0;
+-      if (i == subqueue)
++      /* Self-subqueue waits emit no SYNC_WAIT because entries on the same ring
++       * execute in order; keep flush_id so hardware can still elide redundant
++       * pre-CALL cache flushes (PANVK_CSF_FLUSH_ID_SELF=0 restores). */
++      if (i == subqueue) {
++         if (!kbase_flush_id_self_enabled())
++            flush_id = 0;
+          continue;
++      }
++      flush_id = 0;
+       cs_move64_to(&b, addr64, kbase_subqueue_seqno_dev_addr(queue, i));
+       cs_move64_to(&b, val64, wait_seqnos[i] - 1);
+       cs_sync64_wait(&b, false, MALI_CS_CONDITION_GREATER, val64, addr64);
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+index 0e8eebd83..3b9dcd26a 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+@@ -3,6 +3,11 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <string.h>
++
++#include "util/u_atomic.h"
++#include "util/u_debug.h"
++
+ #include "panvk_cmd_alloc.h"
+ #include "panvk_cmd_buffer.h"
+ #include "panvk_entrypoints.h"
+@@ -106,6 +111,20 @@ panvk_per_arch(cmd_prepare_gs_push_uniforms)(
+ }
+ #endif
+ 
++static bool
++panvk_push_cmp_enabled(void)
++{
++   static int cached = -1;
++   int v = p_atomic_read_relaxed(&cached);
++
++   if (v < 0) {
++      v = debug_get_bool_option("PANVK_PUSH_CMP", true) ? 1 : 0;
++      p_atomic_set(&cached, v);
++   }
++
++   return v != 0;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdPushConstants2KHR)(
+    VkCommandBuffer commandBuffer,
+@@ -113,6 +132,16 @@ panvk_per_arch(CmdPushConstants2KHR)(
+ {
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+ 
++   uint8_t *data =
++      (uint8_t *)cmdbuf->state.push_constants.data + pPushConstantsInfo->offset;
++
++   /* Perf review M2: avoid dirtying push uniforms (which allocates a new FAU
++    * block and repacks sysvals) when the push-constant bytes are unchanged.
++    * PANVK_PUSH_CMP=0 restores unconditional dirtying. */
++   if (panvk_push_cmp_enabled() &&
++       memcmp(data, pPushConstantsInfo->pValues, pPushConstantsInfo->size) == 0)
++      return;
++
+    if (pPushConstantsInfo->stageFlags &
+        (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT |
+         VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT |
+@@ -125,8 +154,5 @@ panvk_per_arch(CmdPushConstants2KHR)(
+    if (pPushConstantsInfo->stageFlags & VK_SHADER_STAGE_COMPUTE_BIT)
+       compute_state_set_dirty(cmdbuf, PUSH_UNIFORMS);
+ 
+-   uint8_t *data =
+-      (uint8_t *)cmdbuf->state.push_constants.data + pPushConstantsInfo->offset;
+-
+    memcpy(data, pPushConstantsInfo->pValues, pPushConstantsInfo->size);
+ }
+-- 
+2.39.5
+

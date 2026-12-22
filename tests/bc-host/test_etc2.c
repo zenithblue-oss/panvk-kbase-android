@@ -12,6 +12,8 @@
 #include "etc2_new.h"
 #include "pics.h"
 #include "etc_ref.h"
+#include "panvk_bc_eac_lut.h"
+static uint32_t g_eac_lut[PANVK_BC_EAC_KINDS][2 * PANVK_BC_EAC_KEYS];
 
 static int fails;
 #define FAIL(...)                                                            \
@@ -168,6 +170,8 @@ int
 main(int argc, char **argv)
 {
    uint opts = argc > 1 ? strtoul(argv[1], NULL, 0) : 0x30000;
+   for (int k = 0; k < PANVK_BC_EAC_KINDS; k++)
+      panvk_bc_eac_expand(k, g_eac_lut[k]);
 
    check_bits();
    check_rgb();
@@ -222,6 +226,7 @@ main(int argc, char **argv)
             }
             transcode_block(XC_BC2, q0, q1, c0, c1, opts);
             sse[2] += eac_err(g_out0, g_out1, 0, bv);
+            xc_eac_lut = g_eac_lut[0];
             transcode_block(XC_BC3, a0, a1, c0, c1, opts);
             bc_decode_rgtc(a0, a1, false, 0);
             sse[3] += eac_err(g_out0, g_out1, 0, NULL);
@@ -229,6 +234,7 @@ main(int argc, char **argv)
                /* SNORM: the same picture shifted by -128 (both endpoint
                 * bytes XOR 0x80). */
                uint s0 = k == 2 ? a0 ^ 0x8080u : a0;
+               xc_eac_lut = g_eac_lut[k];
                transcode_block(k == 1 ? XC_BC4_U : XC_BC4_S, s0, a1, 0, 0, opts);
                bc_decode_rgtc(s0, a1, k == 2, k);
                double sc = ref_eac_scale(k);

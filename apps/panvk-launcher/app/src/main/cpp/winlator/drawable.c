@@ -97,7 +97,7 @@ Java_com_winlator_xserver_Drawable_copyArea(JNIEnv *env, jclass obj, jshort srcX
     jlong srcLength = (*env)->GetDirectBufferCapacity(env, srcData);
     jlong dstLength = (*env)->GetDirectBufferCapacity(env, dstData);
 
-    if (srcX != 0 || srcY != 0 || dstX != 0 || dstY != 0 || srcLength != dstLength) {
+    if (srcX != 0 || srcY != 0 || dstX != 0 || dstY != 0 || srcStride != dstStride || srcLength != dstLength) {
         int copyAmount = width * 4;
         for (int16_t y = 0; y < height; y++) {
             memcpy(dstDataAddr + (dstX + (y + dstY) * dstStride) * 4, srcDataAddr + (srcX + (y + srcY) * srcStride) * 4, copyAmount);

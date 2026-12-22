@@ -1,0 +1,2065 @@
+diff --git a/bin/git_sha1_gen.py b/bin/git_sha1_gen.py
+index a457b310d..569391169 100644
+--- a/bin/git_sha1_gen.py
++++ b/bin/git_sha1_gen.py
+@@ -45,6 +45,15 @@ args = parser.parse_args()
+ 
+ git_sha1 = os.environ.get('MESA_GIT_SHA1_OVERRIDE', get_git_sha1())[:10]
+ if git_sha1:
+-    write_if_different('#define MESA_GIT_SHA1 " (git-' + git_sha1 + ')"')
++    # PanVK-kbase: last applied jm-v7-wip patch (written by prepare-rc5-tree.sh) and build date
++    import datetime
++    extra = ''
++    try:
++        with open(os.path.join(os.path.dirname(sys.argv[0]), '..', '.panvk-patchlevel')) as f:
++            extra = ', ' + f.read().strip()
++    except OSError:
++        pass
++    extra += ', ' + datetime.date.today().isoformat()
++    write_if_different('#define MESA_GIT_SHA1 " (git-' + git_sha1 + extra + ')"')
+ else:
+     write_if_different('#define MESA_GIT_SHA1 ""')
+diff --git a/meson.build b/meson.build
+index b786bb174..e3cd25405 100644
+--- a/meson.build
++++ b/meson.build
+@@ -352,6 +352,21 @@ if freedreno_kmds.length() != 0 and freedreno_kmds != [ 'msm' ] and with_freedre
+   endif
+ endif
+ 
++panfrost_kmds = get_option('panfrost-kmds')
++if (with_gallium_panfrost or with_panfrost_vk) and panfrost_kmds.length() == 0
++  error('At least one Panfrost KMD must be enabled when building Panfrost.')
++endif
++
++if panfrost_kmds.contains('panfrost')
++  pre_args += '-DHAVE_PAN_KMOD_PANFROST'
++endif
++if panfrost_kmds.contains('panthor')
++  pre_args += '-DHAVE_PAN_KMOD_PANTHOR'
++endif
++if panfrost_kmds.contains('kbase')
++  pre_args += '-DHAVE_PAN_KMOD_KBASE'
++endif
++
+ # This has to be below the freedreno_kmds check since that can change system_has_kms_drm
+ with_gallium_kmsro = with_gallium_drm or (system_has_kms_drm and with_gallium_zink)
+ 
+@@ -2453,6 +2468,18 @@ if with_platform_x11
+   if with_xlib_lease
+     dep_xlib_xrandr = dependency('xrandr', version : dep_xlib_xrandr_version)
+   endif
++  if with_platform_android and with_any_vk
++    dep_xcb = dep_xcb.partial_dependency(compile_args : true, includes : true)
++    dep_xcb_xrandr = dep_xcb_xrandr.partial_dependency(compile_args : true, includes : true)
++    dep_x11_xcb = dep_x11_xcb.partial_dependency(compile_args : true, includes : true)
++    dep_xcb_dri3 = dep_xcb_dri3.partial_dependency(compile_args : true, includes : true)
++    dep_xcb_present = dep_xcb_present.partial_dependency(compile_args : true, includes : true)
++    dep_xcb_shm = dep_xcb_shm.partial_dependency(compile_args : true, includes : true)
++    dep_xcb_sync = dep_xcb_sync.partial_dependency(compile_args : true, includes : true)
++    dep_xcb_xfixes = dep_xcb_xfixes.partial_dependency(compile_args : true, includes : true)
++    dep_xshmfence = dep_xshmfence.partial_dependency(compile_args : true, includes : true)
++    pre_args += '-DWSI_X11_DLOPEN'
++  endif
+ endif
+ 
+ if with_dri
+diff --git a/meson.options b/meson.options
+index f3b9e887c..9b3c98aa3 100644
+--- a/meson.options
++++ b/meson.options
+@@ -213,6 +213,15 @@ option(
+                 'gallium and vulkan driver',
+ )
+ 
++option(
++  'panfrost-kmds',
++  type : 'array',
++  value : ['panfrost', 'panthor'],
++  choices : ['panfrost', 'panthor', 'kbase'],
++  description : 'List of kernel-mode drivers to enable for panfrost ' +
++                'gallium and vulkan driver',
++)
++
+ option(
+   'amd-options',
+   type : 'array',
+diff --git a/src/compiler/nir/meson.build b/src/compiler/nir/meson.build
+index 9dd152324..8c83844e3 100644
+--- a/src/compiler/nir/meson.build
++++ b/src/compiler/nir/meson.build
+@@ -289,6 +289,7 @@ else
+   'nir_opt_licm.c',
+   'nir_opt_load_skip_helpers.c',
+   'nir_opt_load_store_vectorize.c',
++  'nir_opt_vectorize_robust_ssbo_loads.c',
+   'nir_opt_loop.c',
+   'nir_opt_loop_unroll.c',
+   'nir_opt_memcpy.c',
+diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
+index 5a1e51a4b..0737fed3a 100644
+--- a/src/compiler/nir/nir.h
++++ b/src/compiler/nir/nir.h
+@@ -6156,6 +6156,7 @@ typedef struct nir_load_store_vectorize_options {
+ } nir_load_store_vectorize_options;
+ 
+ bool nir_opt_load_store_vectorize(nir_shader *shader, const nir_load_store_vectorize_options *options);
++bool nir_opt_vectorize_robust_ssbo_loads(nir_shader *shader);
+ bool nir_opt_load_store_update_alignments(nir_shader *shader);
+ 
+ typedef bool (*nir_lower_shader_calls_should_remat_func)(nir_instr *instr, void *data);
+diff --git a/src/compiler/nir/nir_lower_io.c b/src/compiler/nir/nir_lower_io.c
+index aa8f26cd0..0505b3e5b 100644
+--- a/src/compiler/nir/nir_lower_io.c
++++ b/src/compiler/nir/nir_lower_io.c
+@@ -1123,6 +1123,7 @@ nir_get_io_offset_src_number(const nir_intrinsic_instr *instr)
+    case nir_intrinsic_store_ssbo_intel:
+    case nir_intrinsic_store_global_amd:
+    case nir_intrinsic_global_atomic_amd:
++   case nir_intrinsic_load_attr_pan:
+       return 2;
+    case nir_intrinsic_load_ssbo_ir3:
+       /* This intrinsic has 2 offsets (src1 bytes, src2 dwords), we return the
+diff --git a/src/compiler/nir/nir_opt_load_store_vectorize.c b/src/compiler/nir/nir_opt_load_store_vectorize.c
+index 61ceec422..44e787fba 100644
+--- a/src/compiler/nir/nir_opt_load_store_vectorize.c
++++ b/src/compiler/nir/nir_opt_load_store_vectorize.c
+@@ -1445,6 +1445,15 @@ check_for_robustness(struct vectorize_ctx *ctx, struct entry *low, uint64_t high
+    if (low->info->base_src < 0)
+       return true;
+ 
++   nir_def *base = low->intrin->src[low->info->base_src].ssa;
++   if (base->bit_size == 32 && base->num_components == 1 &&
++       high_offset <= UINT32_MAX && get_offset_scale(low) == 1 &&
++       (!nir_intrinsic_has_base(low->intrin) ||
++        nir_intrinsic_base(low->intrin) == 0) &&
++       !nir_addition_might_overflow(ctx->shader, &ctx->uub_ht,
++                                    nir_get_scalar(base, 0), high_offset))
++      return false;
++
+    /* Second, use information about the factors from address calculation (offset_defs_mul). These
+     * are not guaranteed to be power-of-2.
+     */
+diff --git a/src/compiler/nir/nir_opt_vectorize_robust_ssbo_loads.c b/src/compiler/nir/nir_opt_vectorize_robust_ssbo_loads.c
+new file mode 100644
+index 000000000..d3c8f5807
+--- /dev/null
++++ b/src/compiler/nir/nir_opt_vectorize_robust_ssbo_loads.c
+@@ -0,0 +1,395 @@
++#include "nir.h"
++#include "nir_builder.h"
++
++#include "util/u_dynarray.h"
++
++struct robust_ssbo_load {
++   nir_intrinsic_instr *instr;
++   nir_def *resource;
++   nir_def *base;
++   uint32_t offset;
++   uint32_t scale;
++   bool handled;
++};
++
++static bool
++parse_offset_scaled(nir_def *offset, uint32_t scale, nir_def **base,
++                    uint32_t *add, uint32_t *out_scale);
++
++static bool
++const_u32(nir_def *def, uint32_t *value)
++{
++   nir_const_value *constant = nir_src_as_const_value(nir_src_for_ssa(def));
++   if (!constant || def->bit_size != 32 || def->num_components != 1)
++      return false;
++
++   *value = constant->u32;
++   return true;
++}
++
++static bool
++const_src_u32(const nir_alu_src *src, uint32_t *value)
++{
++   if (src->swizzle[0] != 0 || !src->src.ssa ||
++       src->src.ssa->num_components != 1)
++      return false;
++
++   return const_u32(src->src.ssa, value);
++}
++
++static bool
++parse_offset_src(const nir_alu_src *src, uint32_t scale, nir_def **base,
++                 uint32_t *add, uint32_t *out_scale)
++{
++   if (src->swizzle[0] != 0 || !src->src.ssa ||
++       src->src.ssa->num_components != 1)
++      return false;
++
++   return parse_offset_scaled(src->src.ssa, scale, base, add, out_scale);
++}
++
++static bool
++parse_offset_scaled(nir_def *offset, uint32_t scale, nir_def **base,
++                    uint32_t *add, uint32_t *out_scale)
++{
++   uint32_t constant;
++   if (const_u32(offset, &constant)) {
++      *base = NULL;
++      *add = constant * scale;
++      *out_scale = scale;
++      return true;
++   }
++
++   if (offset->bit_size != 32 || offset->num_components != 1 ||
++       !nir_def_is_alu(offset)) {
++      *base = offset;
++      *add = 0;
++      *out_scale = scale;
++      return offset->bit_size == 32 && offset->num_components == 1;
++   }
++
++   nir_alu_instr *alu = nir_def_as_alu(offset);
++   uint32_t c0, c1;
++   switch (alu->op) {
++   case nir_op_iadd:
++      if (const_src_u32(&alu->src[0], &c0) &&
++          !const_src_u32(&alu->src[1], &c1) &&
++          parse_offset_src(&alu->src[1], scale, base, add, out_scale)) {
++         *add += c0 * scale;
++         return true;
++      }
++      if (const_src_u32(&alu->src[1], &c1) &&
++          !const_src_u32(&alu->src[0], &c0) &&
++          parse_offset_src(&alu->src[0], scale, base, add, out_scale)) {
++         *add += c1 * scale;
++         return true;
++      }
++      if (const_src_u32(&alu->src[0], &c0) &&
++          const_src_u32(&alu->src[1], &c1)) {
++         *base = NULL;
++         *add = (c0 + c1) * scale;
++         *out_scale = scale;
++         return true;
++      }
++      break;
++
++   case nir_op_imul:
++      if (const_src_u32(&alu->src[0], &c0) &&
++          !const_src_u32(&alu->src[1], &c1))
++         return parse_offset_src(&alu->src[1], scale * c0, base, add,
++                                 out_scale);
++      if (const_src_u32(&alu->src[1], &c1) &&
++          !const_src_u32(&alu->src[0], &c0))
++         return parse_offset_src(&alu->src[0], scale * c1, base, add,
++                                 out_scale);
++      break;
++
++   case nir_op_ishl:
++      if (const_src_u32(&alu->src[1], &c1) &&
++          !const_src_u32(&alu->src[0], &c0) && c1 < 32)
++         return parse_offset_src(&alu->src[0], scale << c1, base, add,
++                                 out_scale);
++      break;
++
++   default:
++      break;
++   }
++
++   *base = offset;
++   *add = 0;
++   *out_scale = scale;
++   return true;
++}
++
++static bool
++parse_offset(nir_def *offset, nir_def **base, uint32_t *add,
++             uint32_t *scale)
++{
++   return parse_offset_scaled(offset, 1, base, add, scale);
++}
++
++static bool
++has_unsafe_memory(nir_shader *shader)
++{
++   nir_foreach_function_impl(impl, shader) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++
++            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++            if (nir_intrinsic_writes_external_memory(intr) ||
++                intr->intrinsic == nir_intrinsic_barrier)
++               return true;
++         }
++      }
++   }
++
++   return false;
++}
++
++static bool
++is_eligible(const struct robust_ssbo_load *load)
++{
++   nir_intrinsic_instr *instr = load->instr;
++   if (instr->intrinsic != nir_intrinsic_load_ssbo ||
++       instr->def.bit_size != 32 || instr->def.num_components != 1 ||
++       nir_intrinsic_offset_shift(instr) != 0 ||
++       nir_intrinsic_align(instr) < 4 ||
++       (load->scale != 1 && load->scale != 4))
++      return false;
++
++   enum gl_access_qualifier access = nir_intrinsic_access(instr);
++   return (access & (ACCESS_NON_WRITEABLE | ACCESS_CAN_REORDER)) ==
++             (ACCESS_NON_WRITEABLE | ACCESS_CAN_REORDER) &&
++          !(access & (ACCESS_VOLATILE | ACCESS_COHERENT | ACCESS_ATOMIC |
++                      ACCESS_KEEP_SCALAR));
++}
++
++static bool
++same_group(const struct robust_ssbo_load *a, const struct robust_ssbo_load *b)
++{
++   return a->instr->instr.block == b->instr->instr.block &&
++          a->resource == b->resource && a->base == b->base &&
++          a->scale == b->scale &&
++          nir_intrinsic_access(a->instr) == nir_intrinsic_access(b->instr);
++}
++
++static bool
++def_dominates_instr(nir_def *def, nir_instr *instr)
++{
++   nir_instr *def_instr = nir_def_instr(def);
++   if (!nir_block_dominates(def_instr->block, instr->block))
++      return false;
++   return def_instr->block != instr->block ||
++          def_instr == instr || nir_instr_is_before(def_instr, instr);
++}
++
++static bool
++find_group(struct robust_ssbo_load *loads, unsigned count,
++           struct robust_ssbo_load *group[4], unsigned *group_count)
++{
++   for (unsigned i = 0; i < count; i++) {
++      if (loads[i].handled || !is_eligible(&loads[i]))
++         continue;
++
++      if (loads[i].offset >= 4) {
++         bool has_previous = false;
++         for (unsigned j = 0; j < count; j++) {
++            if (!loads[j].handled && is_eligible(&loads[j]) &&
++                same_group(&loads[i], &loads[j]) &&
++                loads[j].offset == loads[i].offset - 4) {
++               has_previous = true;
++               break;
++            }
++         }
++         if (has_previous)
++            continue;
++      }
++
++      unsigned best = 0;
++      struct robust_ssbo_load *candidate[4] = { NULL };
++      for (unsigned n = 2; n <= 4; n++) {
++         if (loads[i].offset > UINT32_MAX - 4 * (n - 1))
++            break;
++
++         bool found_all = true;
++         for (unsigned c = 0; c < n; c++) {
++            candidate[c] = NULL;
++            uint32_t wanted = loads[i].offset + 4 * c;
++            for (unsigned j = 0; j < count; j++) {
++               if (!loads[j].handled && is_eligible(&loads[j]) &&
++                   same_group(&loads[i], &loads[j]) &&
++                   loads[j].offset == wanted) {
++                  candidate[c] = &loads[j];
++                  break;
++               }
++            }
++            if (!candidate[c]) {
++               found_all = false;
++               break;
++            }
++         }
++
++         if (!found_all)
++            break;
++         best = n;
++         for (unsigned c = 0; c < n; c++)
++            group[c] = candidate[c];
++      }
++
++      if (best) {
++         *group_count = best;
++         return true;
++      }
++   }
++
++   return false;
++}
++
++static bool
++transform_group(nir_shader *shader, struct robust_ssbo_load *group[4],
++                unsigned count)
++{
++   struct robust_ssbo_load *first = group[0];
++   nir_intrinsic_instr *earliest = first->instr;
++   for (unsigned i = 1; i < count; i++) {
++      if (nir_instr_is_before(&group[i]->instr->instr, &earliest->instr))
++         earliest = group[i]->instr;
++   }
++
++   if ((first->base && !def_dominates_instr(first->base, &earliest->instr)) ||
++       !def_dominates_instr(first->resource, &earliest->instr))
++      return false;
++
++   nir_builder b = nir_builder_create(nir_cf_node_get_function(&earliest->instr.block->cf_node));
++   b.cursor = nir_before_instr(&earliest->instr);
++
++   nir_def *low = first->base;
++   if (!low)
++      low = nir_imm_int(&b, first->offset);
++   else {
++      if (first->scale != 1)
++         low = nir_imul_imm(&b, low, first->scale);
++      if (first->offset)
++         low = nir_iadd_imm(&b, low, first->offset);
++   }
++
++   unsigned bytes = 4 * count;
++   nir_def *size = nir_get_ssbo_size(&b, 32, first->resource,
++                                     .access = nir_intrinsic_access(first->instr));
++   nir_def *size_minus_bytes = nir_iadd_imm(&b, size, -bytes);
++   nir_def *valid = nir_iand(&b, nir_uge_imm(&b, size, bytes),
++                             nir_uge(&b, size_minus_bytes, low));
++   nir_if *if_stmt = nir_push_if(&b, valid);
++   nir_def *wide = nir_load_ssbo(&b, count, 32, first->resource, low,
++                                 .access = nir_intrinsic_access(first->instr),
++                                 .align_mul = 4, .align_offset = 0,
++                                 .offset_shift = 0);
++   nir_def *wide_channels[4];
++   for (unsigned i = 0; i < count; i++)
++      wide_channels[i] = nir_channel(&b, wide, i);
++
++   nir_push_else(&b, if_stmt);
++   nir_def *scalar[4];
++   for (unsigned i = 0; i < count; i++) {
++      nir_intrinsic_instr *clone = nir_instr_as_intrinsic(
++         nir_instr_clone(shader, &group[i]->instr->instr));
++      nir_def *offset = group[i]->base;
++      if (!offset)
++         offset = nir_imm_int(&b, group[i]->offset);
++      else {
++         if (group[i]->scale != 1)
++            offset = nir_imul_imm(&b, offset, group[i]->scale);
++         if (group[i]->offset)
++            offset = nir_iadd_imm(&b, offset, group[i]->offset);
++      }
++      clone->src[1] = nir_src_for_ssa(offset);
++      nir_builder_instr_insert(&b, &clone->instr);
++      scalar[i] = &clone->def;
++   }
++   nir_pop_if(&b, NULL);
++
++   for (unsigned i = 0; i < count; i++) {
++      nir_def *value = nir_if_phi(&b, wide_channels[i], scalar[i]);
++      nir_def_rewrite_uses(&group[i]->instr->def, value);
++      nir_instr_remove(&group[i]->instr->instr);
++      group[i]->handled = true;
++   }
++
++   return true;
++}
++
++bool
++nir_opt_vectorize_robust_ssbo_loads(nir_shader *shader)
++{
++   if (shader->info.stage != MESA_SHADER_FRAGMENT || has_unsafe_memory(shader))
++      return false;
++
++   bool progress = false;
++   nir_foreach_function_impl(impl, shader) {
++      nir_metadata_require(impl, nir_metadata_dominance);
++      struct util_dynarray candidates;
++      util_dynarray_init(&candidates, shader);
++
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++
++            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++            if (intr->intrinsic != nir_intrinsic_load_ssbo ||
++                intr->def.bit_size != 32 || intr->def.num_components != 1)
++               continue;
++            if (!block->cf_node.parent ||
++                block->cf_node.parent->type != nir_cf_node_function)
++               continue;
++
++            nir_def *base;
++            uint32_t offset, scale;
++            if (!parse_offset(intr->src[1].ssa, &base, &offset, &scale))
++               continue;
++
++            struct robust_ssbo_load *load = util_dynarray_grow(
++               &candidates, struct robust_ssbo_load, 1);
++            *load = (struct robust_ssbo_load){
++               .instr = intr,
++               .resource = intr->src[0].ssa,
++               .base = base,
++               .offset = offset,
++               .scale = scale,
++            };
++         }
++      }
++
++      struct robust_ssbo_load *loads = util_dynarray_begin(&candidates);
++      unsigned count = util_dynarray_num_elements(&candidates,
++                                                  struct robust_ssbo_load);
++      struct robust_ssbo_load *group[4];
++      unsigned group_count;
++      while (find_group(loads, count, group, &group_count)) {
++         if (transform_group(shader, group, group_count)) {
++            progress = true;
++            nir_metadata_invalidate(shader);
++            nir_metadata_require(impl, nir_metadata_dominance);
++         } else {
++            for (unsigned i = 0; i < group_count; i++)
++               group[i]->handled = true;
++         }
++
++         for (unsigned i = 0; i < count; i++) {
++            if (loads[i].handled)
++               continue;
++            loads[i].resource = loads[i].instr->src[0].ssa;
++            if (!parse_offset(loads[i].instr->src[1].ssa, &loads[i].base,
++                              &loads[i].offset, &loads[i].scale))
++               loads[i].handled = true;
++         }
++      }
++      util_dynarray_fini(&candidates);
++   }
++
++   if (progress)
++      nir_metadata_invalidate(shader);
++   return progress;
++}
+diff --git a/src/loader/loader_dri_helper.c b/src/loader/loader_dri_helper.c
+index 5d6a3dddc..417335372 100644
+--- a/src/loader/loader_dri_helper.c
++++ b/src/loader/loader_dri_helper.c
+@@ -223,6 +223,12 @@ loader_update_screen_resources(struct loader_screen_resources *res)
+    xcb_randr_get_screen_resources_current_reply_t *reply =
+       xcb_randr_get_screen_resources_current_reply(res->conn, cookie, NULL);
+ 
++   /* No RandR 1.3 on the server, or the connection failed: keep what we had. */
++   if (!reply) {
++      mtx_unlock(&res->mtx);
++      return false;
++   }
++
+    xcb_randr_crtc_t *new_crtcs =
+       xcb_randr_get_screen_resources_current_crtcs(reply);
+ 
+diff --git a/src/poly/cl/tessellator.h b/src/poly/cl/tessellator.h
+index 06d03774e..484115b2b 100644
+--- a/src/poly/cl/tessellator.h
++++ b/src/poly/cl/tessellator.h
+@@ -90,6 +90,8 @@ struct INDEX_PATCH_CONTEXT2 {
+ struct CHWTessellator {
+    enum poly_tess_mode mode;
+    uint index_bias;
++   /* POLY_TESS_CCW_INLINE: write triangles counter-clockwise. */
++   bool swap_winding;
+ 
+    // array where we will store u/v's for the points we generate
+    global struct poly_tess_point *Point;
+@@ -108,6 +110,19 @@ struct CHWTessellator {
+    struct INDEX_PATCH_CONTEXT2 IndexPatchCtx2;
+ };
+ 
++/* The per-edge and per-axis arrays below stay in registers only while every
++ * index is a constant. The edge and ring loops hold nested loops, so they are
++ * not unrolled, and one array[edge] there puts the whole array in thread
++ * local storage, read back from memory in the innermost generation loops.
++ * These read an element through selects instead.
++ */
++#define TESS_SEL2(a, i, f) ((i) ? (a)[1] f : (a)[0] f)
++#define TESS_SEL3(a, i, f)                                                     \
++   ((i) == 0 ? (a)[0] f : (i) == 1 ? (a)[1] f : (a)[2] f)
++#define TESS_SEL4(a, i, f)                                                     \
++   ((i) < 2 ? ((i) == 0 ? (a)[0] f : (a)[1] f)                                 \
++            : ((i) == 2 ? (a)[2] f : (a)[3] f))
++
+ #define FXP_INTEGER_BITS  15
+ #define FXP_FRACTION_BITS 16
+ #define FXP_FRACTION_MASK 0x0000ffff
+@@ -269,33 +284,80 @@ fxpFloor(const FXP input)
+    return (input & FXP_INTEGER_MASK);
+ }
+ 
++/* Single exit: an early return leaves the inlined return value variable
++ * unwritten on some paths, and once the ifs are flattened to selects that
++ * stale value is carried around every enclosing loop (one register each).
++ */
+ static inline int
+ PatchIndexValue(private struct CHWTessellator *ctx, int index)
+ {
++   int r = index;
++
+    if (ctx->bUsingPatchedIndices) {
+       // assumed remapped outide indices are > remapped inside vertices
+       if (index >= ctx->IndexPatchCtx.outsidePointIndexPatchBase) {
+-         if (index == ctx->IndexPatchCtx.outsidePointIndexBadValue)
+-            return ctx->IndexPatchCtx.outsidePointIndexReplacementValue;
+-         else
+-            return index + ctx->IndexPatchCtx.outsidePointIndexDeltaToRealValue;
++         r = index == ctx->IndexPatchCtx.outsidePointIndexBadValue
++                ? ctx->IndexPatchCtx.outsidePointIndexReplacementValue
++                : index + ctx->IndexPatchCtx.outsidePointIndexDeltaToRealValue;
+       } else {
+-         if (index == ctx->IndexPatchCtx.insidePointIndexBadValue)
+-            return ctx->IndexPatchCtx.insidePointIndexReplacementValue;
+-         else
+-            return index + ctx->IndexPatchCtx.insidePointIndexDeltaToRealValue;
++         r = index == ctx->IndexPatchCtx.insidePointIndexBadValue
++                ? ctx->IndexPatchCtx.insidePointIndexReplacementValue
++                : index + ctx->IndexPatchCtx.insidePointIndexDeltaToRealValue;
+       }
+    } else if (ctx->bUsingPatchedIndices2) {
+       if (index == ctx->IndexPatchCtx2.cornerCaseBadValue) {
+-         return ctx->IndexPatchCtx2.cornerCaseReplacementValue;
++         r = ctx->IndexPatchCtx2.cornerCaseReplacementValue;
+       } else if (index >= ctx->IndexPatchCtx2.baseIndexToInvert) {
+-         return ctx->IndexPatchCtx2.indexInversionEndPoint - index;
++         r = ctx->IndexPatchCtx2.indexInversionEndPoint - index;
+       }
+    }
+ 
+-   return index;
++   return r;
++}
++
++/* End of a stitch: the patch contexts are only read while a flag is set, but
++ * the compiler cannot see that, so clear them too: nothing then stays live
++ * from one edge to the next.
++ */
++static inline void
++ResetIndexPatch(private struct CHWTessellator *ctx)
++{
++   ctx->bUsingPatchedIndices = false;
++   ctx->bUsingPatchedIndices2 = false;
++   ctx->IndexPatchCtx.insidePointIndexDeltaToRealValue = 0;
++   ctx->IndexPatchCtx.insidePointIndexBadValue = 0;
++   ctx->IndexPatchCtx.insidePointIndexReplacementValue = 0;
++   ctx->IndexPatchCtx.outsidePointIndexPatchBase = 0;
++   ctx->IndexPatchCtx.outsidePointIndexDeltaToRealValue = 0;
++   ctx->IndexPatchCtx.outsidePointIndexBadValue = 0;
++   ctx->IndexPatchCtx.outsidePointIndexReplacementValue = 0;
++   ctx->IndexPatchCtx2.baseIndexToInvert = 0;
++   ctx->IndexPatchCtx2.indexInversionEndPoint = 0;
++   ctx->IndexPatchCtx2.cornerCaseBadValue = 0;
++   ctx->IndexPatchCtx2.cornerCaseReplacementValue = 0;
+ }
+ 
++/* Run a ring stitch with the index patching mode as a constant: the copy for
++ * the unpatched edges (most of them) then carries none of the patch state
++ * through its triangle loops.
++ */
++#define TESS_STITCH(ctx, call)                                                 \
++   do {                                                                        \
++      if ((ctx).bUsingPatchedIndices) {                                        \
++         (ctx).bUsingPatchedIndices = true;                                    \
++         (ctx).bUsingPatchedIndices2 = false;                                  \
++         call;                                                                 \
++      } else if ((ctx).bUsingPatchedIndices2) {                                \
++         (ctx).bUsingPatchedIndices = false;                                   \
++         (ctx).bUsingPatchedIndices2 = true;                                   \
++         call;                                                                 \
++      } else {                                                                 \
++         (ctx).bUsingPatchedIndices = false;                                   \
++         (ctx).bUsingPatchedIndices2 = false;                                  \
++         call;                                                                 \
++      }                                                                        \
++   } while (0)
++
+ static inline void
+ DefinePoint(global struct poly_tess_point *out, FXP fxpU, FXP fxpV)
+ {
+@@ -319,6 +381,12 @@ DefineTriangle(private struct CHWTessellator *ctx, int index0, int index1,
+    index1 = PatchIndexValue(ctx, index1);
+    index2 = PatchIndexValue(ctx, index2);
+ 
++   if (ctx->swap_winding) {
++      int tmp = index1;
++      index1 = index2;
++      index2 = tmp;
++   }
++
+    vstore3(ctx->index_bias + (uint3)(index0, index1, index2), 0,
+            (global uint *)ctx->Index + indexStorageBaseOffset);
+ }
+@@ -381,6 +449,18 @@ ComputeTessFactorCtx(bool odd, FXP fxpTessFactor,
+       floatToFixed(1.0f / (float)numCeilSegments);
+ }
+ 
++/* The patch functions recompute TESS_FACTOR_CONTEXTs where they are used
++ * instead of keeping one per edge and axis live through the whole patch:
++ * that state is what made the tessellator spill.
++ */
++static inline int
++TessFactorNumHalfPoints(bool odd, FXP fxpTessFactor)
++{
++   TESS_FACTOR_CONTEXT c;
++   ComputeTessFactorCtx(odd, fxpTessFactor, &c);
++   return c.numHalfTessFactorPoints;
++}
++
+ static inline FXP
+ PlacePointIn1D(private const TESS_FACTOR_CONTEXT *TessFactorCtx, bool odd,
+                int point)
+@@ -391,9 +471,9 @@ PlacePointIn1D(private const TESS_FACTOR_CONTEXT *TessFactorCtx, bool odd,
+       point = (TessFactorCtx->numHalfTessFactorPoints << 1) - point - odd;
+    }
+ 
+-   // special casing middle since 16 bit fixed math below can't reproduce 0.5 exactly
+-   if (point == TessFactorCtx->numHalfTessFactorPoints)
+-      return FXP_ONE_HALF;
++   // special casing middle since 16 bit fixed math below can't reproduce 0.5
++   // exactly (single exit, see PatchIndexValue())
++   bool middle = point == TessFactorCtx->numHalfTessFactorPoints;
+ 
+    unsigned int indexOnCeilHalfTessFactor = point;
+    unsigned int indexOnFloorHalfTessFactor = indexOnCeilHalfTessFactor;
+@@ -423,7 +503,7 @@ PlacePointIn1D(private const TESS_FACTOR_CONTEXT *TessFactorCtx, bool odd,
+    if (bFlip) {
+       fxpLocation = FXP_ONE - fxpLocation;
+    }
+-   return fxpLocation;
++   return middle ? FXP_ONE_HALF : fxpLocation;
+ }
+ 
+ static inline void
+@@ -584,11 +664,7 @@ loop_end(int N)
+ static inline uint32_t
+ finalPointPositionTable(uint32_t x)
+ {
+-   if (x == 0)
+-      return 0;
+-   if (x == 1)
+-      return 0x20;
+-
++   /* Single exit, see PatchIndexValue(). */
+    uint32_t shift;
+    if ((x & 1) == 0) {
+       shift = 1;
+@@ -608,7 +684,7 @@ finalPointPositionTable(uint32_t x)
+    uint32_t shifted = items_to_shift >> shift;
+ 
+    uint32_t bias = min(0xfu, shifted >> 16);
+-   return bias + (shifted & 0xffff);
++   return x == 0 ? 0 : x == 1 ? 0x20 : bias + (shifted & 0xffff);
+ }
+ 
+ static inline void
+@@ -834,6 +910,7 @@ poly_tess_tri_process(constant struct poly_tess_params *p, uint32_t patch,
+    struct CHWTessellator ctx = {
+       .mode = mode,
+       .index_bias = patch * POLY_TES_PATCH_ID_STRIDE,
++      .swap_winding = (p->ccw & POLY_TESS_CCW_INLINE) != 0,
+    };
+ 
+    // Is the patch culled? NaN will pass.
+@@ -849,8 +926,6 @@ poly_tess_tri_process(constant struct poly_tess_params *p, uint32_t patch,
+    FXP insideTessFactor;
+    bool outsideTessFactorOdd[TRI_EDGES];
+    bool insideTessFactorOdd;
+-   TESS_FACTOR_CONTEXT outsideTessFactorCtx[TRI_EDGES];
+-   TESS_FACTOR_CONTEXT insideTessFactorCtx;
+    // Stuff below is just specific to the traversal order
+    // this code happens to use to generate points/lines
+    int numPointsForOutsideEdge[TRI_EDGES];
+@@ -884,6 +959,11 @@ poly_tess_tri_process(constant struct poly_tess_params *p, uint32_t patch,
+       insideTessFactorOdd = odd;
+    }
+ 
++   /* The edge odd flags as bits: one register through the loops. */
++   uint outsideOddBits = outsideTessFactorOdd[0] |
++                         (outsideTessFactorOdd[1] << 1) |
++                         (outsideTessFactorOdd[2] << 2);
++
+    // Save fixed point TessFactors
+    for (int edge = 0; edge < TRI_EDGES; edge++) {
+       outsideTessFactor[edge] = floatToFixed(outsideTessFactor_f[edge]);
+@@ -925,13 +1005,8 @@ poly_tess_tri_process(constant struct poly_tess_params *p, uint32_t patch,
+       }
+    }
+ 
+-   // Compute per-TessFactor metadata
+-   for (int edge = 0; edge < TRI_EDGES; edge++) {
+-      ComputeTessFactorCtx(outsideTessFactorOdd[edge], outsideTessFactor[edge],
+-                           &outsideTessFactorCtx[edge]);
+-   }
+-   ComputeTessFactorCtx(insideTessFactorOdd, insideTessFactor,
+-                        &insideTessFactorCtx);
++   // Per-TessFactor metadata (TESS_FACTOR_CONTEXT) is computed where it is
++   // used, see TessFactorNumHalfPoints().
+ 
+    // Compute some initial data.
+    int NumPoints = 0;
+@@ -972,7 +1047,11 @@ poly_tess_tri_process(constant struct poly_tess_params *p, uint32_t patch,
+       int pointOffset = 0;
+       for (int edge = 0; edge < TRI_EDGES; edge++) {
+          int odd = edge & 0x1;
+-         int endPoint = numPointsForOutsideEdge[edge] - 1;
++         bool edgeOdd = ((outsideOddBits >> edge) & 1);
++         FXP edgeFactor = TESS_SEL3(outsideTessFactor, edge, );
++         int endPoint = NumPointsForTessFactor(edgeOdd, edgeFactor) - 1;
++         TESS_FACTOR_CONTEXT edgeCtx;
++         ComputeTessFactorCtx(edgeOdd, edgeFactor, &edgeCtx);
+          // don't include end, since next edge starts with it.
+          for (int p = 0; p < endPoint; p++, pointOffset++) {
+             // whether to reverse point order given we are defining V or U (W
+@@ -981,8 +1060,7 @@ poly_tess_tri_process(constant struct poly_tess_params *p, uint32_t patch,
+             // below edge2, UV, has U decreasing, so reverse 1D points below
+             int q = odd ? p : endPoint - p;
+ 
+-            FXP fxpParam = PlacePointIn1D(&outsideTessFactorCtx[edge],
+-                                          outsideTessFactorOdd[edge], q);
++            FXP fxpParam = PlacePointIn1D(&edgeCtx, edgeOdd, q);
+             DefinePoint(&ctx.Point[pointOffset], (edge == 0) ? 0 : fxpParam,
+                         (edge == 0)   ? fxpParam
+                         : (edge == 2) ? FXP_ONE - fxpParam
+@@ -991,6 +1069,9 @@ poly_tess_tri_process(constant struct poly_tess_params *p, uint32_t patch,
+       }
+ 
+       // Generate interior ring points, clockwise spiralling in
++      TESS_FACTOR_CONTEXT insideTessFactorCtx;
++      ComputeTessFactorCtx(insideTessFactorOdd, insideTessFactor,
++                           &insideTessFactorCtx);
+       int numRings = (numPointsForInsideTessFactor >> 1);
+       for (int ring = 1; ring < numRings; ring++) {
+          int startPoint = ring;
+@@ -1082,8 +1163,11 @@ poly_tess_tri_process(constant struct poly_tess_params *p, uint32_t patch,
+          int edge0InsidePointBaseOffset = insideOffset;
+          int edge0OutsidePointBaseOffset = outsideEdgePointBaseOffset;
+          for (int edge = 0; edge < TRI_EDGES; edge++) {
+-            int outsidePoints = ring == 1 ? numPointsForOutsideEdge[edge]
+-                                          : (numPointsForInsideEdge + 2);
++            bool edgeOdd = ((outsideOddBits >> edge) & 1);
++            FXP edgeFactor = TESS_SEL3(outsideTessFactor, edge, );
++            int outsidePoints = ring == 1
++                                   ? NumPointsForTessFactor(edgeOdd, edgeFactor)
++                                   : (numPointsForInsideEdge + 2);
+ 
+             int numTriangles = numPointsForInsideEdge + outsidePoints - 2;
+ 
+@@ -1114,22 +1198,20 @@ poly_tess_tri_process(constant struct poly_tess_params *p, uint32_t patch,
+                insideBaseOffset = insideOffset;
+                outsideBaseOffset = outsideEdgePointBaseOffset;
+             }
+-            if (ring == 1) {
++            TESS_STITCH(ctx, if (ring == 1) {
+                StitchTransition(
+                   &ctx, /*baseIndexOffset: */ NumIndices, insideBaseOffset,
+-                  insideTessFactorCtx.numHalfTessFactorPoints,
++                  TessFactorNumHalfPoints(insideTessFactorOdd,
++                                          insideTessFactor),
+                   insideTessFactorOdd, outsideBaseOffset,
+-                  outsideTessFactorCtx[edge].numHalfTessFactorPoints,
+-                  outsideTessFactorOdd[edge]);
++                  TessFactorNumHalfPoints(edgeOdd, edgeFactor), edgeOdd);
+             } else {
+                StitchRegular(&ctx, /*bTrapezoid*/ true, DIAGONALS_MIRRORED,
+                              /*baseIndexOffset: */ NumIndices,
+                              numPointsForInsideEdge, insideBaseOffset,
+                              outsideBaseOffset);
+-            }
+-            if (2 == edge) {
+-               ctx.bUsingPatchedIndices = false;
+-            }
++            });
++            ResetIndexPatch(&ctx);
+             NumIndices += numTriangles * 3;
+             outsideEdgePointBaseOffset += outsidePoints - 1;
+             insideOffset += numPointsForInsideEdge - 1;
+@@ -1163,6 +1245,7 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+    struct CHWTessellator ctx = {
+       .mode = mode,
+       .index_bias = patch * POLY_TES_PATCH_ID_STRIDE,
++      .swap_winding = (p->ccw & POLY_TESS_CCW_INLINE) != 0,
+    };
+ 
+    // Is the patch culled?
+@@ -1177,8 +1260,6 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+    FXP insideTessFactor[QUAD_AXES];
+    bool outsideTessFactorOdd[QUAD_EDGES];
+    bool insideTessFactorOdd[QUAD_AXES];
+-   TESS_FACTOR_CONTEXT outsideTessFactorCtx[QUAD_EDGES];
+-   TESS_FACTOR_CONTEXT insideTessFactorCtx[QUAD_AXES];
+    // Stuff below is just specific to the traversal order
+    // this code happens to use to generate points/lines
+    int numPointsForOutsideEdge[QUAD_EDGES];
+@@ -1221,6 +1302,13 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+       insideTessFactorOdd[U] = insideTessFactorOdd[V] = odd;
+    }
+ 
++   /* The odd flags as bits (edges 0-3, axes 4-5): one register through the
++    * loops instead of six (see TESS_SEL*). */
++   uint oddBits = outsideTessFactorOdd[0] | (outsideTessFactorOdd[1] << 1) |
++                  (outsideTessFactorOdd[2] << 2) |
++                  (outsideTessFactorOdd[3] << 3) |
++                  (insideTessFactorOdd[U] << 4) | (insideTessFactorOdd[V] << 5);
++
+    // Save fixed point TessFactors
+    for (int edge = 0; edge < QUAD_EDGES; edge++) {
+       outsideTessFactor[edge] = floatToFixed(outsideTessFactor_f[edge]);
+@@ -1263,16 +1351,8 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+       }
+    }
+ 
+-   // Compute TessFactor-specific metadata
+-   for (int edge = 0; edge < QUAD_EDGES; edge++) {
+-      ComputeTessFactorCtx(outsideTessFactorOdd[edge], outsideTessFactor[edge],
+-                           &outsideTessFactorCtx[edge]);
+-   }
+-
+-   for (int axis = 0; axis < QUAD_AXES; axis++) {
+-      ComputeTessFactorCtx(insideTessFactorOdd[axis], insideTessFactor[axis],
+-                           &insideTessFactorCtx[axis]);
+-   }
++   // TessFactor-specific metadata (TESS_FACTOR_CONTEXT) is computed where it
++   // is used, see TessFactorNumHalfPoints().
+ 
+    int NumPoints = 0;
+ 
+@@ -1309,12 +1389,15 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+       for (int edge = 0; edge < QUAD_EDGES; edge++) {
+          int odd = edge & 0x1;
+          // don't include end, since next edge starts with it.
+-         int endPoint = numPointsForOutsideEdge[edge] - 1;
++         bool edgeOdd = ((oddBits >> edge) & 1);
++         FXP edgeFactor = TESS_SEL4(outsideTessFactor, edge, );
++         int endPoint = NumPointsForTessFactor(edgeOdd, edgeFactor) - 1;
++         TESS_FACTOR_CONTEXT edgeCtx;
++         ComputeTessFactorCtx(edgeOdd, edgeFactor, &edgeCtx);
+          for (int p = 0; p < endPoint; p++, pointOffset++) {
+             int q =
+                ((edge == 1) || (edge == 2)) ? p : endPoint - p; // reverse order
+-            FXP fxpParam = PlacePointIn1D(&outsideTessFactorCtx[edge],
+-                                          outsideTessFactorOdd[edge], q);
++            FXP fxpParam = PlacePointIn1D(&edgeCtx, edgeOdd, q);
+ 
+             FXP u = odd ? fxpParam : ((edge == 2) ? FXP_ONE : 0);
+             FXP v = odd ? ((edge == 3) ? FXP_ONE : 0) : fxpParam;
+@@ -1337,23 +1420,29 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+          };
+ 
+          for (int edge = 0; edge < QUAD_EDGES; edge++) {
+-            int odd[QUAD_AXES] = {edge & 0x1, ((edge + 1) & 0x1)};
++            int odd0 = edge & 0x1, odd1 = (edge + 1) & 0x1;
++            bool perpOdd = ((oddBits >> (4 + odd0)) & 1);
++            bool edgeOdd = ((oddBits >> (4 + odd1)) & 1);
++            TESS_FACTOR_CONTEXT perpCtx, edgeCtx;
++            ComputeTessFactorCtx(perpOdd, TESS_SEL2(insideTessFactor, odd0, ),
++                                 &perpCtx);
++            ComputeTessFactorCtx(edgeOdd, TESS_SEL2(insideTessFactor, odd1, ),
++                                 &edgeCtx);
+             int perpendicularAxisPoint =
+-               (edge < 2) ? startPoint : endPoint[odd[0]];
+-            FXP fxpPerpParam = PlacePointIn1D(&insideTessFactorCtx[odd[0]],
+-                                              insideTessFactorOdd[odd[0]],
+-                                              perpendicularAxisPoint);
++               (edge < 2) ? startPoint : TESS_SEL2(endPoint, odd0, );
++            FXP fxpPerpParam =
++               PlacePointIn1D(&perpCtx, perpOdd, perpendicularAxisPoint);
++            int edgeEnd = TESS_SEL2(endPoint, odd1, );
+ 
+-            for (int p = startPoint; p < endPoint[odd[1]]; p++,
++            for (int p = startPoint; p < edgeEnd; p++,
+                      pointOffset++) // don't include end: next edge starts with
+                                     // it.
+             {
+-               bool odd_ = odd[1];
++               bool odd_ = odd1;
+                int q = ((edge == 1) || (edge == 2))
+                           ? p
+-                          : endPoint[odd_] - (p - startPoint);
+-               FXP fxpParam = PlacePointIn1D(&insideTessFactorCtx[odd_],
+-                                             insideTessFactorOdd[odd_], q);
++                          : edgeEnd - (p - startPoint);
++               FXP fxpParam = PlacePointIn1D(&edgeCtx, edgeOdd, q);
+                DefinePoint(&ctx.Point[pointOffset],
+                            odd_ ? fxpPerpParam : fxpParam,
+                            odd_ ? fxpParam : fxpPerpParam);
+@@ -1362,22 +1451,26 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+       }
+       // For even tessellation, the inner "ring" is degenerate - a row of points
+       if ((numPointsForInsideTessFactor[U] > numPointsForInsideTessFactor[V]) &&
+-          !insideTessFactorOdd[V]) {
++          !((oddBits >> 5) & 1)) {
+          int startPoint = numRings;
+          int endPoint = numPointsForInsideTessFactor[U] - 1 - startPoint;
++         TESS_FACTOR_CONTEXT ctxU;
++         ComputeTessFactorCtx(((oddBits >> 4) & 1), insideTessFactor[U],
++                              &ctxU);
+          for (int p = startPoint; p <= endPoint; p++, pointOffset++) {
+-            FXP fxpParam = PlacePointIn1D(&insideTessFactorCtx[U],
+-                                          insideTessFactorOdd[U], p);
++            FXP fxpParam = PlacePointIn1D(&ctxU, ((oddBits >> 4) & 1), p);
+             DefinePoint(&ctx.Point[pointOffset], fxpParam, FXP_ONE_HALF);
+          }
+       } else if ((numPointsForInsideTessFactor[V] >=
+                   numPointsForInsideTessFactor[U]) &&
+-                 !insideTessFactorOdd[U]) {
++                 !((oddBits >> 4) & 1)) {
+          int startPoint = numRings;
+          int endPoint = numPointsForInsideTessFactor[V] - 1 - startPoint;
++         TESS_FACTOR_CONTEXT ctxV;
++         ComputeTessFactorCtx(((oddBits >> 5) & 1), insideTessFactor[V],
++                              &ctxV);
+          for (int p = endPoint; p >= startPoint; p--, pointOffset++) {
+-            FXP fxpParam = PlacePointIn1D(&insideTessFactorCtx[V],
+-                                          insideTessFactorOdd[V], p);
++            FXP fxpParam = PlacePointIn1D(&ctxV, ((oddBits >> 5) & 1), p);
+             DefinePoint(&ctx.Point[pointOffset], FXP_ONE_HALF, fxpParam);
+          }
+       }
+@@ -1419,10 +1512,11 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+          unsigned m = U_major ? V : U;
+ 
+          /* Handle degenerate ring */
+-         if (insideTessFactorOdd[m]) {
+-            NumIndices += 12 * ((numPointsForInsideTessFactor[M] >> 1) -
+-                                (numPointsForInsideTessFactor[m] >> 1));
+-            NumIndices += (insideTessFactorOdd[M] ? 6 : 12);
++         if (((oddBits >> (4 + m)) & 1)) {
++            NumIndices +=
++               12 * ((TESS_SEL2(numPointsForInsideTessFactor, M, ) >> 1) -
++                     (TESS_SEL2(numPointsForInsideTessFactor, m, ) >> 1));
++            NumIndices += (((oddBits >> (4 + M)) & 1) ? 6 : 12);
+          }
+ 
+          // Generate the draw and allocate the index buffer with the size
+@@ -1436,15 +1530,8 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+          // Even partitioning causes degenerate row of points,
+          // which results in exceptions to the point ordering conventions
+          // when travelling around the rings counterclockwise.
+-         !insideTessFactorOdd[V] ? numPointRowsToCenter[V] - 1 : -1,
+-         !insideTessFactorOdd[U] ? numPointRowsToCenter[U] - 1 : -1,
+-      };
+-
+-      int numPointsForOutsideEdge_[QUAD_EDGES] = {
+-         numPointsForOutsideEdge[Ueq0],
+-         numPointsForOutsideEdge[Veq0],
+-         numPointsForOutsideEdge[Ueq1],
+-         numPointsForOutsideEdge[Veq1],
++         !((oddBits >> 5) & 1) ? numPointRowsToCenter[V] - 1 : -1,
++         !((oddBits >> 4) & 1) ? numPointRowsToCenter[U] - 1 : -1,
+       };
+ 
+       int insideEdgePointBaseOffset_ = insideEdgePointBaseOffset;
+@@ -1462,9 +1549,16 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+ 
+          for (int edge = 0; edge < QUAD_EDGES; edge++) {
+             int odd = (edge + 1) & 0x1;
+-
+-            int numTriangles =
+-               numPointsForInsideEdge[odd] + numPointsForOutsideEdge_[edge] - 2;
++            int insideEdgePoints = TESS_SEL2(numPointsForInsideEdge, odd, );
++            bool edgeOdd = ((oddBits >> edge) & 1);
++            FXP edgeFactor = TESS_SEL4(outsideTessFactor, edge, );
++            /* The outside row of a ring is the inside row of the one before. */
++            int outsideEdgePoints = ring == 1
++                                       ? NumPointsForTessFactor(edgeOdd, edgeFactor)
++                                       : insideEdgePoints + 2;
++            bool degenerateRing = ring == TESS_SEL2(degeneratePointRing, odd, );
++
++            int numTriangles = insideEdgePoints + outsideEdgePoints - 2;
+             int insideBaseOffset;
+             int outsideBaseOffset;
+ 
+@@ -1475,12 +1569,11 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+             // it so that when Stitch() calls AddIndex(), that function will do
+             // any necessary index adjustment.
+             if (edge == 3) {
+-               if (ring == degeneratePointRing[odd]) {
++               if (degenerateRing) {
+                   ctx.IndexPatchCtx2.baseIndexToInvert =
+                      insideEdgePointBaseOffset_ + 1;
+                   ctx.IndexPatchCtx2.cornerCaseBadValue =
+-                     outsideEdgePointBaseOffset +
+-                     numPointsForOutsideEdge_[edge] - 1;
++                     outsideEdgePointBaseOffset + outsideEdgePoints - 1;
+                   ctx.IndexPatchCtx2.cornerCaseReplacementValue =
+                      edge0OutsidePointBaseOffset;
+                   ctx.IndexPatchCtx2.indexInversionEndPoint =
+@@ -1492,7 +1585,7 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+                   ctx.IndexPatchCtx.insidePointIndexDeltaToRealValue =
+                      insideEdgePointBaseOffset_;
+                   ctx.IndexPatchCtx.insidePointIndexBadValue =
+-                     numPointsForInsideEdge[odd] - 1;
++                     insideEdgePoints - 1;
+                   ctx.IndexPatchCtx.insidePointIndexReplacementValue =
+                      edge0InsidePointBaseOffset;
+                   ctx.IndexPatchCtx.outsidePointIndexPatchBase =
+@@ -1503,7 +1596,7 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+                      ctx.IndexPatchCtx.outsidePointIndexPatchBase;
+                   ctx.IndexPatchCtx.outsidePointIndexBadValue =
+                      ctx.IndexPatchCtx.outsidePointIndexPatchBase +
+-                     numPointsForOutsideEdge_[edge] - 1;
++                     outsideEdgePoints - 1;
+                   ctx.IndexPatchCtx.outsidePointIndexReplacementValue =
+                      edge0OutsidePointBaseOffset;
+ 
+@@ -1512,7 +1605,7 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+                      ctx.IndexPatchCtx.outsidePointIndexPatchBase;
+                   ctx.bUsingPatchedIndices = true;
+                }
+-            } else if ((edge == 2) && (ring == degeneratePointRing[odd])) {
++            } else if ((edge == 2) && degenerateRing) {
+                ctx.IndexPatchCtx2.baseIndexToInvert =
+                   insideEdgePointBaseOffset_;
+                ctx.IndexPatchCtx2.cornerCaseBadValue = -1;         // unused
+@@ -1526,29 +1619,27 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+                insideBaseOffset = insideEdgePointBaseOffset_;
+                outsideBaseOffset = outsideEdgePointBaseOffset;
+             }
+-            if (ring == 1) {
++            TESS_STITCH(ctx, if (ring == 1) {
+                StitchTransition(
+                   &ctx, /*baseIndexOffset: */ NumIndices, insideBaseOffset,
+-                  insideTessFactorCtx[odd].numHalfTessFactorPoints,
+-                  insideTessFactorOdd[odd], outsideBaseOffset,
+-                  outsideTessFactorCtx[edge].numHalfTessFactorPoints,
+-                  outsideTessFactorOdd[edge]);
++                  TessFactorNumHalfPoints(((oddBits >> (4 + odd)) & 1),
++                                          TESS_SEL2(insideTessFactor, odd, )),
++                  ((oddBits >> (4 + odd)) & 1), outsideBaseOffset,
++                  TessFactorNumHalfPoints(edgeOdd, edgeFactor), edgeOdd);
+             } else {
+                StitchRegular(&ctx, /*bTrapezoid*/ true, DIAGONALS_MIRRORED,
+                              /*baseIndexOffset: */ NumIndices,
+-                             numPointsForInsideEdge[odd], insideBaseOffset,
++                             insideEdgePoints, insideBaseOffset,
+                              outsideBaseOffset);
+-            }
+-            ctx.bUsingPatchedIndices = false;
+-            ctx.bUsingPatchedIndices2 = false;
++            });
++            ResetIndexPatch(&ctx);
+             NumIndices += numTriangles * 3;
+-            outsideEdgePointBaseOffset += numPointsForOutsideEdge_[edge] - 1;
+-            if ((edge == 2) && (ring == degeneratePointRing[odd])) {
+-               insideEdgePointBaseOffset_ -= numPointsForInsideEdge[odd] - 1;
++            outsideEdgePointBaseOffset += outsideEdgePoints - 1;
++            if ((edge == 2) && degenerateRing) {
++               insideEdgePointBaseOffset_ -= insideEdgePoints - 1;
+             } else {
+-               insideEdgePointBaseOffset_ += numPointsForInsideEdge[odd] - 1;
++               insideEdgePointBaseOffset_ += insideEdgePoints - 1;
+             }
+-            numPointsForOutsideEdge_[edge] = numPointsForInsideEdge[odd];
+          }
+       }
+ 
+@@ -1556,12 +1647,12 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+       // This triangulation may be producing diagonals that are asymmetric about
+       // the center of the patch in this region.
+       if ((numPointsForInsideTessFactor[U] > numPointsForInsideTessFactor[V]) &&
+-          insideTessFactorOdd[V]) {
++          ((oddBits >> 5) & 1)) {
+          ctx.bUsingPatchedIndices2 = true;
+          int stripNumQuads = (((numPointsForInsideTessFactor[U] >> 1) -
+                                (numPointsForInsideTessFactor[V] >> 1))
+                               << 1) +
+-                             (insideTessFactorOdd[U] ? 1 : 2);
++                             (((oddBits >> 4) & 1) ? 1 : 2);
+          ctx.IndexPatchCtx2.baseIndexToInvert =
+             outsideEdgePointBaseOffset + stripNumQuads + 2;
+          ctx.IndexPatchCtx2.cornerCaseBadValue =
+@@ -1581,19 +1672,19 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
+          NumIndices += stripNumQuads * 6;
+       } else if ((numPointsForInsideTessFactor[V] >=
+                   numPointsForInsideTessFactor[U]) &&
+-                 insideTessFactorOdd[U]) {
++                 ((oddBits >> 4) & 1)) {
+          ctx.bUsingPatchedIndices2 = true;
+          int stripNumQuads = (((numPointsForInsideTessFactor[V] >> 1) -
+                                (numPointsForInsideTessFactor[U] >> 1))
+                               << 1) +
+-                             (insideTessFactorOdd[V] ? 1 : 2);
++                             (((oddBits >> 5) & 1) ? 1 : 2);
+          ctx.IndexPatchCtx2.baseIndexToInvert =
+             outsideEdgePointBaseOffset + stripNumQuads + 1;
+          ctx.IndexPatchCtx2.cornerCaseBadValue = -1; // unused
+          ctx.IndexPatchCtx2.indexInversionEndPoint =
+             ctx.IndexPatchCtx2.baseIndexToInvert +
+             ctx.IndexPatchCtx2.baseIndexToInvert + stripNumQuads;
+-         DIAGONALS diag = insideTessFactorOdd[V]
++         DIAGONALS diag = ((oddBits >> 5) & 1)
+                              ? DIAGONALS_INSIDE_TO_OUTSIDE_EXCEPT_MIDDLE
+                              : DIAGONALS_INSIDE_TO_OUTSIDE;
+          StitchRegular(
+diff --git a/src/poly/tessellator.h b/src/poly/tessellator.h
+index 6087d97d4..1e6d5c24d 100644
+--- a/src/poly/tessellator.h
++++ b/src/poly/tessellator.h
+@@ -97,9 +97,15 @@ struct poly_tess_params {
+ 
+    /* When fed into a geometry shader, triangles should be counter-clockwise.
+     * The tessellator always produces clockwise triangles, but we can swap
+-    * dynamically in the TES.
++    * dynamically in the TES. POLY_TESS_CCW_INLINE instead makes the
++    * tessellator write them counter-clockwise.
+     */
+    uint32_t ccw;
+ } PACKED;
+ static_assert(sizeof(struct poly_tess_params) == 34 * 4,
+               "struct poly_tess_params must be 34 words");
++
++/* poly_tess_params::ccw bit: DefineTriangle() swaps the second and third
++ * index of every triangle as it writes it. Unset by the asahi users, which
++ * keep the 0/1 TES-side swap. */
++#define POLY_TESS_CCW_INLINE 2u
+diff --git a/src/util/disk_cache_os.c b/src/util/disk_cache_os.c
+index 15b6a819b..f1db82335 100644
+--- a/src/util/disk_cache_os.c
++++ b/src/util/disk_cache_os.c
+@@ -37,6 +37,7 @@
+ #include "util/u_debug.h"
+ #include "util/disk_cache.h"
+ #include "util/disk_cache_os.h"
++#include "util/u_android_app_dir.h"
+ 
+ #if DETECT_OS_WINDOWS
+ 
+@@ -1009,11 +1010,32 @@ disk_cache_generate_cache_dir(void *mem_ctx, const char *gpu_name,
+       if (xdg_cache_home) {
+          path = concatenate_and_mkdir(mem_ctx, xdg_cache_home, cache_dir_name,
+                                       mkdir);
++#if !DETECT_OS_ANDROID
++         /* On Android an unwritable XDG_CACHE_HOME falls back to the app
++          * cache directory below. */
+          if (!path)
+             return NULL;
++#endif
+       }
+    }
+ 
++#if DETECT_OS_ANDROID
++   /* Android app processes usually have no writable $HOME/.cache (HOME is
++    * often /data), so the cache stayed off and every process compiled its
++    * pipelines again (panvk's BC transcoders cost seconds each). Use the
++    * app's cache directory, /data/user/<user>/<package>/cache or
++    * /data/data/<package>/cache. The package comes from the process name,
++    * the parent's (for a helper the app execve()d, whose cmdline is its
++    * path), the /data/app path of the binary or an app directory in
++    * TMPDIR/cwd/HOME (u_android_app_dir.h). Falls through to $HOME. */
++   if (!path) {
++      char dir[512];
++
++      if (u_android_app_cache_dir(dir, sizeof(dir)))
++         path = concatenate_and_mkdir(mem_ctx, dir, cache_dir_name, mkdir);
++   }
++#endif
++
+    if (!path) {
+       const char *home = os_get_option("HOME");
+ 
+@@ -1084,14 +1106,13 @@ disk_cache_enabled()
+       return false;
+ 
+    /* At user request, disable shader cache entirely.
+-    * Disk cache is not enabled by default for android, for most
+-    * applications the EGL layer uses EGL_ANDROID_blob_cache to manage
+-    * the cache itself, however those that wish to use the cache directly
+-    * can set `mesa.shader.cache.disable=false` property.
+-    * Don't forget to also set the shader cache path to something readable
+-    * and writable by the application via `mesa.shader.cache.dir`.
++    * Upstream disables the disk cache by default on Android because the EGL
++    * layer manages its own blob cache. This build is a Vulkan-only driver
++    * that mostly runs under Wine/DXVK, where nothing else caches shaders:
++    * keep it on. Without a writable $MESA_SHADER_CACHE_DIR, $XDG_CACHE_HOME
++    * or $HOME/.cache the path init fails and the cache stays inert.
+     */
+-#if defined(SHADER_CACHE_DISABLE_BY_DEFAULT) || DETECT_OS_ANDROID
++#if defined(SHADER_CACHE_DISABLE_BY_DEFAULT)
+    bool disable_by_default = true;
+ #else
+    bool disable_by_default = false;
+diff --git a/src/util/os_misc.c b/src/util/os_misc.c
+index 372032a28..d03d9e40e 100644
+--- a/src/util/os_misc.c
++++ b/src/util/os_misc.c
+@@ -217,6 +217,42 @@ os_get_android_option(const char *name)
+    }
+    return NULL;
+ }
++
++/* Every miss above is three property lookups, and for an app context each
++ * denied lookup is also logged by libc: about 1 ms per call. Some options are
++ * read per object (vkCreateImage reads two), which added up to over 100 ms
++ * of a game's load. Look each name up once; properties are not expected to
++ * change while the driver runs.
++ */
++static struct hash_table *android_option_tbl;
++static simple_mtx_t android_option_mtx = SIMPLE_MTX_INITIALIZER;
++
++static const char *
++os_get_android_option_cached(const char *name)
++{
++   const char *opt;
++
++   simple_mtx_lock(&android_option_mtx);
++   if (!android_option_tbl)
++      android_option_tbl = _mesa_hash_table_create(NULL, _mesa_hash_string,
++                                                   _mesa_key_string_equal);
++   struct hash_entry *entry =
++      android_option_tbl ? _mesa_hash_table_search(android_option_tbl, name)
++                         : NULL;
++   if (entry) {
++      opt = entry->data;
++   } else {
++      opt = os_get_android_option(name);
++      char *key = android_option_tbl ? ralloc_strdup(android_option_tbl, name)
++                                     : NULL;
++      if (key) {
++         opt = ralloc_strdup(android_option_tbl, opt);
++         _mesa_hash_table_insert(android_option_tbl, key, (void *)opt);
++      }
++   }
++   simple_mtx_unlock(&android_option_mtx);
++   return opt;
++}
+ #endif
+ 
+ #if DETECT_OS_WINDOWS
+@@ -250,7 +286,7 @@ os_get_option_internal(const char *name, bool use_secure_getenv)
+    }
+ #if DETECT_OS_ANDROID
+    if (!opt) {
+-      opt = os_get_android_option(name);
++      opt = os_get_android_option_cached(name);
+    }
+ #endif
+    return opt;
+diff --git a/src/util/u_gralloc/u_gralloc_fallback.c b/src/util/u_gralloc/u_gralloc_fallback.c
+index 44fb32d8c..3630434ec 100644
+--- a/src/util/u_gralloc/u_gralloc_fallback.c
++++ b/src/util/u_gralloc/u_gralloc_fallback.c
+@@ -5,6 +5,17 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <limits.h>
++#include <stdlib.h>
++#include <pthread.h>
++#include <dirent.h>
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <unistd.h>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
+ #include "u_gralloc_internal.h"
+ 
+ #include <hardware/gralloc.h>
+@@ -41,6 +52,491 @@ get_native_buffer_fds(const native_handle_t *handle, int fds[3])
+    return handle->numFds;
+ }
+ 
++
++typedef const native_handle_t *panvk_v19_buffer_handle_t;
++typedef int32_t (*panvk_v19_import_fn)(const native_handle_t *, panvk_v19_buffer_handle_t *);
++typedef int32_t (*panvk_v19_free_fn)(panvk_v19_buffer_handle_t);
++typedef int32_t (*panvk_v19_getstd_fn)(panvk_v19_buffer_handle_t, int64_t, void *, size_t);
++struct panvk_v19_mapper_v5 {
++   panvk_v19_import_fn importBuffer;
++   panvk_v19_free_fn freeBuffer;
++   void *getTransportSize, *lock, *unlock, *flushLockedBuffer, *rereadLockedBuffer, *getMetadata;
++   panvk_v19_getstd_fn getStandardMetadata;
++};
++struct panvk_v19_mapper {
++   __attribute__((aligned(16))) uint32_t version;
++   struct panvk_v19_mapper_v5 v5;
++};
++/* The HIDL IMapper@4.0 raw-vtable backend below is off by default: it is
++ * unreachable from app linker namespaces on every device seen so far (the
++ * vendor mapper@4.0-impl and libvndksupport are refused, and the
++ * isDeclared lookup is SELinux-denied) and it depends on the frozen
++ * aarch64 libc++ ABI of one vendor implementation. Apps use the verified
++ * owned-AHB fallback (vk_android_get_ahb_layout) instead. Build with
++ * -DPANVK_GRALLOC_HIDL_MAPPER4 to enable it for standalone tools that run
++ * in the vendor namespace.
++ */
++#if defined(__aarch64__) && defined(PANVK_GRALLOC_HIDL_MAPPER4)
++#define PANVK_V19_HIDL 1
++#endif
++
++typedef int32_t (*panvk_v19_load_mapper_fn)(struct panvk_v19_mapper **);
++typedef void *(*panvk_v19_open_passthrough_fn)(const char *, const char *, int);
++typedef void *(*panvk_v19_load_sphal_fn)(const char *, int);
++
++#ifdef PANVK_V19_HIDL
++/* HIDL IMapper@4.0 passthrough for vendor API < 34 (no AIMapper stable-C).
++ * libhidlbase is neither in the NDK nor visible to an app namespace, so the
++ * frozen IMapper@4.0 C++ ABI (aarch64 Itanium, libc++ ABI v1) is called
++ * directly. Layout checked against Arm gralloc4 arm::mapper::GrallocMapper
++ * (MT8755, vendor API 33): vtable slots importBuffer=14 freeBuffer=15
++ * get=23; Return<Error> stores Error at +0x24; std::function is a 32-byte
++ * buffer + __base* at +0x20 and the impl copies it via __clone(__base*). */
++typedef void (*panvk_v19_vfn)(void);
++struct panvk_v19_hidl_vec { const void *data; uint32_t size; bool owns; }; /* hidl_vec, hidl_string */
++struct panvk_v19_hidl_handle { const native_handle_t *handle; bool owns; };
++struct panvk_v19_metadata_type { struct panvk_v19_hidl_vec name; int64_t value; };
++struct panvk_v19_hidl_ret { int32_t exception; uint8_t status[0x1c]; bool checked; int32_t error; };
++struct panvk_v19_fn_base { const panvk_v19_vfn *vtbl; void *ctx; };
++struct panvk_v19_fn { /* aligned_storage<3 * sizeof(void *)> is 16-aligned: 32-byte buffer */
++   _Alignas(16) struct panvk_v19_fn_base buf; void *pad[2]; struct panvk_v19_fn_base *f;
++};
++_Static_assert(sizeof(struct panvk_v19_hidl_vec) == 16, "hidl_vec");
++_Static_assert(sizeof(struct panvk_v19_hidl_handle) == 16, "hidl_handle");
++_Static_assert(sizeof(struct panvk_v19_metadata_type) == 24, "MetadataType");
++_Static_assert(offsetof(struct panvk_v19_hidl_ret, error) == 0x24 &&
++               sizeof(struct panvk_v19_hidl_ret) == 0x28, "Return<Error>");
++_Static_assert(offsetof(struct panvk_v19_fn, f) == 32 && sizeof(struct panvk_v19_fn) == 48,
++               "std::function");
++
++struct panvk_v19_cb_ctx { int32_t error; void *buffer; uint8_t *data; size_t size; };
++
++static void panvk_v19_fn_nop(struct panvk_v19_fn_base *self) { (void)self; }
++static struct panvk_v19_fn_base *
++panvk_v19_fn_clone(const struct panvk_v19_fn_base *self) { return (struct panvk_v19_fn_base *)self; }
++static void
++panvk_v19_fn_clone_into(const struct panvk_v19_fn_base *self, struct panvk_v19_fn_base *dst) { *dst = *self; }
++static const void *
++panvk_v19_fn_target(const struct panvk_v19_fn_base *self, const void *ti) { (void)self; (void)ti; return NULL; }
++
++static void
++panvk_v19_import_cb(struct panvk_v19_fn_base *self, const int32_t *error, void *const *buffer)
++{
++   struct panvk_v19_cb_ctx *ctx = self->ctx;
++   ctx->error = *error;
++   ctx->buffer = *error ? NULL : *buffer;
++}
++
++static void
++panvk_v19_get_cb(struct panvk_v19_fn_base *self, const int32_t *error,
++                 const struct panvk_v19_hidl_vec *vec)
++{
++   struct panvk_v19_cb_ctx *ctx = self->ctx;
++   ctx->error = *error;
++   if (*error || ctx->data || !vec->data || !vec->size || vec->size > 65536) return;
++   ctx->data = malloc(vec->size);
++   if (!ctx->data) return;
++   memcpy(ctx->data, vec->data, vec->size);
++   ctx->size = vec->size;
++}
++
++/* libc++ __function::__base: D1, D0, __clone(), __clone(p), destroy,
++ * destroy_deallocate, operator(), target, target_type (after offset/RTTI). */
++#define PANVK_V19_FN_VTBL(call) { NULL, NULL, \
++   (panvk_v19_vfn)panvk_v19_fn_nop, (panvk_v19_vfn)panvk_v19_fn_nop, \
++   (panvk_v19_vfn)panvk_v19_fn_clone, (panvk_v19_vfn)panvk_v19_fn_clone_into, \
++   (panvk_v19_vfn)panvk_v19_fn_nop, (panvk_v19_vfn)panvk_v19_fn_nop, (panvk_v19_vfn)(call), \
++   (panvk_v19_vfn)panvk_v19_fn_target, (panvk_v19_vfn)panvk_v19_fn_target }
++static const panvk_v19_vfn panvk_v19_import_vtbl[] = PANVK_V19_FN_VTBL(panvk_v19_import_cb);
++static const panvk_v19_vfn panvk_v19_get_vtbl[] = PANVK_V19_FN_VTBL(panvk_v19_get_cb);
++
++enum { PANVK_V19_M4_IMPORT = 14, PANVK_V19_M4_FREE = 15, PANVK_V19_M4_GET = 23 };
++typedef struct panvk_v19_hidl_ret (*panvk_v19_m4_import_fn)(void *, const struct panvk_v19_hidl_handle *,
++                                                            struct panvk_v19_fn *);
++typedef struct panvk_v19_hidl_ret (*panvk_v19_m4_free_fn)(void *, void *);
++typedef struct panvk_v19_hidl_ret (*panvk_v19_m4_get_fn)(void *, void *,
++                                                         const struct panvk_v19_metadata_type *,
++                                                         struct panvk_v19_fn *);
++typedef void *(*panvk_v19_m4_fetch_fn)(const char *);
++static void *panvk_v19_m4; /* IMapper@4.0 * */
++#define PANVK_V19_M4_CALL(type, slot) ((type)(*(const panvk_v19_vfn *const *)panvk_v19_m4)[slot])
++#endif
++
++static pthread_once_t panvk_v19_once = PTHREAD_ONCE_INIT;
++static struct panvk_v19_mapper *panvk_v19_mapper_ptr;
++static int panvk_v19_backend; /* 5: AIMapper stable-C, 4: HIDL IMapper@4.0, 0: none */
++
++#define PANVK_V19_MAX_NAMES 16
++static const char *const panvk_v19_hw_dirs[] = { "/vendor/lib64/hw", "/odm/lib64/hw" };
++#ifdef PANVK_V19_HIDL
++static const char panvk_v19_m4_prefix[] = "android.hardware.graphics.mapper@4.0-impl-";
++#endif
++
++static void
++panvk_v19_add_name(char names[][64], int *n, const char *s, size_t len)
++{
++   if (!len || len >= 64 || *n >= PANVK_V19_MAX_NAMES || memchr(s, '/', len)) return;
++   for (int i = 0; i < *n; i++)
++      if (strlen(names[i]) == len && !memcmp(names[i], s, len)) return;
++   memcpy(names[*n], s, len);
++   names[*n][len] = '\0';
++   (*n)++;
++}
++
++/* Mapper instance names, vendor-neutral: PANVK_MAPPER_NAMES (comma list),
++ * then what the vendor hw dirs ship (mapper.<n>.so = AIMapper stable-C,
++ * android.hardware.graphics.mapper@4.0-impl-<n>.so = HIDL mapper4), then
++ * ro.hardware.gralloc, then "mediatek" in case the dirs cannot be listed. */
++static int
++panvk_v19_collect_names(char names[][64])
++{
++   int n = 0;
++#ifdef PANVK_V19_HIDL
++   const size_t plen = sizeof(panvk_v19_m4_prefix) - 1;
++#endif
++   for (const char *env = getenv("PANVK_MAPPER_NAMES"); env && *env;) {
++      size_t len = strcspn(env, ",");
++      panvk_v19_add_name(names, &n, env, len);
++      env += len + (env[len] == ',');
++   }
++   for (unsigned d = 0; d < ARRAY_SIZE(panvk_v19_hw_dirs); d++) {
++      DIR *dir = opendir(panvk_v19_hw_dirs[d]);
++      if (!dir) continue;
++      for (struct dirent *e; (e = readdir(dir));) {
++         const char *s = e->d_name;
++         size_t len = strlen(s);
++         if (len < 4 || strcmp(s + len - 3, ".so")) continue;
++         if (len > 10 && !strncmp(s, "mapper.", 7))
++            panvk_v19_add_name(names, &n, s + 7, len - 10);
++#ifdef PANVK_V19_HIDL
++         else if (len > plen + 3 && !strncmp(s, panvk_v19_m4_prefix, plen))
++            panvk_v19_add_name(names, &n, s + plen, len - plen - 3);
++#endif
++      }
++      closedir(dir);
++   }
++#ifdef __ANDROID__
++   char prop[PROP_VALUE_MAX] = "";
++   if (__system_property_get("ro.hardware.gralloc", prop) > 0)
++      panvk_v19_add_name(names, &n, prop, strlen(prop));
++#endif
++   panvk_v19_add_name(names, &n, "mediatek", 8);
++   return n;
++}
++
++static void *
++panvk_v19_dlopen(panvk_v19_load_sphal_fn load_sphal, const char *path, const char **how)
++{
++   if (access(path, F_OK) && errno == ENOENT) return NULL;
++   void *so = load_sphal ? load_sphal(path, RTLD_NOW | RTLD_LOCAL) : NULL;
++   *how = "SPHAL";
++   if (!so) {
++      so = dlopen(path, RTLD_NOW | RTLD_LOCAL);
++      *how = "DIRECT";
++   }
++   if (!so) {
++      const char *err = dlerror();
++      mesa_logi("[P0A-V19-FULLPLANE] dlopen %s failed: %s", path, err ? err : "?");
++   }
++   return so;
++}
++
++static void
++panvk_v19_mapper_init_once(void)
++{
++   char names[PANVK_V19_MAX_NAMES][64], path[PATH_MAX];
++   int n = panvk_v19_collect_names(names);
++   panvk_v19_open_passthrough_fn open_hal = NULL;
++   panvk_v19_load_sphal_fn load_sphal = NULL;
++   void *bn = dlopen("libbinder_ndk.so", RTLD_NOW | RTLD_LOCAL);
++   if (!bn)
++      bn = dlopen("/system/lib64/libbinder_ndk.so", RTLD_NOW | RTLD_LOCAL);
++   if (bn)
++      open_hal = (panvk_v19_open_passthrough_fn)dlsym(bn, "AServiceManager_openDeclaredPassthroughHal");
++   void *vs = dlopen("libvndksupport.so", RTLD_NOW | RTLD_LOCAL);
++   if (!vs)
++      vs = dlopen("/system/lib64/libvndksupport.so", RTLD_NOW | RTLD_LOCAL);
++   if (vs)
++      load_sphal = (panvk_v19_load_sphal_fn)dlsym(vs, "android_load_sphal_library");
++
++   /* AIMapper stable-C (mapper5), as libui Gralloc5 loads it. */
++   for (int i = 0; i < n; i++) {
++      const char *how = "BINDER_PASSTHROUGH";
++      void *so = open_hal ? open_hal("mapper", names[i], RTLD_NOW | RTLD_LOCAL) : NULL;
++      for (unsigned d = 0; !so && d < ARRAY_SIZE(panvk_v19_hw_dirs); d++) {
++         snprintf(path, sizeof(path), "%s/mapper.%s.so", panvk_v19_hw_dirs[d], names[i]);
++         so = panvk_v19_dlopen(load_sphal, path, &how);
++      }
++      if (!so) continue;
++      panvk_v19_load_mapper_fn load =
++         (panvk_v19_load_mapper_fn)dlsym(so, "AIMapper_loadIMapper");
++      struct panvk_v19_mapper *m = NULL;
++      int32_t rc = load ? load(&m) : -1;
++      mesa_logi("[P0A-V19-FULLPLANE] init backend=aimapper name=%s how=%s rc=%d mapper=%p version=%u",
++                names[i], how, rc, m, m ? m->version : 0);
++      if (!rc && m && m->version >= 5 && m->v5.importBuffer && m->v5.freeBuffer &&
++          m->v5.getStandardMetadata) {
++         panvk_v19_mapper_ptr = m;
++         panvk_v19_backend = 5;
++         return;
++      }
++   }
++#ifdef PANVK_V19_HIDL
++   /* HIDL IMapper@4.0 passthrough (vendor API < 34). */
++   for (int i = 0; i < n; i++) {
++      for (unsigned d = 0; d < ARRAY_SIZE(panvk_v19_hw_dirs); d++) {
++         const char *how = "NONE";
++         snprintf(path, sizeof(path), "%s/%s%s.so", panvk_v19_hw_dirs[d], panvk_v19_m4_prefix, names[i]);
++         void *so = panvk_v19_dlopen(load_sphal, path, &how);
++         if (!so) continue;
++         panvk_v19_m4_fetch_fn fetch = (panvk_v19_m4_fetch_fn)dlsym(so, "HIDL_FETCH_IMapper");
++         void *m = fetch ? fetch("default") : NULL;
++         mesa_logi("[P0A-V19-FULLPLANE] init backend=hidl-mapper4 name=%s how=%s mapper=%p",
++                   names[i], how, m);
++         if (m) {
++            panvk_v19_m4 = m;
++            panvk_v19_backend = 4;
++            return;
++         }
++      }
++   }
++#endif
++   mesa_logw("[P0A-V19-FULLPLANE] mapper load failed (%d candidate names, first=%s); "
++             "PANVK_MAPPER_NAMES=<suffix> overrides", n, n ? names[0] : "-");
++}
++
++static int
++panvk_v19_init_mapper(void)
++{
++   if (pthread_once(&panvk_v19_once, panvk_v19_mapper_init_once)) return -ENOTSUP;
++   return panvk_v19_backend ? 0 : -ENOTSUP;
++}
++
++static int32_t
++panvk_v19_import(const native_handle_t *raw, panvk_v19_buffer_handle_t *out)
++{
++#ifdef PANVK_V19_HIDL
++   if (panvk_v19_backend == 4) {
++      struct panvk_v19_cb_ctx ctx = { .error = -1 };
++      struct panvk_v19_hidl_handle hh = { raw, false };
++      struct panvk_v19_fn cb = { { panvk_v19_import_vtbl + 2, &ctx } };
++      cb.f = &cb.buf;
++      struct panvk_v19_hidl_ret r =
++         PANVK_V19_M4_CALL(panvk_v19_m4_import_fn, PANVK_V19_M4_IMPORT)(panvk_v19_m4, &hh, &cb);
++      *out = ctx.buffer;
++      return r.exception ? r.exception : ctx.error;
++   }
++#endif
++   return panvk_v19_mapper_ptr->v5.importBuffer(raw, out);
++}
++
++static int32_t
++panvk_v19_free(panvk_v19_buffer_handle_t h)
++{
++#ifdef PANVK_V19_HIDL
++   if (panvk_v19_backend == 4) {
++      struct panvk_v19_hidl_ret r =
++         PANVK_V19_M4_CALL(panvk_v19_m4_free_fn, PANVK_V19_M4_FREE)(panvk_v19_m4, (void *)h);
++      return r.exception ? r.exception : r.error;
++   }
++#endif
++   return panvk_v19_mapper_ptr->v5.freeBuffer(h);
++}
++
++struct panvk_v19_blob { uint8_t *data; size_t size; };
++
++static int
++panvk_v19_get_blob(panvk_v19_buffer_handle_t h, int64_t type, struct panvk_v19_blob *out)
++{
++   memset(out, 0, sizeof(*out));
++#ifdef PANVK_V19_HIDL
++   if (panvk_v19_backend == 4) {
++      static const char name[] = "android.hardware.graphics.common.StandardMetadataType";
++      struct panvk_v19_metadata_type mt = { { name, sizeof(name) - 1, false }, type };
++      struct panvk_v19_cb_ctx ctx = { .error = -1 };
++      struct panvk_v19_fn cb = { { panvk_v19_get_vtbl + 2, &ctx } };
++      cb.f = &cb.buf;
++      struct panvk_v19_hidl_ret r =
++         PANVK_V19_M4_CALL(panvk_v19_m4_get_fn, PANVK_V19_M4_GET)(panvk_v19_m4, (void *)h, &mt, &cb);
++      if (r.exception || ctx.error || !ctx.data) {
++         free(ctx.data);
++         return -EINVAL;
++      }
++      out->data = ctx.data;
++      out->size = ctx.size;
++      return 0;
++   }
++#endif
++   int32_t need = panvk_v19_mapper_ptr->v5.getStandardMetadata(h, type, NULL, 0);
++   if (need <= 0 || need > 65536) return -EINVAL;
++   uint8_t *data = malloc((size_t)need);
++   if (!data) return -ENOMEM;
++   int32_t got = panvk_v19_mapper_ptr->v5.getStandardMetadata(h, type, data, (size_t)need);
++   if (got <= 0 || got > need) { free(data); return -EINVAL; }
++   out->data = data;
++   out->size = (size_t)got;
++   return 0;
++}
++
++static int
++panvk_v19_read_u64(const struct panvk_v19_blob *b, size_t *pos, uint64_t *v)
++{
++   if (*pos > b->size || b->size - *pos < sizeof(*v)) return -EINVAL;
++   memcpy(v, b->data + *pos, sizeof(*v));
++   *pos += sizeof(*v);
++   return 0;
++}
++
++static int
++panvk_v19_read_i64(const struct panvk_v19_blob *b, size_t *pos, int64_t *v)
++{
++   if (*pos > b->size || b->size - *pos < sizeof(*v)) return -EINVAL;
++   memcpy(v, b->data + *pos, sizeof(*v));
++   *pos += sizeof(*v);
++   return 0;
++}
++
++static int
++panvk_v19_skip_string(const struct panvk_v19_blob *b, size_t *pos, const char *expected)
++{
++   uint64_t n = 0;
++   if (panvk_v19_read_u64(b, pos, &n) || n > 512 || *pos > b->size || n > b->size - *pos)
++      return -EINVAL;
++   if (expected && (n != strlen(expected) || memcmp(b->data + *pos, expected, (size_t)n)))
++      return -EINVAL;
++   *pos += (size_t)n;
++   return 0;
++}
++
++static int
++panvk_v19_metadata_header(const struct panvk_v19_blob *b, int64_t expected_type, size_t *pos)
++{
++   static const char name[] = "android.hardware.graphics.common.StandardMetadataType";
++   int64_t type = -1;
++   *pos = 0;
++   if (panvk_v19_skip_string(b, pos, name) || panvk_v19_read_i64(b, pos, &type) ||
++       type != expected_type)
++      return -EINVAL;
++   return 0;
++}
++
++static int
++panvk_v19_get_scalar(panvk_v19_buffer_handle_t h, int64_t type, void *dst, size_t width)
++{
++   struct panvk_v19_blob b;
++   int rc = panvk_v19_get_blob(h, type, &b);
++   if (rc) return rc;
++   size_t pos = 0;
++   rc = panvk_v19_metadata_header(&b, type, &pos);
++   if (!rc && pos <= b.size && width == b.size - pos)
++      memcpy(dst, b.data + pos, width);
++   else if (!rc)
++      rc = -EINVAL;
++   free(b.data);
++   return rc;
++}
++
++static int
++panvk_v19_decode_planes(panvk_v19_buffer_handle_t h, const native_handle_t *raw,
++                        uint64_t allocation, struct u_gralloc_buffer_basic_info *out)
++{
++   static const char component_name[] =
++      "android.hardware.graphics.common.PlaneLayoutComponentType";
++   struct panvk_v19_blob b;
++   int rc = panvk_v19_get_blob(h, 15, &b);
++   if (rc) return rc;
++   size_t pos = 0;
++   uint64_t planes = 0;
++   rc = panvk_v19_metadata_header(&b, 15, &pos);
++   if (rc || panvk_v19_read_u64(&b, &pos, &planes) || planes == 0 || planes > 4) {
++      free(b.data); return -EINVAL;
++   }
++   int strides[4] = {0}, offsets[4] = {0};
++   int fds[4] = {-1, -1, -1, -1};
++   int fd_index = 0;
++   for (uint64_t i = 0; i < planes; i++) {
++      uint64_t components = 0;
++      if (panvk_v19_read_u64(&b, &pos, &components) || components > 16) { rc = -EINVAL; break; }
++      for (uint64_t c = 0; c < components; c++) {
++         int64_t component_type, bit_offset, bit_size;
++         if (panvk_v19_skip_string(&b, &pos, component_name) ||
++             panvk_v19_read_i64(&b, &pos, &component_type) ||
++             panvk_v19_read_i64(&b, &pos, &bit_offset) ||
++             panvk_v19_read_i64(&b, &pos, &bit_size) ||
++             bit_offset < 0 || bit_size <= 0) { rc = -EINVAL; break; }
++      }
++      if (rc) break;
++      int64_t offset, sample_inc, stride, width, height, total, hsub, vsub;
++      if (panvk_v19_read_i64(&b, &pos, &offset) ||
++          panvk_v19_read_i64(&b, &pos, &sample_inc) ||
++          panvk_v19_read_i64(&b, &pos, &stride) ||
++          panvk_v19_read_i64(&b, &pos, &width) ||
++          panvk_v19_read_i64(&b, &pos, &height) ||
++          panvk_v19_read_i64(&b, &pos, &total) ||
++          panvk_v19_read_i64(&b, &pos, &hsub) ||
++          panvk_v19_read_i64(&b, &pos, &vsub) ||
++          offset < 0 || offset > INT_MAX ||
++          sample_inc <= 0 || stride <= 0 || stride > INT_MAX ||
++          width <= 0 || height <= 0 || total <= 0 ||
++          (uint64_t)offset > allocation || (uint64_t)total > allocation - (uint64_t)offset ||
++          hsub <= 0 || vsub <= 0) { rc = -EINVAL; break; }
++      offsets[i] = (int)offset;
++      strides[i] = (int)stride;
++      if (offsets[i] == 0 && i > 0) fd_index++;
++      if (!raw || fd_index >= raw->numFds) { rc = -EINVAL; break; }
++      fds[i] = raw->data[fd_index];
++      mesa_logi("[P0A-V19-FULLPLANE] plane=%u fd_index=%d offset=%d stride=%d total=%lld sample_bits=%lld samples=%lldx%lld sub=%lldx%lld",
++                (unsigned)i, fd_index, offsets[i], strides[i], (long long)total,
++                (long long)sample_inc, (long long)width, (long long)height,
++                (long long)hsub, (long long)vsub);
++   }
++   if (!rc && pos != b.size) rc = -EINVAL;
++   if (!rc) {
++      out->num_planes = (int)planes;
++      for (int i = 0; i < out->num_planes; i++) {
++         out->fds[i] = fds[i];
++         out->strides[i] = strides[i];
++         out->offsets[i] = offsets[i];
++      }
++   }
++   free(b.data);
++   return rc;
++}
++
++static int
++panvk_v19_query_mapper(const native_handle_t *raw, struct u_gralloc_buffer_basic_info *out)
++{
++   if (!raw || !out || panvk_v19_init_mapper()) return -ENOTSUP;
++   panvk_v19_buffer_handle_t imported = NULL;
++   int32_t ir = panvk_v19_import(raw, &imported);
++   if (ir || !imported) {
++      mesa_logw("[P0A-V19-FULLPLANE] import rc=%d", ir);
++      return -EINVAL;
++   }
++   uint32_t fourcc = 0;
++   uint64_t modifier = DRM_FORMAT_MOD_INVALID, allocation = 0, layer_count = 0;
++   int rl = panvk_v19_get_scalar(imported, 5, &layer_count, sizeof(layer_count));
++   int rf = panvk_v19_get_scalar(imported, 7, &fourcc, sizeof(fourcc));
++   int rm = panvk_v19_get_scalar(imported, 8, &modifier, sizeof(modifier));
++   int ra = panvk_v19_get_scalar(imported, 10, &allocation, sizeof(allocation));
++   int rp = 0;
++   if (!rl && !rf && !rm && !ra && layer_count && fourcc &&
++       modifier != DRM_FORMAT_MOD_INVALID && allocation)
++      rp = panvk_v19_decode_planes(imported, raw, allocation, out);
++   else
++      rp = -EINVAL;
++   int32_t fr = panvk_v19_free(imported);
++   mesa_logi("[P0A-V19-FULLPLANE] metadata layer_rc=%d layers=%llu fourcc_rc=%d fourcc=0x%08x modifier_rc=%d modifier=0x%016llx alloc_rc=%d alloc=%llu planes_rc=%d free_rc=%d",
++             rl, (unsigned long long)layer_count, rf, fourcc, rm,
++             (unsigned long long)modifier, ra, (unsigned long long)allocation, rp, fr);
++   if (rl || rf || rm || ra || rp || fr) return -EINVAL;
++   out->drm_fourcc = fourcc;
++   out->modifier = modifier;
++   mesa_logi("[P0A-V19-FULLPLANE] accepted fourcc=0x%08x modifier=0x%016llx planes=%d",
++             out->drm_fourcc, (unsigned long long)out->modifier, out->num_planes);
++   return 0;
++}
++
+ static int
+ fallback_gralloc_get_yuv_info(struct u_gralloc *gralloc,
+                               struct u_gralloc_buffer_handle *hnd,
+@@ -156,6 +652,15 @@ fallback_gralloc_get_buffer_info(struct u_gralloc *gralloc,
+    }
+ #endif
+ 
++
++
++   int stable_ret = panvk_v19_query_mapper(hnd->handle, out);
++   if (stable_ret != 0) {
++      mesa_logw("[P0A-V19-FULLPLANE] complete metadata unavailable rc=%d; refusing guessed layout",
++                stable_ret);
++      return stable_ret;
++   }
++
+    return 0;
+ }
+ 
+diff --git a/src/util/u_queue.c b/src/util/u_queue.c
+index ba95d37d1..20d39a078 100644
+--- a/src/util/u_queue.c
++++ b/src/util/u_queue.c
+@@ -31,9 +31,16 @@
+ #include "util/os_time.h"
+ #include "util/u_string.h"
+ #include "util/u_thread.h"
++#include "util/u_cpu_detect.h"
+ #include "util/timespec.h"
+ #include "u_process.h"
+ 
++#include "util/detect_os.h"
++
++#if DETECT_OS_POSIX
++#include <pthread.h>
++#endif
++
+ #if defined(__linux__)
+ #include <sys/time.h>
+ #include <sys/resource.h>
+@@ -46,6 +53,8 @@
+ 
+ static void
+ util_queue_kill_threads_locked(struct util_queue *queue, unsigned keep_num_threads);
++static bool
++util_queue_create_thread(struct util_queue *queue, unsigned index);
+ 
+ /****************************************************************************
+  * Wait for all queues to assert idle when exit() is called.
+@@ -78,11 +87,119 @@ atexit_handler(void)
+    mtx_unlock(&exit_mutex);
+ }
+ 
++#if DETECT_OS_POSIX
++/****************************************************************************
++ * fork() support
++ *
++ * A fork() child has only the thread that called fork(). The queue workers
++ * stay in the parent, so without this a job added in the child is never run
++ * and util_queue_finish()/util_queue_destroy() in the child wait forever on
++ * workers that do not exist there. That is what hung PanProbe's vkd3d_heap:
++ * it creates the VkInstance (and with it the disk cache and its "disk$"
++ * worker) in the parent, then forks one child per case; the child's pipeline
++ * compile queues a cache write and its vkDestroyInstance blocks in
++ * disk_cache_destroy() -> util_queue_finish().
++ *
++ * prepare: hold exit_mutex and every queue lock across fork(), so the child
++ *          gets consistent queue state and unlocked mutexes.
++ * child:   forget the parent's workers and jobs (num_threads = 0, the
++ *          inherited jobs belong to the parent and are not run twice; their
++ *          fences are signalled so nobody in the child waits on them). The
++ *          condition variables are re-initialised without cnd_destroy(), as
++ *          they may still count the parent's waiters. The first
++ *          util_queue_add_job() in the child starts a new worker.
++ */
++static void
++atfork_prepare(void)
++{
++   struct util_queue *iter;
++
++   /* Wait out a CPU detection that another thread may still be running, so
++    * the child never inherits its once flag in the "in progress" state (see
++    * global_init). After the first call this is one atomic load. */
++   util_get_cpu_caps();
++
++   mtx_lock(&exit_mutex);
++   LIST_FOR_EACH_ENTRY(iter, &queue_list, head)
++      mtx_lock(&iter->lock);
++}
++
++static void
++atfork_parent(void)
++{
++   struct util_queue *iter;
++
++   LIST_FOR_EACH_ENTRY(iter, &queue_list, head)
++      mtx_unlock(&iter->lock);
++   mtx_unlock(&exit_mutex);
++}
++
++static void
++atfork_child(void)
++{
++   struct util_queue *iter;
++
++   LIST_FOR_EACH_ENTRY(iter, &queue_list, head) {
++      if (iter->jobs) {
++         /* num_queued, not write_idx: a full ring has read == write. */
++         for (int n = 0; n < iter->num_queued; n++) {
++            unsigned i = (iter->read_idx + n) % iter->max_jobs;
++            if (iter->jobs[i].job && iter->jobs[i].fence)
++               util_queue_fence_signal(iter->jobs[i].fence);
++            memset(&iter->jobs[i], 0, sizeof(iter->jobs[i]));
++         }
++      }
++      iter->read_idx = iter->write_idx = 0;
++      iter->num_queued = 0;
++      iter->total_jobs_size = 0;
++
++      /* A queue whose threads were already killed (atexit) stays dead. */
++      iter->respawn_after_fork = iter->num_threads > 0 ||
++                                 iter->respawn_after_fork;
++      iter->num_threads = 0;
++      iter->create_threads_on_demand = true;
++
++      cnd_init(&iter->has_queued_cond);
++      cnd_init(&iter->has_space_cond);
++      mtx_unlock(&iter->lock);
++   }
++   mtx_unlock(&exit_mutex);
++}
++
++/* Called with queue->lock held, in a fork() child, before the first job. */
++static bool
++util_queue_respawn_after_fork_locked(struct util_queue *queue)
++{
++   queue->respawn_after_fork = false;
++   memset(queue->threads, 0, queue->max_threads * sizeof(*queue->threads));
++
++   /* The new worker blocks on queue->lock until the caller drops it, and
++    * then sees thread_index < num_threads. */
++   queue->num_threads = 1;
++   if (!util_queue_create_thread(queue, 0)) {
++      queue->num_threads = 0;
++      return false;
++   }
++   return true;
++}
++#endif
++
+ static void
+ global_init(void)
+ {
+    mtx_init(&exit_mutex, mtx_plain);
+    atexit(atexit_handler);
++#if DETECT_OS_POSIX
++   /* Run CPU detection here, before any queue worker exists. Otherwise the
++    * first worker (util_queue_thread_func -> util_get_cpu_caps) runs it at
++    * nice 19 / SCHED_BATCH, reading sysfs for every CPU, and a fork() in
++    * that window gives a child whose once flag is stuck "in progress":
++    * bionic's pthread_once (unlike glibc's) does not reset it in a fork
++    * child, so the child's respawned worker blocks forever and its
++    * disk_cache_destroy -> util_queue_finish never returns. */
++   util_get_cpu_caps();
++   pthread_atfork(atfork_prepare, atfork_parent, atfork_child);
++#endif
+ }
+ 
+ static void
+@@ -555,6 +672,10 @@ util_queue_add_job_locked(struct util_queue *queue,
+ {
+    struct util_queue_job *ptr;
+ 
++#if DETECT_OS_POSIX
++   if (queue->num_threads == 0 && queue->respawn_after_fork)
++      util_queue_respawn_after_fork_locked(queue);
++#endif
+    if (queue->num_threads == 0) {
+       /* well no good option here, but any leaks will be
+        * short-lived as things are shutting down..
+diff --git a/src/util/u_queue.h b/src/util/u_queue.h
+index de32baf3a..ffbd19949 100644
+--- a/src/util/u_queue.h
++++ b/src/util/u_queue.h
+@@ -237,6 +237,9 @@ struct util_queue {
+    int num_queued;
+    unsigned max_threads;
+    unsigned num_threads; /* decreasing this number will terminate threads */
++   /* Set in a fork() child: the workers stayed in the parent, so the child
++    * starts its own worker at its first util_queue_add_job. */
++   bool respawn_after_fork;
+    int max_jobs;
+    int write_idx, read_idx; /* ring buffer pointers */
+    size_t total_jobs_size;  /* memory use of all jobs in the queue */
+diff --git a/src/vulkan/meson.build b/src/vulkan/meson.build
+index c4945c526..04d6f0291 100644
+--- a/src/vulkan/meson.build
++++ b/src/vulkan/meson.build
+@@ -9,8 +9,10 @@ vulkan_icd_link_depends = []
+ if with_platform_android
+   vulkan_icd_symbols = files('vulkan-icd-android-symbols.txt')
+   if with_ld_version_script
+-    vulkan_icd_link_args += ['-Wl,--version-script', join_paths(meson.current_source_dir(), 'vulkan-android.sym')]
+-    vulkan_icd_link_depends += files('vulkan-android.sym')
++    # panvk-kbase-android: application-loadable ICD (HMI + ICD symbols).
++    # New file; see patches/app-loader/files/src/vulkan/.
++    vulkan_icd_link_args += ['-Wl,--version-script', join_paths(meson.current_source_dir(), 'vulkan-app-loader.sym')]
++    vulkan_icd_link_depends += files('vulkan-app-loader.sym')
+   endif
+ else
+   vulkan_icd_symbols = files('vulkan-icd-symbols.txt')

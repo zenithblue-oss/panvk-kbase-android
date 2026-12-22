@@ -1,0 +1,122 @@
+From 56423e7e7745fcc14283834535cca894726d7eb7 Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Mon, 21 Dec 2026 07:51:10 +0000
+Subject: [PATCH] panvk: driver perf Phase 1 (B1 lockless KCPU fence poll, C9
+ initial tiler heap chunks 10)
+
+---
+ src/panfrost/lib/kmod/kbase_kmod.c           | 51 +++++++++++++++++---
+ src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c |  6 ++-
+ 2 files changed, 49 insertions(+), 8 deletions(-)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index cacc7d805..cb75e3240 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -226,6 +226,7 @@ struct kbase_kmod_dev {
+       bool pending;
+       uint64_t addr;
+       uint64_t target_minus_one;
++      uint64_t gen;
+       int fence_fd;
+    } kcpu;
+ 
+@@ -1372,6 +1373,15 @@ kbase_kmod_csf_wait_event_raw(struct pan_kmod_dev *dev, int64_t timeout_ns)
+    return kbase_log_csf_notification(dev, &event);
+ }
+ 
++static bool
++kbase_kcpu_lockless_enabled(void)
++{
++   static int opt = -1;
++   if (p_atomic_read(&opt) < 0)
++      p_atomic_set(&opt, debug_get_bool_option("PANVK_KCPU_LOCKLESS", true));
++   return p_atomic_read(&opt) != 0;
++}
++
+ static int
+ kbase_kcpu_poll_fence(int fd, int64_t timeout_ns)
+ {
+@@ -1441,11 +1451,23 @@ kbase_kmod_csf_wait_cqs64(struct pan_kmod_dev *dev, uint64_t addr,
+          ret = -1;
+          goto out;
+       } else {
+-         ret = kbase_kcpu_poll_fence(kbase_dev->kcpu.fence_fd, timeout_ns);
++         int poll_fd = kbase_kcpu_lockless_enabled()
++                          ? dup(kbase_dev->kcpu.fence_fd)
++                          : -1;
++         uint64_t poll_gen = kbase_dev->kcpu.gen;
++         if (poll_fd >= 0) {
++            simple_mtx_unlock(&kbase_dev->kcpu.lock);
++            ret = kbase_kcpu_poll_fence(poll_fd, timeout_ns);
++            close(poll_fd);
++            simple_mtx_lock(&kbase_dev->kcpu.lock);
++         } else {
++            ret = kbase_kcpu_poll_fence(kbase_dev->kcpu.fence_fd, timeout_ns);
++         }
+          if (ret < 0) {
+             mesa_loge("kbase: kbase_kcpu_poll_fence (%d) failed: %s", __LINE__, strerror(errno));
+          }
+-         if (ret == 1) {
++         if (ret == 1 && kbase_dev->kcpu.pending &&
++             kbase_dev->kcpu.gen == poll_gen) {
+             close(kbase_dev->kcpu.fence_fd);
+             kbase_dev->kcpu.fence_fd = -1;
+             kbase_dev->kcpu.pending = false;
+@@ -1507,16 +1529,31 @@ kbase_kmod_csf_wait_cqs64(struct pan_kmod_dev *dev, uint64_t addr,
+    kbase_dev->kcpu.pending = true;
+    kbase_dev->kcpu.addr = addr;
+    kbase_dev->kcpu.target_minus_one = target_minus_one;
++   kbase_dev->kcpu.gen++;
+    kbase_dev->kcpu.fence_fd = fence.basep.fd;
+ 
+-   ret = kbase_kcpu_poll_fence(fence.basep.fd, timeout_ns);
++   int poll_fd = kbase_kcpu_lockless_enabled()
++                    ? dup(kbase_dev->kcpu.fence_fd)
++                    : -1;
++   uint64_t poll_gen = kbase_dev->kcpu.gen;
++   if (poll_fd >= 0) {
++      simple_mtx_unlock(&kbase_dev->kcpu.lock);
++      ret = kbase_kcpu_poll_fence(poll_fd, timeout_ns);
++      close(poll_fd);
++      simple_mtx_lock(&kbase_dev->kcpu.lock);
++   } else {
++      ret = kbase_kcpu_poll_fence(fence.basep.fd, timeout_ns);
++   }
+    if (ret == 1) {
+-      close(kbase_dev->kcpu.fence_fd);
+-      kbase_dev->kcpu.fence_fd = -1;
+-      kbase_dev->kcpu.pending = false;
++      if (kbase_dev->kcpu.pending && kbase_dev->kcpu.gen == poll_gen) {
++         close(kbase_dev->kcpu.fence_fd);
++         kbase_dev->kcpu.fence_fd = -1;
++         kbase_dev->kcpu.pending = false;
++      }
+    } else if (ret < 0) {
+       mesa_loge("kbase: kbase_kcpu_poll_fence failed: %s", strerror(errno));
+-      goto disable;
++      if (kbase_dev->kcpu.gen == poll_gen)
++         goto disable;
+    }
+    goto out;
+ 
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 9ce905094..643061782 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -2228,7 +2228,11 @@ kbase_heap_chunks(const struct panvk_physical_device *phys_dev,
+    static uint32_t init_v, max_v;
+ 
+    if (!p_atomic_read(&max_v)) {
+-      uint32_t i = MIN2(phys_dev->csf.tiler.initial_chunks, 4);
++      /* Driver perf Phase 1 (C9): start renewed tiler heaps with up to 10
++       * initial chunks (capped by device initial_chunks) to cut kernel OOM
++       * growth round-trips during complex frames. PANVK_KBASE_HEAP_CHUNKS=4
++       * restores the previous default. */
++      uint32_t i = MIN2(phys_dev->csf.tiler.initial_chunks, 10);
+       uint32_t m = MAX2(phys_dev->csf.tiler.max_chunks, 200);
+       const char *e = os_get_option("PANVK_KBASE_HEAP_CHUNKS");
+ 
+-- 
+2.39.5
+

@@ -66,7 +66,7 @@ object DisplayServer {
     const val PRESENT_EGL = "egl"
     val presentOptions = listOf(PRESENT_DEFAULT to "Default (GL upload)", PRESENT_EGL to "EGL (AHardwareBuffer, zero-copy)")
 
-    fun present(ctx: Context): String = if (prefs(ctx).getString("display_present", PRESENT_DEFAULT) == PRESENT_EGL) PRESENT_EGL else PRESENT_DEFAULT
+    fun present(ctx: Context): String = if (prefs(ctx).getString("display_present", PRESENT_EGL) == PRESENT_DEFAULT) PRESENT_DEFAULT else PRESENT_EGL
 
     fun setPresent(ctx: Context, p: String) {
         prefs(ctx).edit().putString("display_present", if (p == PRESENT_EGL) PRESENT_EGL else PRESENT_DEFAULT).apply()

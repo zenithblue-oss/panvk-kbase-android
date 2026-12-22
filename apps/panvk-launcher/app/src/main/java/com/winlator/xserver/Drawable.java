@@ -54,13 +54,14 @@ public class Drawable extends XResource {
     }
 
     private short getStride() {
-        return width;
+        return ahbStride > 0 ? ahbStride : width;
     }
 
     /** panvk-launcher "EGL" present path (BuiltinXServer.start): window contents in AHardwareBuffers, sampled via EGLImage. */
     public static volatile boolean eglPresent = false;
     private static final java.util.Set<Drawable> ahbDrawables = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private long ahb;
+    private short ahbStride = 0;
 
     public long getAhb() {
         return ahb;
@@ -74,6 +75,7 @@ public class Drawable extends XResource {
         ByteBuffer m = ahbLock(b);
         if (m == null) { ahbRelease(b); return; }
         ahb = b;
+        ahbStride = ahbGetStride(b);
         data = m.order(ByteOrder.LITTLE_ENDIAN);
         ahbDrawables.add(this);
     }
@@ -94,6 +96,7 @@ public class Drawable extends XResource {
             data = null;
             ahbRelease(ahb);
             ahb = 0;
+            ahbStride = 0;
         }
     }
 
@@ -102,6 +105,7 @@ public class Drawable extends XResource {
     }
 
     private static native long ahbAllocate(int width, int height);
+    private static native short ahbGetStride(long ahb);
     private static native ByteBuffer ahbLock(long ahb);
     private static native ByteBuffer ahbSync(long ahb, ByteBuffer data);
     private static native void ahbRelease(long ahb);
@@ -123,22 +127,24 @@ public class Drawable extends XResource {
     }
 
     public void drawImage(short srcX, short srcY, short dstX, short dstY, short width, short height, byte depth, ByteBuffer data, short totalWidth, short totalHeight) {
-        if (depth == 1) {
-            drawBitmap(width, height, data, this.data);
+        synchronized (renderLock) {
+            if (this.data == null) return;
+            if (depth == 1) {
+                drawBitmap(width, height, data, this.data);
+            }
+            else if (depth == 24 || depth == 32) {
+                dstX = (short)Mathf.clamp(dstX, 0, this.width-1);
+                dstY = (short)Mathf.clamp(dstY, 0, this.height-1);
+                if ((dstX + width) > this.width) width = (short)((this.width - dstX));
+                if ((dstY + height) > this.height) height = (short)((this.height - dstY));
+
+                copyArea(srcX, srcY, dstX, dstY, width, height, totalWidth, this.getStride(), data, this.data);
+            }
+
+            this.data.rewind();
+            data.rewind();
+            texture.setNeedsUpdate(true);
         }
-        else if (depth == 24 || depth == 32) {
-            dstX = (short)Mathf.clamp(dstX, 0, this.width-1);
-            dstY = (short)Mathf.clamp(dstY, 0, this.height-1);
-            if ((dstX + width) > this.width) width = (short)((this.width - dstX));
-            if ((dstY + height) > this.height) height = (short)((this.height - dstY));
-
-            copyArea(srcX, srcY, dstX, dstY, width, height, totalWidth, this.getStride(), data, this.data);
-        }
-
-        this.data.rewind();
-        data.rewind();
-
-        texture.setNeedsUpdate(true);
         if (onDrawListener != null) onDrawListener.run();
     }
 

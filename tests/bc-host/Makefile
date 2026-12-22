@@ -17,7 +17,7 @@ etc2_200.h: ref/panvk_bc_etc2_200.comp
 	tail -n +2 $< > $@
 
 xc_new.o: xc_wrap.c etc2_new.h
-	$(CC) $(CFLAGS) -DXC_NEW -DXC_BODY='"etc2_new.h"' -DXC_FN=xc_new -c $< -o $@
+	$(CC) $(CFLAGS) -I$(BC) -DXC_NEW -DXC_LUT -DXC_BODY='"etc2_new.h"' -DXC_FN=xc_new -c $< -o $@
 	objcopy --keep-global-symbol=xc_new --keep-global-symbol=xc_new_dec $@
 xc_old.o: xc_wrap.c etc2_200.h
 	$(CC) $(CFLAGS) -DXC_BODY='"etc2_200.h"' -DXC_FN=xc_old -c $< -o $@
@@ -27,7 +27,7 @@ bench_etc2: bench_etc2.c xc_new.o xc_old.o pics.h etc_ref.h
 	$(CC) $(CFLAGS) $< xc_new.o xc_old.o -lm -o $@
 
 test_etc2: test_etc2.c etc2_new.h pics.h etc_ref.h
-	$(CC) $(CFLAGS) $< -lm -o $@
+	$(CC) $(CFLAGS) -I$(BC) $< -lm -o $@
 
 gen_eac_lut: gen_eac_lut.c etc2_new.h
 	$(CC) $(CFLAGS) $< -lm -o $@

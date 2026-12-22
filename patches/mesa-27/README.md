@@ -1,0 +1,37 @@
+# Mesa 27 port
+
+The whole driver on Mesa 27, with feature level 12_0 (sparse residency), speed
+and memory work. Not used by `scripts/apply-patches.sh`, CI or the patch series
+ID; `sources.lock` still pins the 26.3 series.
+
+- Mesa base: `3d8cf514edb55209111fbda3dbc6d6cb48717af0` (27.0.0-devel)
+- `0001-mesa-27-port.patch`: 135 modified and 69 new files
+
+## Apply
+
+```sh
+git checkout 3d8cf514edb55209111fbda3dbc6d6cb48717af0
+git apply /path/to/patches/mesa-27/0001-mesa-27-port.patch
+```
+
+## State per arch
+
+| Arch | State |
+|------|-------|
+| v6, v7 | The 12_0 fix has not run on hardware. |
+| v9, v10, v12 | 12_0 passes the PanProbe tests on hardware. |
+| v11 | 12_0 passes the PanProbe tests on hardware. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
+| v13, v14 | Not tested. |
+
+## Other directories
+
+`pending/`: memory patches, **never compiled**, not part of `0001`. 02, 03a, 03b
+and 04 apply on top of `0001`; 05 does not
+(`src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c`).
+
+`port-series/`: the earlier split of the port (2026-12-21), kept for reference.
+`0001` supersedes it; do not apply both. Order: common, android, kbase-common,
+wsi, csf, jm-v7, csf-v11. Hunks on `kbase_kmod.*` and `mali_kbase_ioctl.h` need
+the overlay files first: `port-series/kbase-common/files/`, the rest from
+`patches/kbase-common/files/` and `patches/app-loader/files/`. The other hunks
+apply on the base commit.

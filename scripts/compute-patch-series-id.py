@@ -59,6 +59,8 @@ def main():
             rel = p.relative_to(root).as_posix()
             if p.name.startswith(".") or p.name.lower().startswith("readme"):
                 continue
+            if rel.startswith("patches/mesa-27/"):
+                continue  # Mesa 27 export, not a series input
             if p.suffix == ".patch" or "/files/" in rel:
                 patch_files.append((rel, p))
 

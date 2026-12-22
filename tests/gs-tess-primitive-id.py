@@ -252,6 +252,9 @@ static uint32_t run_invocation(uint64_t outputs, uint32_t inst, uint32_t n, uint
       .vs_records = mk_def(0),
    }};
 
+   nir_variable *before_var = nir_local_variable_create(impl, glsl_uint_type(), "gs_prims_before");
+   nir_store_var(b, before_var, nir_imm_int(b, 0), 1);
+
    {extracted_code}
 
    return (uint32_t)s.prim_id->v;

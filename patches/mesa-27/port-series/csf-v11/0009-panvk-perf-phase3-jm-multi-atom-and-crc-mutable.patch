@@ -1,0 +1,251 @@
+From 679b34f8486db200459dbb3c728d23158107e95c Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Mon, 21 Dec 2026 10:53:38 +0000
+Subject: [PATCH] panvk: driver perf Phase 3 (D11 JM multi-atom JOB_SUBMIT
+ pair, C7 CRC on UNORM/SRGB mutable targets)
+
+---
+ src/panfrost/lib/kmod/kbase_kmod.c          | 95 +++++++++++++++++++++
+ src/panfrost/lib/kmod/kbase_kmod.h          |  9 ++
+ src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c | 48 +++++++++++
+ src/panfrost/vulkan/panvk_image.c           | 27 +++++-
+ 4 files changed, 177 insertions(+), 2 deletions(-)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index cb75e3240..e1d838ed8 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -3930,6 +3930,101 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
+    return atom.atom_number;
+ }
+ 
++bool
++kbase_kmod_job_submit_pair(struct pan_kmod_dev *dev,
++                           uint64_t vtc_jc, uint32_t vtc_core_req,
++                           uint64_t vtc_dep0, uint8_t vtc_dep0_type,
++                           uint64_t vtc_dep1, uint8_t vtc_dep1_type,
++                           uint64_t frag_jc, uint32_t frag_core_req,
++                           uint64_t frag_dep1, uint8_t frag_dep1_type,
++                           struct pan_kmod_bo **bos, uint32_t nbo,
++                           uint64_t *out_vtc_atom,
++                           uint64_t *out_frag_atom)
++{
++   struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
++   const size_t seq_off = kd->atom_seq_nr ? sizeof(__u64) : 0;
++   if (kd->is_csf || kd->atom_stride > 128 || kd->atom_stride <= seq_off)
++      return false;
++
++   struct kbase_atom_slot *vtc_slot =
++      kbase_atom_alloc(kd, bos, nbo, vtc_core_req, true);
++   if (!vtc_slot)
++      return false;
++
++   struct kbase_atom_slot *frag_slot =
++      kbase_atom_alloc(kd, bos, nbo, frag_core_req, false);
++   if (!frag_slot) {
++      simple_mtx_lock(&kd->atoms_lock);
++      vtc_slot->atom_number = 0;
++      simple_mtx_unlock(&kd->atoms_lock);
++      return false;
++   }
++
++   struct base_jd_atom atoms[2] = {
++      {
++         .jc = vtc_jc,
++         .core_req = vtc_core_req,
++         .atom_number = (uint8_t)vtc_slot->atom_number,
++      },
++      {
++         .jc = frag_jc,
++         .core_req = frag_core_req,
++         .atom_number = (uint8_t)frag_slot->atom_number,
++      },
++   };
++
++   uint64_t vdeps[2] = { vtc_dep0, vtc_dep1 };
++   uint8_t vtypes[2] = { vtc_dep0_type, vtc_dep1_type };
++   if (vdeps[1] == vdeps[0])
++      vdeps[1] = 0;
++   for (unsigned i = 0; i < 2; i++) {
++      bool use = vdeps[i] && vtypes[i] && vdeps[i] != atoms[0].atom_number;
++      atoms[0].pre_dep[i].atom_id = use ? (uint8_t)vdeps[i] : 0;
++      atoms[0].pre_dep[i].dependency_type = use ? vtypes[i] : 0;
++   }
++
++   atoms[1].pre_dep[0].atom_id = atoms[0].atom_number;
++   atoms[1].pre_dep[0].dependency_type = BASE_JD_DEP_TYPE_DATA;
++   if (frag_dep1 && frag_dep1_type &&
++       frag_dep1 != atoms[0].atom_number &&
++       frag_dep1 != atoms[1].atom_number) {
++      atoms[1].pre_dep[1].atom_id = (uint8_t)frag_dep1;
++      atoms[1].pre_dep[1].dependency_type = frag_dep1_type;
++   }
++
++   uint8_t buf[2 * 128];
++   memset(buf, 0, 2 * kd->atom_stride);
++   const size_t copy_len =
++      sizeof(struct base_jd_atom) < (kd->atom_stride - seq_off)
++         ? sizeof(struct base_jd_atom)
++         : (kd->atom_stride - seq_off);
++   memcpy(buf + seq_off, &atoms[0], copy_len);
++   memcpy(buf + kd->atom_stride + seq_off, &atoms[1], copy_len);
++
++   struct kbase_ioctl_job_submit sub = {
++      .addr = (uintptr_t)buf,
++      .nr_atoms = 2,
++      .stride = kd->atom_stride,
++   };
++
++   kbase_busy_begin(kd, vtc_slot);
++   kbase_busy_begin(kd, frag_slot);
++   if (ioctl(dev->fd, KBASE_IOCTL_JOB_SUBMIT, &sub) < 0) {
++      mesa_loge("kbase: JOB_SUBMIT(pair) failed: %s", strerror(errno));
++      simple_mtx_lock(&kd->atoms_lock);
++      kbase_busy_cancel_locked(kd, frag_slot);
++      kbase_busy_cancel_locked(kd, vtc_slot);
++      frag_slot->atom_number = 0;
++      vtc_slot->atom_number = 0;
++      simple_mtx_unlock(&kd->atoms_lock);
++      return false;
++   }
++
++   *out_vtc_atom = atoms[0].atom_number;
++   *out_frag_atom = atoms[1].atom_number;
++   return true;
++}
++
+ void
+ kbase_kmod_atom_release(struct pan_kmod_dev *dev, uint64_t atom_num)
+ {
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index 223a2cf37..efa4fc219 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -44,6 +44,15 @@ uint64_t kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
+                                   uint32_t nbo, uint64_t dep0, uint8_t dep0_type,
+                                   uint64_t dep1, uint8_t dep1_type,
+                                   bool no_waiter);
++bool kbase_kmod_job_submit_pair(struct pan_kmod_dev *dev,
++                                uint64_t vtc_jc, uint32_t vtc_core_req,
++                                uint64_t vtc_dep0, uint8_t vtc_dep0_type,
++                                uint64_t vtc_dep1, uint8_t vtc_dep1_type,
++                                uint64_t frag_jc, uint32_t frag_core_req,
++                                uint64_t frag_dep1, uint8_t frag_dep1_type,
++                                struct pan_kmod_bo **bos, uint32_t nbo,
++                                uint64_t *out_vtc_atom,
++                                uint64_t *out_frag_atom);
+ bool kbase_kmod_job_submit_retry(struct pan_kmod_dev *dev, uint64_t jc,
+                                 uint32_t core_req, struct pan_kmod_bo **bos,
+                                 uint32_t nbo,
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index 7f2a4eb09..73f80eb40 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -27,6 +27,8 @@
+ #include "panvk_priv_bo.h"
+ #include "panvk_queue.h"
+ #include "util/os_time.h"
++#include "util/u_atomic.h"
++#include "util/u_debug.h"
+ 
+ #include "vk_framebuffer.h"
+ #include "vk_sync.h"
+@@ -179,6 +181,52 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+     * make sure things are GPU-visible. */
+    pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
+ 
++   static int8_t multi_atom_cached = -1;
++   if (unlikely(multi_atom_cached < 0)) {
++      p_atomic_set(&multi_atom_cached,
++                   debug_get_bool_option("PANVK_KBASE_MULTI_ATOM", true) ? 1 : 0);
++   }
++   if (p_atomic_read(&multi_atom_cached) &&
++       batch->vtc_jc.first_job && batch->frag_jc.first_job &&
++       queue->warmed_up && queue->frag_warmed_up &&
++       !PANVK_DEBUG(TRACE) && !PANVK_DEBUG(SYNC) && !PANVK_DEBUG(DUMP)) {
++      uint32_t vtc_core_req = (BASE_JD_REQ_CS | BASE_JD_REQ_T | BASE_JD_REQ_V);
++      if (batch->timestamps)
++         vtc_core_req |= BASE_JD_REQ_PERMON;
++      const bool v67_ov = panvk_overlap_enabled() &&
++                          !queue->in_dep && !batch_has_timestamps(batch);
++      const uint64_t dep0 =
++         v67_ov ? queue->half_frag_atom[batch->heap_half & 1]
++                : (queue->last_any_atom ? queue->last_any_atom
++                                        : queue->last_frag_atom);
++      const uint64_t vtc_dep1 = v67_ov ? queue->last_vtc_atom : queue->in_dep;
++      const uint8_t vtc_dep1_type =
++         v67_ov ? dep_type(queue, queue->last_vtc_atom) : BASE_JD_DEP_TYPE_ORDER;
++      const bool frag_ov = panvk_overlap_enabled() && !queue->in_dep;
++      const uint64_t frag_dep1 = frag_ov ? queue->last_frag_atom : 0;
++      const uint8_t frag_dep1_type =
++         frag_ov ? dep_type(queue, queue->last_frag_atom) : 0;
++
++      if (kbase_kmod_job_submit_pair(dev->kmod.dev,
++                                     batch->vtc_jc.first_job, vtc_core_req,
++                                     dep0, dep_type(queue, dep0),
++                                     vtc_dep1, vtc_dep1_type,
++                                     batch->frag_jc.first_job, BASE_JD_REQ_FS,
++                                     frag_dep1, frag_dep1_type,
++                                     bos, nr_bos, &vtc_atom, &frag_atom)) {
++         note_submitted(queue, vtc_atom);
++         note_submitted(queue, frag_atom);
++         queue->last_vtc_atom = vtc_atom;
++         queue->half_frag_atom[batch->heap_half & 1] = frag_atom;
++         queue->last_frag_atom = frag_atom;
++         queue->last_any_atom = frag_atom;
++         queue->in_dep = 0;
++         batch->issued = true;
++         *out_frag_atom = frag_atom;
++         return frag_atom;
++      }
++   }
++
+    if (batch->vtc_jc.first_job) {
+       uint32_t vtc_core_req = (BASE_JD_REQ_CS | BASE_JD_REQ_T | BASE_JD_REQ_V);
+       /* Without PERMON kbase leaves the GPU timestamp counter stopped. */
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index c5e8e1ce8..9c5436961 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -462,13 +462,36 @@ panvk_should_checksum(struct panvk_image *image,
+    if (pCreateInfo->imageType != VK_IMAGE_TYPE_2D ||
+        pCreateInfo->arrayLayers != 1 ||
+        !(vk_image_usage_flags(pCreateInfo) & VK_IMAGE_USAGE_2_COLOR_ATTACHMENT_BIT_KHR) ||
+-       vk_image_create_flags(pCreateInfo) & (VK_IMAGE_CREATE_2_SPARSE_BINDING_BIT_KHR |
+-                                             VK_IMAGE_CREATE_2_MUTABLE_FORMAT_BIT_KHR) ||
++       vk_image_create_flags(pCreateInfo) & VK_IMAGE_CREATE_2_SPARSE_BINDING_BIT_KHR ||
+        vk_image_usage_flags(pCreateInfo) &
+        (VK_IMAGE_USAGE_2_DEPTH_STENCIL_ATTACHMENT_BIT_KHR |
+            VK_IMAGE_USAGE_2_STORAGE_BIT_KHR | VK_IMAGE_USAGE_2_HOST_TRANSFER_BIT_KHR))
+       return false;
+ 
++   if (vk_image_create_flags(pCreateInfo) & VK_IMAGE_CREATE_2_MUTABLE_FORMAT_BIT_KHR) {
++      static int8_t crc_mutable_cached = -1;
++      if (unlikely(crc_mutable_cached < 0)) {
++         p_atomic_set(&crc_mutable_cached,
++                      debug_get_bool_option("PANVK_CRC_MUTABLE", true) ? 1 : 0);
++      }
++      if (!p_atomic_read(&crc_mutable_cached))
++         return false;
++
++      const VkImageFormatListCreateInfo *fmt_list =
++         vk_find_struct_const(pCreateInfo->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
++      if (!fmt_list || fmt_list->viewFormatCount == 0)
++         return false;
++
++      const enum pipe_format base_lin =
++         util_format_linear(vk_format_to_pipe_format(pCreateInfo->format));
++      for (uint32_t i = 0; i < fmt_list->viewFormatCount; i++) {
++         const enum pipe_format vf_lin =
++            util_format_linear(vk_format_to_pipe_format(fmt_list->pViewFormats[i]));
++         if (vf_lin != base_lin)
++            return false;
++      }
++   }
++
+    /* WSI images created internally are safe even when aliasing since they use
+     * identical layouts and bind the same memory. */
+    if ((vk_image_create_flags(pCreateInfo) & VK_IMAGE_CREATE_2_ALIAS_BIT_KHR) && !wsi_info)
+-- 
+2.39.5
+

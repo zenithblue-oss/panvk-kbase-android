@@ -79,7 +79,10 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
 
-        GLES20.glEnable(GLES20.GL_BLEND);
+        // WindowMaterial outputs opaque alpha=1.0; keep GL_BLEND off during
+        // renderWindows() to enable Mali Forward Pixel Kill and opaque tile
+        // writes, and enable blending only for renderCursor().
+        GLES20.glDisable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         GLES20.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         // panvk-launcher: activity may attach after windows were already mapped.
@@ -249,18 +252,21 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         GLES20.glUniform2f(windowMaterial.getUniformLocation("viewSize"), xServer.screenInfo.width, xServer.screenInfo.height);
         quadVertices.bind(windowMaterial.programId);
 
+        final RenderableWindow[] snapshot;
         final long t0 = com.winlator.core.XTiming.on ? System.nanoTime() : 0;
         try (XLock lock = xServer.lock(XServer.Lockable.DRAWABLE_MANAGER)) {
             if (t0 != 0) timingLockNs += System.nanoTime() - t0;
-            for (RenderableWindow window : renderableWindows) {
-                renderDrawable(window.content, window.rootX, window.rootY, windowMaterial, window.forceFullscreen);
-            }
+            snapshot = renderableWindows.toArray(new RenderableWindow[0]);
+        }
+        for (RenderableWindow window : snapshot) {
+            renderDrawable(window.content, window.rootX, window.rootY, windowMaterial, window.forceFullscreen);
         }
 
         quadVertices.disable();
     }
 
     private void renderCursor() {
+        GLES20.glEnable(GLES20.GL_BLEND);
         cursorMaterial.use();
         GLES20.glUniform2f(cursorMaterial.getUniformLocation("viewSize"), xServer.screenInfo.width, xServer.screenInfo.height);
         quadVertices.bind(cursorMaterial.programId);
@@ -278,6 +284,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         }
 
         quadVertices.disable();
+        GLES20.glDisable(GLES20.GL_BLEND);
     }
 
     // panvk-launcher: debug aid used by BuiltinXServer.dump().

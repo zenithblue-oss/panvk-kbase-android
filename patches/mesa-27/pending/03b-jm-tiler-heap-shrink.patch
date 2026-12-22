@@ -1,0 +1,149 @@
+panvk/jm: v9: give back tiler heap pages that are no longer used
+
+The JM tiler heaps grow on GPU faults and never shrink: one heavy frame keeps
+its pages for the life of the device (about 390 MiB after tess_perf on G57).
+
+At a submit that finds the GPU idle, free up to 32 MiB of one heap, down to
+16 MiB, at most once every 2 s per heap. The contents only live from a tiler
+job to its fragment job, so an idle GPU needs none of them, and a later batch
+faults the pages in again as it does today. When the heap has grown back by
+the next check, the wait doubles, so a game that needs its heap is disturbed
+less and less. A GPU that is never idle at a submit keeps its pages.
+
+v6/v7 are left alone: their heap descriptors start at the end of the heap, so
+the next batch would fault the whole heap in again.
+
+Measured cost of freeing 36 MiB: 0.6 ms on G57. PANVK_JM_HEAP_TRIM=0 turns it
+off. Needs 03a.
+
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -3881,6 +3881,19 @@
+    kd->busy_track = !kd->is_csf;
+ }
+ 
++bool
++kbase_kmod_jm_idle(struct pan_kmod_dev *dev)
++{
++   struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
++
++   if (!kd->busy_track || kbase_drain_events(kd, 0) < 0)
++      return false;
++   simple_mtx_lock(&kd->atoms_lock);
++   const bool idle = !kd->busy_inflight;
++   simple_mtx_unlock(&kd->atoms_lock);
++   return idle;
++}
++
+ uint64_t
+ kbase_kmod_jm_busy_ns(struct pan_kmod_dev *dev)
+ {
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -66,6 +66,9 @@
+  * PANVK_GPU_STATS), and read it in ns. */
+ void kbase_kmod_jm_busy_track(struct pan_kmod_dev *dev);
+ uint64_t kbase_kmod_jm_busy_ns(struct pan_kmod_dev *dev);
++/* JM only, after kbase_kmod_jm_busy_track(): whether no atom is in flight.
++ * Does not wait. */
++bool kbase_kmod_jm_idle(struct pan_kmod_dev *dev);
+ /* Bytes of the BO backed by pages (a GROW_ON_GPF region commits on GPU page
+  * faults), one KBASE_IOCTL_MEM_QUERY; the BO size off kbase or on error. */
+ uint64_t kbase_kmod_bo_committed_size(struct pan_kmod_dev *dev,
+--- a/src/panfrost/vulkan/jm/panvk_queue.h
++++ b/src/panfrost/vulkan/jm/panvk_queue.h
+@@ -42,6 +42,11 @@
+    uint64_t last_vtc_atom;
+    /* PANVK_GPU_STATS: kbase_kmod_jm_busy_ns() at the last report. */
+    uint64_t stats_busy_ns;
++   /* jm_tiler_heap_trim(): next check, time between checks and size after the
++    * last trim, per tiler heap. */
++   struct {
++      uint64_t next_ns, interval_ns, size_B;
++   } heap_trim[2];
+ #if PAN_ARCH == 9
+    /* Atom numbers submitted by the current vkQueueSubmit (see dep_type()). */
+    BITSET_DECLARE(submit_atoms, 256);
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -453,6 +453,59 @@
+    return VK_SUCCESS;
+ }
+ 
++#if PAN_ARCH == 9
++#define JM_HEAP_TRIM_INTERVAL_NS 2000000000ull
++#define JM_HEAP_TRIM_STEP_B      (32ull << 20)
++#define JM_HEAP_TRIM_KEEP_B      (16ull << 20)
++
++/* Free tiler heap pages above what recent batches used, a step of one heap per
++ * call. The GPU must be idle, and JM has one queue, whose submits are
++ * serialized. A heap that grew back since its last trim is left alone for
++ * twice as long. v9 only: v6/v7 heap descriptors start at the end of the
++ * heap, so the next batch would fault all of it in again.
++ * shortcut: after many such trims the next one is far away, reset
++ * interval_ns on a scene change if that keeps too much. */
++static void
++jm_tiler_heap_trim(struct panvk_gpu_queue *queue)
++{
++   struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
++   const struct panvk_priv_bo *heaps[] = {dev->tiler_heap, dev->tiler_heap2};
++   const uint64_t now = os_time_get_nano();
++
++   for (unsigned i = 0; i < ARRAY_SIZE(heaps); i++) {
++      __typeof__(queue->heap_trim[0]) *t = &queue->heap_trim[i];
++
++      if (!heaps[i] || now < t->next_ns)
++         continue;
++      if (!debug_get_bool_option("PANVK_JM_HEAP_TRIM", true)) {
++         t->next_ns = UINT64_MAX;
++         continue;
++      }
++      if (!kbase_kmod_jm_idle(dev->kmod.dev))
++         return;
++
++      const uint64_t size_B =
++         kbase_kmod_bo_committed_size(dev->kmod.dev, heaps[i]->bo);
++      const bool grew_back = t->size_B && size_B > t->size_B;
++
++      t->interval_ns =
++         grew_back ? 2 * t->interval_ns : JM_HEAP_TRIM_INTERVAL_NS;
++      t->next_ns = now + t->interval_ns;
++      t->size_B = 0;
++      if (size_B <= JM_HEAP_TRIM_KEEP_B)
++         continue;
++
++      const uint64_t target_B =
++         MAX2(size_B - MIN2(size_B, JM_HEAP_TRIM_STEP_B), JM_HEAP_TRIM_KEEP_B);
++      if (kbase_kmod_bo_commit(heaps[i]->bo, target_B))
++         t->next_ns = UINT64_MAX;
++      else
++         t->size_B = target_B;
++      return;
++   }
++}
++#endif
++
+ VkResult
+ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_submit *submit)
+ {
+@@ -470,6 +523,10 @@
+     * with PANVK_KBASE_IMPORT_SYNC=1, jm-v7 094): then only a lock. */
+    if (submit->command_buffer_count)
+       kbase_kmod_jm_clean_imports(dev->kmod.dev);
++#if PAN_ARCH == 9
++   if (submit->command_buffer_count)
++      jm_tiler_heap_trim(queue);
++#endif
+ 
+    if (submit->wait_count) {
+       (void)0;
+@@ -650,7 +707,8 @@
+       goto err_finish_queue;
+ 
+    queue->vk.driver_submit = panvk_per_arch(gpu_queue_submit);
+-   if (panvk_gpu_stats_path())
++   /* v9: jm_tiler_heap_trim() needs it too. */
++   if (PAN_ARCH == 9 || panvk_gpu_stats_path())
+       kbase_kmod_jm_busy_track(device->kmod.dev);
+    *out_queue = &queue->vk;
+    return VK_SUCCESS;

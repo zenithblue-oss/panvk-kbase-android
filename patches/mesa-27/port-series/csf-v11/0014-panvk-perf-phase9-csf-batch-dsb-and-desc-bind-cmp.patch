@@ -1,0 +1,288 @@
+From 0162866a86d4375c26588a50d081f7a2bcff1e37 Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Mon, 21 Dec 2026 12:57:48 +0000
+Subject: [PATCH] panvk: perf Phase 9 (M5 CSF DSB batching, v9/compute
+ descriptor rebind skip)
+
+- M5 (csf/panvk_vX_gpu_queue.c): defer per-entry dsb sy during multi-entry /
+  multi-subqueue ring emission and publish all touched subqueues in one
+  batched sequence (3 full-system barriers total instead of up to 9 per
+  3-subqueue submit). Knob: PANVK_CSF_BATCH_DSB=1 (=0 restores).
+- Descriptor rebind skip (panvk_vX_cmd_desc_state.c): skip redundant
+  DESC_STATE dirtying on v9 JM graphics and all-arch (v6-v14) compute when
+  CmdBindDescriptorSets2KHR rebinds identical sets and dynamic offsets (also
+  fixing push-set / active_model invalidation tracking in
+  cmd_desc_state_bind_sets). Knob: PANVK_DESC_BIND_CMP=1 (=0 restores).
+---
+ src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c  | 113 ++++++++++++++++--
+ src/panfrost/vulkan/panvk_vX_cmd_desc_state.c |  36 ++++--
+ 2 files changed, 132 insertions(+), 17 deletions(-)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index dd88eae9a..44cb7365a 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -179,8 +179,22 @@ kbase_gpu_wmb(void)
+ #endif
+ }
+ 
++static bool
++kbase_batch_dsb_enabled(void)
++{
++   static int cached = -1;
++   int v = p_atomic_read_relaxed(&cached);
++
++   if (v < 0) {
++      v = debug_get_bool_option("PANVK_CSF_BATCH_DSB", true) ? 1 : 0;
++      p_atomic_set(&cached, v);
++   }
++
++   return v != 0;
++}
++
+ static inline void
+-kbase_cache_clean_range(const void *start, size_t size)
++kbase_cache_clean_range_nowmb(const void *start, size_t size)
+ {
+ #if defined(__aarch64__)
+    uintptr_t ptr = (uintptr_t)start & ~(uintptr_t)(KBASE_CACHELINE_SIZE - 1);
+@@ -192,7 +206,12 @@ kbase_cache_clean_range(const void *start, size_t size)
+    (void)start;
+    (void)size;
+ #endif
++}
+ 
++static inline void
++kbase_cache_clean_range(const void *start, size_t size)
++{
++   kbase_cache_clean_range_nowmb(start, size);
+    kbase_gpu_wmb();
+ }
+ 
+@@ -533,7 +552,7 @@ static VkResult
+ kbase_subqueue_emit_job(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                         uint64_t stream_addr, uint32_t stream_size,
+                         uint32_t flush_id, uint64_t gpu_id,
+-                        const uint64_t *wait_seqnos)
++                        const uint64_t *wait_seqnos, bool defer_wmb)
+ {
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+    const struct drm_panthor_csif_info *csif_info = panvk_get_csif_props(dev);
+@@ -554,8 +573,12 @@ kbase_subqueue_emit_job(struct panvk_gpu_queue *queue, uint32_t subqueue,
+    if (offset + KBASE_RING_JOB_MAX_SIZE > KBASE_RINGBUF_SIZE) {
+       memset((uint8_t *)subq->kbase.ringbuf_cpu + offset, 0,
+              KBASE_RINGBUF_SIZE - offset);
+-      kbase_cache_clean_range((uint8_t *)subq->kbase.ringbuf_cpu + offset,
+-                              KBASE_RINGBUF_SIZE - offset);
++      if (defer_wmb)
++         kbase_cache_clean_range_nowmb((uint8_t *)subq->kbase.ringbuf_cpu + offset,
++                                       KBASE_RINGBUF_SIZE - offset);
++      else
++         kbase_cache_clean_range((uint8_t *)subq->kbase.ringbuf_cpu + offset,
++                                 KBASE_RINGBUF_SIZE - offset);
+       subq->kbase.insert += KBASE_RINGBUF_SIZE - offset;
+       offset = 0;
+    }
+@@ -796,8 +819,12 @@ kbase_subqueue_emit_job(struct panvk_gpu_queue *queue, uint32_t subqueue,
+     * ring cachelines must be explicitly cleaned before the firmware is
+     * notified through USER_IO, even when the BO is not advertised as a Mesa
+     * WB mapping. */
+-   kbase_cache_clean_range((uint8_t *)subq->kbase.ringbuf_cpu + offset,
+-                           padded_size);
++   if (defer_wmb)
++      kbase_cache_clean_range_nowmb((uint8_t *)subq->kbase.ringbuf_cpu + offset,
++                                    padded_size);
++   else
++      kbase_cache_clean_range((uint8_t *)subq->kbase.ringbuf_cpu + offset,
++                              padded_size);
+ 
+    subq->kbase.insert += padded_size;
+    subq->kbase.emitted_jobs++;
+@@ -858,6 +885,66 @@ kbase_subqueue_publish(struct panvk_gpu_queue *queue, uint32_t subqueue)
+    kbase_kmod_csf_queue_kick(dev->kmod.dev, subq->kbase.ringbuf_dev);
+ }
+ 
++/* Perf review M5: publish all touched subqueues in one submit using 3 full-
++ * system barriers total (post-clean, post-CS_INSERT, post-doorbell) instead
++ * of up to 3 barriers per subqueue. PANVK_CSF_BATCH_DSB=0 restores per-queue
++ * publish. */
++static void
++kbase_subqueue_publish_batch(struct panvk_gpu_queue *queue, uint32_t touched)
++{
++   if (!touched)
++      return;
++
++   struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
++   const size_t page_size = kbase_kmod_page_size();
++
++   /* Complete all deferred dc cvac cleans across emitted ring entries. */
++   kbase_gpu_wmb();
++
++   u_foreach_bit(i, touched) {
++      struct panvk_subqueue *subq = &queue->subqueues[i];
++      uint8_t *input_page = (uint8_t *)subq->kbase.user_io + page_size;
++      *(volatile uint64_t *)(input_page + CS_USER_IO_INPUT_CS_INSERT) =
++         subq->kbase.insert;
++   }
++
++   kbase_gpu_wmb();
++
++   uint32_t doorbell_mask = 0;
++   uint32_t kick_mask = 0;
++
++   u_foreach_bit(i, touched) {
++      struct panvk_subqueue *subq = &queue->subqueues[i];
++      uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * page_size;
++      volatile uint32_t *active =
++         (volatile uint32_t *)(output_page + CS_USER_IO_OUTPUT_CS_ACTIVE);
++
++      if (*active) {
++         *(volatile uint32_t *)subq->kbase.user_io = 1;
++         doorbell_mask |= BITFIELD_BIT(i);
++      } else {
++         kick_mask |= BITFIELD_BIT(i);
++      }
++   }
++
++   if (doorbell_mask) {
++      kbase_gpu_wmb();
++      u_foreach_bit(i, doorbell_mask) {
++         struct panvk_subqueue *subq = &queue->subqueues[i];
++         uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * page_size;
++         volatile uint32_t *active =
++            (volatile uint32_t *)(output_page + CS_USER_IO_OUTPUT_CS_ACTIVE);
++         if (!*active)
++            kick_mask |= BITFIELD_BIT(i);
++      }
++   }
++
++   u_foreach_bit(i, kick_mask) {
++      struct panvk_subqueue *subq = &queue->subqueues[i];
++      kbase_kmod_csf_queue_kick(dev->kmod.dev, subq->kbase.ringbuf_dev);
++   }
++}
++
+ static VkResult
+ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                           uint64_t target_seqno, uint32_t rekick_mask,
+@@ -1533,7 +1620,7 @@ kbase_submit_init_subqueues(struct panvk_gpu_queue *queue)
+          kbase_subqueue_emit_job(queue, subqueue, subq->kbase.init_stream_addr,
+                                  subq->kbase.init_stream_size,
+                                  subq->kbase.init_flush_id,
+-                                 phys_dev->kmod.dev->props.gpu_id, NULL);
++                                 phys_dev->kmod.dev->props.gpu_id, NULL, false);
+       if (res != VK_SUCCESS)
+          return panvk_errorf(dev->vk.physical, VK_ERROR_INITIALIZATION_FAILED,
+                              "Failed to initialize subqueue");
+@@ -3326,6 +3413,7 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
+     * make sure things are GPU-visible. */
+    pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
+ 
++   const bool batch_dsb = kbase_batch_dsb_enabled();
+    uint32_t touched = 0;
+    for (uint32_t i = 0; i < submit->qsubmit_count; i++) {
+       const struct drm_panthor_queue_submit *qsubmit = &submit->qsubmits[i];
+@@ -3338,7 +3426,8 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
+                                        qsubmit->stream_size,
+                                        qsubmit->latest_flush,
+                                        submit->phys_dev->kmod.dev->props.gpu_id,
+-                                       queue->kbase_gpu_waits[qsubmit->queue_index]);
++                                       queue->kbase_gpu_waits[qsubmit->queue_index],
++                                       batch_dsb);
+       if (result != VK_SUCCESS)
+          return vk_queue_set_lost(&queue->vk, "kbase: ring emission failed");
+ 
+@@ -3348,8 +3437,12 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
+       touched |= BITFIELD_BIT(qsubmit->queue_index);
+    }
+ 
+-   u_foreach_bit(i, touched)
+-      kbase_subqueue_publish(queue, i);
++   if (batch_dsb) {
++      kbase_subqueue_publish_batch(queue, touched);
++   } else {
++      u_foreach_bit(i, touched)
++         kbase_subqueue_publish(queue, i);
++   }
+ 
+    for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
+       submit->kbase_target_seqnos[i] = queue->subqueues[i].kbase.emitted_jobs;
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+index 876f6536d..a9d63aeda 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+@@ -25,6 +25,8 @@
+ #include "pan_pool.h"
+ 
+ #include "util/rounding.h"
++#include "util/u_atomic.h"
++#include "util/u_debug.h"
+ 
+ #include "vk_alloc.h"
+ #include "vk_command_buffer.h"
+@@ -43,11 +45,14 @@ cmd_desc_state_bind_sets(struct panvk_descriptor_state *desc_state,
+       unsigned set_idx = i + info->firstSet;
+       VK_FROM_HANDLE(panvk_descriptor_set, set, info->pDescriptorSets[i]);
+ 
+-      bool same = desc_state->sets[set_idx] == set;
++      bool same = desc_state->sets[set_idx] == set &&
++                  desc_state->active_model == PANVK_DESCRIPTOR_MODEL_SETS;
+ 
+       /* Invalidate the push set. */
+-      if (desc_state->push_set.mem.gpu && desc_state->push_set.slot == set_idx)
++      if (desc_state->push_set.mem.gpu && desc_state->push_set.slot == set_idx) {
+          desc_state->push_set = (struct panvk_push_set){0};
++         same = false;
++      }
+ 
+       desc_state->sets[set_idx] = set;
+       desc_state->active_model = PANVK_DESCRIPTOR_MODEL_SETS;
+@@ -360,6 +365,20 @@ panvk_per_arch(cmd_prepare_shader_res_table)(
+ }
+ #endif
+ 
++static bool
++panvk_desc_bind_cmp_enabled(void)
++{
++   static int cached = -1;
++   int v = p_atomic_read_relaxed(&cached);
++
++   if (v < 0) {
++      v = debug_get_bool_option("PANVK_DESC_BIND_CMP", true) ? 1 : 0;
++      p_atomic_set(&cached, v);
++   }
++
++   return v != 0;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdBindDescriptorSets2KHR)(
+    VkCommandBuffer commandBuffer,
+@@ -377,16 +396,19 @@ panvk_per_arch(CmdBindDescriptorSets2KHR)(
+ #elif PAN_ARCH >= 10
+       csf_gfx_desc_dirty_sets(cmdbuf, changed);
+ #else
+-      (void)changed;
+-      gfx_state_set_dirty(cmdbuf, DESC_STATE);
++      /* Skip redundant DESC_STATE dirtying on v9 JM when rebinding identical
++       * descriptor sets and dynamic offsets (PANVK_DESC_BIND_CMP=0 restores). */
++      if (changed || !panvk_desc_bind_cmp_enabled())
++         gfx_state_set_dirty(cmdbuf, DESC_STATE);
+ #endif
+    }
+ 
+    if (pBindDescriptorSetsInfo->stageFlags & VK_SHADER_STAGE_COMPUTE_BIT) {
+-      cmd_desc_state_bind_sets(&cmdbuf->state.compute.desc_state,
+-                               pBindDescriptorSetsInfo);
++      const uint32_t changed = cmd_desc_state_bind_sets(
++         &cmdbuf->state.compute.desc_state, pBindDescriptorSetsInfo);
+ 
+-      compute_state_set_dirty(cmdbuf, DESC_STATE);
++      if (changed || !panvk_desc_bind_cmp_enabled())
++         compute_state_set_dirty(cmdbuf, DESC_STATE);
+    }
+ }
+ 
+-- 
+2.39.5
+
