@@ -67,6 +67,9 @@ add_vk_test(d3d_fl tests/vkd3d/d3d_fl.c)
 # vkd3d execution tests (suite).
 add_vk_test(vkd3d_heap tests/vkd3d/heap/vkd3d_heap.c)
 add_vk_test(vkd3d_timeline tests/vkd3d/timeline/vkd3d_timeline.c)
+# Feature level 12_0 / 12_1 features that d3d_fl only reads as capability bits, executed. RESULT SKIP when any is missing.
+add_vk_test(fl12_0_exec tests/vkd3d/fl12/fl12_0_exec.c)
+add_vk_test(fl12_1_exec tests/vkd3d/fl12/fl12_1_exec.c)
 # Sparse-on-kbase S0 probe (own /dev/mali0 context, no Vulkan): once per autorun, informational, not in pass/fail.
 add_vk_test(sparse_kbase tests/kbase-probe/sparse_kbase.c)
 
