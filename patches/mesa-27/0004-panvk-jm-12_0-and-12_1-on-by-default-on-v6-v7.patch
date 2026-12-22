@@ -1,0 +1,141 @@
+From e3393b544cca71895203e3f9320a87cbbeaddc35 Mon Sep 17 00:00:00 2001
+From: abhay-byte <abhay02delhi@gmail.com>
+Date: Tue, 22 Dec 2026 23:15:12 +0530
+Subject: [PATCH] panvk/jm: 12_0 and 12_1 on by default on v6/v7
+
+Sparse residency (PANVK_SPARSE_SHADOW) and fragment shader interlock plus
+conservative rasterization (PANVK_BIFROST_FL12_1) are now on unless the
+variable is 0. v9 to v14 are unchanged. Without a sparse arena the driver
+still starts without 12_0.
+
+Internal geometry shaders are compiled without pipeline state, which
+counted as "may be conservative": the triangles of the passthrough
+geometry shader were grown in normal draws, and those of the conservative
+one twice. Only a pipeline that asks for conservative rasterization is
+conservative now. Pipelines with pre-rasterization shaders always have the
+rasterization state, and its mode is never dynamic on v6/v7.
+
+Tested GPU: none for v6/v7. Compiled for v6-v14, not run on v6/v7
+hardware.
+Validation test: tests/vkd3d/fl12/fl12_0_exec.c, fl12_1_exec.c
+---
+ src/panfrost/vulkan/panvk_physical_device.c |  6 +++--
+ src/panfrost/vulkan/panvk_v7_knobs.h        |  8 +++----
+ src/panfrost/vulkan/panvk_vX_shader.c       | 25 ++++++++++++---------
+ 3 files changed, 22 insertions(+), 17 deletions(-)
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 00d70ccf0fb..f5137e20f37 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -376,10 +376,12 @@ create_kmod_dev_kbase(struct panvk_physical_device *device,
+ 
+    snprintf(device->kbase_node_path, sizeof(device->kbase_node_path), "%s",
+             path);
+-   /* On by default where the D3D12 tiled resource tests pass on hardware. */
++   /* On by default where the D3D12 tiled resource tests pass on hardware, and
++    * on v6/v7, where they have not run yet. PANVK_SPARSE_SHADOW=0 turns it off.
++    */
+    const unsigned arch = pan_arch(device->kmod.dev->props.gpu_id);
+    device->kbase_sparse =
+-      debug_get_bool_option("PANVK_SPARSE_SHADOW", arch >= 9 && arch <= 12) &&
++      debug_get_bool_option("PANVK_SPARSE_SHADOW", arch <= 12) &&
+       !kbase_kmod_sparse_init(device->kmod.dev);
+    configure_kbase_dvfs(path);
+ 
+diff --git a/src/panfrost/vulkan/panvk_v7_knobs.h b/src/panfrost/vulkan/panvk_v7_knobs.h
+index 2b94be77b5e..6efbce529fb 100644
+--- a/src/panfrost/vulkan/panvk_v7_knobs.h
++++ b/src/panfrost/vulkan/panvk_v7_knobs.h
+@@ -31,9 +31,9 @@ panvk_v7_knob_tex_waterfall(void)
+    return v;
+ }
+ 
+-/* PANVK_BIFROST_FL12_1: advertise VK_EXT_fragment_shader_interlock and
+- * VK_EXT_conservative_rasterization on v6/v7. Off until fl12_1_exec has passed
+- * on hardware.
++/* PANVK_BIFROST_FL12_1=0: do not advertise VK_EXT_fragment_shader_interlock and
++ * VK_EXT_conservative_rasterization on v6/v7. fl12_1_exec has not run on this
++ * hardware yet.
+  */
+ static inline bool
+ panvk_v7_knob_fl12_1(void)
+@@ -41,7 +41,7 @@ panvk_v7_knob_fl12_1(void)
+    static int v = -1;
+    if (v < 0) {
+       const char *e = getenv("PANVK_BIFROST_FL12_1");
+-      v = e && e[0] == '1';
++      v = !e || e[0] != '0';
+    }
+    return v;
+ }
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index b471db2c71a..a20ee7fb211 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2724,17 +2724,19 @@ panvk_v7_vs_may_draw_nonfill(const struct vk_features *features,
+            state->rs->polygon_mode != VK_POLYGON_MODE_FILL);
+ }
+ 
+-/* Whether the pipeline may rasterize conservatively. Dynamic state is not
+- * exposed on v6/v7. The vertex shader then feeds the conservative passthrough
+- * and keeps no_idvs too, and a geometry shader grows its own triangles.
++/* Whether the pipeline rasterizes conservatively. The vertex shader then feeds
++ * the conservative passthrough and keeps no_idvs too, and a geometry shader
++ * grows its own triangles. The mode is never dynamic on v6/v7, and a pipeline
++ * with pre-rasterization shaders always has the rasterization state. Without
++ * one it is an internal shader (panvk_create_shader()): the passthrough, polygon
++ * and conservative geometry shaders, whose triangles must not be grown here.
+  */
+ static bool
+-panvk_v7_may_be_conservative(const struct vk_graphics_pipeline_state *state)
++panvk_v7_is_conservative(const struct vk_graphics_pipeline_state *state)
+ {
+-   return panvk_v7_knob_fl12_1() &&
+-          (!state || !state->rs ||
+-           state->rs->conservative_mode ==
+-              VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT);
++   return panvk_v7_knob_fl12_1() && state && state->rs &&
++          state->rs->conservative_mode ==
++             VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT;
+ }
+ 
+ /* The primitive index the hardware counts is that of the triangles the
+@@ -2878,7 +2880,7 @@ panvk_hash_state(struct vk_physical_device *device,
+ 
+    const bool v7_conservative =
+       (stages & (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_GEOMETRY_BIT)) &&
+-      panvk_v7_may_be_conservative(state);
++      panvk_v7_is_conservative(state);
+    _mesa_blake3_update(&blake3_ctx, &v7_conservative, sizeof(v7_conservative));
+ #endif
+ 
+@@ -5226,6 +5228,7 @@ panvk_per_arch(conservative_gs)(struct panvk_device *dev,
+    ralloc_free(nir);
+    if (result != VK_SUCCESS)
+       return NULL;
++   assert(!gs->variants[0].gs.conservative); /* else grown twice */
+    gs->variants[0].gs.conservative = true;
+ 
+    struct panvk_shader *old = p_atomic_cmpxchg_ptr(slot, NULL, gs);
+@@ -5613,7 +5616,7 @@ panvk_compile_shader(struct panvk_device *dev,
+                               prod == 0x7201 /* G76 */;
+       const bool polygon_mode =
+          panvk_v7_vs_may_draw_nonfill(&dev->vk.enabled_features, state) ||
+-         panvk_v7_may_be_conservative(state);
++         panvk_v7_is_conservative(state);
+       nir_shader_gather_info(info->nir, nir_shader_get_entrypoint(info->nir));
+       const bool writes_memory = info->nir->info.writes_memory;
+ 
+@@ -6071,7 +6074,7 @@ panvk_compile_shader(struct panvk_device *dev,
+          (struct panvk_shader_variant *)panvk_shader_only_variant(shader);
+       nir_shader *nir = info->nir;
+ 
+-      if (panvk_v7_may_be_conservative(state))
++      if (panvk_v7_is_conservative(state))
+          variant->gs.conservative = panvk_lower_conservative_gs(nir);
+ 
+       const unsigned in_verts =
+-- 
+2.98.0
+

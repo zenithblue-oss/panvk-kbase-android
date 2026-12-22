@@ -2,14 +2,18 @@
 
 State on 2026-12-22. "Device" below means a real Mali-G72 (v6) or Mali-G52 (v7).
 
-Neither feature level is proven on v6 or v7 yet. Every piece is in a driver that builds, and everything is off by default on these two architectures.
+Neither feature level is proven on v6 or v7 yet. Every piece is in a driver that builds. Since `patches/mesa-27/0004` both levels are on by default on these two architectures; that driver is compiled, not run on v6/v7 hardware.
 
 ## What vkd3d-proton asks for
 
 This was read from `device.c` of the bundled vkd3d-proton (commit 22307558).
 
 - 12_0 needs feature level 11_1, tiled resources tier 2, resource binding tier 2, and typed UAV loads of the additional formats.
+- Tiled resources tier 2 needs sparse binding, aliased and strict residency for buffers and 2D images, the standard 2D block shape, no aligned mip size, a sparse queue, `shaderResourceResidency`, `shaderResourceMinLod` and `filterMinmaxSingleComponentFormats`.
+- 11_1 needs `logicOp`, `vertexPipelineStoresAndAtomics` (on through the drirc default) and 64 storage buffers and images per stage.
 - 12_1 needs 12_0, pixel and sample fragment shader interlock, and `VK_EXT_conservative_rasterization`. The extension alone gives tier 1. Tier 2 also needs `degenerateTrianglesRasterized`, and tier 3 needs `fullyCoveredFragmentShaderInputVariable`.
+
+The Mesa 27 code for v6 and v7 answers all of these with yes when the kernel gives it the sparse arena. `drawIndirectCount` is not part of the level check, but it is not supported on v6 and v7, so `ExecuteIndirect` with a count buffer has no native path there.
 
 ## Gap table
 
@@ -31,7 +35,7 @@ No piece turned out to have no workable route. The older plan in `worklogs/g615-
 
 ## 12_0
 
-The code is the sparse residency work from the separate tree `panvk-kbase-android`, enabled with `PANVK_SPARSE_SHADOW=1`. It covers v6 to v14 and sits on a newer Mesa base than the patch stack in this repository. Of its 15 patches, 4 apply to this stack; the others conflict in dozens of places.
+The code is the sparse residency work from the separate tree `panvk-kbase-android`, on by default on v6 to v12. It covers v6 to v14 and sits on a newer Mesa base than the patch stack in this repository. Of its 15 patches, 4 apply to this stack; the others conflict in dozens of places.
 
 The last device run failed at the residency tests: job event 0x4 on v7 and a DATA_INVALID fault (0xc0058) at the texture descriptor on v6. Two causes were found and fixed afterwards. The hardware checks the upper half of the last descriptor word, where the residency index was kept. The compiler also dropped a 32-bit store that was read back through a 64-bit pointer. The fixed code passes `fl12_0_exec` on v9 hardware with 50 of 50 cases. It has not run on v6 or v7.
 
@@ -77,6 +81,8 @@ Tested on v6/v7 hardware: nothing from this work.
 
 `tests/vkd3d/fl12/fl12_1_exec.c` covers both 12_1 pieces. The new `conservative.attributes.vs` and `conservative.attributes.gs` cases check varyings, depth and `gl_PrimitiveID` on the added pixels.
 
-## Turning it on
+## Turning it off
 
-Set `PANVK_SPARSE_SHADOW=1` for 12_0 and `PANVK_BIFROST_FL12_1=1` for 12_1. Make either one the default on an architecture only after `fl12_0_exec` or `fl12_1_exec` has passed there.
+Both are on by default on v6 and v7 in the Mesa 27 driver, before `fl12_0_exec` and `fl12_1_exec` have passed there. `PANVK_SPARSE_SHADOW=0` turns off 12_0, and with it 12_1. `PANVK_BIFROST_FL12_1=0` turns off only 12_1. If the kernel refuses the sparse arena, the driver starts without 12_0.
+
+Turning 12_1 on used to grow the triangles of the driver's own passthrough geometry shaders (viewport index from the vertex shader, for example), because they are compiled without pipeline state. `0004` fixes that: only a pipeline that asks for conservative rasterization gets grown triangles.
