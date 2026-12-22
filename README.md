@@ -125,6 +125,372 @@ Notes:
 
 The release driver is one universal `.so` for v6 to v14, built from the tree that `scripts/prepare-rc5-tree.sh` prepares (all patch families applied in strict mode). The per-arch profiles in `profiles/` (`g52-v7-jm`, `g57-v9-jm`, `g610-v10-csf`, `g615-v11-csf`, `g720-v12-csf`) are for single-arch development builds. See [`docs/RELEASE.md`](docs/RELEASE.md) for the release process and tags (`panvk-kbase-v<version>` for the driver, `panplay-v<version>` and `panprobe-v<version>` for the apps). The exact Mesa commit is pinned in `sources.lock`.
 
+## Driver Parameters (Environment Variables)
+
+All parameters below are read directly by the driver (`work/mesa/src/panfrost/**`, `src/vulkan/wsi/**`, `src/vulkan/runtime/**`) and take effect at process/instance/device init. Set them in a launcher container environment, a `gameloop.json` `envSets` entry, or `adb` / PanProbe `env-ab.json`.
+
+### Performance Knobs (Phases 1–10 in `panvk-kbase-android-perf-all-phases`)
+
+| Parameter | Default | Disable / Override | Scope & Purpose |
+|---|---|---|---|
+| `PANVK_KCPU_LOCKLESS` | `1` | `0` | Lockless kCPU queue wait (kbase) |
+| `PANVK_KBASE_HEAP_CHUNKS` | `min(dev, 10)` | `4` (or `1..1024[,max]`) | CSF initial tiler heap chunks (`10,400` = old behavior) |
+| `PANVK_JM_DISPATCH_BATCH` | `1` | `0` | JM compute dispatch batching (`v6`–`v9`) |
+| `PANVK_V7_SPLIT_JOBS` | `12288` | `5120` (`1024..32768`) | JM draw job split threshold (`v6`–`v9`) |
+| `PANVK_PRERAST_LAZY_DEP` | `1` | `0` | CSF lazy pre-rasterization dependency tracking |
+| `PANVK_KBASE_MULTI_ATOM` | `1` | `0` | JM multi-atom submit batching |
+| `PANVK_CRC_MUTABLE` | `1` | `0` | Keep CRC/TE on compatible mutable images |
+| `PANVK_KBASE_COHERENT_POOLS` | `1` (if ACE-Lite/ACE) | `0` | CSF coherent memory pools (requires IO coherency) |
+| `PANVK_WSI_SW_MAX_PENDING` | `3` | `1..6` (`2` in `perf-off`) | Max in-flight X11 SW present replies |
+| `PANVK_JM_BARRIER_JOB` | `1` | `0` | JM inline compute barrier job |
+| `PANVK_JM_DEVICE_TLS` | `1` | `0` | JM device-level per-half shared TLS/WLS |
+| `PANVK_KBASE_TS_CACHE` | `1` | `0` | Per-process GPU timestamp calibration cache |
+| `PANVK_PUSH_CMP` | `1` | `0` | Compare push constants before re-upload |
+| `PANVK_CSF_FLUSH_ID_SELF` | `1` | `0` | CSF self-managed flush ID tracking |
+| `PANVK_CSF_BATCH_DSB` | `1` | `0` | CSF batched DSB emission |
+| `PANVK_DESC_BIND_CMP` | `1` | `0` | Skip redundant descriptor set binds |
+| `PANVK_CSF_SKIP_IDLE_SUBQUEUES` | `1` | `0` | Skip kicking idle CSF subqueues |
+| `PANVK_WAIT_ANY_BACKOFF` | `1` | `0` | Backoff polling in multi-sync waits |
+
+### Core Performance Knobs (`panvk_perf_knobs.h`, on unless `0`)
+
+| Parameter | Default | Scope & Purpose |
+|---|---|---|
+| `PANVK_CSF_FS_IDLE_CLEAN` | `1` | CSF fragment-shader idle clean optimization |
+| `PANVK_DB_ALT` | `1` | Alternate depth-bounds path |
+| `PANVK_DEPTH_BOUNDS` | `1` | Depth bounds test enable |
+| `PANVK_CSF_INDIRECT_REEMIT` | `1` | CSF indirect draw re-emit optimization |
+| `PANVK_CSF_DESC_DIRTY` | `1` | CSF descriptor dirty tracking |
+| `PANVK_VB_DIRTY_CMP` | `1` | Skip unchanged vertex buffer descriptor writes |
+| `PANVK_PRERAST_FAST_SKIP` | `1` | Fast-skip inactive `gpu_prerast` stages |
+| `PANVK_DESC_POOL_HINT` | `1` | Descriptor pool sizing hint |
+| `PANVK_WSI_SW_CACHED` | arch-dependent | Cached staging readback for X11 SW WSI (`1` / `0`) |
+| `PANVK_WSI_SW_DEFER_REPLY` | `1` | Defer X11 SW present reply until next frame |
+| `PANVK_ANDROID_PRESENT_FENCE` | `1` | Android present fence handling |
+| `PANVK_ANDROID_PRESENT_THREAD` | `1` | Dedicated Android present thread |
+| `PANVK_PRELOAD_BARRIER_TRACK` | `1` | Track barriers across renderpass preload |
+| `PANVK_LOGICOP_FPK` | `1` | Logic-op forward pixel kill handling |
+| `PANVK_V9_JM_MERGE_WG` | `1` | Merge workgroups in v9 JM compute/dispatch jobs |
+| `PANVK_PRERAST_MERGE_WG` | `1` | Merge workgroups in `gpu_prerast` kernels |
+
+### Kbase, Memory, Sync, DVFS & Timestamps
+
+| Parameter | Default | Values / Purpose |
+|---|---|---|
+| `PANVK_KBASE_DMA_HEAP` | auto | Override DMA-heap allocation path |
+| `PANVK_KBASE_DVFS` | `none` | `auto`, `default`, `max`, `none`, or frequency in kHz |
+| `PANVK_KBASE_EVENT_BATCH` | default | Batch kbase event polling |
+| `PANVK_KBASE_EVICTABLE` | `0` | Enable evictable kbase BOs (`0`/`1`) |
+| `PANVK_KBASE_IMPORT_CLEAR` | default | Clear behavior for imported DMA-buf BOs |
+| `PANVK_KBASE_IMPORT_SET` | default | Set behavior for imported DMA-buf BOs |
+| `PANVK_KBASE_IMPORT_SYNC` | CSF: auto, JM: `arch == 9` | Cache sync for imported BOs (`0`/`1`) |
+| `PANVK_KBASE_JM_WARMUP` | `0` | JM clock warm-up (`1` = 2 s once per process) |
+| `PANVK_KBASE_JM_WARMUP_MS` | `2000` | JM warm-up duration in ms |
+| `PANVK_KBASE_KCPU_SYNC` | default | kCPU sync mode override |
+| `PANVK_KBASE_STRICT_DEVICE_CLOCK` | `1` | Strict `shaderDeviceClock` reporting (`0` = 114 behavior) |
+| `PANVK_KBASE_TILER_IR` | `1` on v11/v12/v13 | Tiler OOM incremental rendering (`0`/`1`) |
+| `PANVK_KBASE_TS_CALIBRATE` | CSF: `0`, JM: auto | Timestamp calibration (`0` = keep `cntfrq`, `1` = measure) |
+| `PANVK_KBASE_TS_CAL_MS` | default | Timestamp calibration window in ms |
+| `PANVK_KBASE_UNCACHED_HEAP` | `1` | Use `/dev/dma_heap/system-uncached` for non-coherent `HOST_COHERENT` BOs |
+| `PANVK_KBASE_USER_CACHE_SYNC` | `1` | `0` forces cache sync through kernel |
+| `PANVK_KBASE_WAIT_STATS` | `0` | Log kbase wait statistics (`1`) |
+| `PANVK_KBASE_ZERO_ALL` | `0` | Zero all newly allocated kbase BOs (`1`) |
+| `PANVK_MEM_BUDGET` | auto | Override reported memory budget |
+| `PANVK_MEM_BUDGET_HEADROOM_MB` | `0` | Extra memory budget headroom (MiB) |
+| `PANVK_MEM_BUDGET_PRESSURE` | `1` | Enable memory pressure adjustment (`0`/`1`) |
+| `PANVK_MEM_BUDGET_RESERVE_MB` | auto (RAM-based) | Reserved system RAM deducted from budget (MiB) |
+| `PANVK_POOL_FLUSH_FULL` | `0` | Flush entire mempool instead of dirty range |
+| `PANVK_QUERY_UNCACHED` | default | Use uncached memory for query pools |
+| `PANVK_NULLIMG_INBOUNDS` | `1` | In-bounds null image descriptor handling |
+| `PANVK_UTRACE_CLONE_MEM_SIZE` | `0xa00000` | utrace clone buffer size (bytes) |
+
+### CSF Frontend (`v10`–`v14`)
+
+| Parameter | Default | Values / Purpose |
+|---|---|---|
+| `PANVK_KBASE_ASYNC_HEAP_TERM` | `1` | Asynchronous CSF tiler heap termination |
+| `PANVK_KBASE_GPU_SEMAPHORE_WAITS` | `1` | GPU-side waits for same-queue kbase semaphores |
+| `PANVK_KBASE_HEAP_EAGER_TERM` | `1` | Eagerly terminate retired tiler heaps |
+| `PANVK_KBASE_HEAP_RENEW_INTERVAL` | built-in | Interval between tiler heap renewals |
+| `PANVK_KBASE_HEAP_RENEW_WORK` | built-in | Work threshold triggering tiler heap renewal |
+| `PANVK_KBASE_HEAP_SLOTS` | built-in | Number of live tiler heap descriptor slots (max `64`) |
+| `PANVK_KBASE_HEAP_TERM_MAX` | `2` | Max retired heaps kept in term backlog |
+| `PANVK_CRC_KEEP_ON_CLEAR` | `0` | Keep CRC state across clear |
+| `PANVK_FAN_CHUNKS` | `0` | Chunked indirect/restart triangle fans |
+| `PANVK_TILER_LAYER_BUDGET` | `1` | Per-layer tiler descriptor budgeting |
+| `PANVK_TLS_FREE_OLD` | `1` | Free superseded CSF TLS buffers |
+| `PANVK_TLS_SHRINK_MS` | `10000` | Idle delay before shrinking CSF TLS (ms) |
+| `PANVK_TLS_SPARSE` | `PAN_ARCH < 14` | Sparse-backed CSF TLS allocation |
+| `PANVK_ZS_PRELOAD_ALWAYS` | `0` | Force always ZS preload (`0` = INTERSECT on v11+) |
+| `PANVK_CS_TRACEBUF_SIZE` | built-in | CSF command stream trace buffer size |
+| `PANVK_DESC_TRACEBUF_SIZE` | built-in | CSF descriptor trace buffer size |
+
+### JM Frontend (`v6`–`v9`), Bifrost v7 & Valhall v9
+
+| Parameter | Default | Values / Purpose |
+|---|---|---|
+| `PANVK_OVERLAP` | `1` | Overlap vertex/tiler work across consecutive passes |
+| `PANVK_NO_SMC` | `0` | Disable `shader_modifies_coverage` (`1`, debug A/B) |
+| `PANVK_SKIP_FS` | `0` | Skip fragment shading (debug A/B) |
+| `PANVK_FORCE_EARLYZS` | default | Force early-Z/S |
+| `PANVK_JM_CMD_POOL_AUTOTRIM` | `1` | Auto-trim JM command pools |
+| `PANVK_JM_RESET_FLUSH` | `once` | `once` or `batch` reset flush mode |
+| `PANVK_TEX_WATERFALL` | `1` | Divergent texture index waterfall: `0` off, `1` NonUniform, `all` all |
+| `PANVK_DI_TEX_MAX` | `PANVK_V7_UAB_MAX` | Max dynamic-index textures |
+| `PANVK_V7_IDVS` | auto | `-1` default rules, `0` never, `1` force on quirked GPUs |
+| `PANVK_V7_DESC_REORDER` | `1` | Reorder v7 descriptors (compile-time hashed) |
+| `PANVK_V7_TEXEL_WIDTH` | `1` | Store texel buffer element count in descriptor pad word |
+| `PANVK_V7_DESC_DIRTY` | `1` | Per-set descriptor dirty tracking |
+| `PANVK_V7_PUSH_CACHE` | `1` | Upload push uniforms only when dirty |
+| `PANVK_V7_ATTR_CACHE` | `1` | Reuse unchanged direct-draw attribute tables |
+| `PANVK_V7_SPLIT_HEAP` | `1` (needs `PANVK_OVERLAP=1`) | One tiler heap BO per overlap half |
+| `PANVK_V7_TESS_GS_TIGHT` | `1` | Tight v7 tessellation/GS sizing |
+| `PANVK_V7_TLS_SHARE` | `1` | Share TLS/WLS across batches in a command buffer |
+| `PANVK_V7_ALT_REBIND_DIRTY` | default | Alternate dirty-rebind tracking |
+| `PANVK_V7_CBC_AFBC` | default | Bifrost AFBC control |
+| `PANVK_V7_FS_COPY_ONCE` | `1` | Copy v7 fragment shader once |
+| `PANVK_V7_GROW_STEP` | default | Growable BO commit step (pages) |
+| `PANVK_V7_GS_DESC` | default | v7 GS descriptor override |
+| `PANVK_V7_MINMAX` | default | v7 index min/max override |
+| `PANVK_V7_QUERY_BEGIN_SERIAL` | default | Serialize JM query begin |
+| `PANVK_V7_QUERY_END_DEFER` | default | Defer JM query end |
+| `PANVK_V7_RAW_CLOCK` | default | Use raw GPU clock counter on JM |
+| `PANVK_V7_RIA2` | `1` | Advertise `robustImageAccess2` on v7 |
+| `PANVK_V7_TESS_BATCH_DRAWS` | `4` | Draws per v7 tessellation batch |
+| `PANVK_V7_TESS_BATCH_MB` | default | Memory cap per v7 tessellation batch (MiB) |
+| `PANVK_V9_FAN_CLAMP` | default | Clamp fan vertex counts on v9 |
+| `PANVK_V9_PRERAST_ARENA_LAZY` | `1` | Lazily allocate v9 `gpu_prerast` arena |
+| `PANVK_V9_RT128` | unset | v9 128-bit render-target workaround toggle |
+| `PANVK_V9_SPLIT_BASE_INST` | default | Split v9 draws on base instance |
+| `PANVK_V9_TESS_EXACT` | default | Exact v9 tessellation path |
+| `PANVK_V9_TILER_HEAP_MB` | `512` (per half) | v9 tiler heap size (MiB) |
+
+### BC Emulation, Tessellation, Geometry & Sparse
+
+| Parameter | Default | Values / Purpose |
+|---|---|---|
+| `PANVK_BC_MODE` | `lowmem` | `lowmem` (ETC2/EAC transcoded) or `exact` |
+| `PANVK_BC_AFRC` | `16` / `24` / `32` | AFRC bitrate target for BC8/BC12/other |
+| `PANVK_BC_BC6H` | default | `astc`, `astc_sf`, or default decode |
+| `PANVK_BC_BC6H_DECODE` | default | `block` or `fragment` |
+| `PANVK_BC_BC7_DECODE` | default | `fast` or `granite` |
+| `PANVK_BC_DECODE_TEXEL` | `1` | Per-texel BC decode toggle |
+| `PANVK_BC_LM_BATCH` | `4096` | Lowmem BC batch size |
+| `PANVK_BC_LM_OPTS` | default | Lowmem BC encoder options bitmask |
+| `PANVK_BC_LM_WG` | `8x8` | Lowmem BC compute workgroup size (`WxH`) |
+| `PANVK_BC_PREWARM` | `1` | Prewarm BC transcoder pipelines |
+| `PANVK_BC_RAW` | `lazy` | Raw BC shadow mode (`lazy` or eager) |
+| `PANVK_BC_RAW_DIR` | `$TMPDIR`/app cache | Directory for raw BC spill cache |
+| `PANVK_BC_RAW_FLIP` | `0` | Raw BC flip debug option |
+| `PANVK_BC_RAW_MIN` | `65536` | Minimum size (bytes) for raw BC path |
+| `PANVK_BC_RAW_PIN` | `0` | Pin raw BC data in memory |
+| `PANVK_BC_RAW_STALE` | `1` | Raw BC staleness tracking |
+| `PANVK_BC_XC_FIXED` | `1` | Fixed transcoder path |
+| `PANVK_GPU_PRERAST_ARENA` | arch-dependent | `eager` forces eager `gpu_prerast` arena allocation |
+| `PANVK_GS_PT_SKIP` | `1` | Skip pass-through geometry shaders |
+| `PANVK_TESS_ARENAS` | `2` | Alternating tessellation arenas (`1` or `2`) |
+| `PANVK_TESS_DRAWBARRIER` | default | Insert barrier per tessellation draw |
+| `PANVK_TESS_FUSE` | `1` | Fuse tessellation setup kernels |
+| `PANVK_TESS_FUSE_GEN_MAX` | `64` | Max gen limit for fused tessellation |
+| `PANVK_TESS_NOCULL` | default | Disable culling in tessellation |
+| `PANVK_TESS_SETUP_STEP` | `1` | Tessellation setup step fusion |
+| `PANVK_TESS_VS_REGION_MB` | `8` | Tessellation VS region size (MiB; `32` = old) |
+| `PANVK_TESS_WINDING_INLINE` | `1` | Inline tessellation winding calculation |
+| `PANVK_TESS_GS_MAX_PRIMS` | built-in | Max primitives for tessellation+GS path |
+| `PANVK_SPARSE_SHADOW` | `0` | Enable bounded shadow-tile sparse residency on CSF `v10`–`v14` |
+| `PANVK_SPARSE_CAP_MB` | `256` | Context shadow sparse budget cap (MiB) |
+| `PANVK_SPARSE_MAX_REGIONS` | `4096` | Max shadow sparse regions per resource/context |
+
+### Command Pools, Logging, WSI & Generic Mesa/Vulkan
+
+| Parameter | Default | Values / Purpose |
+|---|---|---|
+| `PANVK_CMD_POOL_AUTOTRIM` | `1` | Auto-trim command pools |
+| `PANVK_CMD_POOL_AUTOTRIM_WINDOW` | `64` | Auto-trim window (submissions) |
+| `PANVK_CMD_POOL_TRIM` | default | Command pool trim override |
+| `PANVK_CMD_SLAB_CACHE` | `1` | Reuse command stream slabs |
+| `PANVK_CMD_SLAB_CACHE_MS` | `2000` | Slab cache retention time (ms) |
+| `PANVK_CS_CHUNK_KB` | `4` | CS chunk size in KiB (`64` = old) |
+| `PANVK_CS_FLUSH_USED` | `1` | Flush only used bytes of CS chunks |
+| `PANVK_FPS_LOG` | unset | Path template for driver FPS log (`%p` = PID) |
+| `PANVK_FPS_LOG_MS` | `1000` | Driver FPS log interval (ms) |
+| `PANVK_GPU_STATS` | unset | Path to dump GPU memory/stat counters |
+| `PANVK_MEM_LOG` | unset | Enable periodic memory report logging |
+| `PANVK_MEM_LOG_MS` | `10000` | Memory report interval (ms) |
+| `PANVK_TRACE` | `0` | `1` enables `PANVK_TRACE_PRINTF` logs |
+| `PANVK_KBASE_DRI3` | default | Force/override DRI3 on kbase |
+| `WSI_X11_TERMUX` | unset | Termux X11 WSI compatibility flag |
+| `PANDECODE_DUMP_FILE` | unset | Dump path for pandecode |
+| `PAN_GPU_ID` | unset | GPU ID override for `drm-shim` only |
+| `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER` | unset | Bypass conformant-driver guard |
+| `MESA_VK_WSI_CREATE_LOG` | `0` | Log swapchain creation |
+| `MESA_VK_WSI_DEBUG` | unset | Comma list: `buffer`, `sw`, `noshm`, `linear`, `dxgi`, `nowlts` |
+| `MESA_VK_WSI_HEADLESS_SWAPCHAIN` | `0` | Enable headless swapchain path |
+| `MESA_VK_WSI_PRESENT_MODE` | unset | Override present mode (e.g. `fifo`, `mailbox`, `immediate`) |
+| `MESA_VK_X11_SW_REFRESH_HZ` | unset | Override X11 SW swapchain refresh rate (Hz) |
+| `MESA_VK_X11_SW_TIMING` | `0` | Log X11 SW present timing |
+| `MESA_VK_ABORT_ON_DEVICE_LOSS` | `0` | Abort process on `VK_ERROR_DEVICE_LOST` |
+| `MESA_VK_ENABLE_SUBMIT_THREAD` | default | Force async Vulkan submit thread (`0`/`1`) |
+| `MESA_VK_MAX_TIMEOUT` | default | Cap Vulkan wait timeouts |
+| `MESA_VK_TRACE` | unset | Vulkan trace mode |
+| `MESA_VK_TRACE_FRAME` | unset | Trace specific frame number |
+| `MESA_VK_TRACE_PER_SUBMIT` | `0` | Flush trace per queue submit |
+| `VK_ENABLE_PIPELINE_CACHE` | `1` | Enable/disable Vulkan runtime pipeline cache |
+
+### `PANVK_DEBUG` Flags
+
+Comma-separated values accepted by `PANVK_DEBUG`:
+`startup`, `nir`, `trace`, `sync`, `noafbc`, `linear`, `dump`, `cs`, `copy_gfx`, `force_simultaneous`, `implicit_others_inv`, `force_blackhole`, `wsi_no_afbc`, `no_wb_mmap`, `no_user_mmap_sync`, `cached_before_coherent`, `no_extended_va_range`, `hsr_prepass`, `no_crc`, `kbase_diag`, `gpu_prerast`, `no_bc_emul`, `no_gs`, `robust_ssbo_vec`, `bc_compute`, `bc_wide`, `bc_timing`, `no_tess`, `ria2`.
+
+## Commands
+
+### 1. Prepare Tree & Build Universal Driver
+
+```sh
+# Check patch-series hash matches sources.lock
+python3 scripts/compute-patch-series-id.py --profile g615-v11-csf
+
+# Fetch pinned Mesa commit and apply universal patch series (v6-v14)
+./scripts/fetch-mesa.sh
+./scripts/apply-patches.sh --profile g615-v11-csf
+
+# Optional: build target NDK deps (build-android.sh also calls this automatically)
+./scripts/build-android-deps.sh --api 29 --ndk /opt/android-sdk/ndk/29.0.14206865
+
+# Build stripped arm64-v8a libvulkan_panfrost.so
+# (set PKG_CONFIG_PATH if LLVMSPIRVLib is installed in a custom prefix)
+PKG_CONFIG_PATH=/var/tmp/panvk/spirv23-install/lib/pkgconfig \
+PANVK_JOBS=8 \
+  ./scripts/build-android.sh --profile g615-v11-csf --ndk /opt/android-sdk/ndk/29.0.14206865
+
+# Package standalone launcher driver zips (adrenotools, winlator, bannerlator, cmod, ludashi, gamehub)
+./scripts/package-launcher-zips.sh \
+  --so dist/android-g615-v11-csf/libvulkan_panfrost.so \
+  --version v0.1.0-perf-all \
+  --outdir dist
+```
+
+### 2. Build PanProbe & PanPlay APKs
+
+```sh
+ROOT="$PWD"
+SO="$ROOT/dist/android-g615-v11-csf/libvulkan_panfrost.so"
+
+# PanProbe (bundles rc4 comparison slot + rc5 newly built driver)
+cd "$ROOT/apps/panvk-test"
+./gradlew --no-daemon assembleDebug \
+  -PpanvkSoRc4=/path/to/libvulkan_panfrost_rc4.so \
+  -PpanvkSoRc5="$SO" \
+  -PpanvkVulkanInclude="$ROOT/work/mesa/include"
+
+# PanPlay (add -PpanvkSoAb=<id>=<path> to pack an extra A/B driver inside the APK)
+cd "$ROOT/apps/panvk-launcher"
+./gradlew --no-daemon assembleDebug \
+  -PpanvkSo="$SO" \
+  -PcomponentsDir=/var/tmp/panvk/components \
+  -Pdx12AssetsDir=/var/tmp/panvk/dl-squidroom
+```
+
+### 3. Run PanProbe (Local ADB & Firebase Test Lab)
+
+```sh
+# Local ADB device (full autorun on bundled rc5 slot)
+adb -s <SERIAL> shell rm -f /sdcard/Android/data/dev.zenithblue.panvktest/files/autorun.txt
+./scripts/rtl-panprobe-apk.sh -d rc5 -t 600 -o test-results/<label> <SERIAL> \
+  apps/panvk-test/app/build/outputs/apk/debug/app-debug.apk
+
+# Local ADB with env-ab passes (scenario 3, e.g. PANVK_SPARSE_SHADOW=1 on CSF)
+adb -s <SERIAL> push panprobe-env-ab.json /data/local/tmp/panprobe-env-ab.json
+adb -s <SERIAL> shell am start -a com.google.intent.action.TEST_LOOP \
+  -n dev.zenithblue.panvktest/.MainActivity --ei scenario 3 --ez uploadDryRun true
+
+# Multi-variant driver sweep (directory list holding libvulkan_panfrost.so)
+./scripts/rtl-v7-panprobe.sh -o test-results/<label> <SERIAL> <dir1> <dir2>
+
+# Firebase Test Lab (scenario 2 = rc5 full suite; scenario 3 = env-ab.json)
+./scripts/firebase-panprobe.sh <model> <api> apps/panvk-test/app/build/outputs/apk/debug/app-debug.apk
+gcloud firebase test android run --project panvk-device-test --type game-loop \
+  --app apps/panvk-test/app/build/outputs/apk/debug/app-debug.apk \
+  --device "model=panther,version=33" --scenario-numbers 3 \
+  --other-files "/data/local/tmp/panprobe-env-ab.json=panprobe-env-ab.json" \
+  --timeout 15m --results-dir "panprobe/panther-33-$(date +%Y%m%d-%H%M%S)"
+```
+
+### 4. Run PanPlay Benchmarks, Feature Levels & Driver A/B (vs `v26.3.1`)
+
+Built-in scenarios in `apps/panvk-launcher/app/src/main/assets/gameloop.json`:
+`1` `d3d11`, `2` `d3d9`, `3` `both`, `4` `ab` (`old` vs `default`), `5` `d3d12`, `6` `d3d12gears`, `7` `d3d12fl` (`11_0`–`12_2`), `8` `d3d11fl`, `9` `fl-quick`, `10` `wsi-ab`, `11` `driver-ab`.
+
+```sh
+# Install PanPlay and run any scenario locally
+adb -s <SERIAL> install -r -t apps/panvk-launcher/app/build/outputs/apk/debug/app-debug.apk
+adb -s <SERIAL> shell am start -a com.google.intent.action.TEST_LOOP \
+  -n dev.zenithblue.panvklauncher/.MainActivity --ei scenario 7
+
+# Run with a custom override JSON (e.g. A/B perf-off vs default, PANPLAY_XTIMING=1, or PANVK_SPARSE_SHADOW=1)
+adb -s <SERIAL> push override.json /data/local/tmp/override.json
+adb -s <SERIAL> shell am start -a com.google.intent.action.TEST_LOOP \
+  -n dev.zenithblue.panvklauncher/.MainActivity --ei scenario 1 \
+  --es gameloop_config /data/local/tmp/override.json
+
+# Pull results & logcat
+adb -s <SERIAL> pull /sdcard/Android/data/dev.zenithblue.panvklauncher/files/gameloop/. test-results/gameloop/
+adb -s <SERIAL> logcat -d -s PanPlayGameLoop:I XTiming:I MESA:I
+
+# Firebase Test Lab PanPlay run (auto-loads /data/local/tmp/panplay-gameloop.json)
+gcloud firebase test android run --project panvk-device-test --type game-loop \
+  --app apps/panvk-launcher/app/build/outputs/apk/debug/app-debug.apk \
+  --device "model=panther,version=33" --scenario-numbers 1 \
+  --other-files "/data/local/tmp/panplay-gameloop.json=override.json" \
+  --timeout 30m --results-dir "panplay/panther-33-$(date +%Y%m%d-%H%M%S)"
+```
+
+Example `override.json` comparing the public `v26.3.1` release `.so` against the bundled build (without rebuilding the APK):
+
+```json
+{
+  "warmupSec": 10,
+  "measureSec": 30,
+  "env": { "PANPLAY_XTIMING": "1" },
+  "installDrivers": {
+    "v2631": "/data/local/tmp/libvulkan_panfrost_26.3.1.so"
+  },
+  "envSets": {
+    "v2631": { "note": "release v26.3.1", "driver": "v2631", "env": {} },
+    "v27-default": { "note": "new build defaults", "env": {} },
+    "v27-perf-off": { "note": "disable Phases 1-10 knobs", "env": { "PANVK_KBASE_COHERENT_POOLS": "0" } }
+  },
+  "scenarios": {
+    "1": {
+      "name": "vs-2631",
+      "tasks": ["d3d11", "d3d9", "d3d9_uncapped", "d3d12", "d3d12gears"],
+      "envSets": ["v2631", "v27-default", "v27-perf-off"]
+    }
+  }
+}
+```
+
+Download the `v26.3.1` reference `.so` and push it to the device:
+
+```sh
+curl -fsSL -o SHA256SUMS https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/SHA256SUMS
+curl -fsSL -o libvulkan_panfrost-android-aarch64.so \
+  https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/libvulkan_panfrost-android-aarch64.so
+grep 'libvulkan_panfrost-android-aarch64.so' SHA256SUMS | sha256sum -c -
+adb -s <SERIAL> push libvulkan_panfrost-android-aarch64.so /data/local/tmp/libvulkan_panfrost_26.3.1.so
+```
+
+### 5. Debugging & Bisecting Regressions
+
+```sh
+# Pull GCS artifacts after a Firebase Test Lab run
+gcloud storage cp -r "gs://<bucket>/<results-dir>/*" test-results/<dir>/
+
+# Symbolize a tombstone offset against the unstripped build .so
+/opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-symbolizer \
+  -e build/android-bionic/src/panfrost/vulkan/libvulkan_panfrost.so -f -i 0x<offset>
+```
+
 ## Layout
 
 ```text
