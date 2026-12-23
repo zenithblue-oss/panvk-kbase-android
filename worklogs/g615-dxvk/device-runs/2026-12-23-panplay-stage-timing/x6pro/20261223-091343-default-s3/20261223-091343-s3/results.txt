@@ -1,0 +1,9 @@
+PanPlay game loop, scenario 3 (t-both), run 20261223-091343-s3
+Device: Xiaomi 2311DRK48I (duchamp), SDK 36, SoC MT6897
+Driver: Mesa 27.0.0-devel (git-3d8cf514ed, 2026-12-22), sha256 b5401628b5e86972
+App: dev.zenithblue.panvklauncher 1.3.1 (45)
+Window: 15 s warm-up, 40 s measured, from the first frame
+
+#   task     env       stat   drv-fps  1s-min  1s-max  max-ms dxvk-fps   1%-low    p50    p95    p99    drawn  test / reason
+01  d3d11    default-t ok       375.2   267.3   494.1    26.1    375.8     55.4    2.2    5.6    8.6    111.2  CUBE: PASS api=d3d11 frames=22400 (check pixels)
+02  d3d9     default-t ok       120.0   119.5   120.7    22.5    120.0     60.8    8.4   11.3   14.4    119.2  CUBE: PASS api=d3d9 frames=7192 (check pixels)

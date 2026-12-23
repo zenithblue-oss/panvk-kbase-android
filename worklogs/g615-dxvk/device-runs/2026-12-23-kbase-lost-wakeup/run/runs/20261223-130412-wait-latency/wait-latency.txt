@@ -1,0 +1,40 @@
+-- 1 base
+WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+Failed to create //.cache for shader cache (Read-only file system)---disabling.
+wait_latency device=Mali-G615 MC6
+BENCH wait_latency threads=1 waits=4967 median_ms=0.898 p95_ms=1.433 p99_ms=1.801 max_ms=3.684 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=992
+BENCH wait_latency threads=2 waits=588 median_ms=4.655 p95_ms=20.478 p99_ms=20.611 max_ms=23.514 near_20ms=229 over_25ms=0 slow_per_s=45.65 rounds_per_s=59
+BENCH wait_latency threads=4 waits=984 median_ms=4.880 p95_ms=20.554 p99_ms=21.389 max_ms=23.873 near_20ms=471 over_25ms=0 slow_per_s=93.75 rounds_per_s=49
+NOTE waits of 18 ms or more: 0 of 4967 with one thread, 700 of 1572 with two and four threads (waiting threads may be taking each other's wake-up)
+PASS wait_latency
+rc=0
+-- 2 fix2
+WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+Failed to create //.cache for shader cache (Read-only file system)---disabling.
+wait_latency device=Mali-G615 MC6
+BENCH wait_latency threads=1 waits=4786 median_ms=0.987 p95_ms=1.397 p99_ms=1.746 max_ms=5.464 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=956
+BENCH wait_latency threads=2 waits=6640 median_ms=1.156 p95_ms=1.681 p99_ms=1.916 max_ms=5.215 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=663
+BENCH wait_latency threads=4 waits=9788 median_ms=1.394 p95_ms=1.703 p99_ms=1.946 max_ms=4.955 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=489
+NOTE waits of 18 ms or more: 0 of 4786 with one thread, 0 of 16428 with two and four threads
+PASS wait_latency
+rc=0
+-- 3 fix2
+WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+Failed to create //.cache for shader cache (Read-only file system)---disabling.
+wait_latency device=Mali-G615 MC6
+BENCH wait_latency threads=1 waits=4791 median_ms=0.992 p95_ms=1.435 p99_ms=1.812 max_ms=3.189 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=957
+BENCH wait_latency threads=2 waits=6728 median_ms=1.145 p95_ms=1.670 p99_ms=1.891 max_ms=4.114 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=672
+BENCH wait_latency threads=4 waits=9660 median_ms=1.418 p95_ms=1.727 p99_ms=1.994 max_ms=4.634 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=482
+NOTE waits of 18 ms or more: 0 of 4791 with one thread, 0 of 16388 with two and four threads
+PASS wait_latency
+rc=0
+-- 4 base
+WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+Failed to create //.cache for shader cache (Read-only file system)---disabling.
+wait_latency device=Mali-G615 MC6
+BENCH wait_latency threads=1 waits=4933 median_ms=0.939 p95_ms=1.460 p99_ms=1.807 max_ms=3.942 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=986
+BENCH wait_latency threads=2 waits=590 median_ms=4.606 p95_ms=20.491 p99_ms=20.727 max_ms=21.151 near_20ms=228 over_25ms=0 slow_per_s=45.54 rounds_per_s=59
+BENCH wait_latency threads=4 waits=988 median_ms=4.751 p95_ms=20.577 p99_ms=22.132 max_ms=24.530 near_20ms=469 over_25ms=0 slow_per_s=93.68 rounds_per_s=49
+NOTE waits of 18 ms or more: 0 of 4933 with one thread, 697 of 1578 with two and four threads (waiting threads may be taking each other's wake-up)
+PASS wait_latency
+rc=0

@@ -1,0 +1,196 @@
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 793fe5f23aea9bb0fe025425b6e0f88e70bdf5e6..a325afbdb81054b1ac294e65eb3d229f211265a4 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -1337,6 +1337,150 @@ kbase_wait_stats_add(struct pan_kmod_dev *dev, uint64_t t0, int64_t timeout_ns,
+    simple_mtx_unlock(&kbase_wait_stats.lock);
+ }
+ 
++/* PANVK_KBASE_WAIT_TRACE=1 (diagnostics, off by default): why a CSF
++ * notification wait slept its whole 20 ms slice. Every waiting thread has a slot
++ * with the seqno it waits for. A thread that read a notification looks at the
++ * seqnos of the other waiting threads, so a slice that ends with its seqno
++ * reached is one of:
++ *   stolen  another thread read a notification when the seqno was reached
++ *   late    the seqno was reached before the wait started, after the caller's
++ *           own check
++ *   before  other threads read notifications, all before the seqno was reached
++ *   silent  no other thread read a notification
++ * and "busy" when the seqno is not reached at the end. Only full slices are
++ * logged, by the thread that slept, plus one line of counts a second. */
++#define KBASE_WAIT_TRACE_SLOTS 32
++static struct {
++   simple_mtx_t lock;
++   int on; /* -1 = not read yet */
++   struct kbase_wait_trace_slot {
++      struct pan_kmod_dev *dev; /* NULL = free */
++      const volatile uint64_t *seqno;
++      uint64_t target, start_seqno;
++      int64_t start_ns, prev_read_ns, last_read_ns, hit_ns;
++      pid_t tid, hit_tid;
++      uint32_t reads;
++   } slots[KBASE_WAIT_TRACE_SLOTS];
++   int64_t sec_ns, read_ns; /* read_ns: the latest read() by any thread */
++   uint32_t waits, shared, stolen, late, before, silent, busy;
++} kbase_wait_trace = { .lock = SIMPLE_MTX_INITIALIZER, .on = -1 };
++
++static uint64_t
++kbase_wait_trace_seqno(const volatile uint64_t *seqno)
++{
++#if defined(__aarch64__)
++   __asm__ volatile("dc civac, %0\n\tdsb sy" : : "r"(seqno) : "memory");
++#endif
++   return *seqno;
++}
++
++int
++kbase_kmod_csf_wait_trace_begin(struct pan_kmod_dev *dev,
++                                const volatile uint64_t *seqno, uint64_t target)
++{
++   if (kbase_wait_trace.on < 0)
++      kbase_wait_trace.on =
++         debug_get_bool_option("PANVK_KBASE_WAIT_TRACE", false);
++   if (!kbase_wait_trace.on)
++      return -1;
++
++   int slot = -1;
++   simple_mtx_lock(&kbase_wait_trace.lock);
++   for (int i = 0; i < KBASE_WAIT_TRACE_SLOTS; i++) {
++      if (kbase_wait_trace.slots[i].dev)
++         continue;
++      kbase_wait_trace.slots[i] = (struct kbase_wait_trace_slot){
++         .dev = dev,
++         .seqno = seqno,
++         .target = target,
++         .start_ns = os_time_get_nano(),
++         .prev_read_ns = kbase_wait_trace.read_ns,
++         .start_seqno = kbase_wait_trace_seqno(seqno),
++         .tid = gettid(),
++      };
++      slot = i;
++      break;
++   }
++   simple_mtx_unlock(&kbase_wait_trace.lock);
++   return slot;
++}
++
++/* After a read(): it cleared the notification for every waiting thread. */
++static void
++kbase_wait_trace_read(struct pan_kmod_dev *dev)
++{
++   if (kbase_wait_trace.on <= 0)
++      return;
++
++   const pid_t tid = gettid();
++   simple_mtx_lock(&kbase_wait_trace.lock);
++   const int64_t now = os_time_get_nano();
++   kbase_wait_trace.read_ns = now;
++   for (int i = 0; i < KBASE_WAIT_TRACE_SLOTS; i++) {
++      struct kbase_wait_trace_slot *s = &kbase_wait_trace.slots[i];
++      if (s->dev != dev || s->tid == tid)
++         continue;
++      s->reads++;
++      s->last_read_ns = now;
++      if (!s->hit_ns && kbase_wait_trace_seqno(s->seqno) >= s->target) {
++         s->hit_ns = now;
++         s->hit_tid = tid;
++      }
++   }
++   simple_mtx_unlock(&kbase_wait_trace.lock);
++}
++
++void
++kbase_kmod_csf_wait_trace_end(int slot, int64_t timeout_ns)
++{
++   if (slot < 0)
++      return;
++
++   simple_mtx_lock(&kbase_wait_trace.lock);
++   const struct kbase_wait_trace_slot s = kbase_wait_trace.slots[slot];
++   const int64_t now = os_time_get_nano();
++   const uint64_t end_seqno = kbase_wait_trace_seqno(s.seqno);
++   const char *why = NULL;
++
++   kbase_wait_trace.slots[slot].dev = NULL;
++   kbase_wait_trace.waits++;
++   kbase_wait_trace.shared += s.reads != 0;
++   if (timeout_ns >= 19000000 && now - s.start_ns >= timeout_ns) {
++#define COUNT(x) (kbase_wait_trace.x++, #x)
++      why = end_seqno < s.target       ? COUNT(busy)
++            : s.start_seqno >= s.target ? COUNT(late)
++            : s.hit_ns                  ? COUNT(stolen)
++            : s.reads                   ? COUNT(before)
++                                        : COUNT(silent);
++#undef COUNT
++   }
++
++   if (!kbase_wait_trace.sec_ns)
++      kbase_wait_trace.sec_ns = now;
++   uint32_t n[7] = {0};
++   if (now - kbase_wait_trace.sec_ns >= 1000000000) {
++      memcpy(n, &kbase_wait_trace.waits, sizeof(n));
++      memset(&kbase_wait_trace.waits, 0, sizeof(n));
++      kbase_wait_trace.sec_ns = now;
++   }
++   simple_mtx_unlock(&kbase_wait_trace.lock);
++
++   /* Times in ms after the start of the wait. */
++   if (why)
++      mesa_logi("kbase: wait-trace %s tid=%d slept=%.2f seqno=%" PRIu64
++                "/%" PRIu64 "/%" PRIu64 " reads=%u last_read=%.2f hit=%.2f"
++                " by=%d prev_read=%.3f",
++                why, s.tid, (now - s.start_ns) / 1e6, s.start_seqno, s.target,
++                end_seqno, s.reads,
++                s.reads ? (s.last_read_ns - s.start_ns) / 1e6 : -1.0,
++                s.hit_ns ? (s.hit_ns - s.start_ns) / 1e6 : -1.0, s.hit_tid,
++                (s.prev_read_ns - s.start_ns) / 1e6);
++   if (n[0])
++      mesa_logi("kbase: wait-trace 1s waits=%u shared=%u stolen=%u late=%u"
++                " before=%u silent=%u busy=%u",
++                n[0], n[1], n[2], n[3], n[4], n[5], n[6]);
++}
++
+ int
+ kbase_kmod_csf_wait_event(struct pan_kmod_dev *dev, int64_t timeout_ns)
+ {
+@@ -1399,6 +1543,7 @@ kbase_kmod_csf_wait_event_raw(struct pan_kmod_dev *dev, int64_t timeout_ns)
+       return -1;
+    }
+ 
++   kbase_wait_trace_read(dev);
+    return kbase_log_csf_notification(dev, &event);
+ }
+ 
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index ef76fb3cc35ebaef527f75c26c68f74f745ec936..e4fb7884b7a84112635c03d4f9b97adbcbe1b149 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -161,6 +161,12 @@ int kbase_kmod_csf_queue_kick(struct pan_kmod_dev *dev, uint64_t ringbuf_va);
+  * Returns 0 on success (event consumed or timeout), -1 on error. */
+ int kbase_kmod_csf_wait_event(struct pan_kmod_dev *dev, int64_t timeout_ns);
+ 
++/* PANVK_KBASE_WAIT_TRACE=1, around kbase_kmod_csf_wait_event(). */
++int kbase_kmod_csf_wait_trace_begin(struct pan_kmod_dev *dev,
++                                    const volatile uint64_t *seqno,
++                                    uint64_t target);
++void kbase_kmod_csf_wait_trace_end(int slot, int64_t timeout_ns);
++
+ /* Wait for a 64-bit CSF event object to become greater than target_minus_one
+  * using a kernel CPU queue and a sync_file fence.  The event address must
+  * refer to a 16-byte-aligned BASE_MEM_CSF_EVENT allocation.  Returns 1 when
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 5911d4e7c20a8b9c864e3571df1c4e5dc51a6d80..8cdaf96dc530b28e8d81d47d2ab192dde822946a 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -1167,7 +1167,11 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                        : -1;
+ 
+       if (cqs_ret < 0) {
++         int trace = kbase_kmod_csf_wait_trace_begin(
++            dev->kmod.dev, (const volatile uint64_t *)&cell->seqno,
++            target_seqno);
+          int error_type = kbase_kmod_csf_wait_event(dev->kmod.dev, remaining);
++         kbase_kmod_csf_wait_trace_end(trace, remaining);
+ 
+          if (dev->debug.decode_ctx && insert > extract && error_type) {
+             // pandecode_user_msg(dev->debug.decode_ctx,
