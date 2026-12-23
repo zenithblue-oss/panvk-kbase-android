@@ -30,7 +30,8 @@
    X(DestroyPipeline) X(CreateCommandPool) X(AllocateCommandBuffers) X(ResetCommandBuffer) X(BeginCommandBuffer)      \
    X(EndCommandBuffer) X(CmdPipelineBarrier) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants)          \
    X(CmdDispatch) X(CmdBeginRendering) X(CmdEndRendering) X(CmdDraw) X(CmdDrawIndexed) X(CmdDrawIndirect) X(CmdDrawIndexedIndirect) X(CmdBindIndexBuffer) X(CmdCopyBuffer) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) \
-   X(CmdCopyImage) X(CmdClearColorImage) X(CmdSetViewport) X(CmdSetScissor)
+   X(CmdCopyImage) X(CmdClearColorImage) X(CmdSetViewport) X(CmdSetScissor) X(CreateQueryPool) X(DestroyQueryPool)     \
+   X(CmdResetQueryPool) X(CmdBeginQuery) X(CmdEndQuery) X(GetQueryPoolResults)
 #define DECL(n) static PFN_vk##n p_##n;
 INST_FNS(DECL)
 DEV_FNS(DECL)
@@ -242,7 +243,8 @@ static VkImageView
 create_view(VkImage i, VkFormat f, uint32_t mips, uint32_t layers, VkImageViewType type)
 {
    VkImageViewCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = i, .viewType = type,
-                                .format = f, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, layers } };
+                                .format = f, .subresourceRange = { f == VK_FORMAT_D16_UNORM ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+                                                      0, mips, 0, layers } };
    VkImageView v;
    VKC(p_CreateImageView(dev, &ci, NULL, &v));
    TRACK(O_IVIEW, v);
@@ -371,6 +373,7 @@ struct gfx {
    VkPrimitiveTopology topology; /* 0 = triangle list */
    int restart;
    VkCullModeFlags cull;
+   VkFormat depth; /* VK_FORMAT_UNDEFINED = no depth attachment; else test LESS, write */
 };
 
 #define GFX_PIPE(vs, fs, g) gfx_pipe(module(vs, sizeof(vs)), module(fs, sizeof(fs)), g)
@@ -413,14 +416,18 @@ gfx_pipe(VkShaderModule vs, VkShaderModule fs, struct gfx g)
    VkPipelineColorBlendAttachmentState ba = { .colorWriteMask = 0xf };
    VkPipelineColorBlendStateCreateInfo cb = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                                               .attachmentCount = g.color != VK_FORMAT_UNDEFINED, .pAttachments = &ba };
+   VkPipelineDepthStencilStateCreateInfo zs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+                                                .depthTestEnable = VK_TRUE, .depthWriteEnable = VK_TRUE,
+                                                .depthCompareOp = VK_COMPARE_OP_LESS };
    static const VkDynamicState dyn[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
    VkPipelineDynamicStateCreateInfo ds = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
                                            .dynamicStateCount = 2, .pDynamicStates = dyn };
    VkPipelineRenderingCreateInfo ri = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-                                        .colorAttachmentCount = g.color != VK_FORMAT_UNDEFINED, .pColorAttachmentFormats = &g.color };
+                                        .colorAttachmentCount = g.color != VK_FORMAT_UNDEFINED, .pColorAttachmentFormats = &g.color,
+                                        .depthAttachmentFormat = g.depth };
    VkGraphicsPipelineCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri,
                                        .stageCount = nst, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
-                                       .pTessellationState = g.tcs ? &ts : NULL,
+                                       .pTessellationState = g.tcs ? &ts : NULL, .pDepthStencilState = g.depth ? &zs : NULL,
                                        .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms,
                                        .pColorBlendState = &cb, .pDynamicState = &ds, .layout = pl };
    VkPipeline p;
@@ -586,6 +593,7 @@ setup(int argc, char **argv)
                                    .shaderResourceMinLod = feat.shaderResourceMinLod,
                                    .fragmentStoresAndAtomics = feat.fragmentStoresAndAtomics,
                                    .sampleRateShading = feat.sampleRateShading,
+                                   .occlusionQueryPrecise = feat.occlusionQueryPrecise,
                                    .textureCompressionBC = feat.textureCompressionBC };
    const char *dx[2];
    uint32_t ndx = 0;

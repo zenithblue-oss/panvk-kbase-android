@@ -2,7 +2,7 @@
 
 State on 2026-12-23. "Device" below means a real Mali-G72 (v6) or Mali-G52 (v7).
 
-Both feature levels pass our tests on both devices: `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46, with `patches/mesa-27` 0001 to 0006, 0008 and 0009. Both are on by default. These are direct Vulkan tests; no D3D12 application has been checked through vkd3d-proton.
+Both feature levels pass our tests on both devices: `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46, with `patches/mesa-27` 0001 to 0006, 0008 and 0009. Both are on by default. These are direct Vulkan tests; on v6 and v7 no D3D12 application has been checked through vkd3d-proton. On v9 and v11 one Microsoft sample and three vkd3d-proton test groups have run, see `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`.
 
 ## What vkd3d-proton asks for
 

@@ -11,6 +11,8 @@
  *   alias.*                 two ALIASED resources on the same memory see each other's writes after a barrier
  *   bc.*                    partially bound BC1 to BC7 with mips streamed in and out, texels compared with a decoder
  *   sample.grad*, minmax.*  SampleGrad with a min LOD clamp, min/max reduction with implicit LOD
+ *   depth.side_effects*     a fragment shader that writes memory also runs behind the depth buffer, unless it has
+ *                           early_fragment_tests; colour, depth and occlusion queries do not see those pixels
  *
  * SKIP = the driver does not advertise the feature. RESULT PASS only when nothing failed and nothing was skipped.
  * usage: fl12_0_exec <vulkan ICD .so> [case name prefix]
@@ -1440,6 +1442,98 @@ case_part_res_plain(void)
    part_read(&s, RD_FETCH, 1, 1);
 }
 
+/* ---- side effects behind the depth buffer ---- */
+#define ZDIM 128u
+/* Three draws, depth test LESS on a buffer cleared to 0.5: 0.25 on the left half, then 0.375 and 0.3125 everywhere. The
+ * last two pass on the right half only; the third would pass on the left if the second had written its depth there. */
+static void
+depth_side_effects(const char *name, int early)
+{
+   static const float z[3] = { 0.25f, 0.375f, 0.3125f };
+   const uint32_t half = ZDIM * ZDIM / 2;
+   const struct gfx g = { .color = RGBA8, .samples = VK_SAMPLE_COUNT_1_BIT, .depth = VK_FORMAT_D16_UNORM };
+   VkPipeline p = early ? GFX_PIPE(depth_vs_spv, count_early_fs_spv, g) : GFX_PIPE(depth_vs_spv, count_fs_spv, g);
+   struct img col = plain_image(RGBA8, ZDIM, ZDIM, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_VIEW_TYPE_2D);
+   struct img dep = plain_image(VK_FORMAT_D16_UNORM, ZDIM, ZDIM, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+                                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_VIEW_TYPE_2D);
+   struct buf cnt = host_buf(3 * 4), out = host_buf(ZDIM * ZDIM * 4);
+   VkQueryPoolCreateInfo qi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_OCCLUSION,
+                                .queryCount = 3 };
+   VkQueryPool q;
+   uint32_t samples[3] = { 0 }, bad = 0;
+   char msg[200] = "";
+
+   memset(cnt.map, 0, 3 * 4);
+   VKC(p_CreateQueryPool(dev, &qi, NULL, &q));
+   begin();
+   p_CmdResetQueryPool(cmd, q, 0, 3);
+   to_general(col.i);
+   VkImageMemoryBarrier zb = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                               .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                               .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                               .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = dep.i,
+                               .subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 } };
+   p_CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL,
+                        1, &zb);
+   bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, CSET({ .slot = 2, .buffer = cnt.b }));
+   VkRenderingAttachmentInfo ca = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = col.v,
+                                    .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+   VkRenderingAttachmentInfo za = ca;
+   za.imageView = dep.v;
+   za.clearValue.depthStencil.depth = 0.5f;
+   const VkRect2D all = { { 0, 0 }, { ZDIM, ZDIM } }, left = { { 0, 0 }, { ZDIM / 2, ZDIM } };
+   VkRenderingInfo ri = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = all, .layerCount = 1,
+                          .colorAttachmentCount = 1, .pColorAttachments = &ca, .pDepthAttachment = &za };
+   VkViewport vp = { 0, 0, ZDIM, ZDIM, 0, 1 };
+   p_CmdBeginRendering(cmd, &ri);
+   p_CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+   p_CmdSetViewport(cmd, 0, 1, &vp);
+   for (uint32_t i = 0; i < 3; i++) {
+      const struct { float z; uint32_t draw; } pc = { z[i], i };
+      p_CmdSetScissor(cmd, 0, 1, i ? &all : &left);
+      p_CmdPushConstants(cmd, pl, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
+      p_CmdBeginQuery(cmd, q, i, feat.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+      p_CmdDraw(cmd, 3, 1, 0, 0);
+      p_CmdEndQuery(cmd, q, i);
+   }
+   p_CmdEndRendering(cmd);
+   barrier();
+   p_CmdCopyImageToBuffer(cmd, col.i, VK_IMAGE_LAYOUT_GENERAL, out.b, 1,
+                          &(VkBufferImageCopy){ .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                                                .imageExtent = { ZDIM, ZDIM, 1 } });
+   submit();
+   VKC(p_GetQueryPoolResults(dev, q, 0, 3, sizeof(samples), samples, 4, VK_QUERY_RESULT_WAIT_BIT));
+   p_DestroyQueryPool(dev, q, NULL);
+
+   for (uint32_t i = 0; i < 3; i++) {
+      const uint32_t want = i && !early ? 2 * half : half;
+      if (cnt.map[i] != want && !bad++)
+         snprintf(msg, sizeof(msg), "draw %u: the shader ran %u times, want %u", i, cnt.map[i], want);
+      if ((feat.occlusionQueryPrecise ? samples[i] != half : !samples[i]) && !bad++)
+         snprintf(msg, sizeof(msg), "draw %u: occlusion query %u, want %u", i, samples[i], half);
+   }
+   for (uint32_t i = 0; i < ZDIM * ZDIM; i++) {
+      const uint32_t want = i % ZDIM < ZDIM / 2 ? 1 : 3;
+      if (out.map[i] != want && !bad++)
+         snprintf(msg, sizeof(msg), "pixel %u,%u: colour of draw %d, want %u", i % ZDIM, i / ZDIM, (int)out.map[i] - 1, want - 1);
+   }
+   verdict(name, bad, msg, early ? "the shader runs only where the depth test passes"
+                                 : "the shader also runs where the depth test fails");
+}
+
+static void
+case_depth_side_effects(void)
+{
+   if (!feat.fragmentStoresAndAtomics) {
+      report(T_SKIP, "depth.side_effects", "no fragmentStoresAndAtomics");
+      return;
+   }
+   depth_side_effects("depth.side_effects", 0);
+   depth_side_effects("depth.side_effects.early", 1);
+}
+
 /* ---- queues ---- */
 /* Host memory with 4 KiB of poison behind every allocation: a driver that takes one kind of queue for another and reads
  * past its end gets a bad pointer every time, not only when the heap happens to hold one. */
@@ -1698,6 +1792,7 @@ static const struct {
    { "sample.grad", case_grad, 0, 3, 0 },
    { "minmax.late_sampler", case_minmax_late, 0, 0, 0 },
    { "minmax", case_minmax, 0, 6, 0 },
+   { "depth.side_effects", case_depth_side_effects, 0, 2, 0 },
 };
 
 static void

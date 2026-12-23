@@ -128,6 +128,23 @@ layout(push_constant) uniform P { ivec2 off, size; uint seed; };
 void main() { c = unpackUnorm4x8(pat(uvec2(gl_FragCoord.xy), seed)); }
 #endif
 
+#ifdef DEPTH_VS
+layout(push_constant) uniform P { float z; uint draw; };
+void main() { gl_Position = vec4(gl_VertexIndex == 1 ? 3 : -1, gl_VertexIndex == 2 ? 3 : -1, z, 1); }
+#endif
+#ifdef COUNT_FS /* counts its runs per draw */
+#ifdef EARLY
+layout(early_fragment_tests) in;
+#endif
+layout(location = 0) out vec4 c;
+layout(binding = 2) buffer O { uint o[]; };
+layout(push_constant) uniform P { float z; uint draw; };
+void main()
+{
+   atomicAdd(o[draw], 1u);
+   c = unpackUnorm4x8(draw + 1u);
+}
+#endif
 #ifdef GRAD /* i-th input {dx, dy, clamp}: o[3i] SampleGrad, o[3i+1] with min LOD clamp, o[3i+2] the same + feedback */
 layout(local_size_x = 1) in;
 layout(binding = 0) uniform sampler2D tex;

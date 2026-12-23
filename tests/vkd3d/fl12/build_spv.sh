@@ -23,6 +23,9 @@ spv() { # name stage defines...
     spv buf_res_spv comp -DBUF -DRES
     spv full_vs_spv vert -DFULL_VS
     spv pat_fs_spv frag -DPAT_FS
+    spv depth_vs_spv vert -DDEPTH_VS
+    spv count_fs_spv frag -DCOUNT_FS
+    spv count_early_fs_spv frag -DCOUNT_FS -DEARLY
     spv grad_spv comp -DGRAD -DMINLOD
     spv grad_res_spv comp -DGRAD -DMINLOD -DRES
     spv lod_fs_spv frag -DLOD_FS

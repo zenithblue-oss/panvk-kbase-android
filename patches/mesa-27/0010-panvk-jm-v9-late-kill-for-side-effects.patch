@@ -1,0 +1,41 @@
+Subject: [PATCH] panvk/jm: run v9 fragment shaders with side effects behind depth
+
+The v9 draw path forced an early pixel kill for every fragment shader that
+does not change coverage or depth. A shader that writes memory and has no
+early_fragment_tests must also run for pixels that fail the depth or stencil
+test, so its writes for those pixels were lost. vkd3d-tests
+test_sparse_depth_stencil_rendering counts shader runs with an atomic and got
+49152, 32768, 16384 and 0 instead of 131072.
+
+Such shaders now get a late kill, as pan_earlyzs.c already gives v6, v7 and
+v10 to v14. The depth/stencil update stays early, because a memory write does
+not change coverage; occlusion queries follow the update. The state of
+shaders that do not write memory is unchanged.
+
+Tested GPU: none yet. Compiled for v6-v14.
+Validation test: tests/vkd3d/fl12/fl12_0_exec.c, depth.side_effects
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -4948,12 +4948,17 @@
+             (fs->info.fs.can_discard || fs->info.fs.writes_depth ||
+              fs->info.fs.writes_stencil || fs->info.fs.writes_coverage ||
+              dyns->ms.alpha_to_coverage_enable);
++         /* A shader that writes memory also runs for pixels that fail the
++          * depth/stencil test, see pan_earlyzs.c. */
++         const bool late_kill = late_zs ||
++            (!force_early && !fs->info.fs.early_fragment_tests &&
++             fs->info.writes_global);
+          if (panvk_skip_fs(fs->info.work_reg_count, fs->info.tls_size)) {
+             cfg.flags_0.cull_front_face = true;
+             cfg.flags_0.cull_back_face = true;
+          }
+          cfg.flags_0.pixel_kill_operation =
+-            late_zs ? MALI_PIXEL_KILL_FORCE_LATE : MALI_PIXEL_KILL_FORCE_EARLY;
++            late_kill ? MALI_PIXEL_KILL_FORCE_LATE : MALI_PIXEL_KILL_FORCE_EARLY;
+          cfg.flags_0.zs_update_operation =
+             late_zs ? MALI_PIXEL_KILL_FORCE_LATE : MALI_PIXEL_KILL_FORCE_EARLY;
+          /* Depth bounds emulation (csf-v11 092/116): the lowered FS reads the
