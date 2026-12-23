@@ -1,6 +1,8 @@
 # Own 3D tests for 12_0, 12_1 and 12_2 in PanPlay, v9 and v11 (2026-12-23)
 
-**On v11 (Mali-G615) both scenes FAIL**: `fl12_0` in all three runs, `fl12_1` in two of three. The cause is open. On v9 (Mali-G57) both pass.
+**On v11 (Mali-G615) both scenes FAIL**: `fl12_0` in all three runs, `fl12_1` in two of three. The cause is open.
+On v9 (Mali-G57) both passed in the first run, but **`fl12_0` fails there too in some later runs**, with the same check. The
+12_1 scene passes in every run on v9 and is much faster with patch 0012.
 
 Arm64ec test programs, 25 s per 3D scene if not noted otherwise, `PANVK_SPARSE_SHADOW=1`.
 
@@ -92,7 +94,8 @@ another read of the same buffer.
 - `PANVK_DEBUG=no_wb_mmap` gave no answer: both scenes stop at the start with `E_OUTOFMEMORY` (0x8007000e) in
   `CreateCommittedResource`.
 - `PANVK_KBASE_COHERENT_POOLS=1` was not run, for lack of time.
-- The Bindless Sponza download was not finished after 196 s, so that test did not run.
+- The Bindless Sponza download was not finished after 196 s, so that test did not run. Likely, not shown: a slow connection.
+  On v9 the same download took 103 s, see below.
 
 ## v11: free storage after the test app is removed
 
@@ -100,6 +103,51 @@ Right after each of the two runs, /data had about 360 MB less free space than be
 15,383,724 to 15,024,204 KB). The loss of the first run had come back 6 minutes later. Another app of about 400 MB, installed
 the same way, showed the same loss. A check without root found nothing of ours left on the phone. A likely cause, not shown:
 the system keeps the deleted APK open for a while.
+
+## v9: driver with patches 0011, 0012 and 0014
+
+Driver sha256 `7552a352`, `fl12_0_exec` sha256 `6b24e671` (60 checks), `fl12_1_exec` sha256 `17b6d3d6`. Same APK.
+
+| Direct test | Result |
+|---|---|
+| `depth.input_attachment`, `.read_only`, `.stencil` | PASS, all three |
+| `depth.side_effects`, `.early` | PASS |
+| `no_attachments.empty_scissor` | **FAIL**: draw 2 ran 1 time, want 0. The same with `PANVK_JM_DRAW_AREA=0`, so patch 0012 is not the cause |
+| `no_attachments`, the other three | PASS |
+| `host.persistent_readback` | PASS for the coherent memory type. INFO: stale data seen in the cached type (256752 words, 63 of 64 rounds) |
+| `fl12_0_exec`, all | 59 pass, 1 fail |
+| `fl12_1_exec`, all | 46 pass |
+
+| `fl12_1` | Result | Voxelize | ROV self-check | Average fps |
+|---|---|---|---|---|
+| no variable | PASS | 7.84 ms | 70.7 ms (128 loops) | 17.5 |
+| `PANVK_JM_DRAW_AREA=0` | PASS | 491.22 ms | 497.7 ms (8 loops) | 2.3 |
+
+So the size of the pass was the reason for the 492 ms. vkd3d-tests `tiled` (19049 checks) and `rov` (1599) pass.
+
+`typed_uav_load` in `fl12_0`, one count of wrong texels per check. `remap` calls `Map` before each read, `stale` compares the
+data before and after it. Test exe with these arguments: sha256 `3de9bb0c`.
+
+| Run | Driver | Wrong texels of 4096 |
+|---|---|---|
+| no argument, 25 s | `7552a352` | 0, 16, 0, 0, 32, 0 |
+| no argument, 20 s, three runs | `7552a352` | first run 32, third run 64, all other checks 0 |
+| `remap`, 20 s, three runs in turn with these | `7552a352` | 0 in all 15 checks |
+| `stale`, 12 s | `e272de5b` | 96 in one check; `Map` changed 96 words |
+| `stale`, 20 s, two runs | `7552a352` | 0, but the first `tiles` check fails (256 and 72 samples); `Map` changed 512 and 144 words |
+
+All printed old words were 0. This fits a stale CPU cache, but does not prove it: without an argument only 2 of 15 checks failed,
+so 15 good checks with `remap` can still be luck (about 1 in 9). A GPU write that comes late is not ruled out.
+
+## v9: Bindless Sponza
+
+Downloaded, run and deleted with the buttons in PanPlay, with driver `7552a352`. The download took 103 s with unpacking, and the
+size on disk was right (365 files, 149171645 B). First frame after 10 s, 5.1 fps. The scene looks right
+(`v9-bindless.webp`); both pictures are the same, because the camera stands still. Delete works. A second download, cancelled
+at 40 MB, left nothing behind.
+
+The free space on /data was 40,442,224 KB before the install, 40,043,256 KB right after the removal and 40,430,944 KB
+5 minutes later.
 
 ## 12_2 capabilities on v9
 
@@ -127,8 +175,6 @@ The highest created level is 12_1. The same list is on the screen (`v9-fl12_2-1.
 
 ## Open points
 
-- The three `depth.input_attachment` cases fail with both drivers. The cause is not known yet. `.read_only` fails too, so a
-  fragment that reads its own write cannot be the only cause.
-- The voxelize pass draws 3072 triangles and needs 492 ms on v9 and 2.7 s on v11. Suspected, not measured: the pass has no
-  render targets, and the driver may run it over an area of 16384x16384.
-- `fl12_0` and `fl12_1` on v11, see above.
+- `fl12_0` on v9 and v11 and `fl12_1` on v11: stale CPU cache or late GPU write, see above.
+- `no_attachments.empty_scissor` on v9.
+- The driver with patches 0011, 0012 and 0014 has not run on v11, where voxelizing takes 2.7 s without them.
