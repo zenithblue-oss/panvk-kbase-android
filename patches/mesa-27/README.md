@@ -35,7 +35,7 @@ git apply /path/to/patches/mesa-27/000[1-689]-*.patch
 | v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G57, before `0009`. |
 | v10 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G710. |
 | v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
-| v11 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
+| v11 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
 | v13, v14 | 12_0 is on by default. 12_0 and 12_1 have not run on hardware. |
 
 ## Other directories

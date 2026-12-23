@@ -10,5 +10,7 @@ device.
 | Moto G20 (java, API 30) | Mali-G52 r1, v7 | 50/50 | 46/46 |
 | Pixel 7 (panther, API 33) | Mali-G710, v10 | 50/50 | 46/46 |
 
-d3d_fl, sparse_alias, dx12_fl12_phase0 and dx12_fl12_sparse_shadow pass on all
-three. No GPU faults.
+The same driver on a local Mali-G615 (v11), command line only: 50/50 and 46/46.
+
+On the Test Lab devices, d3d_fl, sparse_alias, dx12_fl12_phase0 and dx12_fl12_sparse_shadow pass
+too. No GPU faults.
