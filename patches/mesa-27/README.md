@@ -8,8 +8,7 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0001-mesa-27-port.patch`: 135 modified and 69 new files
 - `0002-…`, `0003-…`: feature level 12_1 on v6/v7 (fragment shader interlock,
   conservative rasterization). See `docs/d3d12/fl12-bifrost-v6-v7.md`.
-- `0004-…`: 12_0 and 12_1 on by default on v6/v7. Compiled, not run on v6/v7
-  hardware. `PANVK_SPARSE_SHADOW=0` turns 12_0 off, `PANVK_BIFROST_FL12_1=0`
+- `0004-…`: 12_0 and 12_1 on by default on v6/v7. `PANVK_SPARSE_SHADOW=0` turns 12_0 off, `PANVK_BIFROST_FL12_1=0`
   turns 12_1 off.
 - `0005-…`: 12_1 on v9 and v10: interlock on v9, conservative rasterization on
   both (known limits in the patch header). `PANVK_FL12_1=0` turns 12_1 off on
@@ -28,7 +27,7 @@ git apply /path/to/patches/mesa-27/000[1-6]-*.patch
 
 | Arch | State |
 |------|-------|
-| v6, v7 | 12_0 and 12_1 are on by default. Neither the 12_0 fix nor 12_1 has run on hardware. |
+| v6, v7 | 12_0 and 12_1 are on by default and have known failures. On a Mali-G72 and a Mali-G52, `fl12_0_exec` fails its 10 BC format cases and `fl12_1_exec` gives 40/44. See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-v6-v7-fl12/`. |
 | v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G57. |
 | v10 | 12_0 passes the PanProbe tests on hardware. 12_1 is on by default but has a known bug: with the v10 code path forced on v11, `fl12_1_exec` gives 39/44. Conservative rasterization draws nothing for indirect, large instanced and tessellated draws. Not run on v10 hardware. |
 | v12 | 12_0 passes the PanProbe tests on hardware. 12_1 has not run. |
