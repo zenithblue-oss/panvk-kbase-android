@@ -32,7 +32,7 @@ git apply /path/to/patches/mesa-27/000[1-689]-*.patch
 | Arch | State |
 |------|-------|
 | v6, v7 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G72 (v6) and a Mali-G52 (v7). See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-fl12-run3/`. |
-| v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G57, before `0009`. |
+| v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G57. |
 | v10 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G710. |
 | v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
 | v11 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
