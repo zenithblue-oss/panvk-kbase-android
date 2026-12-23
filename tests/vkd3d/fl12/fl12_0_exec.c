@@ -889,6 +889,10 @@ encode_block(VkFormat f, uint32_t bx, uint32_t by, uint32_t lod, uint8_t *b)
    if (bc_wide(f) && f < VK_FORMAT_BC6H_UFLOAT_BLOCK && (bx + by) & 1)
       for (uint32_t o = 0; o < bc_size(f); o += 8)
          b[o + 1] = (uint8_t)(b[o] + (by & 2 ? 1 : -1)); /* close endpoints: hardly any error allowed */
+   if (f == VK_FORMAT_BC4_SNORM_BLOCK || f == VK_FORMAT_BC5_SNORM_BLOCK)
+      for (uint32_t o = 0; o < bc_size(f); o += 8)
+         if (b[o] == 0x81 && b[o + 1] == 0x80)
+            b[o + 1] = 0x82; /* RGTC leaves the block mode undefined for the endpoints -127, -128 */
    if (f == VK_FORMAT_BC6H_UFLOAT_BLOCK || f == VK_FORMAT_BC6H_SFLOAT_BLOCK)
       b[0] = (uint8_t)((b[0] & 0xe0) | 3); /* mode 11 */
    if (f == VK_FORMAT_BC7_UNORM_BLOCK)

@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: abhay-byte <abhay02delhi@gmail.com>
+Date: Wed, 23 Dec 2026 00:00:00 +0530
+Subject: [PATCH] panvk/bifrost: fix stores to block-compressed sparse images
+
+Copies see a U-interleaved compressed image through an uncompressed view
+with 16 times the height of its rows of tiles. pan_texture_get_extent()
+gives texture descriptors that extent, but the storage image descriptor of
+v6/v7 had the extent in blocks. The bounds check dropped 3/4 of the rows of
+every mip larger than one tile in height.
+
+Validation test: tests/vkd3d/fl12/fl12_0_exec.c, bc.*
+Tested GPU: none. The rows lost in the logs of G72 and G52 match a model of
+the bounds check. Syntax-checked only.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_vX_image_view.c b/src/panfrost/vulkan/panvk_vX_image_view.c
+index 7d6d3075..a4de06dc 100644
+--- a/src/panfrost/vulkan/panvk_vX_image_view.c
++++ b/src/panfrost/vulkan/panvk_vX_image_view.c
+@@ -379,6 +379,14 @@ prepare_attr_buf_descs(struct panvk_image_view *view)
+    pan_cast_and_pack(buf, ATTRIBUTE_BUFFER_CONTINUATION_3D, cfg) {
+       VkExtent3D extent = view->vk.extent;
+ 
++      /* As in pan_texture_get_extent(): stores beyond this are dropped. */
++      if (plane_props->modifier == DRM_FORMAT_MOD_ARM_16X16_BLOCK_U_INTERLEAVED &&
++          util_format_is_compressed(plane_props->format) &&
++          !util_format_is_compressed(view->pview.format)) {
++         extent.width = ALIGN_POT(DIV_ROUND_UP(extent.width, 4), 16);
++         extent.height = DIV_ROUND_UP(extent.height, 4) * 16;
++      }
++
+       cfg.s_dimension = extent.width;
+       cfg.t_dimension = extent.height;
+       cfg.r_dimension = pan_image_view_layer_or_3d_slice_count(&spview);

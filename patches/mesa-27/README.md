@@ -15,19 +15,21 @@ ID; `sources.lock` still pins the 26.3 series.
   v6 to v10 (the old name `PANVK_BIFROST_FL12_1` still works).
 - `0006-…`: 12_0 on by default on v13/v14. Not run on v13/v14 hardware.
   `PANVK_SPARSE_SHADOW=0` turns it off.
+- `0008-…`: stores to sparse BC images on v6/v7. Not run on hardware yet.
+  `0007` is reserved.
 
 ## Apply
 
 ```sh
 git checkout 3d8cf514edb55209111fbda3dbc6d6cb48717af0
-git apply /path/to/patches/mesa-27/000[1-6]-*.patch
+git apply /path/to/patches/mesa-27/000[1-68]-*.patch
 ```
 
 ## State per arch
 
 | Arch | State |
 |------|-------|
-| v6, v7 | 12_0 and 12_1 are on by default and have known failures. On a Mali-G72 and a Mali-G52, `fl12_0_exec` fails its 10 BC format cases and `fl12_1_exec` gives 40/44. See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-v6-v7-fl12/`. |
+| v6, v7 | 12_0 and 12_1 are on by default and have known failures. On a Mali-G72 and a Mali-G52, `fl12_0_exec` fails its 10 BC format cases (before `0008`) and `fl12_1_exec` gives 40/44. See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-v6-v7-fl12/`. |
 | v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G57. |
 | v10 | 12_0 passes the PanProbe tests on hardware. 12_1 is on by default but has a known bug: with the v10 code path forced on v11, `fl12_1_exec` gives 39/44. Conservative rasterization draws nothing for indirect, large instanced and tessellated draws. Not run on v10 hardware. |
 | v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
