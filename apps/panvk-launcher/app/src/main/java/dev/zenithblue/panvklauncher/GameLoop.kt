@@ -359,6 +359,7 @@ object GameLoop {
         // Never throws: an uncaught exception in any thread would kill the app (and the Firebase run).
         val watchdog = Thread({ try {
             var shotTaken = cfg.screenshotAtSec < 0
+            var recreateAt = env["PANPLAY_TEST_RECREATE_SEC"]?.toLongOrNull()
             var mapsAt = 0L
             while (!done.get()) {
                 try { Thread.sleep(250) } catch (_: InterruptedException) { break }
@@ -377,6 +378,7 @@ object GameLoop {
                 val since = now - ff
                 if (s0.get() == null && since >= cfg.warmupSec * 1000L) s0.set(sample())
                 if (s1.get() == null && since >= windowEnd) s1.set(sample())
+                if (recreateAt != null && since >= recreateAt * 1000L) { recreateAt = null; log("recreate the display activity"); XServerActivity.recreateForTest() }
                 if (!shotTaken && since >= cfg.screenshotAtSec * 1000L) {
                     shotTaken = true
                     log(if (XServerActivity.capture(shot)) "screenshot ${shot.name}" else "screenshot failed (no display view)")
@@ -401,6 +403,9 @@ object GameLoop {
         watchdog.start()
         com.winlator.core.XTiming.on = env["PANPLAY_XTIMING"] == "1"
         try {
+            // EGL present path: old, fence, two or two_rebind (BufferTurn.Mode). A wrong name fails the pass.
+            env["PANPLAY_EGL_SYNC"]?.let { com.winlator.xserver.Drawable.ahbMode = com.winlator.xserver.BufferTurn.Mode.valueOf(it.uppercase()) }
+            r.put("eglSync", com.winlator.xserver.Drawable.ahbMode.name)
             PerfRecorder.start(ctx, sc, exePath)
             code = ContainerManager.runExe(ctx, exePath, { line ->
                 launcherLog.append(line).append('\n')
@@ -416,6 +421,7 @@ object GameLoop {
             r.put("error", t.toString())
         } finally {
             com.winlator.core.XTiming.on = false
+            com.winlator.xserver.Drawable.ahbMode = com.winlator.xserver.BufferTurn.Mode.TWO
             done.set(true)
             watchdog.interrupt()
             try { watchdog.join(5000) } catch (_: Exception) {}

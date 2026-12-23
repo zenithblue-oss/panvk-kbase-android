@@ -165,6 +165,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
         renderWindows();
         if (cursorVisible) renderCursor();
+        fenceWindows(false); // eglSwapBuffers flushes
 
         if (!magnifierEnabled && !fullscreen) GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
 
@@ -244,7 +245,19 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             GLES20.glUniform1fv(material.getUniformLocation("xform"), tmpXForm1.length, tmpXForm1, 0);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+            if (drawable.markDrawn()) fencedDrawables.add(drawable);
         }
+    }
+
+    /** panvk-launcher: AHardwareBuffer windows of this frame; the X server must not write what the GPU still samples. */
+    private final java.util.ArrayList<Drawable> fencedDrawables = new java.util.ArrayList<>();
+
+    private void fenceWindows(boolean flush) {
+        if (fencedDrawables.isEmpty()) return;
+        final FrameFence fence = FrameFence.create(flush);
+        for (Drawable drawable : fencedDrawables) drawable.endFrame(fence);
+        if (fence != null) fence.release();
+        fencedDrawables.clear();
     }
 
     private void renderWindows() {
@@ -261,6 +274,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         for (RenderableWindow window : snapshot) {
             renderDrawable(window.content, window.rootX, window.rootY, windowMaterial, window.forceFullscreen);
         }
+        // With one buffer the X server waits for this very frame, maybe while it holds the lock renderCursor() needs.
+        for (Drawable drawable : fencedDrawables) if (drawable.getAhbCount() == 1) { fenceWindows(true); break; }
 
         quadVertices.disable();
     }

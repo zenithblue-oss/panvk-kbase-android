@@ -3,7 +3,10 @@ package com.winlator.xserver;
 import android.graphics.Bitmap;
 
 import com.winlator.core.Callback;
+import com.winlator.core.XLog;
+import com.winlator.core.XTiming;
 import com.winlator.math.Mathf;
+import com.winlator.renderer.FrameFence;
 import com.winlator.renderer.Texture;
 
 import java.nio.ByteBuffer;
@@ -60,48 +63,170 @@ public class Drawable extends XResource {
     /** panvk-launcher "EGL" present path (BuiltinXServer.start): window contents in AHardwareBuffers, sampled via EGLImage. */
     public static volatile boolean eglPresent = false;
     private static final java.util.Set<Drawable> ahbDrawables = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
-    private long ahb;
+    /** For windows created from now on; the game loop sets it for each pass (PANPLAY_EGL_SYNC). */
+    public static volatile BufferTurn.Mode ahbMode = BufferTurn.Mode.TWO;
+    // All under renderLock. data is always the mapping with the newest content.
+    private long[] ahbs;
+    private ByteBuffer[] ahbMaps;
+    private FrameFence[] ahbFences; // the last frame that samples the buffer
+    private BufferTurn turn;
+    private BufferTurn.Mode mode;
+    private boolean drawing; // sampled by the frame that is being recorded: its fence does not exist yet
     private short ahbStride = 0;
 
-    public long getAhb() {
-        return ahb;
+    public int getAhbCount() {
+        final long[] b = ahbs; // also read without renderLock
+        return b != null ? b.length : 0;
+    }
+
+    public long getAhb(int index) {
+        return ahbs[index];
+    }
+
+    public int getShownAhb() {
+        return turn.shown();
+    }
+
+    public boolean isAhbRebind() {
+        return mode == BufferTurn.Mode.TWO_REBIND;
     }
 
     /** Window content only (the compositor samples these); a failed allocation keeps the heap buffer. */
     public void attachAhb() {
-        if (!eglPresent || ahb != 0 || width < 64 || height < 64) return;
-        long b = ahbAllocate(width, height);
-        if (b == 0) return;
-        ByteBuffer m = ahbLock(b);
-        if (m == null) { ahbRelease(b); return; }
-        ahb = b;
-        ahbStride = ahbGetStride(b);
-        data = m.order(ByteOrder.LITTLE_ENDIAN);
+        if (!eglPresent || ahbs != null || width < 64 || height < 64) return;
+        BufferTurn.Mode m = ahbMode;
+        long[] b = new long[m.buffers];
+        ByteBuffer[] maps = new ByteBuffer[m.buffers];
+        int n = 0;
+        while (n < b.length) {
+            long buffer = ahbAllocate(width, height);
+            if (buffer == 0) break;
+            ByteBuffer map = ahbLock(buffer);
+            if (map == null || (n > 0 && ahbGetStride(buffer) != ahbGetStride(b[0]))) { ahbRelease(buffer); break; }
+            b[n] = buffer;
+            maps[n++] = map.order(ByteOrder.LITTLE_ENDIAN);
+        }
+        if (n == 0) return;
+        if (n < b.length) { // no memory for the second one: every write waits instead
+            m = BufferTurn.Mode.FENCE;
+            b = java.util.Arrays.copyOf(b, n);
+            maps = java.util.Arrays.copyOf(maps, n);
+        }
+        synchronized (renderLock) {
+            mode = m;
+            turn = new BufferTurn(n);
+            ahbStride = ahbGetStride(b[0]);
+            ahbMaps = maps;
+            ahbFences = new FrameFence[n];
+            data = maps[turn.write()];
+            ahbs = b;
+        }
         ahbDrawables.add(this);
+        XLog.log("EGL window " + width + "x" + height + ": " + m + ", " + n + " buffer(s)");
     }
 
-    /** GL thread, under renderLock, before sampling: makes the CPU writes visible to the GPU. */
-    public void syncAhb() {
-        if (ahb == 0) return;
-        ByteBuffer moved = ahbSync(ahb, data);
-        // ponytail: an X-thread copy into the old mapping can race this swap; gralloc keeps the mapping, so never seen.
-        if (moved != null) data = moved.order(ByteOrder.LITTLE_ENDIAN);
+    /**
+     * Under renderLock, before every change of the content: afterwards data is a buffer the GPU does not read. [full]: all
+     * pixels get replaced. False when the content is gone. Call it before taking the renderLock of another drawable: it can
+     * wait for the GL thread, which takes the renderLock of every window.
+     */
+    private boolean beginWrite(boolean full) {
+        if (ahbs == null || mode == BufferTurn.Mode.OLD) return data != null;
+        if (ahbs.length == 1 && drawing) {
+            final long end = System.nanoTime() + 100_000_000L;
+            try {
+                for (long left; drawing && (left = end - System.nanoTime()) > 0; ) renderLock.wait(left / 1_000_000L + 1);
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (ahbs == null) return false; // released meanwhile
+        }
+
+        final int w = turn.write();
+        if (ahbFences[w] != null) {
+            final long t0 = System.nanoTime();
+            if (!ahbFences[w].await()) XLog.log("EGL window " + width + "x" + height + ": no answer from the GPU after 100 ms, writing anyway");
+            if (XTiming.on) XTiming.ahbWait(System.nanoTime() - t0);
+            ahbFences[w].release();
+            ahbFences[w] = null;
+        }
+        if (turn.begin(full)) {
+            final long t0 = System.nanoTime();
+            copyArea((short)0, (short)0, (short)0, (short)0, width, height, ahbStride, ahbStride, data, ahbMaps[w]);
+            if (XTiming.on) XTiming.ahbCopy(System.nanoTime() - t0);
+        }
+        data = ahbMaps[w];
+        return true;
+    }
+
+    private boolean isFull(int x, int y, int width, int height) {
+        return x == 0 && y == 0 && width == this.width && height == this.height;
+    }
+
+    /** GL thread, under renderLock, before sampling new content: makes the CPU writes visible to the GPU. Returns the buffer to sample. */
+    public int takeAhb() {
+        final int i = turn.take();
+        ByteBuffer moved = ahbSync(ahbs[i], ahbMaps[i]);
+        if (moved != null) {
+            moved.order(ByteOrder.LITTLE_ENDIAN);
+            if (data == ahbMaps[i]) data = moved;
+            ahbMaps[i] = moved;
+        }
+        return i;
+    }
+
+    /** GL thread, under renderLock, after the draw call. True: this frame needs a fence, see endFrame(). */
+    public boolean markDrawn() {
+        return drawing = ahbs != null && mode != BufferTurn.Mode.OLD;
+    }
+
+    /** GL thread, after the draws of the frame. [fence] null: the GPU has already finished it. */
+    public void endFrame(FrameFence fence) {
+        synchronized (renderLock) {
+            drawing = false;
+            if (ahbs != null) {
+                final int i = turn.shown();
+                if (ahbFences[i] != null) ahbFences[i].release();
+                ahbFences[i] = fence != null ? fence.retain() : null;
+            }
+            renderLock.notifyAll();
+        }
     }
 
     /** After the texture (and its EGLImage) is gone, or when the X server stops. */
     public void releaseAhb() {
         synchronized (renderLock) {
-            if (ahb == 0) return;
+            if (ahbs == null) return;
             ahbDrawables.remove(this);
             data = null;
-            ahbRelease(ahb);
-            ahb = 0;
+            for (int i = 0; i < ahbs.length; i++) {
+                if (ahbFences[i] != null) ahbFences[i].release();
+                ahbRelease(ahbs[i]);
+            }
+            ahbs = null;
+            ahbMaps = null;
+            ahbFences = null;
             ahbStride = 0;
+            renderLock.notifyAll();
         }
     }
 
     public static void releaseAllAhb() {
         for (Drawable d : ahbDrawables.toArray(new Drawable[0])) d.releaseAhb();
+    }
+
+    /** After the GL thread has ended: it may have shut down EGL, and the fences with it. */
+    public static void dropFences() {
+        for (Drawable d : ahbDrawables.toArray(new Drawable[0])) {
+            synchronized (d.renderLock) {
+                if (d.ahbs == null) continue;
+                for (int i = 0; i < d.ahbFences.length; i++) {
+                    if (d.ahbFences[i] != null) d.ahbFences[i].release();
+                    d.ahbFences[i] = null;
+                }
+            }
+        }
     }
 
     private static native long ahbAllocate(int width, int height);
@@ -130,6 +255,7 @@ public class Drawable extends XResource {
         synchronized (renderLock) {
             if (this.data == null) return;
             if (depth == 1) {
+                if (!beginWrite(false)) return;
                 drawBitmap(width, height, data, this.data);
             }
             else if (depth == 24 || depth == 32) {
@@ -138,6 +264,7 @@ public class Drawable extends XResource {
                 if ((dstX + width) > this.width) width = (short)((this.width - dstX));
                 if ((dstY + height) > this.height) height = (short)((this.height - dstY));
 
+                if (!beginWrite(isFull(dstX, dstY, width, height))) return;
                 copyArea(srcX, srcY, dstX, dstY, width, height, totalWidth, this.getStride(), data, this.data);
             }
 
@@ -156,9 +283,11 @@ public class Drawable extends XResource {
         if ((x + width) > this.width) width = (short)(this.width - x);
         if ((y + height) > this.height) height = (short)(this.height - y);
 
-        copyArea(x, y, (short)0, (short)0, width, height, this.getStride(), width, this.data, dstData);
-
-        this.data.rewind();
+        synchronized (renderLock) {
+            if (this.data == null) return dstData;
+            copyArea(x, y, (short)0, (short)0, width, height, this.getStride(), width, this.data, dstData);
+            this.data.rewind();
+        }
         dstData.rewind();
         return dstData;
     }
@@ -173,15 +302,19 @@ public class Drawable extends XResource {
         if ((dstX + width) > this.width) width = (short)(this.width - dstX);
         if ((dstY + height) > this.height) height = (short)(this.height - dstY);
 
-        if (gcFunction == GraphicsContext.Function.COPY) {
-            copyArea(srcX, srcY, dstX, dstY, width, height, drawable.getStride(), this.getStride(), drawable.data, this.data);
+        final boolean copy = gcFunction == GraphicsContext.Function.COPY;
+        synchronized (renderLock) {
+            // Full only from another drawable: after beginWrite a copy within this one reads the new buffer.
+            if (!beginWrite(copy && drawable != this && isFull(dstX, dstY, width, height))) return;
+            synchronized (drawable.renderLock) {
+                if (drawable.data == null) return;
+                if (copy) copyArea(srcX, srcY, dstX, dstY, width, height, drawable.getStride(), this.getStride(), drawable.data, this.data);
+                else copyAreaOp(srcX, srcY, dstX, dstY, width, height, drawable.getStride(), this.getStride(), drawable.data, this.data, gcFunction.ordinal());
+                drawable.data.rewind();
+            }
+            this.data.rewind();
+            texture.setNeedsUpdate(true);
         }
-        else copyAreaOp(srcX, srcY, dstX, dstY, width, height, drawable.getStride(), this.getStride(), drawable.data, this.data, gcFunction.ordinal());
-
-        this.data.rewind();
-        drawable.data.rewind();
-
-        texture.setNeedsUpdate(true);
         if (onDrawListener != null) onDrawListener.run();
     }
 
@@ -195,10 +328,12 @@ public class Drawable extends XResource {
         if ((x + width) > this.width) width = (short)((this.width - x));
         if ((y + height) > this.height) height = (short)((this.height - y));
 
-        fillRect((short)x, (short)y, (short)width, (short)height, color, this.getStride(), this.data);
-        this.data.rewind();
-
-        texture.setNeedsUpdate(true);
+        synchronized (renderLock) {
+            if (!beginWrite(isFull(x, y, width, height))) return;
+            fillRect((short)x, (short)y, (short)width, (short)height, color, this.getStride(), this.data);
+            this.data.rewind();
+            texture.setNeedsUpdate(true);
+        }
         if (onDrawListener != null) onDrawListener.run();
     }
 
@@ -214,19 +349,22 @@ public class Drawable extends XResource {
         x1 = Mathf.clamp(x1, 0, width-lineWidth);
         y1 = Mathf.clamp(y1, 0, height-lineWidth);
 
-        drawLine((short)x0, (short)y0, (short)x1, (short)y1, color, (short)lineWidth, this.getStride(), this.data);
-
-        this.data.rewind();
-
-        texture.setNeedsUpdate(true);
+        synchronized (renderLock) {
+            if (!beginWrite(false)) return;
+            drawLine((short)x0, (short)y0, (short)x1, (short)y1, color, (short)lineWidth, this.getStride(), this.data);
+            this.data.rewind();
+            texture.setNeedsUpdate(true);
+        }
         if (onDrawListener != null) onDrawListener.run();
     }
 
     public void drawAlphaMaskedBitmap(byte foreRed, byte foreGreen, byte foreBlue, byte backRed, byte backGreen, byte backBlue, Drawable srcDrawable, Drawable maskDrawable) {
-        drawAlphaMaskedBitmap(foreRed, foreGreen, foreBlue, backRed, backGreen, backBlue, srcDrawable.data, maskDrawable.data, this.data);
-        this.data.rewind();
-
-        texture.setNeedsUpdate(true);
+        synchronized (renderLock) {
+            if (!beginWrite(false)) return;
+            drawAlphaMaskedBitmap(foreRed, foreGreen, foreBlue, backRed, backGreen, backBlue, srcDrawable.data, maskDrawable.data, this.data);
+            this.data.rewind();
+            texture.setNeedsUpdate(true);
+        }
         if (onDrawListener != null) onDrawListener.run();
     }
 

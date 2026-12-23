@@ -13,6 +13,7 @@ import java.util.Map;
  *   shm      MIT-SHM PutImage: wait for its locks (the GL thread holds DRAWABLE_MANAGER while it uploads), copy
  *   gl       GL frames drawn: whole onDrawFrame, wait for DRAWABLE_MANAGER, texture upload (count), wake (first
  *            content update to the frame that shows it), gap (start to start)
+ *   ahb      EGL windows: X server waits for the GPU before a write, copies of the old content before a partial one
  */
 public final class XTiming {
     public static volatile boolean on;
@@ -27,6 +28,7 @@ public final class XTiming {
     private static long windowStart;
     private static final Stat req = new Stat(), shmLock = new Stat(), shmCopy = new Stat();
     private static final Stat glDraw = new Stat(), glLock = new Stat(), glUpload = new Stat(), glWake = new Stat(), glGap = new Stat();
+    private static final Stat ahbWait = new Stat(), ahbCopy = new Stat();
     private static final Map<Integer, Stat> kinds = new HashMap<>();
     private static long lastDrawStart, pendingUpdate;
 
@@ -56,6 +58,10 @@ public final class XTiming {
 
     public static synchronized void upload(long ns) { glUpload.add(ns); }
 
+    public static synchronized void ahbWait(long ns) { ahbWait.add(ns); }
+
+    public static synchronized void ahbCopy(long ns) { ahbCopy.add(ns); }
+
     private static void flushIfDue() {
         long now = System.nanoTime();
         if (windowStart == 0) { windowStart = now; return; }
@@ -65,13 +71,14 @@ public final class XTiming {
             int k = e.getKey(); Stat s = e.getValue();
             top.append(' ').append(k >> 8).append('.').append(k & 0xff).append(':').append(s.n).append('x').append(s.fmt());
         });
-        String line = String.format(Locale.US, "XT %.0fms req=%d busy_ms=%.1f top%s | shm n=%d lock=%s copy=%s | gl n=%d draw=%s lock=%s upload(%d)=%s wake=%s gap=%s",
+        String line = String.format(Locale.US, "XT %.0fms req=%d busy_ms=%.1f top%s | shm n=%d lock=%s copy=%s | gl n=%d draw=%s lock=%s upload(%d)=%s wake=%s gap=%s | ahb wait(%d)=%s copy(%d)=%s",
             (now - windowStart) / 1e6, req.n, req.sum / 1e6, top, shmCopy.n, shmLock.fmt(), shmCopy.fmt(),
-            glDraw.n, glDraw.fmt(), glLock.fmt(), glUpload.n, glUpload.fmt(), glWake.fmt(), glGap.fmt());
+            glDraw.n, glDraw.fmt(), glLock.fmt(), glUpload.n, glUpload.fmt(), glWake.fmt(), glGap.fmt(),
+            ahbWait.n, ahbWait.fmt(), ahbCopy.n, ahbCopy.fmt());
         XLog.log(line);
         Log.i(TAG, line);
         windowStart = now;
-        for (Stat s : new Stat[]{req, shmLock, shmCopy, glDraw, glLock, glUpload, glWake, glGap}) { s.n = s.sum = s.max = 0; }
+        for (Stat s : new Stat[]{req, shmLock, shmCopy, glDraw, glLock, glUpload, glWake, glGap, ahbWait, ahbCopy}) { s.n = s.sum = s.max = 0; }
         kinds.clear();
     }
 }

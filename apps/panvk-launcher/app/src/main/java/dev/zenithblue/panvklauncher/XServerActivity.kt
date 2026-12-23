@@ -162,6 +162,9 @@ class XServerActivity : ComponentActivity() {
     companion object {
         @Volatile private var current: java.lang.ref.WeakReference<XServerActivity>? = null
 
+        /** Game loop only: what a change of the system font does while a game runs. */
+        fun recreateForTest() { current?.get()?.let { it.runOnUiThread { it.recreate() } } }
+
         /**
          * Game loop, layout editor: PNG of what the display view shows (game + DXVK HUD), via PixelCopy. Call off the UI thread;
          * false when no display is up or the copy fails.

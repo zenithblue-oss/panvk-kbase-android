@@ -44,7 +44,7 @@ Java_com_winlator_xserver_Drawable_ahbLock(JNIEnv *env, jclass cls, jlong ahb) {
     AHardwareBuffer_Desc d;
     AHardwareBuffer_describe(b, &d);
     void *p = NULL;
-    if (AHardwareBuffer_lock(b, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, NULL, &p) != 0 || !p) return NULL;
+    if (AHardwareBuffer_lock(b, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, NULL, &p) != 0 || !p) return NULL;
     const size_t total = (size_t)d.stride * d.height * 4;
     memset(p, 0, total); // heap drawables start zeroed too
     return (*env)->NewDirectByteBuffer(env, p, (jlong)total);
@@ -57,7 +57,7 @@ Java_com_winlator_xserver_Drawable_ahbSync(JNIEnv *env, jclass cls, jlong ahb, j
     AHardwareBuffer *b = (AHardwareBuffer *)ahb;
     void *old = (*env)->GetDirectBufferAddress(env, data), *p = NULL;
     AHardwareBuffer_unlock(b, NULL);
-    if (AHardwareBuffer_lock(b, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, NULL, &p) != 0 || !p) {
+    if (AHardwareBuffer_lock(b, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, NULL, &p) != 0 || !p) {
         __android_log_print(ANDROID_LOG_WARN, TAG, "relock failed");
         return NULL;
     }
@@ -87,6 +87,35 @@ Java_com_winlator_renderer_Texture_bindAhb(JNIEnv *env, jclass cls, jlong ahb) {
     }
     glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)img);
     return (jlong)img;
+}
+
+// The texture is bound. Specifying the image again makes the driver drop what it cached of the old content.
+JNIEXPORT void JNICALL
+Java_com_winlator_renderer_Texture_targetImage(JNIEnv *env, jclass cls, jlong img) {
+    glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)img);
+}
+
+// Signals when the GPU has finished all commands so far. 0: no fence support, the commands are already finished.
+JNIEXPORT jlong JNICALL
+Java_com_winlator_renderer_FrameFence_createSync(JNIEnv *env, jclass cls, jboolean flush) {
+    EGLSyncKHR s = eglCreateSyncKHR(eglGetCurrentDisplay(), EGL_SYNC_FENCE_KHR, NULL);
+    if (s == EGL_NO_SYNC_KHR) {
+        glFinish();
+        return 0;
+    }
+    if (flush) glFlush();
+    return (jlong)s;
+}
+
+// Any thread, no context needed: all of the app uses the default display.
+JNIEXPORT jboolean JNICALL
+Java_com_winlator_renderer_FrameFence_waitSync(JNIEnv *env, jclass cls, jlong sync, jlong timeoutNs) {
+    return eglClientWaitSyncKHR(eglGetDisplay(EGL_DEFAULT_DISPLAY), (EGLSyncKHR)sync, 0, (EGLTimeKHR)timeoutNs) == EGL_CONDITION_SATISFIED_KHR;
+}
+
+JNIEXPORT void JNICALL
+Java_com_winlator_renderer_FrameFence_destroySync(JNIEnv *env, jclass cls, jlong sync) {
+    eglDestroySyncKHR(eglGetDisplay(EGL_DEFAULT_DISPLAY), (EGLSyncKHR)sync);
 }
 
 JNIEXPORT void JNICALL
