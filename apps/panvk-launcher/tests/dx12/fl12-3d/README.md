@@ -3,11 +3,15 @@
 One raw D3D12 program in C with one scene per level. Each scene uses the features that the level requires, and checks
 the results exactly by reading them back. No asset files: geometry, textures and the font are generated or embedded.
 
-    fl12-3d-<arch>.exe 12_0|12_1|12_2 [control] [nohud] [-secs N] [-sync N]     (also env FL12_SECS, FL12_SYNC)
+    fl12-3d-<arch>.exe 12_0|12_1|12_2 [control] [nohud] [remap|stale] [-secs N] [-sync N]     (also env FL12_SECS, FL12_SYNC)
 
 It runs for 25 s at 1280x720, checks at the start, every 5 s and at the end, and stops. Exit code 0 means PASS, 1 means
 FAIL. The last line is `FL12: PASS level=...` or `FL12: FAIL level=... reason=...`. The first frame is announced by
 `FL12: Present frame=1`. The time spent in checks is not part of the fps values.
+
+`remap` and `stale` look for old CPU cache lines in the readback buffer, which stays mapped. `remap` calls `Unmap` and `Map`
+with a read range before every read. `stale` checks the data from before that `Map` and prints each word that the `Map`
+changed, while the GPU is idle. `changed_without_map` counts the words that already changed in the 20 ms before it.
 
 ## What each scene proves
 

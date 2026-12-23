@@ -63,6 +63,9 @@ static ID3D12DescriptorHeap *heap, *cpu_heap, *rtvs, *dsvs;
 static ID3D12QueryHeap *ts_heap, *occ_heap;
 static ID3D12Resource *check_rb;
 static unsigned char *check_map;
+static int remap;                             /* 1 "remap": Map() before every CPU read; 2 "stale": print what that Map() changes */
+static UINT *check_live;                      /* with remap: the mapping, and check_map is a copy of it */
+#define CHECKED (512u << 10)                  /* the checks read no more of check_rb */
 static UINT inc, rtv_inc, cur;                /* cur: frame in flight, 0 or 1 */
 static struct { ID3D12CommandAllocator *alloc; ID3D12Resource *up, *rb; unsigned char *map, *rbmap; UINT used; UINT64 fence; int marks; } fr[2];
 static D3D12_GPU_VIRTUAL_ADDRESS frame_cb;
@@ -236,7 +239,41 @@ static void submit(void)
     OK(Q(Signal, fence, ++fence_val));
     fr[cur].fence = fence_val;
 }
-static void submit_wait(void) { submit(); wait_for(fence_val); }
+static void *map_again(ID3D12Resource *b, SIZE_T size)
+{
+    const D3D12_RANGE none = { 0, 0 }, all = { 0, size };
+    void *p;
+    ID3D12Resource_Unmap(b, 0, &none);
+    OK(ID3D12Resource_Map(b, 0, &all, &p));
+    return p;
+}
+/* The GPU is idle here. "stale" gives the checks the data from before the new Map(). Its last loop also puts the buffer back
+ * into the CPU caches, as the check before it does in a normal run. */
+static void read_again(void)
+{
+    UINT *r = (UINT *)check_map, late = 0, changed = 0;
+    if (remap == 2) {
+        memcpy(r, check_live, CHECKED);
+        Sleep(20); /* a GPU write that lands after the fence shows up without a new Map() */
+        for (UINT i = 0; i < CHECKED / 4; i++) late += r[i] != check_live[i];
+    }
+    check_live = map_again(check_rb, CHECKED);
+    if (remap == 1) {
+        memcpy(r, check_live, CHECKED);
+        return;
+    }
+    for (UINT i = 0; i < CHECKED / 4; i++) {
+        UINT v = check_live[i];
+        if (r[i] != v && changed++ < 64) printf("FL12: stale byte=%u read=%08x after_map=%08x\n", i * 4, r[i], v);
+    }
+    if (changed || late) printf("FL12: stale words=%u changed_without_map=%u\n", changed, late);
+}
+static void submit_wait(void)
+{
+    submit();
+    wait_for(fence_val);
+    if (remap) read_again();
+}
 
 static void consts(int compute, UINT a, UINT b, UINT c, UINT d)
 {
@@ -1792,6 +1829,10 @@ static void init_device(void)
     }
     check_rb = mkbuf(RB_SIZE, D3D12_HEAP_TYPE_READBACK);
     OK(ID3D12Resource_Map(check_rb, 0, NULL, (void **)&check_map));
+    if (remap) {
+        check_live = (UINT *)check_map;
+        if (!(check_map = calloc(1, RB_SIZE))) die("calloc", E_OUTOFMEMORY);
+    }
     OK(ID3D12Device_CreateCommandList(dev, 0, qd.Type, fr[0].alloc, NULL, &IID_ID3D12GraphicsCommandList, (void **)&cl));
     OK(CL(Close));
     OK(ID3D12Device_CreateDescriptorHeap(dev, &hd, &IID_ID3D12DescriptorHeap, (void **)&heap));
@@ -1819,6 +1860,7 @@ static void init_device(void)
 /* Reads the numbers of the frame that last used this slot; its fence has passed. */
 static void collect(void)
 {
+    if (remap) fr[cur].rbmap = map_again(fr[cur].rb, FRAME_RB);
     const UINT64 *ts = (const UINT64 *)fr[cur].rbmap;
     const UINT *g = (const UINT *)(fr[cur].rbmap + 256);
     int n = fr[cur].marks;
@@ -1878,6 +1920,8 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "-secs") && i + 1 < argc) { secs = atoi(argv[++i]); continue; }
         if (!strcmp(argv[i], "-sync") && i + 1 < argc) { sync_iv = atoi(argv[++i]); continue; }
         if (!strcmp(argv[i], "nohud")) { hud_on = 0; continue; }
+        if (!strcmp(argv[i], "remap")) { remap = 1; continue; }
+        if (!strcmp(argv[i], "stale")) { remap = 2; continue; }
         for (; k < 8 && strcmp(argv[i], known[k].name); k++) ;
         if (k < 8) { control = known[k].name; control_scene = known[k].scene; continue; }
         for (k = 0; k < 3 && strcmp(argv[i], levels[k]); k++) ;
@@ -1887,9 +1931,10 @@ int main(int argc, char **argv)
     one = scene == 1;
     if (sync_iv < 0 || sync_iv > 4) sync_iv = 0;
     printf("FL12: start level=%s control=%s secs=%d sync=%d %dx%d\n", level, *control ? control : "none", secs, sync_iv, W, H);
+    if (remap) printf("FL12: readback=%s\n", remap == 1 ? "remap" : "stale");
     if (bad || scene < 0 || (*control && control_scene != scene))
         return finish(0, "reason=usage: fl12-3d.exe 12_0 [nomap|nounmap] | 12_1 [norov|nocons] | 12_2 [nomesh|noaccel|novrs|nofeedback]"
-                         "  [nohud] [-secs N] [-sync N]");
+                         "  [nohud] [remap|stale] [-secs N] [-sync N]");
 
     hw = window();
     OK(CreateDXGIFactory1(&IID_IDXGIFactory4, (void **)&fac));
