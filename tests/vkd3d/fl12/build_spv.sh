@@ -44,6 +44,7 @@ spv() { # name stage defines...
     spv attr_tcs_spv tesc -DATTR_TCS
     spv attr_tes_spv tese -DATTR_TES
     spv attr_gs_spv geom -DATTR_GS
+    spv attr_gs_id_spv geom -DATTR_GS -DPRIM_ID
     spv attr_fs_spv frag -DATTR_FS
     printf '#endif\n'
 } > "$T/out.h"

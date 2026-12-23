@@ -12,6 +12,8 @@
  *   conservative.attributes.<kind of draw>
  *      Smooth and flat varyings, depth and gl_PrimitiveID are right on every pixel, the added ones included, and each
  *      triangle covers its pixels exactly once. Not covered: multiview, transform feedback, queries, noperspective.
+ *   attributes.gs.prim_id
+ *      The same without conservative rasterization: the gl_PrimitiveID a geometry shader writes reaches the fragment shader.
  *
  * SKIP = the driver does not advertise the feature. RESULT PASS only when nothing failed and nothing was skipped.
  * usage: fl12_1_exec <vulkan ICD .so> [case name prefix]
@@ -285,6 +287,7 @@ struct draw {
    int indexed, indirect, strip, gs, level;
    uint32_t copies; /* 0 = 1, else how often the 6 vertices repeat */
    VkCullModeFlags cull;
+   int prim_id, plain; /* the geometry shader writes 5 + 3 * gl_PrimitiveIDIn; no conservative rasterization */
 };
 static const struct draw draws[] = {
    { "vs", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1 },
@@ -305,6 +308,8 @@ static const struct draw draws[] = {
      .cull = VK_CULL_MODE_FRONT_BIT },
    { "tess.level1", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1, .level = 1 },
    { "tess.level3", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1, .level = 3 },
+   { "gs.prim_id", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1, .gs = 1, .prim_id = 1 },
+   { "gs.prim_id", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1, .gs = 1, .prim_id = 1, .plain = 1 },
 };
 
 static const struct draw *draw_cur;
@@ -312,7 +317,7 @@ static void
 case_attributes(void)
 {
    const struct draw *d = draw_cur;
-   if (!has_conservative) {
+   if (!has_conservative && !d->plain) {
       report(T_SKIP, cur_case, "VK_EXT_conservative_rasterization not advertised");
       return;
    }
@@ -333,12 +338,12 @@ case_attributes(void)
    const uint32_t args[5] = { d->verts, d->inst };
    memcpy(bd.map, args, sizeof(args));
    memcpy(bd.map + 8, d->idx, sizeof(d->idx));
-   struct gfx g = { .samples = VK_SAMPLE_COUNT_1_BIT, .conservative = 1, .restart = d->strip && d->indexed, .cull = d->cull,
+   struct gfx g = { .samples = VK_SAMPLE_COUNT_1_BIT, .conservative = !d->plain, .restart = d->strip && d->indexed, .cull = d->cull,
                     .topology = d->level ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : d->strip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
                                                                                       : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
    if (d->gs) {
-      g.gs = attr_gs_spv;
-      g.gs_size = sizeof(attr_gs_spv);
+      g.gs = d->prim_id ? attr_gs_id_spv : attr_gs_spv;
+      g.gs_size = d->prim_id ? sizeof(attr_gs_id_spv) : sizeof(attr_gs_spv);
    }
    if (d->level) {
       g.tcs = attr_tcs_spv;
@@ -386,11 +391,13 @@ case_attributes(void)
          /* gl_PrimitiveID starts again in each instance. Copy k is 6 k vertices and 2 k triangles further. */
          want = copies * ((d->inst > 1 ? 0 : t) + 7919 * first) +
                 (uint32_t)((uint64_t)copies * (copies - 1) / 2) * ((d->inst > 1 ? 0 : 2) + 7919 * 6);
+         if (d->prim_id)
+            want = 5 + 3 * t + 7919 * first;
       }
       for (uint32_t i = 0; i < px; i++) {
          float x = (float)(i % CS), y = (float)(i / CS);
          const float e = 1.f / 128, far = 0.5f + e;
-         int must = visible && touches(v, x + e, y + e, x + 1 - e, y + 1 - e);
+         int must = visible && !d->plain && touches(v, x + e, y + e, x + 1 - e, y + 1 - e);
          int may = visible && touches(v, x - far, y - far, x + 1 + far, y + 1 + far);
          const uint32_t *r = bc.map + px * 3 * first + i;
          uint32_t n = r[0], sum = r[px], wrong = r[2 * px];
@@ -403,7 +410,7 @@ case_attributes(void)
                      !(wrong & 1), !(wrong & 2), !(wrong & 4), sum, d->level > 1 ? n * want : want);
       }
    }
-   if (bad)
+   if (bad || !drawn)
       report(T_FAIL, cur_case, "mismatch=%u of %u drawn, first: %s", bad, drawn, msg);
    else
       report(T_PASS, cur_case, "%u pixels, all attributes right", drawn);
@@ -434,7 +441,7 @@ main(int argc, char **argv)
       run_case(cons_samples == 1 ? "conservative.1x" : "conservative.4x", case_conservative);
    for (draw_cur = draws; draw_cur < draws + sizeof(draws) / sizeof(draws[0]); draw_cur++) {
       char name[64];
-      snprintf(name, sizeof(name), "conservative.attributes.%s", draw_cur->n);
+      snprintf(name, sizeof(name), "%sattributes.%s", draw_cur->plain ? "" : "conservative.", draw_cur->n);
       run_case(name, case_attributes);
    }
    return finish();

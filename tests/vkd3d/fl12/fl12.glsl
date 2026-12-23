@@ -320,7 +320,11 @@ void main()
       pos = ipos[i];
       fl = ifl[i];
       id = iid[i];
+#ifdef PRIM_ID
+      gl_PrimitiveID = 5 + 3 * gl_PrimitiveIDIn;
+#else
       gl_PrimitiveID = gl_PrimitiveIDIn;
+#endif
       EmitVertex();
    }
 }
