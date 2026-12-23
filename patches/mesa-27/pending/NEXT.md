@@ -9,19 +9,36 @@ part of this.
 |---|---|---|
 | `0014-*.patch` | v10 and later: the same as 0012, a pass without attachments covers only the scissor boxes of its draws. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | Built into `drv-all-0014.so`, not run on v10 or later. Needs 0012. Unproven: the hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. |
 | `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. | Not compiled, not in `drv-all-0014.so`. One build after the G615 result of 0014. |
-| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why the checks of fl12-3d 12_0 fail on the G615 and the G57, and now and then the first `voxels` check (12_1) on the G615. | Compiled for arm64ec, not run: `/var/tmp/panvk/vkd3d-readback/arm64ec/`, `d3d12core.dll` sha256 `146e7655`; `build.sh` beside it. `d3d12.dll` is the same file as in PanPlay (`f608f472`). Applies to vkd3d-proton `22307558`. Not checked with 3.2, there was no source. Not built into PanPlay. |
+| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why the checks of fl12-3d 12_0 fail on the G615 and the G57, and now and then the first `voxels` check (12_1) on the G615. | Compiled for arm64ec, not run: `/var/tmp/panvk/vkd3d-readback/arm64ec/`, `d3d12core.dll` sha256 `146e7655`; `build.sh` beside it. `d3d12.dll` is the same file as in PanPlay (`f608f472`). Applies to vkd3d-proton `22307558`. Not needed for 3.2, see below. Not built into PanPlay. |
 
 D3D12 allows what the scene does: every CPU-accessible heap, READBACK too, may stay mapped without Unmap() (Microsoft's page of
 `ID3D12Resource::Map`). The page also says that Map() invalidates the CPU cache when necessary, but it does not ask for a
 new Map() after a fence. So a stale line is a fault of vkd3d-proton with a memory type that is not coherent, not of the scene.
 
-vkd3d-proton 3.2 (2026-12-04), not checked in the code: its release notes say that the allocation of `WRITE_BACK` memory
-changed on purpose, and that GPUs without cached-coherent memory may get slower. So the patch is probably only needed for `22307558`.
+vkd3d-proton 3.2 (`16ff748b`, 2026-12-04) does not need the patch. Read in the code, not run on a phone:
+
+- READBACK and custom WRITE_BACK heaps ask for `HOST_VISIBLE | HOST_CACHED | HOST_COHERENT`. Committed buffers, heaps with
+  placed buffers and suballocations below 2 MiB all take their flags from there. If no type has all three flags, each of
+  them falls back to `HOST_VISIBLE | HOST_COHERENT`, the suballocation too.
+- On kbase the driver has the same types on v9 and v11: 0 = device-local only, 1 = coherent and uncached, 2 = cached and not
+  coherent. So 3.2 always takes type 1 here, as `22307558` with the patch does, and readbacks cost the same. Type 2 is never
+  taken. `E_OUTOFMEMORY` is left only for a real failure of the allocation from type 1, which has no other type to go to.
+- 3.2 has no vkInvalidateMappedMemoryRanges or vkFlushMappedMemoryRanges left in Map(), Unmap() and the subresource copies.
+  It relies on coherent memory everywhere.
+- 3.2 logs an error at start, "Device does not support cached coherent memory types". That is expected on kbase.
+- Better than the patch only on other GPUs: if a cached coherent type exists but is full, suballocations go to the uncached one.
 
 The vkd3d-proton patch is not for Mesa. PanPlay builds vkd3d-proton with `apps/panvk-launcher/scripts/build-dxvk.sh`,
 which applies no vkd3d-proton patches yet: it needs a `checkout -- .` and an `apply` line and a new `VKD3D_VERSION` in
-`components.env`. The driver stays as it is: a coherent cached memory type would also move DXVK staging memory, and
-`PANVK_KBASE_COHERENT_POOLS=1` was 12 % slower in D3D11 on the X6 Pro.
+`components.env`. With 3.2 none of that is needed for this fault.
+
+A cached and coherent memory type in the driver, for fast readbacks, is an estimate only. It looks possible on CSF where
+kbase reports ACE-Lite or ACE and keeps `BASE_MEM_COHERENT_SYSTEM`. The driver would have to test that with one allocation
+at start, because it cannot take back a memory type later. Placed after type 1, it leaves UPLOAD heaps where they are, but
+DXVK memory that asks for `HOST_CACHED` may move to it. `PANVK_KBASE_COHERENT_POOLS=1` was 12 % slower in D3D11 on the
+X6 Pro, but it also moves command and descriptor pools, so it does not tell the cost of the type alone. On v9 the switch is
+off (CSF only), and whether the G57 kernel can do it is not known. Measure `copy_us` first: if type 1 is fast enough, leave
+the driver as it is.
 
 Done on 2026-12-23: 0011 and 0012 passed on the G57 and are in the series. The draft 0013 (reload depth and stencil with
 `EARLY_ZS_ALWAYS` after a barrier, v9) is deleted: with 0011 all three `depth.input_attachment*` cases pass without
