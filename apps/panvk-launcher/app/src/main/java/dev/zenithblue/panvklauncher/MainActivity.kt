@@ -200,6 +200,8 @@ fun LauncherApp(
         }
     }
 
+    ContainerProblemDialog()
+
     LaunchedEffect(hasProton, hasImagefs) {
         if (hasProton && hasImagefs && !ContainerManager.isSetup(context) && !isSettingUp) {
             isSettingUp = true
@@ -318,7 +320,7 @@ fun LauncherApp(
                 }
                 UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show() } }
                 // Game returned (exit, crash or driver failure): collect every log and show the Session logs screen.
-                if (!gaming) try {
+                if (!gaming && !ContainerProblem.open) try { // not over the dialog
                     val dir = SessionLogs.collect(context, sc, exePath, startMs, launcherLog.toString(), launched)
                     mainHandler.post { SessionLogsActivity.open(context, dir.name) }
                 } catch (t: Throwable) {

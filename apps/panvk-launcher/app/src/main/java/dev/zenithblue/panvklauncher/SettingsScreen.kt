@@ -117,6 +117,8 @@ fun SettingsScreen(
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp)); Text("Open Wine container in file manager")
                 }
+                Text("To copy a save back, first rename the old file there. Else the copy gets a new name, like \"save (1).dat\", and the game does not find it.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item { SectionTitle("Wine environment") }
@@ -134,7 +136,7 @@ fun SettingsScreen(
                         )
                         if (!isSetup && !isSettingUp) {
                             Text(
-                                "Install a rootfs and Wine in Components, setup then runs automatically.",
+                                ContainerProblem.text ?: "Install a rootfs and Wine in Components, setup then runs automatically.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

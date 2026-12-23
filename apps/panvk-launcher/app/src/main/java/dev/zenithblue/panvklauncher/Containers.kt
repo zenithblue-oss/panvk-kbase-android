@@ -56,14 +56,7 @@ object ContainerManager {
         state == State.RUNNING || state == State.STOPPING
     }
 
-    fun isSetup(ctx: Context): Boolean {
-        val containerDir = File(ctx.filesDir, "container")
-        val marker = File(containerDir, ".setup-ok")
-        val winePrefix = File(containerDir, ".wine")
-        val system32 = File(winePrefix, "drive_c/windows/system32")
-        val systemReg = File(winePrefix, "system.reg")
-        return marker.isFile && system32.isDirectory && systemReg.isFile
-    }
+    fun isSetup(ctx: Context): Boolean = ContainerCheck.isReady(File(ctx.filesDir, "container"))
 
     private fun getContainerConfig(ctx: Context): Pair<File, File?>? {
         val jsonFile = File(ctx.filesDir, "container/container.json")
@@ -104,9 +97,23 @@ object ContainerManager {
         } catch (_: Exception) {}
     }
 
+    /** Makes the container. Never deletes, moves or refills one that was used: then it fails and says what is wrong. */
     fun setup(ctx: Context, onLine: (String) -> Unit = {}): Result<Unit> {
         val dir = File(ctx.filesDir, "container")
-        val marker = File(dir, ".setup-ok")
+        var made = false
+        // Only what this run has made, and not when the user has put something into it meanwhile.
+        fun undo() { if (made && ContainerCheck.of(dir).state == ContainerCheck.State.UNUSED) ContentManager.deleteTree(dir) }
+
+        /** Throws when the container is not ready and may not be made again. */
+        fun check(): ContainerCheck.State {
+            val found = ContainerCheck.of(dir)
+            if (found.state == ContainerCheck.State.READY || found.state == ContainerCheck.State.UNUSED) ContainerProblem.solved()
+            else {
+                ContainerProblem.report(found.text)
+                throw IOException(found.text)
+            }
+            return found.state
+        }
 
         synchronized(lifecycleLock) {
             if (isSetup(ctx)) {
@@ -118,20 +125,10 @@ object ContainerManager {
                 return Result.failure(IllegalStateException(msg))
             }
             state = State.SETTING_UP
-            if (dir.exists() && !marker.isFile) {
-                try {
-                    ContentManager.deleteTree(dir)
-                } catch (t: Throwable) {
-                    try {
-                        ContentManager.deleteTree(dir)
-                    } catch (_: Exception) {}
-                    state = State.IDLE
-                    return Result.failure(t)
-                }
-            }
         }
 
         return try {
+            if (check() == ContainerCheck.State.READY) return Result.success(Unit)
             val installed = ContentManager.list(ctx)
             val imagefs = File(ctx.filesDir, "contents/imagefs/bionic")
             if (!imagefs.isDirectory || !installed.any { it.type == "imagefs" && it.versionName == "bionic" }) {
@@ -142,12 +139,16 @@ object ContainerManager {
                 ?: throw IllegalStateException("No Proton content installed")
             val fex = installed.firstOrNull { it.type == "FEXCore" }
 
+            // Again: the Files app can have put something into it meanwhile.
+            if (check() == ContainerCheck.State.READY) return Result.success(Unit)
             if (dir.exists()) {
                 ContentManager.deleteTree(dir)
             }
-            if (!dir.mkdirs()) {
+            dir.mkdirs() // false when ContainerDocumentsProvider was faster
+            if (!File(dir, ContainerCheck.STARTED).createNewFile()) {
                 throw IOException("Failed to create container directory: ${dir.absolutePath}")
             }
+            made = true
 
             val prefixPack = File(wine.dir, "prefixPack.txz")
             if (prefixPack.exists()) {
@@ -197,15 +198,15 @@ object ContainerManager {
                 if (regCode != 0) {
                     onLine("Wine Graphics=null failed during setup (exit=$regCode)")
                 }
-                marker.createNewFile()
+                if (!File(dir, ContainerCheck.STARTED).renameTo(File(dir, ContainerCheck.DONE))) throw IOException("The end of the setup could not be saved")
                 Result.success(Unit)
             } else {
-                ContentManager.deleteTree(dir)
+                undo()
                 Result.failure(IOException("wine wineboot -u failed (exitCode=$exitCode, system32=${system32.isDirectory}, systemReg=${systemReg.isFile})"))
             }
         } catch (t: Throwable) {
             try {
-                ContentManager.deleteTree(dir)
+                undo()
             } catch (_: Exception) {}
             Result.failure(t)
         } finally {
@@ -333,7 +334,7 @@ object ContainerManager {
         val users = File(ctx.filesDir, "container/.wine/drive_c/users")
         val marker = File(ctx.filesDir, "container/.hlsl-cache-cleared-$name")
         if (!marker.exists()) {
-            users.listFiles()?.forEach { File(it, rel).deleteRecursively() }
+            users.listFiles()?.forEach { u -> runCatching { ContentManager.deleteTree(File(u, rel)) } }
             marker.writeText("1")
         }
         return true
@@ -813,6 +814,11 @@ object ContainerManager {
         if (!exeFile.isFile) {
             val msg = "File not found: $exePath"
             onLine(msg)
+            return -1
+        }
+        // Before all that follows writes into the container: what is there without a setup counts as the user's.
+        if (!isSetup(ctx)) setup(ctx, onLine).onFailure {
+            onLine("Container setup failed: ${it.message}")
             return -1
         }
         val fbFile = File(ctx.filesDir, "container/fb.bin")
