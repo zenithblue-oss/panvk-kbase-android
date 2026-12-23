@@ -884,6 +884,7 @@ PanProbe 40/40, `draw_params` and `bc_decode` PASS, no DEVICE_LOST
 | 0175 | 0173 probe cost: the B window ends after 8 frames when it runs below 70 % of the A rate (A restored, probe done); an unclear probe is retried once, not twice. Firebase Pixel 7 (v10) 122g cube: cached 587/574 fps, uncached 130.6 for a whole window; Galaxy S9 (v6) cached 101 vs uncached 105-107, unclear | `PANVK_WSI_SW_CACHED=1`/`=0` forces a mode, no probe |
 | 0177 | `VK_EXT_fragment_shader_interlock` on v6/v7: the critical section waits on the eldest depth and colour slots, ATEST/BLEND wait for its stores, `DRAW.primitive_barrier` with MSAA. Only advertised with `PANVK_BIFROST_FL12_1=1`. Not run on v6/v7 hardware. See `docs/d3d12/fl12-bifrost-v6-v7.md`. |
 | 0178 | `VK_EXT_conservative_rasterization` (overestimate) on v6/v7 through the geometry shader emulation, behind the same variable. Not run on v6/v7 hardware. |
+| 0182 | `OPAQUE_FD` external semaphores (binary and timeline) and fences via `memfd` shared state + futex/eventfd on `mali_kbase` (CSF and JM). Mali-G610 MC4 (v10 CSF 1.18): `vk_opaque_fd_test` 10/10 PASS, PanProbe PASS, 0 GPU faults | - |
 
 Build 119 = 0006-0159 (`git-0146a719f6`, driverInfo `Mesa 26.3.0-devel (git-0146a719f6, p0159, 2026-10-29)`,
 .so sha256 `186278b8...`, BuildID `ba2ef6fd...`). Build 120 = 0006-0160 (`git-94af3802af`, driverInfo

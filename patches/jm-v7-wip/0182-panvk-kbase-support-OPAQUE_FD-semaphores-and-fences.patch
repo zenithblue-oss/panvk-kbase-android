@@ -1,0 +1,1936 @@
+From 71e414e2afca2318528c1383739963fca4f02c2c Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 02:37:40 +0200
+Subject: [PATCH] panvk/kbase: support OPAQUE_FD semaphores and fences via
+ memfd
+
+Add memfd-backed shared state with futex/eventfd signaling to support
+binary and timeline VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT and
+VK_EXTERNAL_FENCE_HANDLE_TYPE_OPAQUE_FD_BIT on mali_kbase (CSF and JM).
+
+Hardened with best-effort memfd sealing (anti-SIGBUS), watcher error
+exit cleanup, unsignaled move epoch handling, race-free sync_file dup
+(closing fd on dup error), and sorted out-of-order timeline points with
+exact-match blocking waits and capped 500 us cond-wait polling when only
+higher timeline points are pending.
+
+Verified on Mali-G610 MC4 (v10 CSF, uAPI 1.18): vk_opaque_fd_test 8/8
+PASS and PanProbe PASS with 0 GPU faults.
+---
+ src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c |    8 +-
+ src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c  |   12 +-
+ src/panfrost/vulkan/panvk_physical_device.c  | 1615 +++++++++++++++++-
+ src/panfrost/vulkan/panvk_physical_device.h  |   13 +-
+ 4 files changed, 1596 insertions(+), 52 deletions(-)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index a960824b..c05493ed 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -3247,8 +3247,8 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
+       uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT];
+       void *owner;
+ 
+-      if (!kbase_gpu_waits_disabled() && wait->wait_value == 0 &&
+-          panvk_kbase_sync_peek(wait->sync, &owner, targets) &&
++      if (!kbase_gpu_waits_disabled() &&
++          panvk_kbase_sync_peek(wait->sync, wait->wait_value, &owner, targets) &&
+           (owner == NULL || owner == queue)) {
+          for (uint32_t i = 0; owner && i < PANVK_SUBQUEUE_COUNT; i++) {
+             if (targets[i] <= kbase_subqueue_seqno_cell(queue, i)->seqno)
+@@ -3387,8 +3387,8 @@ panvk_queue_submit_process_signals_kbase(struct panvk_queue_submit *submit,
+ 
+    for (uint32_t i = 0; i < vk_submit->signal_count; i++) {
+       const struct vk_sync_signal *signal = &vk_submit->signals[i];
+-      assert(signal->signal_value == 0);
+-      panvk_kbase_sync_set_pending(signal->sync, submit->queue,
++      panvk_kbase_sync_set_pending(submit->dev, signal->sync,
++                                   signal->signal_value, submit->queue,
+                                    kbase_wait_sync_targets,
+                                    submit->kbase_target_seqnos, addrs);
+    }
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index 6b50d5cc..383a6cbf 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -429,7 +429,9 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+       unsigned n_in = 0;
+       for (uint32_t w = 0; w < submit->wait_count && result == VK_SUCCESS; w++) {
+          uint64_t wt[PANVK_KBASE_SYNC_TARGET_COUNT] = {0};
+-         int k = panvk_kbase_sync_gpu_wait_targets(submit->waits[w].sync, wt);
++         int k = panvk_kbase_sync_gpu_wait_targets(submit->waits[w].sync,
++                                                   submit->waits[w].wait_value,
++                                                   wt);
+          if (k == 1)
+             continue;
+          if (k == 2) {
+@@ -538,12 +540,14 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+    if (ntargets == 0 && queue->last_submitted_atom)
+       targets[ntargets++] = queue->last_submitted_atom;
+ 
+-   panvk_kbase_sync_set_pending(queue->sync, dev->kmod.dev,
++   panvk_kbase_sync_set_pending(dev, queue->sync, 0, dev->kmod.dev,
+                                 panvk_jm_kbase_wait_atoms, targets, NULL);
+ 
+    for (unsigned i = 0; i < submit->signal_count; i++) {
+-      panvk_kbase_sync_set_pending(submit->signals[i].sync, dev->kmod.dev,
+-                                   panvk_jm_kbase_wait_atoms, targets, NULL);
++      panvk_kbase_sync_set_pending(dev, submit->signals[i].sync,
++                                   submit->signals[i].signal_value,
++                                   dev->kmod.dev, panvk_jm_kbase_wait_atoms,
++                                   targets, NULL);
+    }
+ 
+    /* PANVK_GPU_STATS: JM chains have no cheap GPU timestamps (they need
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 06c661e7..be13fd15 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -16,11 +16,40 @@
+ #if defined(HAVE_PAN_KMOD_KBASE)
+ #include <errno.h>
+ #include <fcntl.h>
++#include <limits.h>
++#include <linux/futex.h>
+ #include <poll.h>
++#include <pthread.h>
++#include <stdlib.h>
+ #include <string.h>
++#include <sys/eventfd.h>
+ #include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/syscall.h>
++#include <time.h>
+ #include <unistd.h>
+ #include "util/timespec.h"
++#ifndef MFD_CLOEXEC
++#define MFD_CLOEXEC 0x0001U
++#endif
++#ifndef MFD_ALLOW_SEALING
++#define MFD_ALLOW_SEALING 0x0002U
++#endif
++#ifndef F_ADD_SEALS
++#define F_ADD_SEALS 1033
++#endif
++#ifndef F_SEAL_SEAL
++#define F_SEAL_SEAL 0x0001
++#endif
++#ifndef F_SEAL_SHRINK
++#define F_SEAL_SHRINK 0x0002
++#endif
++#ifndef F_SEAL_GROW
++#define F_SEAL_GROW 0x0004
++#endif
++#ifndef SYS_memfd_create
++#define SYS_memfd_create __NR_memfd_create
++#endif
+ #endif
+ 
+ #include "util/disk_cache.h"
+@@ -653,6 +682,588 @@ get_device_sync_types(struct panvk_physical_device *device,
+ 
+ #if defined(HAVE_PAN_KMOD_KBASE)
+ 
++#define KBASE_SYNC_SHM_MAGIC    0x50564B53u /* "PVKS" */
++#define KBASE_SYNC_SHM_VERSION  1u
++#define KBASE_SYNC_SHM_BINARY   1u
++#define KBASE_SYNC_SHM_TIMELINE 2u
++#define KBASE_SYNC_SHM_SIZE     4096u
++#define KBASE_TL_PENDING_CAP    32u
++
++struct kbase_sync_shm {
++   uint32_t magic;
++   uint32_t version;
++   uint32_t kind;
++   uint32_t wake_seq;          /* process-shared futex word */
++   uint32_t failed;            /* non-zero on GPU error/device lost */
++   int32_t  error_result;      /* VkResult (< 0) when failed != 0 */
++   /* Binary epoch state machine (race-free under vk_sync_move): */
++   uint64_t signal_epoch;      /* incremented on each signal submit / CPU signal */
++   uint64_t completed_epoch;   /* monotonically raised on GPU completion / CPU signal */
++   uint64_t consumed_epoch;    /* raised to signal_epoch on reset / move */
++   /* Timeline state: */
++   uint64_t pending_value;     /* monotonically raised on submit / CPU signal */
++   uint64_t completed_value;   /* monotonically raised on GPU completion / CPU signal */
++};
++
++struct kbase_sync_shm_ref {
++   int32_t refcnt;
++   int fd;
++   struct kbase_sync_shm *shm;
++};
++
++static struct kbase_sync_shm_ref *
++kbase_sync_shm_ref(struct kbase_sync_shm_ref *ref)
++{
++   if (ref)
++      __atomic_fetch_add(&ref->refcnt, 1, __ATOMIC_RELAXED);
++   return ref;
++}
++
++static void
++kbase_sync_shm_unref(struct kbase_sync_shm_ref *ref)
++{
++   if (!ref)
++      return;
++   if (__atomic_sub_fetch(&ref->refcnt, 1, __ATOMIC_ACQ_REL) == 0) {
++      if (ref->shm && ref->shm != MAP_FAILED)
++         munmap(ref->shm, KBASE_SYNC_SHM_SIZE);
++      if (ref->fd >= 0)
++         close(ref->fd);
++      free(ref);
++   }
++}
++
++static struct kbase_sync_shm_ref *
++kbase_sync_shm_create(uint32_t kind, uint64_t initial_value)
++{
++   /* Call memfd_create via syscall() for Android NDK API 29 compatibility. */
++   int fd = (int)syscall(SYS_memfd_create, "panvk-sync",
++                         MFD_CLOEXEC | MFD_ALLOW_SEALING);
++   if (fd < 0 && errno == EINVAL)
++      fd = (int)syscall(SYS_memfd_create, "panvk-sync", MFD_CLOEXEC);
++   if (fd < 0)
++      return NULL;
++
++   if (ftruncate(fd, KBASE_SYNC_SHM_SIZE) < 0) {
++      close(fd);
++      return NULL;
++   }
++
++   /* Best-effort: prevent an external peer from truncating the shared fd and
++    * triggering SIGBUS on our mmap. */
++   (void)fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL);
++
++   struct kbase_sync_shm *shm =
++      mmap(NULL, KBASE_SYNC_SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++   if (shm == MAP_FAILED) {
++      close(fd);
++      return NULL;
++   }
++
++   struct kbase_sync_shm_ref *ref = calloc(1, sizeof(*ref));
++   if (!ref) {
++      munmap(shm, KBASE_SYNC_SHM_SIZE);
++      close(fd);
++      return NULL;
++   }
++
++   memset(shm, 0, sizeof(*shm));
++   shm->magic = KBASE_SYNC_SHM_MAGIC;
++   shm->version = KBASE_SYNC_SHM_VERSION;
++   shm->kind = kind;
++   if (kind == KBASE_SYNC_SHM_BINARY && initial_value != 0) {
++      shm->signal_epoch = 1;
++      shm->completed_epoch = 1;
++   } else if (kind == KBASE_SYNC_SHM_TIMELINE) {
++      shm->pending_value = initial_value;
++      shm->completed_value = initial_value;
++   }
++   __atomic_thread_fence(__ATOMIC_RELEASE);
++
++   ref->refcnt = 1;
++   ref->fd = fd;
++   ref->shm = shm;
++   return ref;
++}
++
++static struct kbase_sync_shm_ref *
++kbase_sync_shm_import(int fd, uint32_t expected_kind)
++{
++   if (fd < 0)
++      return NULL;
++
++   struct stat st;
++   if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
++       st.st_size != (off_t)KBASE_SYNC_SHM_SIZE)
++      return NULL;
++
++   int dup_fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
++   if (dup_fd < 0)
++      return NULL;
++
++   struct kbase_sync_shm *shm =
++      mmap(NULL, KBASE_SYNC_SHM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED,
++           dup_fd, 0);
++   if (shm == MAP_FAILED) {
++      close(dup_fd);
++      return NULL;
++   }
++
++   if (__atomic_load_n(&shm->magic, __ATOMIC_ACQUIRE) != KBASE_SYNC_SHM_MAGIC ||
++       __atomic_load_n(&shm->version, __ATOMIC_ACQUIRE) != KBASE_SYNC_SHM_VERSION ||
++       __atomic_load_n(&shm->kind, __ATOMIC_ACQUIRE) != expected_kind) {
++      munmap(shm, KBASE_SYNC_SHM_SIZE);
++      close(dup_fd);
++      return NULL;
++   }
++
++   struct kbase_sync_shm_ref *ref = calloc(1, sizeof(*ref));
++   if (!ref) {
++      munmap(shm, KBASE_SYNC_SHM_SIZE);
++      close(dup_fd);
++      return NULL;
++   }
++
++   ref->refcnt = 1;
++   ref->fd = dup_fd;
++   ref->shm = shm;
++   return ref;
++}
++
++static inline void
++kbase_atomic_max_u64(uint64_t *ptr, uint64_t val)
++{
++   uint64_t cur = __atomic_load_n(ptr, __ATOMIC_ACQUIRE);
++   while (cur < val) {
++      if (__atomic_compare_exchange_n(ptr, &cur, val, false, __ATOMIC_ACQ_REL,
++                                      __ATOMIC_ACQUIRE))
++         break;
++   }
++}
++
++static inline void
++kbase_shm_wake(struct kbase_sync_shm *shm)
++{
++   __atomic_fetch_add(&shm->wake_seq, 1, __ATOMIC_SEQ_CST);
++   syscall(SYS_futex, &shm->wake_seq, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
++}
++
++static inline int
++kbase_futex_wait_abs(uint32_t *addr, uint32_t expected, uint64_t abs_timeout_ns)
++{
++   struct timespec ts;
++   const struct timespec *ts_ptr = NULL;
++   if (abs_timeout_ns < (uint64_t)INT64_MAX) {
++      timespec_from_nsec(&ts, abs_timeout_ns);
++      ts_ptr = &ts;
++   }
++   /* Omit FUTEX_PRIVATE_FLAG (cross-process wake) and FUTEX_CLOCK_REALTIME
++    * (matches CLOCK_MONOTONIC from os_time_get_nano()). */
++   return (int)syscall(SYS_futex, addr, FUTEX_WAIT_BITSET, expected, ts_ptr,
++                       NULL, FUTEX_BITSET_MATCH_ANY);
++}
++
++static void
++kbase_shm_complete(struct kbase_sync_shm *shm, bool is_timeline, uint64_t value,
++                   VkResult result)
++{
++   if (result != VK_SUCCESS) {
++      __atomic_store_n(&shm->error_result, (int32_t)result, __ATOMIC_RELAXED);
++      __atomic_store_n(&shm->failed, 1, __ATOMIC_RELEASE);
++   } else if (is_timeline) {
++      kbase_atomic_max_u64(&shm->completed_value, value);
++   } else {
++      kbase_atomic_max_u64(&shm->completed_epoch, value);
++   }
++   kbase_shm_wake(shm);
++}
++
++static VkResult
++kbase_shm_wait_epoch(struct kbase_sync_shm *shm, uint64_t epoch,
++                     uint64_t abs_timeout_ns)
++{
++   while (true) {
++      uint32_t seq = __atomic_load_n(&shm->wake_seq, __ATOMIC_SEQ_CST);
++      if (__atomic_load_n(&shm->failed, __ATOMIC_ACQUIRE)) {
++         int32_t err = __atomic_load_n(&shm->error_result, __ATOMIC_RELAXED);
++         return err < 0 ? (VkResult)err : VK_ERROR_DEVICE_LOST;
++      }
++      if (__atomic_load_n(&shm->completed_epoch, __ATOMIC_ACQUIRE) >= epoch)
++         return VK_SUCCESS;
++      if (abs_timeout_ns == 0)
++         return VK_TIMEOUT;
++      if (abs_timeout_ns < (uint64_t)INT64_MAX &&
++          os_time_get_nano() >= abs_timeout_ns)
++         return VK_TIMEOUT;
++      int ret = kbase_futex_wait_abs(&shm->wake_seq, seq, abs_timeout_ns);
++      if (ret == -1 && errno == ETIMEDOUT) {
++         if (__atomic_load_n(&shm->failed, __ATOMIC_ACQUIRE)) {
++            int32_t err = __atomic_load_n(&shm->error_result, __ATOMIC_RELAXED);
++            return err < 0 ? (VkResult)err : VK_ERROR_DEVICE_LOST;
++         }
++         if (__atomic_load_n(&shm->completed_epoch, __ATOMIC_ACQUIRE) >= epoch)
++            return VK_SUCCESS;
++         return VK_TIMEOUT;
++      }
++   }
++}
++
++static VkResult
++kbase_shm_wait_binary(struct kbase_sync_shm *shm,
++                      enum vk_sync_wait_flags wait_flags,
++                      uint64_t abs_timeout_ns)
++{
++   while (true) {
++      uint32_t seq = __atomic_load_n(&shm->wake_seq, __ATOMIC_SEQ_CST);
++      if (__atomic_load_n(&shm->failed, __ATOMIC_ACQUIRE)) {
++         int32_t err = __atomic_load_n(&shm->error_result, __ATOMIC_RELAXED);
++         return err < 0 ? (VkResult)err : VK_ERROR_DEVICE_LOST;
++      }
++      uint64_t cons = __atomic_load_n(&shm->consumed_epoch, __ATOMIC_ACQUIRE);
++      uint64_t sig = __atomic_load_n(&shm->signal_epoch, __ATOMIC_ACQUIRE);
++      if (sig > cons) {
++         if (wait_flags & VK_SYNC_WAIT_PENDING)
++            return VK_SUCCESS;
++         if (__atomic_load_n(&shm->completed_epoch, __ATOMIC_ACQUIRE) >= sig)
++            return VK_SUCCESS;
++      }
++      if (abs_timeout_ns == 0)
++         return VK_TIMEOUT;
++      if (abs_timeout_ns < (uint64_t)INT64_MAX &&
++          os_time_get_nano() >= abs_timeout_ns)
++         return VK_TIMEOUT;
++      int ret = kbase_futex_wait_abs(&shm->wake_seq, seq, abs_timeout_ns);
++      if (ret == -1 && errno == ETIMEDOUT) {
++         if (__atomic_load_n(&shm->failed, __ATOMIC_ACQUIRE)) {
++            int32_t err = __atomic_load_n(&shm->error_result, __ATOMIC_RELAXED);
++            return err < 0 ? (VkResult)err : VK_ERROR_DEVICE_LOST;
++         }
++         cons = __atomic_load_n(&shm->consumed_epoch, __ATOMIC_ACQUIRE);
++         sig = __atomic_load_n(&shm->signal_epoch, __ATOMIC_ACQUIRE);
++         if (sig > cons) {
++            if (wait_flags & VK_SYNC_WAIT_PENDING)
++               return VK_SUCCESS;
++            if (__atomic_load_n(&shm->completed_epoch, __ATOMIC_ACQUIRE) >= sig)
++               return VK_SUCCESS;
++         }
++         return VK_TIMEOUT;
++      }
++   }
++}
++
++static VkResult
++kbase_shm_wait_timeline(struct kbase_sync_shm *shm, uint64_t wait_value,
++                        enum vk_sync_wait_flags wait_flags,
++                        uint64_t abs_timeout_ns)
++{
++   while (true) {
++      uint32_t seq = __atomic_load_n(&shm->wake_seq, __ATOMIC_SEQ_CST);
++      if (__atomic_load_n(&shm->failed, __ATOMIC_ACQUIRE)) {
++         int32_t err = __atomic_load_n(&shm->error_result, __ATOMIC_RELAXED);
++         return err < 0 ? (VkResult)err : VK_ERROR_DEVICE_LOST;
++      }
++      if (wait_flags & VK_SYNC_WAIT_PENDING) {
++         if (__atomic_load_n(&shm->pending_value, __ATOMIC_ACQUIRE) >= wait_value)
++            return VK_SUCCESS;
++      } else {
++         if (__atomic_load_n(&shm->completed_value, __ATOMIC_ACQUIRE) >= wait_value)
++            return VK_SUCCESS;
++      }
++      if (abs_timeout_ns == 0)
++         return VK_TIMEOUT;
++      if (abs_timeout_ns < (uint64_t)INT64_MAX &&
++          os_time_get_nano() >= abs_timeout_ns)
++         return VK_TIMEOUT;
++      int ret = kbase_futex_wait_abs(&shm->wake_seq, seq, abs_timeout_ns);
++      if (ret == -1 && errno == ETIMEDOUT) {
++         if (__atomic_load_n(&shm->failed, __ATOMIC_ACQUIRE)) {
++            int32_t err = __atomic_load_n(&shm->error_result, __ATOMIC_RELAXED);
++            return err < 0 ? (VkResult)err : VK_ERROR_DEVICE_LOST;
++         }
++         if (wait_flags & VK_SYNC_WAIT_PENDING) {
++            if (__atomic_load_n(&shm->pending_value, __ATOMIC_ACQUIRE) >= wait_value)
++               return VK_SUCCESS;
++         } else {
++            if (__atomic_load_n(&shm->completed_value, __ATOMIC_ACQUIRE) >= wait_value)
++               return VK_SUCCESS;
++         }
++         return VK_TIMEOUT;
++      }
++   }
++}
++
++/* Lazy process-wide async GPU completion watcher for shared OPAQUE_FD syncs.
++ * Kernel-owned sync_file fds stay valid even if the originating VkDevice is
++ * destroyed before polling finishes. */
++struct kbase_sync_watcher_item {
++   int sync_fd;
++   struct kbase_sync_shm_ref *shm_ref;
++   bool is_timeline;
++   uint64_t value;
++};
++
++struct kbase_sync_watcher {
++   pthread_mutex_t lock;
++   bool started;
++   pid_t pid;
++   int event_fd;
++   pthread_t thread;
++   struct kbase_sync_watcher_item *pending;
++   size_t pending_count;
++   size_t pending_cap;
++};
++
++static struct kbase_sync_watcher kbase_watcher = {
++   .lock = PTHREAD_MUTEX_INITIALIZER,
++   .started = false,
++   .pid = 0,
++   .event_fd = -1,
++};
++
++static void *
++kbase_sync_watcher_thread(void *arg)
++{
++   int evfd = (int)(intptr_t)arg;
++   struct kbase_sync_watcher_item *active = NULL;
++   size_t active_count = 0;
++   size_t active_cap = 0;
++   struct pollfd *pfds = NULL;
++   size_t pfds_cap = 0;
++
++   while (true) {
++      pthread_mutex_lock(&kbase_watcher.lock);
++      if (kbase_watcher.pending_count > 0) {
++         size_t need = active_count + kbase_watcher.pending_count;
++         if (need > active_cap) {
++            size_t new_cap = active_cap ? active_cap * 2 : 16;
++            while (new_cap < need)
++               new_cap *= 2;
++            struct kbase_sync_watcher_item *n =
++               realloc(active, new_cap * sizeof(*active));
++            if (n) {
++               active = n;
++               active_cap = new_cap;
++            }
++         }
++         size_t room = active_cap - active_count;
++         size_t take = MIN2(room, kbase_watcher.pending_count);
++         if (take > 0) {
++            memcpy(&active[active_count], kbase_watcher.pending,
++                   take * sizeof(*active));
++            active_count += take;
++            size_t rem = kbase_watcher.pending_count - take;
++            if (rem > 0) {
++               memmove(kbase_watcher.pending, kbase_watcher.pending + take,
++                       rem * sizeof(*active));
++            }
++            kbase_watcher.pending_count = rem;
++         }
++      }
++      pthread_mutex_unlock(&kbase_watcher.lock);
++
++      size_t need_pfds = 1 + active_count;
++      if (need_pfds > pfds_cap) {
++         size_t new_cap = pfds_cap ? pfds_cap * 2 : 17;
++         while (new_cap < need_pfds)
++            new_cap *= 2;
++         struct pollfd *np = realloc(pfds, new_cap * sizeof(*pfds));
++         if (!np)
++            break;
++         pfds = np;
++         pfds_cap = new_cap;
++      }
++
++      pfds[0].fd = evfd;
++      pfds[0].events = POLLIN;
++      pfds[0].revents = 0;
++      for (size_t i = 0; i < active_count; i++) {
++         pfds[i + 1].fd = active[i].sync_fd;
++         pfds[i + 1].events = POLLIN | POLLERR | POLLHUP;
++         pfds[i + 1].revents = 0;
++      }
++
++      int ret = poll(pfds, (nfds_t)need_pfds, -1);
++      if (ret < 0) {
++         if (errno == EINTR)
++            continue;
++         break;
++      }
++
++      if (pfds[0].revents & POLLIN) {
++         uint64_t val;
++         while (read(evfd, &val, sizeof(val)) > 0) {
++         }
++      }
++
++      for (size_t i = active_count; i-- > 0;) {
++         short rev = pfds[i + 1].revents;
++         if (!rev)
++            continue;
++
++         struct kbase_sync_watcher_item item = active[i];
++         VkResult status =
++            ((rev & (POLLERR | POLLHUP)) && !(rev & POLLIN))
++               ? VK_ERROR_DEVICE_LOST
++               : VK_SUCCESS;
++         kbase_shm_complete(item.shm_ref->shm, item.is_timeline, item.value,
++                            status);
++         close(item.sync_fd);
++         kbase_sync_shm_unref(item.shm_ref);
++         active[i] = active[--active_count];
++      }
++   }
++
++   for (size_t i = 0; i < active_count; i++) {
++      kbase_shm_complete(active[i].shm_ref->shm, active[i].is_timeline,
++                         active[i].value, VK_ERROR_DEVICE_LOST);
++      close(active[i].sync_fd);
++      kbase_sync_shm_unref(active[i].shm_ref);
++   }
++   free(active);
++   free(pfds);
++
++   pthread_mutex_lock(&kbase_watcher.lock);
++   for (size_t i = 0; i < kbase_watcher.pending_count; i++) {
++      struct kbase_sync_watcher_item *it = &kbase_watcher.pending[i];
++      kbase_shm_complete(it->shm_ref->shm, it->is_timeline, it->value,
++                         VK_ERROR_DEVICE_LOST);
++      close(it->sync_fd);
++      kbase_sync_shm_unref(it->shm_ref);
++   }
++   free(kbase_watcher.pending);
++   kbase_watcher.pending = NULL;
++   kbase_watcher.pending_count = 0;
++   kbase_watcher.pending_cap = 0;
++   if (kbase_watcher.event_fd == evfd) {
++      kbase_watcher.event_fd = -1;
++      kbase_watcher.started = false;
++   }
++   pthread_mutex_unlock(&kbase_watcher.lock);
++   close(evfd);
++   return NULL;
++}
++
++static bool
++kbase_sync_watcher_ensure_started_locked(void)
++{
++   pid_t me = getpid();
++   if (kbase_watcher.started && kbase_watcher.pid == me)
++      return true;
++
++   /* Reset inherited state if we are a fork() child. */
++   if (kbase_watcher.pid != 0 && kbase_watcher.pid != me) {
++      kbase_watcher.started = false;
++      kbase_watcher.event_fd = -1;
++      kbase_watcher.pending = NULL;
++      kbase_watcher.pending_count = 0;
++      kbase_watcher.pending_cap = 0;
++   }
++
++   int evfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
++   if (evfd < 0)
++      return false;
++
++   pthread_t th;
++   if (pthread_create(&th, NULL, kbase_sync_watcher_thread,
++                      (void *)(intptr_t)evfd) != 0) {
++      close(evfd);
++      return false;
++   }
++   pthread_detach(th);
++
++   kbase_watcher.thread = th;
++   kbase_watcher.event_fd = evfd;
++   kbase_watcher.pid = me;
++   kbase_watcher.started = true;
++   return true;
++}
++
++static bool
++kbase_sync_watcher_push_fd(int sync_fd, struct kbase_sync_shm_ref *shm_ref,
++                           bool is_timeline, uint64_t value)
++{
++   if (sync_fd < 0 || !shm_ref)
++      return false;
++
++   pthread_mutex_lock(&kbase_watcher.lock);
++   if (!kbase_sync_watcher_ensure_started_locked()) {
++      pthread_mutex_unlock(&kbase_watcher.lock);
++      return false;
++   }
++
++   if (kbase_watcher.pending_count == kbase_watcher.pending_cap) {
++      size_t new_cap = kbase_watcher.pending_cap ? kbase_watcher.pending_cap * 2 : 16;
++      struct kbase_sync_watcher_item *np =
++         realloc(kbase_watcher.pending, new_cap * sizeof(*np));
++      if (!np) {
++         pthread_mutex_unlock(&kbase_watcher.lock);
++         return false;
++      }
++      kbase_watcher.pending = np;
++      kbase_watcher.pending_cap = new_cap;
++   }
++
++   kbase_watcher.pending[kbase_watcher.pending_count++] =
++      (struct kbase_sync_watcher_item){
++         .sync_fd = sync_fd,
++         .shm_ref = kbase_sync_shm_ref(shm_ref),
++         .is_timeline = is_timeline,
++         .value = value,
++      };
++   int evfd = kbase_watcher.event_fd;
++   pthread_mutex_unlock(&kbase_watcher.lock);
++
++   uint64_t one = 1;
++   UNUSED ssize_t nw = write(evfd, &one, sizeof(one));
++   return true;
++}
++
++static void
++kbase_sync_watcher_arm(struct panvk_device *dev,
++                       struct kbase_sync_shm_ref *shm_ref, bool is_timeline,
++                       uint64_t value, void *owner,
++                       panvk_kbase_sync_wait_func wait_fn,
++                       const uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT],
++                       const uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT])
++{
++   uint64_t addrs[PANVK_KBASE_SYNC_TARGET_COUNT];
++   uint64_t vals[PANVK_KBASE_SYNC_TARGET_COUNT];
++   unsigned count = 0;
++   bool can_cqs = dev != NULL && target_addrs != NULL;
++
++   for (unsigned i = 0; i < PANVK_KBASE_SYNC_TARGET_COUNT; i++) {
++      if (!targets[i])
++         continue;
++      if (!can_cqs || !target_addrs[i]) {
++         /* Keep the non-CQS fallback synchronous: owner is not refcounted and
++          * cannot safely outlive vkDestroyDevice on a background thread. */
++         VkResult res = wait_fn(owner, targets, UINT64_MAX);
++         kbase_shm_complete(shm_ref->shm, is_timeline, value, res);
++         return;
++      }
++      addrs[count] = target_addrs[i];
++      vals[count++] = targets[i] - 1;
++   }
++
++   if (count == 0) {
++      kbase_shm_complete(shm_ref->shm, is_timeline, value, VK_SUCCESS);
++      return;
++   }
++
++   int fd = kbase_kmod_csf_export_cqs64_fence(dev->kmod.dev, addrs, vals, count);
++   if (fd < 0) {
++      VkResult res = wait_fn(owner, targets, UINT64_MAX);
++      kbase_shm_complete(shm_ref->shm, is_timeline, value, res);
++      return;
++   }
++
++   if (!kbase_sync_watcher_push_fd(fd, shm_ref, is_timeline, value)) {
++      close(fd);
++      VkResult res = wait_fn(owner, targets, UINT64_MAX);
++      kbase_shm_complete(shm_ref->shm, is_timeline, value, res);
++   }
++}
++
+ enum kbase_cpu_sync_state {
+    KBASE_CPU_SYNC_RESET,
+    KBASE_CPU_SYNC_PENDING,
+@@ -671,8 +1282,43 @@ struct kbase_cpu_sync {
+    panvk_kbase_sync_wait_func pending_wait;
+    uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT];
+    uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT];
++   struct kbase_sync_shm_ref *shm_ref;
++   struct kbase_sync_shm_ref *shm_wait_ref;
++   uint64_t shm_wait_epoch;
++};
++
++struct kbase_tl_point {
++   uint64_t value;
++   void *owner;
++   panvk_kbase_sync_wait_func wait;
++   uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT];
++   uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT];
++};
++
++struct kbase_timeline_sync {
++   struct vk_sync sync;
++   mtx_t mutex;
++   struct u_cnd_monotonic cond;
++   uint64_t completed_value;
++   uint64_t pending_value;
++   VkResult error_result;
++   struct kbase_sync_shm_ref *shm_ref;
++   struct kbase_tl_point points[KBASE_TL_PENDING_CAP];
++   uint32_t point_count;
+ };
+ 
++static VkResult
++kbase_cpu_sync_wait_many(struct vk_device *device, uint32_t wait_count,
++                         const struct vk_sync_wait *waits,
++                         enum vk_sync_wait_flags wait_flags,
++                         uint64_t abs_timeout_ns);
++
++static VkResult
++kbase_timeline_sync_wait_many(struct vk_device *device, uint32_t wait_count,
++                              const struct vk_sync_wait *waits,
++                              enum vk_sync_wait_flags wait_flags,
++                              uint64_t abs_timeout_ns);
++
+ static VkResult
+ kbase_cpu_sync_init(struct vk_device *device, struct vk_sync *sync,
+                     uint64_t initial_value)
+@@ -694,6 +1340,19 @@ kbase_cpu_sync_init(struct vk_device *device, struct vk_sync *sync,
+    ks->pending_wait = NULL;
+    memset(ks->targets, 0, sizeof(ks->targets));
+    memset(ks->target_addrs, 0, sizeof(ks->target_addrs));
++   ks->shm_ref = NULL;
++   ks->shm_wait_ref = NULL;
++   ks->shm_wait_epoch = 0;
++
++   if (sync->flags & VK_SYNC_IS_SHAREABLE) {
++      ks->shm_ref = kbase_sync_shm_create(KBASE_SYNC_SHM_BINARY, initial_value);
++      if (!ks->shm_ref) {
++         u_cnd_monotonic_destroy(&ks->cond);
++         mtx_destroy(&ks->mutex);
++         return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY,
++                          "failed to allocate shared sync memfd");
++      }
++   }
+    return VK_SUCCESS;
+ }
+ 
+@@ -705,6 +1364,10 @@ kbase_cpu_sync_finish(UNUSED struct vk_device *device, struct vk_sync *sync)
+ {
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+    kbase_sync_file_waiter_free(ks);
++   kbase_sync_shm_unref(ks->shm_wait_ref);
++   kbase_sync_shm_unref(ks->shm_ref);
++   ks->shm_wait_ref = NULL;
++   ks->shm_ref = NULL;
+    u_cnd_monotonic_destroy(&ks->cond);
+    mtx_destroy(&ks->mutex);
+ }
+@@ -714,13 +1377,34 @@ kbase_cpu_sync_signal(UNUSED struct vk_device *device, struct vk_sync *sync,
+                       UNUSED uint64_t value)
+ {
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
++   struct kbase_sync_shm_ref *ref = NULL;
++   uint64_t epoch = 0;
++
+    mtx_lock(&ks->mutex);
++   kbase_sync_file_waiter_free(ks);
++   kbase_sync_shm_unref(ks->shm_wait_ref);
++   ks->shm_wait_ref = NULL;
++   ks->shm_wait_epoch = 0;
+    ks->state = KBASE_CPU_SYNC_SIGNALED;
+    ks->result = VK_SUCCESS;
+    ks->pending_data = NULL;
+    ks->pending_wait = NULL;
++   memset(ks->targets, 0, sizeof(ks->targets));
++   memset(ks->target_addrs, 0, sizeof(ks->target_addrs));
++   if (ks->shm_ref) {
++      epoch =
++         __atomic_fetch_add(&ks->shm_ref->shm->signal_epoch, 1, __ATOMIC_SEQ_CST) +
++         1;
++      ref = kbase_sync_shm_ref(ks->shm_ref);
++   }
+    u_cnd_monotonic_broadcast(&ks->cond);
+    mtx_unlock(&ks->mutex);
++
++   if (ref) {
++      kbase_atomic_max_u64(&ref->shm->completed_epoch, epoch);
++      kbase_shm_wake(ref->shm);
++      kbase_sync_shm_unref(ref);
++   }
+    return VK_SUCCESS;
+ }
+ 
+@@ -730,6 +1414,15 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+    mtx_lock(&ks->mutex);
+    assert(ks->state != KBASE_CPU_SYNC_WAITING);
++   kbase_sync_file_waiter_free(ks);
++   kbase_sync_shm_unref(ks->shm_wait_ref);
++   ks->shm_wait_ref = NULL;
++   ks->shm_wait_epoch = 0;
++   if (ks->shm_ref) {
++      uint64_t sig =
++         __atomic_load_n(&ks->shm_ref->shm->signal_epoch, __ATOMIC_ACQUIRE);
++      kbase_atomic_max_u64(&ks->shm_ref->shm->consumed_epoch, sig);
++   }
+    ks->state = KBASE_CPU_SYNC_RESET;
+    ks->result = VK_SUCCESS;
+    ks->pending_data = NULL;
+@@ -740,27 +1433,185 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
+    return VK_SUCCESS;
+ }
+ 
+-static VkResult
+-kbase_cpu_sync_wait_many(struct vk_device *device, uint32_t wait_count,
+-                         const struct vk_sync_wait *waits,
+-                         enum vk_sync_wait_flags wait_flags,
+-                         uint64_t abs_timeout_ns);
++static int
++kbase_timeline_find_point_locked(const struct kbase_timeline_sync *kt,
++                                 uint64_t value)
++{
++   for (uint32_t i = 0; i < kt->point_count; i++) {
++      if (kt->points[i].value == value)
++         return (int)i;
++   }
++   return -1;
++}
+ 
+-void
+-panvk_kbase_sync_set_pending(
+-   struct vk_sync *sync, void *data, panvk_kbase_sync_wait_func wait,
+-   const uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT],
+-   const uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT])
++static void
++kbase_timeline_remove_at_locked(struct kbase_timeline_sync *kt, uint32_t idx)
+ {
+-   struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
++   assert(idx < kt->point_count);
++   uint32_t rem = kt->point_count - idx - 1;
++   if (rem > 0) {
++      memmove(&kt->points[idx], &kt->points[idx + 1],
++              rem * sizeof(kt->points[0]));
++   }
++   kt->point_count--;
++}
+ 
+-   assert(sync->type->wait_many == kbase_cpu_sync_wait_many);
+-   mtx_lock(&ks->mutex);
+-   /* Binary payloads follow DRM-syncobj semantics: a new signal replaces
+-    * whatever fence the sync currently holds, so re-arming from SIGNALED
+-    * (e.g. a reused WSI semaphore that was CPU-waited) is legal.  Only an
+-    * in-progress wait on the old payload would be a genuine bug. */
+-   assert(ks->state != KBASE_CPU_SYNC_WAITING);
++static void
++kbase_timeline_insert_sorted_locked(struct kbase_timeline_sync *kt,
++                                    const struct kbase_tl_point *pt)
++{
++   assert(kt->point_count < KBASE_TL_PENDING_CAP);
++   uint32_t pos = 0;
++   while (pos < kt->point_count && kt->points[pos].value <= pt->value)
++      pos++;
++   uint32_t rem = kt->point_count - pos;
++   if (rem > 0) {
++      memmove(&kt->points[pos + 1], &kt->points[pos],
++              rem * sizeof(kt->points[0]));
++   }
++   kt->points[pos] = *pt;
++   kt->point_count++;
++}
++
++static void
++kbase_timeline_sync_poll_locked(struct kbase_timeline_sync *kt)
++{
++   uint64_t prev_val = 0;
++   bool have_prev = false;
++
++   while (true) {
++      uint32_t idx = 0;
++      while (idx < kt->point_count &&
++             have_prev && kt->points[idx].value <= prev_val)
++         idx++;
++      if (idx >= kt->point_count)
++         break;
++
++      struct kbase_tl_point pt = kt->points[idx];
++      prev_val = pt.value;
++      have_prev = true;
++
++      mtx_unlock(&kt->mutex);
++      VkResult res = pt.wait(pt.owner, pt.targets, 0);
++      mtx_lock(&kt->mutex);
++
++      if (res == VK_TIMEOUT)
++         continue;
++
++      int cur = kbase_timeline_find_point_locked(kt, pt.value);
++      if (cur < 0)
++         continue;
++
++      kbase_timeline_remove_at_locked(kt, (uint32_t)cur);
++      if (res == VK_SUCCESS) {
++         if (pt.value > kt->completed_value)
++            kt->completed_value = pt.value;
++         if (kt->shm_ref)
++            kbase_shm_complete(kt->shm_ref->shm, true, pt.value, VK_SUCCESS);
++         u_cnd_monotonic_broadcast(&kt->cond);
++      } else {
++         kt->error_result = res;
++         if (kt->shm_ref)
++            kbase_shm_complete(kt->shm_ref->shm, true, pt.value, res);
++         u_cnd_monotonic_broadcast(&kt->cond);
++         break;
++      }
++   }
++}
++
++static void
++kbase_timeline_sync_set_pending(
++   struct panvk_device *dev, struct kbase_timeline_sync *kt,
++   uint64_t signal_value, void *data, panvk_kbase_sync_wait_func wait,
++   const uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT],
++   const uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT])
++{
++   struct kbase_sync_shm_ref *ref = NULL;
++
++   mtx_lock(&kt->mutex);
++   if (kt->point_count == KBASE_TL_PENDING_CAP)
++      kbase_timeline_sync_poll_locked(kt);
++
++   while (kt->point_count == KBASE_TL_PENDING_CAP) {
++      struct kbase_tl_point pt = kt->points[0];
++      mtx_unlock(&kt->mutex);
++      VkResult res = pt.wait(pt.owner, pt.targets, UINT64_MAX);
++      mtx_lock(&kt->mutex);
++
++      int cur = kbase_timeline_find_point_locked(kt, pt.value);
++      if (cur >= 0) {
++         kbase_timeline_remove_at_locked(kt, (uint32_t)cur);
++         if (res == VK_SUCCESS) {
++            if (pt.value > kt->completed_value)
++               kt->completed_value = pt.value;
++            if (kt->shm_ref)
++               kbase_shm_complete(kt->shm_ref->shm, true, pt.value, VK_SUCCESS);
++         } else {
++            kt->error_result = res;
++            if (kt->shm_ref)
++               kbase_shm_complete(kt->shm_ref->shm, true, pt.value, res);
++         }
++         u_cnd_monotonic_broadcast(&kt->cond);
++      }
++   }
++
++   struct kbase_tl_point pt = {
++      .value = signal_value,
++      .owner = data,
++      .wait = wait,
++   };
++   memcpy(pt.targets, targets, sizeof(pt.targets));
++   if (target_addrs)
++      memcpy(pt.target_addrs, target_addrs, sizeof(pt.target_addrs));
++   kbase_timeline_insert_sorted_locked(kt, &pt);
++   if (signal_value > kt->pending_value)
++      kt->pending_value = signal_value;
++
++   if (kt->shm_ref) {
++      ref = kbase_sync_shm_ref(kt->shm_ref);
++      kbase_atomic_max_u64(&ref->shm->pending_value, signal_value);
++      kbase_shm_wake(ref->shm);
++   }
++   u_cnd_monotonic_broadcast(&kt->cond);
++   mtx_unlock(&kt->mutex);
++
++   if (ref) {
++      kbase_sync_watcher_arm(dev, ref, true, signal_value, data, wait, targets,
++                             target_addrs);
++      kbase_sync_shm_unref(ref);
++   }
++}
++
++void
++panvk_kbase_sync_set_pending(
++   struct panvk_device *dev, struct vk_sync *sync, uint64_t signal_value,
++   void *data, panvk_kbase_sync_wait_func wait,
++   const uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT],
++   const uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT])
++{
++   if (sync->type->wait_many == kbase_timeline_sync_wait_many) {
++      struct kbase_timeline_sync *kt =
++         container_of(sync, struct kbase_timeline_sync, sync);
++      kbase_timeline_sync_set_pending(dev, kt, signal_value, data, wait,
++                                      targets, target_addrs);
++      return;
++   }
++
++   struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
++   struct kbase_sync_shm_ref *ref = NULL;
++   uint64_t epoch = 0;
++
++   assert(sync->type->wait_many == kbase_cpu_sync_wait_many);
++   mtx_lock(&ks->mutex);
++   /* Binary payloads follow DRM-syncobj semantics: a new signal replaces
++    * whatever fence the sync currently holds, so re-arming from SIGNALED
++    * (e.g. a reused WSI semaphore that was CPU-waited) is legal.  Only an
++    * in-progress wait on the old payload would be a genuine bug. */
++   assert(ks->state != KBASE_CPU_SYNC_WAITING);
++   kbase_sync_file_waiter_free(ks);
++   kbase_sync_shm_unref(ks->shm_wait_ref);
++   ks->shm_wait_ref = NULL;
++   ks->shm_wait_epoch = 0;
+    ks->pending_data = data;
+    ks->pending_wait = wait;
+    memcpy(ks->targets, targets, sizeof(ks->targets));
+@@ -770,14 +1621,71 @@ panvk_kbase_sync_set_pending(
+       memset(ks->target_addrs, 0, sizeof(ks->target_addrs));
+    ks->result = VK_SUCCESS;
+    ks->state = KBASE_CPU_SYNC_PENDING;
++   if (ks->shm_ref) {
++      epoch =
++         __atomic_fetch_add(&ks->shm_ref->shm->signal_epoch, 1, __ATOMIC_SEQ_CST) +
++         1;
++      ref = kbase_sync_shm_ref(ks->shm_ref);
++   }
+    u_cnd_monotonic_broadcast(&ks->cond);
+    mtx_unlock(&ks->mutex);
++
++   if (ref) {
++      kbase_shm_wake(ref->shm);
++      kbase_sync_watcher_arm(dev, ref, false, epoch, data, wait, targets,
++                             target_addrs);
++      kbase_sync_shm_unref(ref);
++   }
+ }
+ 
+ bool
+-panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
++panvk_kbase_sync_peek(struct vk_sync *sync, uint64_t wait_value, void **data,
+                       uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT])
+ {
++   if (sync->type->wait_many == kbase_timeline_sync_wait_many) {
++      struct kbase_timeline_sync *kt =
++         container_of(sync, struct kbase_timeline_sync, sync);
++      bool known = false;
++
++      if (wait_value == 0) {
++         *data = NULL;
++         memset(targets, 0, sizeof(uint64_t) * PANVK_KBASE_SYNC_TARGET_COUNT);
++         return true;
++      }
++
++      mtx_lock(&kt->mutex);
++      if (kt->shm_ref) {
++         if (__atomic_load_n(&kt->shm_ref->shm->completed_value,
++                             __ATOMIC_ACQUIRE) >= wait_value) {
++            *data = NULL;
++            memset(targets, 0,
++                   sizeof(uint64_t) * PANVK_KBASE_SYNC_TARGET_COUNT);
++            known = true;
++         }
++         mtx_unlock(&kt->mutex);
++         return known;
++      }
++      if (kt->completed_value >= wait_value) {
++         *data = NULL;
++         memset(targets, 0, sizeof(uint64_t) * PANVK_KBASE_SYNC_TARGET_COUNT);
++         known = true;
++      } else {
++         for (uint32_t i = 0; i < kt->point_count; i++) {
++            if (kt->points[i].value > wait_value)
++               break;
++            if (kt->points[i].value == wait_value) {
++               *data = kt->points[i].owner;
++               memcpy(targets, kt->points[i].targets,
++                      sizeof(uint64_t) * PANVK_KBASE_SYNC_TARGET_COUNT);
++               known = *data != NULL;
++               break;
++            }
++         }
++      }
++      mtx_unlock(&kt->mutex);
++      return known;
++   }
++
+    if (sync->type->wait_many != kbase_cpu_sync_wait_many)
+       return false;
+ 
+@@ -785,6 +1693,10 @@ panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
+    bool known = true;
+ 
+    mtx_lock(&ks->mutex);
++   if (ks->shm_ref || ks->shm_wait_ref) {
++      mtx_unlock(&ks->mutex);
++      return false;
++   }
+    switch (ks->state) {
+    case KBASE_CPU_SYNC_SIGNALED:
+       *data = NULL;
+@@ -807,8 +1719,51 @@ panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
+ 
+ int
+ panvk_kbase_sync_gpu_wait_targets(
+-   struct vk_sync *sync, uint64_t out[PANVK_KBASE_SYNC_TARGET_COUNT])
++   struct vk_sync *sync, uint64_t wait_value,
++   uint64_t out[PANVK_KBASE_SYNC_TARGET_COUNT])
+ {
++   if (sync->type->wait_many == kbase_timeline_sync_wait_many) {
++      struct kbase_timeline_sync *kt =
++         container_of(sync, struct kbase_timeline_sync, sync);
++      int ret = 0;
++
++      if (wait_value == 0)
++         return 1;
++
++      mtx_lock(&kt->mutex);
++      if (kt->shm_ref) {
++         if (__atomic_load_n(&kt->shm_ref->shm->completed_value,
++                             __ATOMIC_ACQUIRE) >= wait_value)
++            ret = 1;
++         mtx_unlock(&kt->mutex);
++         return ret;
++      }
++      if (kt->completed_value >= wait_value) {
++         ret = 1;
++      } else {
++         for (uint32_t i = 0; i < kt->point_count; i++) {
++            if (kt->points[i].value > wait_value)
++               break;
++            if (kt->points[i].value == wait_value) {
++               bool any = false;
++               bool has_addrs = false;
++               for (unsigned j = 0; j < PANVK_KBASE_SYNC_TARGET_COUNT; j++) {
++                  any |= kt->points[i].targets[j] != 0;
++                  has_addrs |= kt->points[i].target_addrs[j] != 0;
++               }
++               if (any && !has_addrs) {
++                  memcpy(out, kt->points[i].targets,
++                         sizeof(uint64_t) * PANVK_KBASE_SYNC_TARGET_COUNT);
++                  ret = 2;
++               }
++               break;
++            }
++         }
++      }
++      mtx_unlock(&kt->mutex);
++      return ret;
++   }
++
+    if (sync->type->wait_many != kbase_cpu_sync_wait_many)
+       return 0;
+ 
+@@ -816,6 +1771,10 @@ panvk_kbase_sync_gpu_wait_targets(
+    int ret = 0;
+ 
+    mtx_lock(&ks->mutex);
++   if (ks->shm_ref || ks->shm_wait_ref) {
++      mtx_unlock(&ks->mutex);
++      return 0;
++   }
+    if (ks->state == KBASE_CPU_SYNC_SIGNALED) {
+       ret = 1;
+    } else if (ks->state == KBASE_CPU_SYNC_PENDING ||
+@@ -844,6 +1803,26 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+    timespec_from_nsec(&abs_timeout_ts, abs_timeout_ns);
+ 
+    mtx_lock(&ks->mutex);
++   if (ks->shm_wait_ref) {
++      struct kbase_sync_shm_ref *ref = kbase_sync_shm_ref(ks->shm_wait_ref);
++      uint64_t epoch = ks->shm_wait_epoch;
++      mtx_unlock(&ks->mutex);
++      if (wait_flags & VK_SYNC_WAIT_PENDING) {
++         kbase_sync_shm_unref(ref);
++         return VK_SUCCESS;
++      }
++      VkResult res = kbase_shm_wait_epoch(ref->shm, epoch, abs_timeout_ns);
++      kbase_sync_shm_unref(ref);
++      return res;
++   }
++   if (ks->shm_ref) {
++      struct kbase_sync_shm_ref *ref = kbase_sync_shm_ref(ks->shm_ref);
++      mtx_unlock(&ks->mutex);
++      VkResult res = kbase_shm_wait_binary(ref->shm, wait_flags, abs_timeout_ns);
++      kbase_sync_shm_unref(ref);
++      return res;
++   }
++
+    while (true) {
+       switch (ks->state) {
+       case KBASE_CPU_SYNC_SIGNALED:
+@@ -916,7 +1895,7 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
+ {
+    bool wait_any = !!(wait_flags & VK_SYNC_WAIT_ANY);
+ 
+-   if (!wait_any) {
++   if (!wait_any || wait_count == 1) {
+       for (uint32_t i = 0; i < wait_count; i++) {
+          struct kbase_cpu_sync *ks =
+             container_of(waits[i].sync, struct kbase_cpu_sync, sync);
+@@ -964,13 +1943,49 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
+    assert(ks_src->state != KBASE_CPU_SYNC_WAITING);
+    assert(ks_dst->state != KBASE_CPU_SYNC_WAITING);
+ 
+-   ks_dst->state = ks_src->state;
+-   ks_dst->result = ks_src->result;
+-   ks_dst->pending_data = ks_src->pending_data;
+-   ks_dst->pending_wait = ks_src->pending_wait;
+-   memcpy(ks_dst->targets, ks_src->targets, sizeof(ks_dst->targets));
+-   memcpy(ks_dst->target_addrs, ks_src->target_addrs,
+-          sizeof(ks_dst->target_addrs));
++   kbase_sync_file_waiter_free(ks_dst);
++   kbase_sync_shm_unref(ks_dst->shm_wait_ref);
++   ks_dst->shm_wait_ref = NULL;
++   ks_dst->shm_wait_epoch = 0;
++
++   if (ks_src->shm_ref) {
++      uint64_t cons =
++         __atomic_load_n(&ks_src->shm_ref->shm->consumed_epoch, __ATOMIC_ACQUIRE);
++      uint64_t sig =
++         __atomic_load_n(&ks_src->shm_ref->shm->signal_epoch, __ATOMIC_ACQUIRE);
++      if (sig > cons) {
++         kbase_atomic_max_u64(&ks_src->shm_ref->shm->consumed_epoch, sig);
++         ks_dst->shm_wait_ref = kbase_sync_shm_ref(ks_src->shm_ref);
++         ks_dst->shm_wait_epoch = sig;
++         ks_dst->state = KBASE_CPU_SYNC_PENDING;
++      } else {
++         ks_dst->state = KBASE_CPU_SYNC_RESET;
++      }
++      ks_dst->result = VK_SUCCESS;
++      ks_dst->pending_data = NULL;
++      ks_dst->pending_wait = NULL;
++      memset(ks_dst->targets, 0, sizeof(ks_dst->targets));
++      memset(ks_dst->target_addrs, 0, sizeof(ks_dst->target_addrs));
++   } else if (ks_src->shm_wait_ref) {
++      ks_dst->shm_wait_ref = ks_src->shm_wait_ref;
++      ks_dst->shm_wait_epoch = ks_src->shm_wait_epoch;
++      ks_src->shm_wait_ref = NULL;
++      ks_src->shm_wait_epoch = 0;
++      ks_dst->state = KBASE_CPU_SYNC_PENDING;
++      ks_dst->result = VK_SUCCESS;
++      ks_dst->pending_data = NULL;
++      ks_dst->pending_wait = NULL;
++      memset(ks_dst->targets, 0, sizeof(ks_dst->targets));
++      memset(ks_dst->target_addrs, 0, sizeof(ks_dst->target_addrs));
++   } else {
++      ks_dst->state = ks_src->state;
++      ks_dst->result = ks_src->result;
++      ks_dst->pending_data = ks_src->pending_data;
++      ks_dst->pending_wait = ks_src->pending_wait;
++      memcpy(ks_dst->targets, ks_src->targets, sizeof(ks_dst->targets));
++      memcpy(ks_dst->target_addrs, ks_src->target_addrs,
++             sizeof(ks_dst->target_addrs));
++   }
+ 
+    ks_src->state = KBASE_CPU_SYNC_RESET;
+    ks_src->result = VK_SUCCESS;
+@@ -1027,6 +2042,24 @@ kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
+    }
+ }
+ 
++static VkResult
++kbase_poll_sync_fd(int sync_fd)
++{
++   struct pollfd pfd = {
++      .fd = sync_fd,
++      .events = POLLIN | POLLERR | POLLHUP,
++   };
++   int ret;
++   do {
++      ret = poll(&pfd, 1, -1);
++   } while (ret < 0 && errno == EINTR);
++   if (ret < 0)
++      return VK_ERROR_DEVICE_LOST;
++   if ((pfd.revents & (POLLERR | POLLHUP)) && !(pfd.revents & POLLIN))
++      return VK_ERROR_DEVICE_LOST;
++   return VK_SUCCESS;
++}
++
+ static void
+ kbase_sync_file_waiter_free(struct kbase_cpu_sync *ks)
+ {
+@@ -1064,14 +2097,116 @@ kbase_cpu_sync_import_sync_file(struct vk_device *device,
+    waiter->fd = fd;
+ 
+    uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT] = {0};
++   struct kbase_sync_shm_ref *ref = NULL;
++   uint64_t epoch = 0;
++
++   mtx_lock(&ks->mutex);
++   if (ks->shm_ref) {
++      int watch_fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
++      if (watch_fd < 0) {
++         int dup_err = errno;
++         mtx_unlock(&ks->mutex);
++         close(fd);
++         free(waiter);
++         if (dup_err == EMFILE || dup_err == ENFILE)
++            return vk_errorf(device, VK_ERROR_TOO_MANY_OBJECTS,
++                             "sync_file watch dup failed: %s",
++                             strerror(dup_err));
++         return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY,
++                          "sync_file watch dup failed: %s", strerror(dup_err));
++      }
++
++      kbase_sync_file_waiter_free(ks);
++      kbase_sync_shm_unref(ks->shm_wait_ref);
++      ks->shm_wait_ref = NULL;
++      ks->shm_wait_epoch = 0;
++      ks->pending_data = waiter;
++      ks->pending_wait = kbase_sync_file_wait_func;
++      memset(ks->targets, 0, sizeof(ks->targets));
++      memset(ks->target_addrs, 0, sizeof(ks->target_addrs));
++      ks->result = VK_SUCCESS;
++      ks->state = KBASE_CPU_SYNC_PENDING;
++      epoch =
++         __atomic_fetch_add(&ks->shm_ref->shm->signal_epoch, 1, __ATOMIC_SEQ_CST) +
++         1;
++      ref = kbase_sync_shm_ref(ks->shm_ref);
++      u_cnd_monotonic_broadcast(&ks->cond);
++      mtx_unlock(&ks->mutex);
++
++      kbase_shm_wake(ref->shm);
++      if (!kbase_sync_watcher_push_fd(watch_fd, ref, false, epoch)) {
++         VkResult res = kbase_poll_sync_fd(watch_fd);
++         close(watch_fd);
++         kbase_shm_complete(ref->shm, false, epoch, res);
++      }
++      kbase_sync_shm_unref(ref);
++      return VK_SUCCESS;
++   }
++   mtx_unlock(&ks->mutex);
++
++   panvk_kbase_sync_set_pending(to_panvk_device(device), sync, 0, waiter,
++                                kbase_sync_file_wait_func, targets, NULL);
++
++   return VK_SUCCESS;
++}
++
++static VkResult
++kbase_cpu_sync_import_opaque_fd(struct vk_device *device, struct vk_sync *sync,
++                                int fd)
++{
++   struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
++   struct kbase_sync_shm_ref *ref =
++      kbase_sync_shm_import(fd, KBASE_SYNC_SHM_BINARY);
++   if (!ref)
++      return vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE,
++                       "Invalid opaque binary sync fd: %d", fd);
+ 
+    mtx_lock(&ks->mutex);
+    kbase_sync_file_waiter_free(ks);
++   kbase_sync_shm_unref(ks->shm_wait_ref);
++   kbase_sync_shm_unref(ks->shm_ref);
++   ks->shm_wait_ref = NULL;
++   ks->shm_wait_epoch = 0;
++   ks->shm_ref = ref;
++   ks->state = KBASE_CPU_SYNC_RESET;
++   ks->result = VK_SUCCESS;
++   ks->pending_data = NULL;
++   ks->pending_wait = NULL;
++   memset(ks->targets, 0, sizeof(ks->targets));
++   memset(ks->target_addrs, 0, sizeof(ks->target_addrs));
++   u_cnd_monotonic_broadcast(&ks->cond);
+    mtx_unlock(&ks->mutex);
++   return VK_SUCCESS;
++}
+ 
+-   panvk_kbase_sync_set_pending(sync, waiter, kbase_sync_file_wait_func, targets,
+-                                NULL);
++static VkResult
++kbase_cpu_sync_export_opaque_fd(struct vk_device *device, struct vk_sync *sync,
++                                int *pFd)
++{
++   struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+ 
++   mtx_lock(&ks->mutex);
++   if (!ks->shm_ref) {
++      ks->shm_ref = kbase_sync_shm_create(
++         KBASE_SYNC_SHM_BINARY, ks->state == KBASE_CPU_SYNC_SIGNALED ? 1 : 0);
++      if (!ks->shm_ref) {
++         mtx_unlock(&ks->mutex);
++         return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY,
++                          "failed to allocate shared sync memfd");
++      }
++   }
++   int fd = fcntl(ks->shm_ref->fd, F_DUPFD_CLOEXEC, 3);
++   mtx_unlock(&ks->mutex);
++
++   if (fd < 0) {
++      if (errno == EMFILE || errno == ENFILE)
++         return vk_errorf(device, VK_ERROR_TOO_MANY_OBJECTS,
++                          "opaque sync fd export failed: %m");
++      return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY,
++                       "opaque sync fd export failed: %m");
++   }
++
++   *pFd = fd;
+    return VK_SUCCESS;
+ }
+ 
+@@ -1093,8 +2228,10 @@ kbase_cpu_sync_export_sync_file(struct vk_device *device,
+       return result;
+ 
+    mtx_lock(&ks->mutex);
+-   if (ks->state == KBASE_CPU_SYNC_PENDING ||
+-       ks->state == KBASE_CPU_SYNC_WAITING) {
++   if (ks->shm_ref || ks->shm_wait_ref) {
++      count = UINT32_MAX;
++   } else if (ks->state == KBASE_CPU_SYNC_PENDING ||
++              ks->state == KBASE_CPU_SYNC_WAITING) {
+       if (ks->pending_wait == kbase_sync_file_wait_func) {
+          struct kbase_sync_file_waiter *waiter = ks->pending_data;
+          fd = dup(waiter->fd);
+@@ -1138,6 +2275,385 @@ out:
+    return VK_SUCCESS;
+ }
+ 
++static VkResult
++kbase_timeline_sync_init(struct vk_device *device, struct vk_sync *sync,
++                         uint64_t initial_value)
++{
++   struct kbase_timeline_sync *kt =
++      container_of(sync, struct kbase_timeline_sync, sync);
++   int ret = mtx_init(&kt->mutex, mtx_plain);
++   if (ret != thrd_success)
++      return vk_errorf(device, VK_ERROR_UNKNOWN, "mtx_init failed");
++
++   ret = u_cnd_monotonic_init(&kt->cond);
++   if (ret != thrd_success) {
++      mtx_destroy(&kt->mutex);
++      return vk_errorf(device, VK_ERROR_UNKNOWN, "cnd_init failed");
++   }
++
++   kt->completed_value = initial_value;
++   kt->pending_value = initial_value;
++   kt->error_result = VK_SUCCESS;
++   kt->shm_ref = NULL;
++   kt->point_count = 0;
++
++   if (sync->flags & VK_SYNC_IS_SHAREABLE) {
++      kt->shm_ref =
++         kbase_sync_shm_create(KBASE_SYNC_SHM_TIMELINE, initial_value);
++      if (!kt->shm_ref) {
++         u_cnd_monotonic_destroy(&kt->cond);
++         mtx_destroy(&kt->mutex);
++         return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY,
++                          "failed to allocate shared timeline memfd");
++      }
++   }
++   return VK_SUCCESS;
++}
++
++static void
++kbase_timeline_sync_finish(UNUSED struct vk_device *device,
++                           struct vk_sync *sync)
++{
++   struct kbase_timeline_sync *kt =
++      container_of(sync, struct kbase_timeline_sync, sync);
++   kbase_sync_shm_unref(kt->shm_ref);
++   kt->shm_ref = NULL;
++   u_cnd_monotonic_destroy(&kt->cond);
++   mtx_destroy(&kt->mutex);
++}
++
++static VkResult
++kbase_timeline_sync_signal(UNUSED struct vk_device *device,
++                           struct vk_sync *sync, uint64_t value)
++{
++   struct kbase_timeline_sync *kt =
++      container_of(sync, struct kbase_timeline_sync, sync);
++   struct kbase_sync_shm_ref *ref = NULL;
++
++   mtx_lock(&kt->mutex);
++   if (value > kt->completed_value)
++      kt->completed_value = value;
++   if (value > kt->pending_value)
++      kt->pending_value = value;
++   uint32_t drop = 0;
++   while (drop < kt->point_count && kt->points[drop].value <= value)
++      drop++;
++   if (drop > 0) {
++      uint32_t rem = kt->point_count - drop;
++      if (rem > 0)
++         memmove(&kt->points[0], &kt->points[drop], rem * sizeof(kt->points[0]));
++      kt->point_count = rem;
++   }
++   if (kt->shm_ref)
++      ref = kbase_sync_shm_ref(kt->shm_ref);
++   u_cnd_monotonic_broadcast(&kt->cond);
++   mtx_unlock(&kt->mutex);
++
++   if (ref) {
++      kbase_atomic_max_u64(&ref->shm->pending_value, value);
++      kbase_atomic_max_u64(&ref->shm->completed_value, value);
++      kbase_shm_wake(ref->shm);
++      kbase_sync_shm_unref(ref);
++   }
++   return VK_SUCCESS;
++}
++
++static VkResult
++kbase_timeline_sync_get_value(UNUSED struct vk_device *device,
++                              struct vk_sync *sync, uint64_t *value)
++{
++   struct kbase_timeline_sync *kt =
++      container_of(sync, struct kbase_timeline_sync, sync);
++
++   mtx_lock(&kt->mutex);
++   if (kt->point_count > 0)
++      kbase_timeline_sync_poll_locked(kt);
++
++   if (kt->shm_ref) {
++      struct kbase_sync_shm *shm = kt->shm_ref->shm;
++      if (__atomic_load_n(&shm->failed, __ATOMIC_ACQUIRE)) {
++         int32_t err = __atomic_load_n(&shm->error_result, __ATOMIC_RELAXED);
++         mtx_unlock(&kt->mutex);
++         return err < 0 ? (VkResult)err : VK_ERROR_DEVICE_LOST;
++      }
++      uint64_t shm_val =
++         __atomic_load_n(&shm->completed_value, __ATOMIC_ACQUIRE);
++      if (shm_val > kt->completed_value)
++         kt->completed_value = shm_val;
++   } else if (kt->error_result != VK_SUCCESS) {
++      VkResult err = kt->error_result;
++      mtx_unlock(&kt->mutex);
++      return err;
++   }
++
++   *value = kt->completed_value;
++   mtx_unlock(&kt->mutex);
++   return VK_SUCCESS;
++}
++
++static VkResult
++kbase_timeline_sync_wait_one(struct vk_device *device,
++                             struct kbase_timeline_sync *kt,
++                             uint64_t wait_value,
++                             enum vk_sync_wait_flags wait_flags,
++                             uint64_t abs_timeout_ns)
++{
++   if (wait_value == 0)
++      return VK_SUCCESS;
++
++   struct timespec abs_timeout_ts;
++   timespec_from_nsec(&abs_timeout_ts, abs_timeout_ns);
++
++   mtx_lock(&kt->mutex);
++   if (kt->shm_ref) {
++      if (!(wait_flags & VK_SYNC_WAIT_PENDING) && kt->point_count > 0)
++         kbase_timeline_sync_poll_locked(kt);
++      struct kbase_sync_shm_ref *ref = kbase_sync_shm_ref(kt->shm_ref);
++      mtx_unlock(&kt->mutex);
++      VkResult res =
++         kbase_shm_wait_timeline(ref->shm, wait_value, wait_flags,
++                                 abs_timeout_ns);
++      kbase_sync_shm_unref(ref);
++      return res;
++   }
++
++   while (true) {
++      if (kt->error_result != VK_SUCCESS) {
++         VkResult err = kt->error_result;
++         mtx_unlock(&kt->mutex);
++         return err;
++      }
++      if (wait_flags & VK_SYNC_WAIT_PENDING) {
++         if (kt->pending_value >= wait_value) {
++            mtx_unlock(&kt->mutex);
++            return VK_SUCCESS;
++         }
++         if (abs_timeout_ns == 0) {
++            mtx_unlock(&kt->mutex);
++            return VK_TIMEOUT;
++         }
++         int ret =
++            u_cnd_monotonic_timedwait(&kt->cond, &kt->mutex, &abs_timeout_ts);
++         if (ret == thrd_timedout) {
++            mtx_unlock(&kt->mutex);
++            return VK_TIMEOUT;
++         }
++         if (ret != thrd_success) {
++            mtx_unlock(&kt->mutex);
++            return vk_errorf(device, VK_ERROR_UNKNOWN,
++                             "kbase timeline condition wait failed");
++         }
++         continue;
++      }
++
++      if (kt->completed_value >= wait_value) {
++         mtx_unlock(&kt->mutex);
++         return VK_SUCCESS;
++      }
++      if (kt->point_count > 0)
++         kbase_timeline_sync_poll_locked(kt);
++      if (kt->error_result != VK_SUCCESS) {
++         VkResult err = kt->error_result;
++         mtx_unlock(&kt->mutex);
++         return err;
++      }
++      if (kt->completed_value >= wait_value) {
++         mtx_unlock(&kt->mutex);
++         return VK_SUCCESS;
++      }
++      if (abs_timeout_ns == 0) {
++         mtx_unlock(&kt->mutex);
++         return VK_TIMEOUT;
++      }
++      uint32_t wait_idx = 0;
++      while (wait_idx < kt->point_count &&
++             kt->points[wait_idx].value < wait_value)
++         wait_idx++;
++
++      if (wait_idx < kt->point_count &&
++          kt->points[wait_idx].value == wait_value) {
++         struct kbase_tl_point pt = kt->points[wait_idx];
++         mtx_unlock(&kt->mutex);
++         VkResult res = pt.wait(pt.owner, pt.targets, abs_timeout_ns);
++         mtx_lock(&kt->mutex);
++         if (res == VK_TIMEOUT) {
++            mtx_unlock(&kt->mutex);
++            return VK_TIMEOUT;
++         }
++         int cur = kbase_timeline_find_point_locked(kt, pt.value);
++         if (cur >= 0)
++            kbase_timeline_remove_at_locked(kt, (uint32_t)cur);
++         if (res == VK_SUCCESS) {
++            if (pt.value > kt->completed_value)
++               kt->completed_value = pt.value;
++            u_cnd_monotonic_broadcast(&kt->cond);
++         } else {
++            kt->error_result = res;
++            u_cnd_monotonic_broadcast(&kt->cond);
++            mtx_unlock(&kt->mutex);
++            return res;
++         }
++         continue;
++      }
++
++      if (wait_idx < kt->point_count) {
++         /* A higher pending point (pt.value > wait_value) may satisfy wait_value
++          * on the GPU even if no exact signal(wait_value) arrives, while a later
++          * CPU/GPU signal(wait_value) must still wake us immediately. Never
++          * block inside pt.wait(pt.value, abs_timeout_ns); instead cap cond wait
++          * to a short 500 us slice so the loop re-polls GPU completions. */
++         uint64_t now = os_time_get_nano();
++         if (abs_timeout_ns < (uint64_t)INT64_MAX && now >= abs_timeout_ns) {
++            mtx_unlock(&kt->mutex);
++            return VK_TIMEOUT;
++         }
++         uint64_t slice_ns =
++            (now <= UINT64_MAX - 500000ULL) ? now + 500000ULL : UINT64_MAX;
++         uint64_t wait_ns = MIN2(abs_timeout_ns, slice_ns);
++         struct timespec wait_ts;
++         timespec_from_nsec(&wait_ts, wait_ns);
++         int ret = u_cnd_monotonic_timedwait(&kt->cond, &kt->mutex, &wait_ts);
++         if (ret == thrd_timedout) {
++            if (wait_ns == abs_timeout_ns) {
++               kbase_timeline_sync_poll_locked(kt);
++               if (kt->error_result != VK_SUCCESS) {
++                  VkResult err = kt->error_result;
++                  mtx_unlock(&kt->mutex);
++                  return err;
++               }
++               if (kt->completed_value >= wait_value) {
++                  mtx_unlock(&kt->mutex);
++                  return VK_SUCCESS;
++               }
++               mtx_unlock(&kt->mutex);
++               return VK_TIMEOUT;
++            }
++            continue;
++         }
++         if (ret != thrd_success) {
++            mtx_unlock(&kt->mutex);
++            return vk_errorf(device, VK_ERROR_UNKNOWN,
++                             "kbase timeline condition wait failed");
++         }
++         continue;
++      }
++
++      int ret =
++         u_cnd_monotonic_timedwait(&kt->cond, &kt->mutex, &abs_timeout_ts);
++      if (ret == thrd_timedout) {
++         mtx_unlock(&kt->mutex);
++         return VK_TIMEOUT;
++      }
++      if (ret != thrd_success) {
++         mtx_unlock(&kt->mutex);
++         return vk_errorf(device, VK_ERROR_UNKNOWN,
++                          "kbase timeline condition wait failed");
++      }
++   }
++}
++
++static VkResult
++kbase_timeline_sync_wait_many(struct vk_device *device, uint32_t wait_count,
++                              const struct vk_sync_wait *waits,
++                              enum vk_sync_wait_flags wait_flags,
++                              uint64_t abs_timeout_ns)
++{
++   bool wait_any = !!(wait_flags & VK_SYNC_WAIT_ANY);
++
++   if (!wait_any || wait_count == 1) {
++      for (uint32_t i = 0; i < wait_count; i++) {
++         struct kbase_timeline_sync *kt =
++            container_of(waits[i].sync, struct kbase_timeline_sync, sync);
++         VkResult result = kbase_timeline_sync_wait_one(
++            device, kt, waits[i].wait_value, wait_flags, abs_timeout_ns);
++         if (result != VK_SUCCESS)
++            return result;
++      }
++      return VK_SUCCESS;
++   }
++
++   unsigned spins = 0;
++   while (true) {
++      for (uint32_t i = 0; i < wait_count; i++) {
++         struct kbase_timeline_sync *kt =
++            container_of(waits[i].sync, struct kbase_timeline_sync, sync);
++         VkResult result = kbase_timeline_sync_wait_one(
++            device, kt, waits[i].wait_value, wait_flags, 0);
++         if (result == VK_SUCCESS)
++            return VK_SUCCESS;
++         if (result != VK_TIMEOUT)
++            return result;
++      }
++      if (abs_timeout_ns == 0 || os_time_get_nano() >= abs_timeout_ns)
++         return VK_TIMEOUT;
++      if (++spins <= 8) {
++         sched_yield();
++      } else {
++         struct timespec ts = { .tv_sec = 0, .tv_nsec = 50000 };
++         nanosleep(&ts, NULL);
++      }
++   }
++}
++
++static VkResult
++kbase_timeline_sync_import_opaque_fd(struct vk_device *device,
++                                     struct vk_sync *sync, int fd)
++{
++   struct kbase_timeline_sync *kt =
++      container_of(sync, struct kbase_timeline_sync, sync);
++   struct kbase_sync_shm_ref *ref =
++      kbase_sync_shm_import(fd, KBASE_SYNC_SHM_TIMELINE);
++   if (!ref)
++      return vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE,
++                       "Invalid opaque timeline sync fd: %d", fd);
++
++   mtx_lock(&kt->mutex);
++   kbase_sync_shm_unref(kt->shm_ref);
++   kt->shm_ref = ref;
++   kt->completed_value =
++      __atomic_load_n(&ref->shm->completed_value, __ATOMIC_ACQUIRE);
++   kt->pending_value =
++      __atomic_load_n(&ref->shm->pending_value, __ATOMIC_ACQUIRE);
++   kt->error_result = VK_SUCCESS;
++   kt->point_count = 0;
++   u_cnd_monotonic_broadcast(&kt->cond);
++   mtx_unlock(&kt->mutex);
++   return VK_SUCCESS;
++}
++
++static VkResult
++kbase_timeline_sync_export_opaque_fd(struct vk_device *device,
++                                     struct vk_sync *sync, int *pFd)
++{
++   struct kbase_timeline_sync *kt =
++      container_of(sync, struct kbase_timeline_sync, sync);
++
++   mtx_lock(&kt->mutex);
++   if (!kt->shm_ref) {
++      kt->shm_ref =
++         kbase_sync_shm_create(KBASE_SYNC_SHM_TIMELINE, kt->completed_value);
++      if (!kt->shm_ref) {
++         mtx_unlock(&kt->mutex);
++         return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY,
++                          "failed to allocate shared timeline memfd");
++      }
++      kbase_atomic_max_u64(&kt->shm_ref->shm->pending_value, kt->pending_value);
++   }
++   int fd = fcntl(kt->shm_ref->fd, F_DUPFD_CLOEXEC, 3);
++   mtx_unlock(&kt->mutex);
++
++   if (fd < 0) {
++      if (errno == EMFILE || errno == ENFILE)
++         return vk_errorf(device, VK_ERROR_TOO_MANY_OBJECTS,
++                          "opaque timeline fd export failed: %m");
++      return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY,
++                       "opaque timeline fd export failed: %m");
++   }
++
++   *pFd = fd;
++   return VK_SUCCESS;
++}
++
+ static const struct vk_sync_type kbase_cpu_sync_type = {
+    .size      = sizeof(struct kbase_cpu_sync),
+    .features  = VK_SYNC_FEATURE_BINARY |
+@@ -1154,15 +2670,36 @@ static const struct vk_sync_type kbase_cpu_sync_type = {
+    .reset     = kbase_cpu_sync_reset,
+    .wait_many = kbase_cpu_sync_wait_many,
+    .move      = kbase_cpu_sync_move,
++   .import_opaque_fd = kbase_cpu_sync_import_opaque_fd,
++   .export_opaque_fd = kbase_cpu_sync_export_opaque_fd,
+    .import_sync_file = kbase_cpu_sync_import_sync_file,
+    .export_sync_file = kbase_cpu_sync_export_sync_file,
+ };
+ 
++static const struct vk_sync_type kbase_timeline_sync_type = {
++   .size      = sizeof(struct kbase_timeline_sync),
++   .features  = VK_SYNC_FEATURE_TIMELINE |
++                VK_SYNC_FEATURE_GPU_WAIT |
++                VK_SYNC_FEATURE_GPU_MULTI_WAIT |
++                VK_SYNC_FEATURE_CPU_WAIT |
++                VK_SYNC_FEATURE_CPU_SIGNAL |
++                VK_SYNC_FEATURE_WAIT_ANY |
++                VK_SYNC_FEATURE_WAIT_PENDING,
++   .init      = kbase_timeline_sync_init,
++   .finish    = kbase_timeline_sync_finish,
++   .signal    = kbase_timeline_sync_signal,
++   .get_value = kbase_timeline_sync_get_value,
++   .wait_many = kbase_timeline_sync_wait_many,
++   .import_opaque_fd = kbase_timeline_sync_import_opaque_fd,
++   .export_opaque_fd = kbase_timeline_sync_export_opaque_fd,
++};
++
+ /* Set up sync types for a kbase (non-DRM) physical device.
+  *
+- * DRM syncobj is not available on a kbase fd, so we substitute a CPU-based
+- * binary sync type and wrap it in a software timeline for architectures that
+- * require VK_SYNC_FEATURE_TIMELINE (arch >= 10). */
++ * DRM syncobj is not available on a kbase fd, so we provide a binary sync
++ * type and a native-assisted timeline sync type, both supporting OPAQUE_FD
++ * reference transference via memfd-backed shared memory and process-shared
++ * futexes. */
+ static VkResult
+ get_device_sync_types_kbase(struct panvk_physical_device *device,
+                              UNUSED const struct panvk_instance *instance)
+@@ -1173,14 +2710,10 @@ get_device_sync_types_kbase(struct panvk_physical_device *device,
+    if (pan_arch(device->kmod.dev->props.gpu_id) < 10)
+       device->drm_syncobj_type.export_sync_file = NULL;
+ 
+-   /* Binary CPU sync first (fences need a binary type with CPU_RESET),
+-    * software timeline emulation second (timeline semaphores).  Submitted
+-    * syncs carry kbase GPU seqno targets and resolve them on CPU wait. */
+    device->sync_types[sync_type_count++] = &device->drm_syncobj_type;
+ 
+-   device->sync_timeline_type =
+-      vk_sync_timeline_get_type(&device->drm_syncobj_type);
+-   device->sync_types[sync_type_count++] = &device->sync_timeline_type.sync;
++   device->kbase_timeline_type = kbase_timeline_sync_type;
++   device->sync_types[sync_type_count++] = &device->kbase_timeline_type;
+ 
+    assert(sync_type_count < ARRAY_SIZE(device->sync_types));
+    device->sync_types[sync_type_count] = NULL;
+diff --git a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
+index fd102fab..ba66b0ca 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.h
++++ b/src/panfrost/vulkan/panvk_physical_device.h
+@@ -23,6 +23,7 @@
+ struct pan_model;
+ struct pan_blendable_format;
+ struct pan_format;
++struct panvk_device;
+ struct panvk_instance;
+ 
+ struct panvk_physical_device {
+@@ -86,6 +87,9 @@ struct panvk_physical_device {
+ 
+    struct vk_sync_type drm_syncobj_type;
+    struct vk_sync_timeline_type sync_timeline_type;
++#ifdef HAVE_PAN_KMOD_KBASE
++   struct vk_sync_type kbase_timeline_type;
++#endif
+    const struct vk_sync_type *sync_types[3];
+ 
+    struct wsi_device wsi_device;
+@@ -123,15 +127,18 @@ typedef VkResult (*panvk_kbase_sync_wait_func)(
+    uint64_t abs_timeout_ns);
+ 
+ void panvk_kbase_sync_set_pending(
+-   struct vk_sync *sync, void *data, panvk_kbase_sync_wait_func wait,
++   struct panvk_device *dev, struct vk_sync *sync, uint64_t signal_value,
++   void *data, panvk_kbase_sync_wait_func wait,
+    const uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT],
+    const uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT]);
+ 
+-bool panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
++bool panvk_kbase_sync_peek(struct vk_sync *sync, uint64_t wait_value,
++                           void **data,
+                            uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT]);
+ 
+ int panvk_kbase_sync_gpu_wait_targets(
+-   struct vk_sync *sync, uint64_t out[PANVK_KBASE_SYNC_TARGET_COUNT]);
++   struct vk_sync *sync, uint64_t wait_value,
++   uint64_t out[PANVK_KBASE_SYNC_TARGET_COUNT]);
+ #endif
+ 
+ void panvk_physical_device_finish(struct panvk_physical_device *device);
+-- 
+2.56.1
+
