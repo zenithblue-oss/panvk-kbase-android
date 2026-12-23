@@ -13,10 +13,12 @@ and alpha to coverage already made the update late. Occlusion queries follow
 the update and count the same samples.
 
 This also covers shaders that only read. pan_earlyzs.c allows an early update
-for them only on v10, which has a read-only mode for it. It may explain the
-reads of 0 after a barrier inside the pass, but that is not proven.
+for them only on v10, which has a read-only mode for it. That also fixed the
+reads of 0 after a barrier inside the pass.
 
-Tested GPU: none yet. Not compiled yet.
+Tested GPU: Mali-G57 (v9). The three depth.input_attachment cases fail with
+0001 to 0010 and pass with 0011 and 0012. depth.side_effects still passes, and
+vkd3d-tests tiled has 0 failures in 19049 checks.
 Validation test: tests/vkd3d/fl12/fl12_0_exec.c, depth.input_attachment
 
 Generated-by: LLM

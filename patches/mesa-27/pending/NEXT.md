@@ -1,32 +1,34 @@
-# Open work of 2026-12-23: 0011, 0012, 0013 draft, 0014, vkd3d-proton readback
+# Open work of 2026-12-23: 0014, 0015, vkd3d-proton readback
 
-None of the patches here is compiled or has run on a device. That is why 0011, 0012 and 0014 are in `pending/`: the
-apply command in `../README.md` takes every `00[01][0-9]-*.patch` one level up. Move them there after the device plan passes, and add
-them to that README, and `PANVK_JM_DRAW_AREA` (the row is there, not committed) and `PANVK_CSF_DRAW_AREA` to
-`docs/ENVIRONMENT-VARIABLES.md`.
-The other files in this folder (`02` to `05`) are older and not part of this.
+0014 and 0015 are in the driver tree `work/mesa-27`, but not in the series: the apply command in `../README.md` takes every
+`00[01][0-9]-*.patch` one level up. Move them there after the G615 has passed, and add them to that README and
+`PANVK_CSF_DRAW_AREA` to `docs/ENVIRONMENT-VARIABLES.md`. The other files in this folder (`02` to `05`) are older and not
+part of this.
 
 | File | Fixes | State |
 |---|---|---|
-| `0011-*.patch` | v9: a fragment shader that reads the tile depth or stencil gets a late depth update. Without it the reads return wrong values (`depth.input_attachment*` on the G57). | In the tree `work/mesa-27`. The cause is shown in the code only. |
-| `0012-*.patch` | v6, v7, v9: a pass without attachments covers only the scissor boxes of its draws, not 16384x16384. The voxelize pass of fl12-3d 12_1 takes 490 ms on the G57. Off with `PANVK_JM_DRAW_AREA=0`. | In the tree. That the pass size is the cause is likely, not proven. |
-| `0013-draft-zs-preload-v9.diff` | v9: passes with such reads reload depth and stencil with `EARLY_ZS_ALWAYS` after a barrier. | Draft, not in the tree. Made before 0012, both change the same place in `panvk_cmd_draw.h`. Only needed if step 8 of the plan says so. |
-| `0014-*.patch` | v10 and later: the same as 0012. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | In the tree. Needs 0012. Unproven: the hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. |
-| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why `typed_uav_load` (fl12-3d 12_0) and now and then the first `voxels` check (12_1) fail on the G615. | Not compiled. Applies to vkd3d-proton `22307558`. Not checked with 3.2, there was no source. Not built into PanPlay. |
+| `0014-*.patch` | v10 and later: the same as 0012, a pass without attachments covers only the scissor boxes of its draws. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | Built into `drv-all-0014.so`, not run on v10 or later. Needs 0012. Unproven: the hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. |
+| `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. | Not compiled, not in `drv-all-0014.so`. One build after the G615 result of 0014. |
+| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why `typed_uav_load` (fl12-3d 12_0) fails on the G615 and the G57, and now and then the first `voxels` check (12_1) on the G615. | Not compiled. Applies to vkd3d-proton `22307558`. Not checked with 3.2, there was no source. Not built into PanPlay. |
 
 The vkd3d-proton patch is not for Mesa. PanPlay builds vkd3d-proton with `apps/panvk-launcher/scripts/build-dxvk.sh`,
 which applies no vkd3d-proton patches yet: it needs a `checkout -- .` and an `apply` line and a new `VKD3D_VERSION` in
 `components.env`. The driver stays as it is: a coherent cached memory type would also move DXVK staging memory, and
 `PANVK_KBASE_COHERENT_POOLS=1` was 12 % slower in D3D11 on the X6 Pro.
 
+Done on 2026-12-23: 0011 and 0012 passed on the G57 and are in the series. The draft 0013 (reload depth and stencil with
+`EARLY_ZS_ALWAYS` after a barrier, v9) is deleted: with 0011 all three `depth.input_attachment*` cases pass without
+`PANVK_ZS_PRELOAD_ALWAYS`, also the reads after a barrier that 0013 was for. Before 0011 that variable did not help.
+
 Size of a pass without attachments, from the code. vkd3d-proton and DXVK 3.2.1 take the maximum framebuffer and layers:
 
-| GPU | Area | Tile | Tiles in 256 layers | Measured |
+| GPU | Area | Tile | Tiles in 256 layers | Measured before |
 |---|---|---|---|---|
 | G57 (v9) | 16384x16384 | 16x16 | 268 million | 490 ms, 1.8 ns per tile |
 | G615 (v11) | 65536x65536 | 32x32 | 1074 million | 2686 ms, 2.5 ns per tile |
 
-The time does not depend on what is drawn, which fits. 0012 and 0014 leave 256 small jobs.
+The time does not depend on what is drawn. The G57 confirms the cause: 7.8 ms with 0012, 491.2 ms without. 0012 and 0014 leave
+256 small jobs.
 
 Possible next step, not written: skip the layers that no draw can reach. Without multiview, only a shader that writes the
 layer (`VARYING_BIT_LAYER` in the outputs of the last vertex stage) or a meta draw reaches a layer above 0. It takes:
@@ -41,7 +43,8 @@ small jobs matter.
 
 A fix in vkd3d-proton instead (area from the scissors) would have to end and begin the pass again when a later draw is
 larger, and DXVK would need its own. So the driver is the better place. The 26.3 tree (`work/mesa`) has the same limits and
-no cut, so D3D11 and D3D12 passes that only write UAVs are slow there too. 0012 and 0014 are not ported to it.
+no cut, so D3D11 and D3D12 passes that only write UAVs are slow there too. 0012, 0014 and
+0015 are not ported to it. The code there has the same functions, but the patches do not apply.
 
 ## Build
 
@@ -50,21 +53,20 @@ Ask before the start. Other sessions build with the same lock, and the SSD must 
     setsid -f bash /home/abhaybyte/repos/panvk/work/fl12/driver/build-0014.sh
 
 `work/` is not in git. The script regenerates `tests/vkd3d/fl12/fl12_spv.h`, builds Mesa, strips the driver, builds the
-tests for Android, checks that 0001 to 0012 and 0014 give exactly the tree and runs the new cases (`depth`,
+tests for Android, checks that 0001 to 0012, 0014 and 0015 give exactly the tree and runs the new cases (`depth`,
 `host.persistent_readback`, `no_attachments`) on lavapipe and RADV. The log is `build-0014.log` beside it. `gate-0012.py` waits for 2 minutes below 62 C, stops the job at 70 C and ends it above 75 C.
 Only the series check: `bash build-0014.sh series`.
 
-`fl12_spv.h` in git is older than `fl12.glsl`. Without the script, run `sh build_spv.sh` in `tests/vkd3d/fl12` first,
-otherwise the three `depth.input_attachment*` checks fail everywhere. `no_attachments` needs no new shader.
+Results of the PC tests on 2026-12-23, all cases of both tests: RADV 59 pass, 1 skip and 46 pass. lavapipe 26.3.2: `fl12_1_exec`
+21 pass, 19 skip; `fl12_0_exec` 47 pass, 6 skip, 7 fail (`part.res_plain_fetch` crashes, 2 `rebind.render_target_*`, 4
+`bc.BC4_*` and `bc.BC5_*`). These 7 are known lavapipe results: the test source from before 0011 to 0015 gives the same ones.
+The `no_attachments` cases that were added for 0015 pass on both.
 
-Results: `work/fl12/driver/drv-all-0014.so`, `work/fl12/tests/fl12_0_exec-0014` and `fl12_1_exec-0014`.
+Results: `work/fl12/driver/drv-all-0014.so`, `work/fl12/tests/fl12_0_exec-0014` and `fl12_1_exec-0014`. The next build, with 0015, needs new names.
 
 ## Device plan and how to read the results
 
-Known from the G57 with the 0010 driver and `PANVK_ZS_PRELOAD_ALWAYS=1`: all three `depth.input_attachment*` cases still
-fail, so 0013 alone is not enough. `.read_only` reads 0/64 and stencil 0 in 4096 pixels.
-
-Driver `drv-all-0014.so`, tests `fl12_0_exec-0014` and `fl12_1_exec-0014`. Run the G615 first: 0014 has the larger risk.
+Driver `drv-all-0014.so`, tests `fl12_0_exec-0014` and `fl12_1_exec-0014`.
 
 ### G615 (v11)
 
@@ -77,46 +79,46 @@ Driver `drv-all-0014.so`, tests `fl12_0_exec-0014` and `fl12_1_exec-0014`. Run t
    - a hang: `returned 2` (timeout) after 20 s. After a fault or a hang fl12_1_exec reports the rest as "not run";
    - lost work: "the shader ran N times" with N too small, or a wrong occlusion count. More than wanted would mean that
      tiles ran twice.
-   Then stop, no fl12-3d. Run the failed case again with `PANVK_CSF_DRAW_AREA=0`. Passes = 0014 is the cause. Fails too =
+   Expected and no reason to stop: `no_attachments.empty_scissor` fails with 1 run instead of 0. That is 0015, not 0014.
+   For any other failure stop, no fl12-3d. Run the failed case again with `PANVK_CSF_DRAW_AREA=0`. Passes = 0014 is the cause. Fails too =
    something else, compare with the 0010 driver.
-2. `fl12_0_exec no_attachments` with `PANVK_CSF_DRAW_AREA=0`: must pass. It checks the test itself and the old path.
+2. `fl12_0_exec no_attachments` with `PANVK_CSF_DRAW_AREA=0`: the same result. It checks the old path.
 3. fl12-3d 12_1, no variable, then `PANVK_CSF_DRAW_AREA=0`. Voxelize and the ROV check: some milliseconds, then near
    2.7 s = 0014 works. 2.7 s both times = 0014 has no effect. `voxels` can also fail from the stale readback, so a failure
    counts against 0014 only if it goes away with the variable in several runs.
-4. `host.persistent_readback`, here and on the G57, no variable. Expected: PASS, and one INFO line for the cached type
-   without HOST_COHERENT. "stale data seen" there is allowed by Vulkan and confirms the cause; on the G57 it means v9 has
-   the same problem and passed fl12-3d by luck. "not seen" does not prove that the type is safe. FAIL = driver bug: a
+4. `host.persistent_readback`, no variable. Expected: PASS, and one INFO line for the cached type without HOST_COHERENT.
+   "stale data seen" there is allowed by Vulkan. "not seen" does not prove that the type is safe. FAIL = driver bug: a
    HOST_COHERENT type is stale, or data is wrong after vkInvalidate.
 5. `fl12-3d 12_0 stale`, then `remap`, see below. Needs no new driver.
 6. After the vkd3d-proton fix, no variable: fl12-3d 12_0 and 12_1 pass. That, not 4, checks the fix.
+7. With the 0015 build, here and on the G57: `no_attachments.empty_scissor` passes, and nothing else changes.
 
-### G57 (v9)
+### G57 (v9), done on 2026-12-23 with `drv-all-0014.so`
 
-7. fl12_0_exec, no variable. `no_attachments.*` must pass, and also with `PANVK_JM_DRAW_AREA=0`; a failure only without
-   the variable is 0012. `depth.input_attachment*`: all pass = 0011 is enough, drop 0013. Only `.read_only` passes, or
-   values are wrong after the barrier (batch 2) = go on with 8. The INFO lines name the draw that wrote each wrong pixel.
-8. Only if 7 says so: the same with `PANVK_ZS_PRELOAD_ALWAYS=1` (already in the driver, for all passes). All pass here but
-   not in 7 = 0013 is needed. Fails here too = cause not found, 0013 stays a draft.
-9. fl12-3d 12_1, no variable, then `PANVK_JM_DRAW_AREA=0`. Voxelize near 0-10 ms, then near 490 ms, and `voxels` PASS both
-   times = 0012 works and the pass size was the cause. 490 ms both times = 0012 has no effect. `voxels` FAIL only without
-   the variable = 0012 cuts too much.
-10. Other regressions of 0012: fl12_1_exec `rov.*.nocolor.*`, `*attributes.*` and vkd3drov. In the first two the scissor
-    equals the render area, so they only find a wrong union or offset. A failure that goes away with
-    `PANVK_JM_DRAW_AREA=0` is 0012. vkd3dtiled always has attachments: it cannot show 0012, but its depth test can show
-    0011 or 0010.
+- `fl12_0_exec` 59 of 60: only `no_attachments.empty_scissor` fails, with and without `PANVK_JM_DRAW_AREA=0`. `fl12_1_exec`
+  46 of 46, vkd3drov 1599 and vkd3dtiled 19049 checks pass.
+- fl12-3d 12_1 passes: voxelize 7.8 ms, 17.5 fps; with `PANVK_JM_DRAW_AREA=0` 491.2 ms and 2.3 fps.
+- fl12-3d 12_0 fails: `typed_uav_load` has 16 and 32 wrong texels in 2 of 6 checks. It also failed with the 0010 driver
+  (96 in 1 check), so it is not from 0011 to 0014.
+- `host.persistent_readback`: PASS. The cached type without HOST_COHERENT showed stale data in 63 of 64 rounds, and the data
+  was right after vkInvalidate. So v9 has these stale reads too.
 
-### Stale readback on the G615
+### Stale readback in fl12-3d (G615 and G57)
 
 `PANVK_DEBUG=no_wb_mmap` (0010 driver): both scenes stop at start with `E_OUTOFMEMORY`, so it says nothing about the cause.
 vkd3d-proton's suballocation (heaps below 2 MiB) has no fallback if no memory type is `HOST_CACHED`. The patch fixes that
 too. With an unpatched vkd3d-proton, `no_wb_mmap` cannot be used. `PANVK_KBASE_COHERENT_POOLS=1` has not run. In the same run without a variable
 12_0 failed again and 12_1 passed.
 
-Do this instead. The exes are `work/dx12-official/out-stale/fl12-3d-stale-{arm64ec,x86_64}.exe` (arm64ec:
-sha256 `3de9bb0c`). On RADV 12_0 passes without an argument, with `stale` and with `remap`. The arm64ec one has not run yet:
+G57 with the 0014 driver, in turn: `typed_uav_load` failed in 2 of 3 plain runs (2 of 15 checks) and in none of 3 `remap`
+runs (15 checks). That can still be luck, about 1 in 9. The first `stale` could not decide it either: most old words were
+right 20 ms later without a Map(), which fits a late GPU write and also a cache line that the CPU dropped. In one run 16 of
+144 words, one cache line, only became right after the Map(), which points to the cache.
 
-- `fl12-3d 12_0 stale`: `typed_uav_load` fails, its wrong texels are in the printed `stale byte=` lines (texel = byte / 4) and
-  `changed_without_map=0`: the stale CPU cache is proven. It fails without such lines: the cache is not the cause.
-  `changed_without_map` near the number of words: more likely a GPU write that lands after the fence, a driver bug.
-- `fl12-3d 12_0 remap`: must pass if the cache is the only cause. Then the same for 12_1, several times, because it comes
-  and goes there.
+The next `stale` decides it: `work/dx12-official/out-stale/fl12-3d-stale2-{arm64ec,x86_64}.exe`, run `12_0 stale` on the
+G615, where it fails in every run. Per wrong word it prints `cache` (still old in a second read, right in the Map() straight
+after it), `late` (changed in the 100 ms after the Map()) or `undecided`:
+
+- `cache` above 0 and `late` 0: the stale CPU cache is the cause, so the vkd3d-proton patch is the fix.
+- `late` above 0: a GPU write lands after the fence, a driver bug.
+- `typed_uav_load` fails without `stale` lines: neither.

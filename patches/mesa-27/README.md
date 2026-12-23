@@ -29,6 +29,14 @@ ID; `sources.lock` still pins the 26.3 series.
   `depth.side_effects` in `fl12_0_exec` fails without it and passes with it,
   and `tiled` has 0 failures in 19049 checks. See
   `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/`.
+- `0011-…`: on v9, a fragment shader that reads the depth or stencil
+  attachment gets the value from before its own write. Fixes the three
+  `depth.input_attachment` cases of `fl12_0_exec` on a Mali-G57.
+- `0012-…`: v6 to v9: a pass without attachments only covers the scissor boxes
+  of its draws, not the maximum framebuffer that vkd3d-proton and DXVK set. On
+  a Mali-G57 voxelizing in our 12_1 scene takes 7.8 ms instead of 491.2 ms, and
+  the scene runs at 17.5 instead of 2.3 fps. Not tested on v6 and v7.
+  `PANVK_JM_DRAW_AREA=0` turns it off.
 
 ## Apply
 
@@ -39,16 +47,17 @@ git apply /path/to/patches/mesa-27/00[01][0-9]-*.patch
 
 ## State per arch
 
-The v9 results and the `fl12_*` results on v11 are from the driver with `0001`
-to `0010`, except where noted. The other v11 results are from the driver with
+The v9 results are from the driver with `0001` to `0012` and `pending/0014`
+(v10 and later only), the `fl12_*` results on v11 from the one with `0001` to
+`0010`, except where noted. The other v11 results are from the driver with
 `0001` to `0009`, the other archs from the driver without `0007` and `0010`.
-`fl12_0_exec` now has 55 checks instead of 50; only v9 and v11 have run the
-new ones.
+`fl12_0_exec` now has 60 checks instead of 50. v9 has run all of them, v11 has
+run 55.
 
 | Arch | State |
 |------|-------|
 | v6, v7 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G72 (v6) and a Mali-G52 (v7). See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-fl12-run3/`. |
-| v9 | `fl12_0_exec` 52/55 on a Mali-G57: the three `depth.input_attachment` cases fail, with and without `0010`; cause not known yet. `fl12_1_exec` 46/46. No waits near 20 ms in `wait_latency` (without `0010`). In PanPlay with vkd3d-proton 22307558: 12_0 and 12_1 devices are created, and vkd3d-tests `tiled` (19049 checks), `rov` (1599) and our 3D scenes for 12_0 and 12_1 pass. The 12_1 scene runs at 2 fps, because voxelizing takes 492 ms; cause not known yet, but it is not the conservative rasterization. Without `0010`, Microsoft's reserved resources sample and `conservative` (53 checks) pass too, and `tiled` has 4 failures. See `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/results.md` and `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`. |
+| v9 | `fl12_0_exec` 59/60 on a Mali-G57: `no_attachments.empty_scissor` fails, because a scissor of size 0 draws one pixel; an old bug, `pending/0015` should fix it. `fl12_1_exec` 46/46. No waits near 20 ms in `wait_latency` (without `0010`). In PanPlay with vkd3d-proton 22307558: 12_0 and 12_1 devices are created, and vkd3d-tests `tiled` (19049 checks), `rov` (1599) and our 3D scene for 12_1 pass, the scene with 17.5 fps. **The 12_0 scene FAILS at times** (`typed_uav_load`), as on v11, also with `0010` alone; cause open, see `pending/NEXT.md`. Without `0010`, Microsoft's reserved resources sample and `conservative` (53 checks) pass too, and `tiled` has 4 failures. See `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/results.md` and `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`. |
 | v10 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G710. |
 | v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
 | v11 | `fl12_0_exec` 55/55 and `fl12_1_exec` 46/46 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. Waits near 20 ms in `wait_latency` with 1, 2 and 4 threads: 0, 0, 0 with `0007` and 0, 230, 451 without it. In PanPlay with vkd3d-proton 22307558: 12_0 and 12_1 devices are created, the reserved resources sample and vkd3d-tests `tiled` (19049 checks), `rov` (1599) and `conservative` (53) pass. **Our 3D scenes FAIL**: the 12_0 scene in every run (`typed_uav_load`), the 12_1 scene in two of three runs (`voxels`); cause open. See `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/results.md` and `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`. |

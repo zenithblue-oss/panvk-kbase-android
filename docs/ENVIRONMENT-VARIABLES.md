@@ -83,6 +83,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | Parameter | Default | Values / Purpose |
 |---|---|---|
 | `PANVK_OVERLAP` | `1` | Overlap vertex/tiler work across consecutive passes |
+| `PANVK_JM_DRAW_AREA` | `1` | Limit the fragment job of a pass without attachments to the scissor boxes of its draws (`0` = whole render area) |
 | `PANVK_NO_SMC` | `0` | Disable `shader_modifies_coverage` (`1`, debug A/B) |
 | `PANVK_SKIP_FS` | `0` | Skip fragment shading (debug A/B) |
 | `PANVK_FORCE_EARLYZS` | `0` | Force early-Z/S |

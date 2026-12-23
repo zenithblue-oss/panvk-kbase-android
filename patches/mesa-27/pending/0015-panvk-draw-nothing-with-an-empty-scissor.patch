@@ -1,0 +1,143 @@
+Subject: [PATCH] panvk: draw nothing with an empty scissor
+
+A draw with a scissor of width or height 0 still drew one pixel. The scissor
+box in the descriptors is inclusive, and the driver writes min == max for an
+empty one. On a Mali-G57 the fragment shader ran once.
+
+This is a driver bug. Vulkan allows an extent of 0, and the scissor test only
+passes if x < offset.x + extent.width, so no fragment can pass. DXVK relies on
+it: it sets an empty scissor for a viewport of size 0. Upstream has the same
+code in jm/ and csf/ at the base commit 3d8cf514; the v9 path copied it.
+
+A scissor beside the viewport was wrong in the same way: next to it, a row or
+column of pixels was drawn, further away the driver wrote max < min. A
+viewport left of or above 0 drew on column or row 0.
+
+If the viewport and the scissor share no pixel, the box now is the pixel
+65535,65535. A scissor outside of the framebuffer is allowed, so this is no
+new kind of box for the hardware. The draw stays, because its vertex shader
+can have side effects; occlusion queries count 0 samples. On v12 and later the
+scissor register now also depends on the viewport.
+
+Checked in the code: indirect draws use the same box. The internal draws have
+their own boxes, which are never empty. Several viewports on v9 and later use
+the tests in the shader, which already handle this. No code needs the single
+pixel. A viewport of height 0 keeps its one row: triangles draw nothing there,
+points and lines can.
+
+Limit: v11 and later have framebuffers of 65536x65536, where that pixel
+exists. It is only drawn if the draw reaches it.
+
+Tested GPU: none yet. Not compiled yet.
+Validation test: tests/vkd3d/fl12/fl12_0_exec.c, no_attachments.empty_scissor
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 1530102..0ca5b7f 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -1285,7 +1285,8 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
+    const bool refresh = gfx_state_dirty(cmdbuf, VS) ||
+                         dyn_gfx_state_dirty(cmdbuf, VP_VIEWPORT_COUNT) ||
+                         dyn_gfx_state_dirty(cmdbuf, VP_SCISSOR_COUNT);
+-   bool scissor_dirty = dyn_gfx_state_dirty(cmdbuf, VP_SCISSORS) || refresh;
++   bool scissor_dirty = dyn_gfx_state_dirty(cmdbuf, VP_VIEWPORTS) ||
++                        dyn_gfx_state_dirty(cmdbuf, VP_SCISSORS) || refresh;
+    bool viewport_dirty =
+       dyn_gfx_state_dirty(cmdbuf, VP_VIEWPORTS) ||
+       dyn_gfx_state_dirty(cmdbuf, VP_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE) ||
+@@ -1318,6 +1319,9 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
+             /* Make sure we don't end up with a max < min when width/height is 0 */
+             maxx = maxx > minx ? maxx - 1 : maxx;
+             maxy = maxy > miny ? maxy - 1 : maxy;
++            /* The last pixel is outside of any framebuffer below 65536x65536. */
++            if (panvk_viewport_scissor_empty(viewport, scissor))
++               minx = miny = maxx = maxy = UINT16_MAX;
+ 
+             /* Clamp scissor to valid range */
+             cfg.scissor_minimum_x = CLAMP(minx, 0, UINT16_MAX);
+@@ -1446,6 +1450,9 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
+             /* Make sure we don't end up with a max < min when width/height is 0 */
+             maxx = maxx > minx ? maxx - 1 : maxx;
+             maxy = maxy > miny ? maxy - 1 : maxy;
++            /* The last pixel is outside of any framebuffer below 65536x65536. */
++            if (panvk_viewport_scissor_empty(viewport, scissor))
++               minx = miny = maxx = maxy = UINT16_MAX;
+ 
+             /* Clamp viewport scissor to valid range */
+             cfg.scissor_minimum_x = CLAMP(minx, 0, UINT16_MAX);
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index d3e041e..4ff7793 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1359,6 +1359,8 @@ panvk_emit_viewport(struct panvk_cmd_buffer *cmdbuf,
+ 
+    int minx, miny, maxx, maxy;
+    panvk_viewport_scissor_box(vp, 0, &minx, &miny, &maxx, &maxy);
++   bool empty =
++      panvk_viewport_scissor_empty(&vp->viewports[0], &vp->scissors[0]);
+ 
+    if (panvk_multi_viewport_draw(cmdbuf)) {
+       for (unsigned i = 1; i < vp->viewport_count; i++) {
+@@ -1380,11 +1382,15 @@ panvk_emit_viewport(struct panvk_cmd_buffer *cmdbuf,
+          minz = MIN2(minz, z0);
+          maxz = MAX2(maxz, z1);
+       }
++      empty = maxx <= minx || maxy <= miny;
+    }
+ 
+    /* Make sure we don't end up with a max < min when width/height is 0 */
+    maxx = maxx > minx ? maxx - 1 : maxx;
+    maxy = maxy > miny ? maxy - 1 : maxy;
++   /* The last pixel is outside of any framebuffer below 65536x65536. */
++   if (empty)
++      minx = miny = maxx = maxy = UINT16_MAX;
+ 
+    /* Clamp viewport scissor to valid range */
+    minx = CLAMP(minx, 0, UINT16_MAX);
+@@ -4786,6 +4792,9 @@ v9_emit_scissor(struct panvk_cmd_buffer *cmdbuf, struct mali_scissor_packed *out
+                    (int)MAX2(vp->y, vp->y + vp->height));
+    maxx = maxx > minx ? maxx - 1 : maxx;
+    maxy = maxy > miny ? maxy - 1 : maxy;
++   /* The last pixel is outside of any framebuffer below 65536x65536. */
++   if (panvk_viewport_scissor_empty(vp, sc))
++      minx = miny = maxx = maxy = UINT16_MAX;
+    pan_pack(out, SCISSOR, cfg) {
+       cfg.scissor_minimum_x = CLAMP(minx, 0, UINT16_MAX);
+       cfg.scissor_minimum_y = CLAMP(miny, 0, UINT16_MAX);
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 44ecc85..f6f2a06 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -24,6 +24,7 @@
+ #include "vk_format.h"
+ #include "vk_meta.h"
+ #include "poly/geometry.h"
++#include "util/u_math.h"
+ #include "util/u_tristate.h"
+ 
+ #include "pan_fb.h"
+@@ -155,6 +156,22 @@ struct panvk_rendering_state {
+ #endif
+ };
+ 
++/* No pixel is inside both the viewport and the scissor. The boxes in the
++ * descriptors are inclusive integers and cannot say that: min == max is one
++ * pixel. A viewport of height 0 still has the row that it lies in.
++ */
++static inline bool
++panvk_viewport_scissor_empty(const VkViewport *vp, const VkRect2D *sc)
++{
++   const float y0 = MIN2(vp->y, vp->y + vp->height);
++   const float y1 = MAX2(MAX2(vp->y, vp->y + vp->height), floorf(y0) + 1.0f);
++
++   return !sc->extent.width || !sc->extent.height ||
++          sc->offset.x >= vp->x + vp->width || sc->offset.y >= y1 ||
++          (float)sc->offset.x + sc->extent.width <= vp->x ||
++          (float)sc->offset.y + sc->extent.height <= y0;
++}
++
+ #if PAN_ARCH >= 10
+ static inline void
+ panvk_add_draw_area(struct panvk_rendering_state *render,

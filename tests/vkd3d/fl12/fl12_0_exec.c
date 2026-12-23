@@ -1527,52 +1527,59 @@ depth_side_effects(const char *name, int early)
                                  : "the shader also runs where the depth test fails");
 }
 
-/* Draws first to first + n - 1, each with its scissor; draw 3 in the occlusion query. */
+/* Draws first to first + n - 1, each with its scissor; draws 2 and 3 in the occlusion queries 0 and 1. Draw 7 has a
+ * viewport left of the framebuffer, draw 8 is indirect. */
 static void
-scissor_draws(VkPipeline p, const VkRect2D *sc, uint32_t first, uint32_t n, VkQueryPool q)
+scissor_draws(VkPipeline p, const VkRect2D *sc, uint32_t first, uint32_t n, VkQueryPool q, VkBuffer ind)
 {
-   const VkViewport vp = { 0, 0, 1024, 1024, 0, 1 };
+   const VkViewport vp = { 0, 0, 1024, 1024, 0, 1 }, left = { -100, 0, 50, 1024, 0, 1 };
    p_CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
    p_CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &last_set, 0, NULL);
-   p_CmdSetViewport(cmd, 0, 1, &vp);
    for (uint32_t i = first; i < first + n; i++) {
       const struct { float z; uint32_t draw; } pc = { 0.5f, i };
+      p_CmdSetViewport(cmd, 0, 1, i == 7 ? &left : &vp);
       p_CmdSetScissor(cmd, 0, 1, &sc[i]);
       p_CmdPushConstants(cmd, pl, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
-      if (i == 3)
-         p_CmdBeginQuery(cmd, q, 0, feat.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
-      p_CmdDraw(cmd, 3, 1, 0, 0);
-      if (i == 3)
-         p_CmdEndQuery(cmd, q, 0);
+      if (i == 2 || i == 3)
+         p_CmdBeginQuery(cmd, q, i - 2, feat.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+      if (i == 8)
+         p_CmdDrawIndirect(cmd, ind, 0, 1, sizeof(VkDrawIndirectCommand));
+      else
+         p_CmdDraw(cmd, 3, 1, 0, 0);
+      if (i == 2 || i == 3)
+         p_CmdEndQuery(cmd, q, i - 2);
    }
 }
 
-/* A driver may cut the fragment work of such a pass to the scissors. Each draw except the empty one reaches an edge of
- * the pass that no other draw reaches, so a wrong union loses pixels. Draws 4 and 5 are in a secondary command buffer. */
+/* A driver may cut the fragment work of such a pass to the scissors. Draws 0, 1 and 3 each reach an edge of the pass that
+ * no other draw reaches, so a wrong union loses pixels. Draws 4 and 5 are in a secondary command buffer. Draws 2 and 6 to 8
+ * must draw nothing: scissor of size 0, scissor beside the viewport, viewport outside, indirect with a scissor of width 0. */
 static void
 case_no_attachments(void)
 {
-   static const VkRect2D sc[6] = { { { 600, 40 }, { 10, 20 } }, { { 5, 700 }, { 7, 9 } }, { { 300, 300 }, { 0, 0 } },
-                                   { { 200, 900 }, { 31, 3 } }, { { 900, 10 }, { 13, 5 } }, { { 33, 1000 }, { 6, 24 } } };
+   static const VkRect2D sc[9] = { { { 600, 40 }, { 10, 20 } }, { { 5, 700 }, { 7, 9 } }, { { 300, 300 }, { 0, 0 } },
+                                   { { 200, 900 }, { 31, 3 } }, { { 900, 10 }, { 13, 5 } }, { { 33, 1000 }, { 6, 24 } },
+                                   { { 1024, 400 }, { 8, 8 } }, { { 0, 400 }, { 8, 8 } }, { { 310, 310 }, { 0, 8 } } };
    if (!feat.fragmentStoresAndAtomics) {
       report(T_SKIP, "no_attachments", "no fragmentStoresAndAtomics");
       return;
    }
    const struct gfx g = { .samples = VK_SAMPLE_COUNT_1_BIT };
    VkPipeline p = GFX_PIPE(depth_vs_spv, count_fs_spv, g);
-   struct buf cnt = host_buf(6 * 4);
+   struct buf cnt = host_buf(9 * 4), ind = host_buf(sizeof(VkDrawIndirectCommand));
    VkQueryPoolCreateInfo qi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_OCCLUSION,
-                                .queryCount = 1 };
+                                .queryCount = 2 };
    VkQueryPool q;
    VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = cpool,
                                       .level = VK_COMMAND_BUFFER_LEVEL_SECONDARY, .commandBufferCount = 1 };
    VkCommandBuffer sec, prim = cmd;
-   memset(cnt.map, 0, 6 * 4);
+   memset(cnt.map, 0, 9 * 4);
+   memcpy(ind.map, &(VkDrawIndirectCommand){ 3, 1, 0, 0 }, sizeof(VkDrawIndirectCommand));
    VKC(p_CreateQueryPool(dev, &qi, NULL, &q));
    VKC(p_AllocateCommandBuffers(dev, &ai, &sec));
 
    begin();
-   p_CmdResetQueryPool(cmd, q, 0, 1);
+   p_CmdResetQueryPool(cmd, q, 0, 2);
    bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, CSET({ .slot = 2, .buffer = cnt.b }));
 
    VkCommandBufferInheritanceRenderingInfo ir = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO,
@@ -1583,37 +1590,39 @@ case_no_attachments(void)
                                             VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT, .pInheritanceInfo = &ii };
    VKC(p_BeginCommandBuffer(sec, &bi));
    cmd = sec;
-   scissor_draws(p, sc, 4, 2, q);
+   scissor_draws(p, sc, 4, 2, q, ind.b);
    cmd = prim;
    VKC(p_EndCommandBuffer(sec));
 
    VkRenderingInfo ri = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .layerCount = 1,
                           .renderArea.extent = { props.limits.maxFramebufferWidth, props.limits.maxFramebufferHeight } };
    p_CmdBeginRendering(cmd, &ri);
-   scissor_draws(p, sc, 0, 4, q);
+   scissor_draws(p, sc, 0, 4, q, ind.b);
+   scissor_draws(p, sc, 6, 3, q, ind.b);
    p_CmdEndRendering(cmd);
    ri.flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
    p_CmdBeginRendering(cmd, &ri);
    p_CmdExecuteCommands(cmd, 1, &sec);
    p_CmdEndRendering(cmd);
    submit();
-   uint32_t samples = 0;
-   VKC(p_GetQueryPoolResults(dev, q, 0, 1, sizeof(samples), &samples, 4, VK_QUERY_RESULT_WAIT_BIT));
+   uint32_t samples[2] = { 0 };
+   VKC(p_GetQueryPoolResults(dev, q, 0, 2, sizeof(samples), samples, 4, VK_QUERY_RESULT_WAIT_BIT));
    p_DestroyQueryPool(dev, q, NULL);
 
    static const char *const name[3] = { "no_attachments.scissors", "no_attachments.empty_scissor", "no_attachments.secondary" };
    uint32_t bad[3] = { 0 };
    char msg[3][100] = { "" };
-   for (uint32_t i = 0; i < 6; i++) {
-      const uint32_t k = i == 2 ? 1 : i > 3 ? 2 : 0, want = sc[i].extent.width * sc[i].extent.height;
+   for (uint32_t i = 0; i < 9; i++) {
+      const uint32_t k = i == 2 || i > 5 ? 1 : i > 3 ? 2 : 0, want = k == 1 ? 0 : sc[i].extent.width * sc[i].extent.height;
       if (cnt.map[i] != want && !bad[k]++)
          snprintf(msg[k], sizeof(msg[k]), "draw %u: the shader ran %u times, want %u", i, cnt.map[i], want);
    }
    for (uint32_t k = 0; k < 3; k++)
       verdict(name[k], bad[k], msg[k], "the shader ran once per pixel of each scissor");
    const uint32_t want = sc[3].extent.width * sc[3].extent.height;
-   snprintf(msg[0], sizeof(msg[0]), "%u samples, want %u", samples, want);
-   verdict("no_attachments.occlusion", feat.occlusionQueryPrecise ? samples != want : !samples, msg[0], "the query counts draw 3");
+   snprintf(msg[0], sizeof(msg[0]), "draw 2: %u samples, want 0; draw 3: %u, want %u", samples[0], samples[1], want);
+   verdict("no_attachments.occlusion", samples[0] || (feat.occlusionQueryPrecise ? samples[1] != want : !samples[1]), msg[0],
+           "the queries count draws 2 and 3");
 }
 
 static void
