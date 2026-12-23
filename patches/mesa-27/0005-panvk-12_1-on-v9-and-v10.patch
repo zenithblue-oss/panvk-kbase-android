@@ -42,10 +42,13 @@ Known limits on v9/v10 with conservative rasterization on:
 - v10: gl_CullDistance read in the fragment shader behind an application
   geometry shader is the maximum of the triangle, not interpolated.
 
-Tested GPU: Mali-G57 MC2 (v9): fl12_1_exec 44/44, fl12_0_exec 50/50, before
-the CSF fix, which does not touch v9. Mali-G615 (v11): 44/44 and 50/50 with
-its native mode, and 44/44 and 50/50 with a debug build that forces the hull
-route of v10. v10 itself: not run on hardware. Compiled for v6-v14.
+Tested GPU, all without patch 0009, which fixes the hull emitter:
+- Mali-G57 MC2 (v9): fl12_1_exec 44/44 before the hull fix, fl12_0_exec 50/50.
+- Mali-G710 (v10): fl12_1_exec 44/44.
+- Mali-G615 (v11): 44/44 and 50/50 with its native mode, and the same with a
+  debug build that forces the hull route of v10.
+- Mali-G720 (v12): 44/44 and 50/50 with its native mode.
+Results with 0009 are in that patch. Compiled for v6-v14.
 Validation test: tests/vkd3d/fl12/fl12_1_exec.c
 
 Generated-by: LLM

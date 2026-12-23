@@ -1,0 +1,283 @@
+Subject: [PATCH] panvk: conservative hull first vertex, gl_PrimitiveID on v6/v7
+
+Two fixes for conservative rasterization in software (v6 to v10).
+
+The hull emitter created a constant that feeds a phi after the if instead of
+before it. That is invalid NIR, which release builds do not check. On v6/v7
+the kernel of an application geometry shader then used 0 instead of 1 for the
+first vertex of a triangle, so its smooth varyings were wrong near that
+vertex. v9 and v10 compile the same emitter.
+
+On v6/v7 the fragment shader got gl_PrimitiveID by dividing the hardware
+primitive counter by the number of triangles the hull has. That is wrong when
+a draw restarts the counter per instance (indexed indirect), for tessellation
+(gl_PrimitiveID is the patch) and when the application geometry shader writes
+gl_PrimitiveID; that value was ignored, also without conservative
+rasterization. Every draw through the geometry emulation now passes it as a
+flat varying: what the geometry shader wrote, else the input primitive or the
+patch. Other draws still use the hardware counter. A fragment shader that
+reads gl_PrimitiveID is compiled without the varying layout of the vertex
+shader, because a load of a slot missing there becomes 0. v9 and up already
+pass gl_PrimitiveID as a varying.
+
+Known limits:
+- No test covers a v6/v7 draw without geometry emulation that reads
+  gl_PrimitiveID.
+- Tessellated v6/v7 draws without geometry emulation still count triangles,
+  not patches, as before.
+
+Tested GPU: Mali-G72 (v6), Mali-G52 r1 (v7) and Mali-G710 (v10), each
+fl12_1_exec 46/46 and fl12_0_exec 50/50, no GPU fault, with patches 0001 to
+0006, 0008 and this one. Before it, v6 and v7 gave 40/44. Mali-G57 (v9):
+44/44 before the hull fix, not run since. Compiled for v6-v14.
+Validation test: tests/vkd3d/fl12/fl12_1_exec.c
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_gs.h b/src/panfrost/vulkan/panvk_gs.h
+--- a/src/panfrost/vulkan/panvk_gs.h
++++ b/src/panfrost/vulkan/panvk_gs.h
+@@ -193,6 +193,10 @@
+  * slot Vulkan never uses and pan lays out as generic.
+  */
+ #define PANVK_GS_VIEWPORT_INDEX_SLOT VARYING_SLOT_CLIP_VERTEX
++/* gl_PrimitiveID, the same way: the hardware would number the triangles the
++ * emulation drew.
++ */
++#define PANVK_GS_PRIM_ID_SLOT VARYING_SLOT_FOGC
+ /* jm-v7 026: on v6/v7 a vertex shader's CULL_DIST0/1 hold the "cull < 0"
+  * flags the FS kill interpolates (panvk_lower_cull_dist_flags_intr()), not
+  * the distances. A VS or TES whose transform feedback captures
+diff --git a/src/panfrost/vulkan/panvk_nir_lower_gs.c b/src/panfrost/vulkan/panvk_nir_lower_gs.c
+--- a/src/panfrost/vulkan/panvk_nir_lower_gs.c
++++ b/src/panfrost/vulkan/panvk_nir_lower_gs.c
+@@ -97,8 +97,8 @@
+    nir_def *in_psiz, *in_psiz_stride, *out_psiz;
+    /* gl_PrimitiveIDIn (per instance) and gl_InvocationID. */
+    nir_def *prim_id;
+-   /* What load_primitive_id returns when it is not prim_id: the patch ID
+-    * of a tess-fed geometry shader (jm-v7 049). */
++   /* What load_primitive_id returns: the patch ID of a tess-fed geometry
++    * shader (jm-v7 049), else prim_id. */
+    nir_def *api_prim_id;
+    nir_def *invocation_id;
+    /* Input assembly. */
+@@ -700,6 +700,20 @@
+    {
+       nir_def *slot = nir_iadd(b, st->out_vtx_base, counter);
+ 
++      /* gl_PrimitiveID for the fragment shader: what the shader wrote, else
++       * that of the input primitive.
++       */
++      nir_variable *id_var = nir_find_variable_with_location(
++         b->shader, nir_var_shader_out, VARYING_SLOT_PRIMITIVE_ID);
++      nir_def *id_off =
++         load_slot_offset(b, st->out_offsets, PANVK_GS_PRIM_ID_SLOT);
++      nir_push_if(b, nir_ine_imm(b, id_off, PANVK_GS_SLOT_UNUSED));
++      store_components(
++         b, st->out_general,
++         nir_iadd(b, nir_imul(b, slot, st->out_general_stride), id_off),
++         id_var ? nir_load_var(b, id_var) : st->api_prim_id);
++      nir_pop_if(b, NULL);
++
+       nir_foreach_shader_out_variable(var, b->shader) {
+          const unsigned loc = var->data.location;
+ 
+@@ -1072,8 +1086,7 @@
+       nir_instr_remove(&intr->instr);
+       return true;
+    case nir_intrinsic_load_primitive_id:
+-      nir_def_replace(&intr->def,
+-                      st->api_prim_id ? st->api_prim_id : st->prim_id);
++      nir_def_replace(&intr->def, st->api_prim_id);
+       return true;
+    case nir_intrinsic_load_invocation_id:
+       nir_def_replace(&intr->def, st->invocation_id);
+@@ -1086,20 +1099,6 @@
+    }
+ }
+ 
+-static bool
+-gs_reads_primitive_id(nir_function_impl *impl)
+-{
+-   nir_foreach_block(block, impl) {
+-      nir_foreach_instr(instr, block) {
+-         if (instr->type == nir_instr_type_intrinsic &&
+-             nir_instr_as_intrinsic(instr)->intrinsic ==
+-                nir_intrinsic_load_primitive_id)
+-            return true;
+-      }
+-   }
+-   return false;
+-}
+-
+ bool
+ panvk_nir_lower_gs(nir_shader *nir, const struct panvk_gs_lower_options *opts)
+ {
+@@ -1298,10 +1297,9 @@
+     * patch ID, as the tess eval shader computes it: the TES draw is a
+     * non-indexed list whose vertex i is tessellator index i, the raw id
+     * (patch * POLY_TES_PATCH_ID_STRIDE + point) is index_buffer[i]
+-    * (jm-v7 049). Nothing gathered info on this NIR (system_values_read
+-    * is empty), so look for the intrinsic itself (jm-v7 036).
++    * (jm-v7 049). Always: the fragment shader may read it.
+     */
+-   if (gs_reads_primitive_id(impl)) {
++   {
+       nir_def *ordinal = st.prim_id;
+       nir_push_if(&b, nir_iand(&b, nir_ine_imm(&b, st.tess_params, 0),
+                                nir_ult(&b, prim_global, actual_prims)));
+diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -283,10 +283,10 @@
+     */
+    aligned_u64 vs_ref_bitmap;
+ 
+-   /* Triangles drawn per application triangle when conservative
+-    * rasterization replaces them, else 0 (panvk_v7_lower_fs_prim_id()).
++   /* The geometry emulation supplies gl_PrimitiveID
++    * (panvk_v7_lower_fs_prim_id()).
+     */
+-   uint32_t prim_id_div;
++   uint32_t prim_id_varying;
+    uint32_t _pad3;
+ #endif
+ } __attribute__((aligned(FAU_WORD_SIZE)));
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -1178,14 +1178,8 @@
+    set_gfx_sysval(cmdbuf, dirty_sysvals, vs.raw_vertex_offset,
+                   info->vertex.raw_offset);
+ 
+-   const struct panvk_shader *emu = cmdbuf->state.gfx.gs.emu;
+-   const struct panvk_shader_variant *emu_v =
+-      emu ? panvk_shader_only_variant(emu) : NULL;
+-   set_gfx_sysval(cmdbuf, dirty_sysvals, prim_id_div,
+-                  !emu_v                    ? 0
+-                  : emu_v->gs.conservative  ? PANVK_CONSERVATIVE_PRIMS
+-                  : emu_v->gs.polygon       ? emu_v->gs.max_output_prims
+-                                            : 0);
++   set_gfx_sysval(cmdbuf, dirty_sysvals, prim_id_varying,
++                  cmdbuf->state.gfx.gs.emu != NULL);
+ #endif
+ #if PAN_ARCH <= 9
+    set_gfx_sysval(cmdbuf, dirty_sysvals, layer_id, info->layer_id);
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2756,22 +2756,38 @@
+ #endif
+ 
+ #if PAN_ARCH < 9
+-/* The primitive index the hardware counts is that of the triangles the
+- * passthrough geometry shader emitted, a fixed number per input primitive.
++/* Behind the geometry emulation gl_PrimitiveID is a varying: the hardware
++ * would number the triangles the emulation drew.
+  */
+ static bool
+-panvk_v7_lower_fs_prim_id(nir_builder *b, nir_intrinsic_instr *intr,
+-                          UNUSED void *data)
++panvk_v7_lower_fs_prim_id(nir_shader *nir)
+ {
+-   if (intr->intrinsic != nir_intrinsic_load_primitive_id)
+-      return false;
++   nir_builder b = nir_builder_create(nir_shader_get_entrypoint(nir));
++   nir_variable *var = NULL;
+ 
+-   b->cursor = nir_after_instr(&intr->instr);
+-   nir_def *div = load_sysval(b, graphics, 32, prim_id_div);
+-   nir_def *id = nir_bcsel(b, nir_ieq_imm(b, div, 0), &intr->def,
+-                           nir_udiv(b, &intr->def, nir_umax_imm(b, div, 1)));
+-   nir_def_rewrite_uses_after(&intr->def, id);
+-   return true;
++   nir_foreach_block(block, b.impl) {
++      nir_foreach_instr_safe(instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++         if (intr->intrinsic != nir_intrinsic_load_primitive_id)
++            continue;
++
++         if (!var) {
++            var = nir_variable_create(nir, nir_var_shader_in, glsl_int_type(),
++                                      "gs_prim_id");
++            var->data.location = PANVK_GS_PRIM_ID_SLOT;
++            var->data.interpolation = INTERP_MODE_FLAT;
++         }
++         b.cursor = nir_after_instr(instr);
++         nir_def *varying =
++            nir_ine_imm(&b, load_sysval(&b, graphics, 32, prim_id_varying), 0);
++         nir_def *id =
++            nir_bcsel(&b, varying, nir_load_var(&b, var), &intr->def);
++         nir_def_rewrite_uses_after(&intr->def, id);
++      }
++   }
++   return nir_progress(var != NULL, b.impl, nir_metadata_control_flow);
+ }
+ #endif
+ 
+@@ -4750,6 +4766,8 @@
+ 
+       nir_def *hull_pos, *hull_m1, *hull_m2;
+       nir_def *cone_pos, *cone_m1, *cone_m2, *cone_sum;
++      /* Before the if: a phi source must dominate its predecessor. */
++      nir_def *hull_sum = nir_imm_float(b, 1.0f);
+       nir_if *nif = nir_push_if(b, use_hull);
+       {
+          nir_def *by_c[2][3];
+@@ -4815,7 +4833,7 @@
+       nir_def *pos = nir_if_phi(b, hull_pos, cone_pos);
+       nir_def *m1 = nir_if_phi(b, hull_m1, cone_m1);
+       nir_def *m2 = nir_if_phi(b, hull_m2, cone_m2);
+-      nir_def *sum = nir_if_phi(b, nir_imm_float(b, 1.0f), cone_sum);
++      nir_def *sum = nir_if_phi(b, hull_sum, cone_sum);
+ 
+       nir_store_deref(b, conservative_deref(b, slots[0].out, slots[0].elem), pos,
+                       0xf);
+@@ -6315,16 +6333,14 @@
+          nir->info.gs.vertices_out >= out_verts
+             ? nir->info.gs.vertices_out - (out_verts - 1)
+             : 0;
+-      /* Strips of their own: with the exact count, the FS can divide the
+-       * primitive index back to the one without conservative rasterization.
+-       */
++      /* Every triangle is a strip of its own. */
+       if (variant->gs.conservative)
+          variant->gs.max_output_prims = nir->info.gs.vertices_out /
+                                         PANVK_CONSERVATIVE_VERTS *
+                                         PANVK_CONSERVATIVE_PRIMS;
+       variant->gs.output_prim = nir->info.gs.output_primitive;
+       /* From the variables: nothing gathered info on this NIR yet. */
+-      variant->gs.outputs_written = 0;
++      variant->gs.outputs_written = BITFIELD64_BIT(PANVK_GS_PRIM_ID_SLOT);
+       nir_foreach_shader_out_variable(var, nir) {
+          if (var->data.compact)
+             continue;
+@@ -6512,9 +6528,12 @@
+       }
+ #endif
+ #if PAN_ARCH < 9
++      /* The vertex shader's layout lacks that slot, and a load of a slot it
++       * lacks would become 0. Without it the descriptors decide per draw.
++       */
++      bool gs_prim_id = false;
+       if (panvk_knob_fl12_1())
+-         NIR_PASS(_, nir, nir_shader_intrinsics_pass, panvk_v7_lower_fs_prim_id,
+-                  nir_metadata_control_flow, NULL);
++         NIR_PASS(gs_prim_id, nir, panvk_v7_lower_fs_prim_id);
+ #endif
+ 
+       uint64_t prev_dist_outputs =
+@@ -6561,6 +6580,10 @@
+ 
+       /* VS (if known) decides the memory layout */
+       inputs.varying_layout = vs_varying_layout;
++#if PAN_ARCH < 9
++      if (gs_prim_id)
++         inputs.varying_layout = NULL;
++#endif
+ 
+       panvk_lower_nir(dev, nir, info->set_layout_count, info->set_layouts,
+                       info->robustness, state, &shader->desc_info);

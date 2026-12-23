@@ -1,8 +1,8 @@
 # D3D12 feature levels 12_0 and 12_1 on Bifrost (v6 and v7)
 
-State on 2026-12-22. "Device" below means a real Mali-G72 (v6) or Mali-G52 (v7).
+State on 2026-12-23. "Device" below means a real Mali-G72 (v6) or Mali-G52 (v7).
 
-Neither feature level is proven on v6 or v7 yet. Every piece is in a driver that builds. Since `patches/mesa-27/0004` both levels are on by default on these two architectures; that driver is compiled, not run on v6/v7 hardware.
+Both feature levels pass our tests on both devices: `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46, with `patches/mesa-27` 0001 to 0006, 0008 and 0009. Both are on by default. These are direct Vulkan tests; no D3D12 application has been checked through vkd3d-proton.
 
 ## What vkd3d-proton asks for
 
@@ -24,11 +24,11 @@ v6 and v7 have the same answer in every row unless it says otherwise.
 | Logic op, vertex stage stores, 64 storage buffers and images per stage | 11_1 | yes | Native; image and buffer descriptors through the attribute tables | In the driver |
 | Typed UAV loads, 18 formats | 12_0 | yes | Native `LD_ATTR_TEX` with a conversion | In the driver |
 | Min/max sampler reduction | 12_0 | no, starts at v10 | Shader emulation on the GPU | In the driver |
-| Sparse buffers and images, aliasing | 12_0 | page tables yes, no user interface for binding | Address arena, rebound with `KBASE_IOCTL_MEM_ALIAS` | Aliasing test passed 11/11 on v7; arena mapped on v6 |
-| Non-resident reads return 0, writes are dropped | 12_0 | no | Separate read, write and resident slices of the arena; shaders send stores to the write slice | Not proven on a device |
-| Residency feedback | 12_0 | no | A second texture access to the resident slice | Failed on the device in the last run; since fixed, not rerun |
-| Fragment shader interlock | 12_1 | the wait exists, used by framebuffer fetch | Clause dependencies on slots 6 and 7 | New, patch 0177, not run on a device |
-| Conservative rasterization, tier 1 | 12_1 | no, starts at v11 | Grown triangles from the compute job that emulates geometry shaders | New, patch 0178, not run on a device |
+| Sparse buffers and images, aliasing | 12_0 | page tables yes, no user interface for binding | Address arena, rebound with `KBASE_IOCTL_MEM_ALIAS` | Passes on both devices |
+| Non-resident reads return 0, writes are dropped | 12_0 | no | Separate read, write and resident slices of the arena; shaders send stores to the write slice | Passes on both devices |
+| Residency feedback | 12_0 | no | A second texture access to the resident slice | Passes on both devices |
+| Fragment shader interlock | 12_1 | the wait exists, used by framebuffer fetch | Clause dependencies on slots 6 and 7 | Passes on both devices (`0002`) |
+| Conservative rasterization, tier 1 | 12_1 | no, starts at v11 | Grown triangles from the compute job that emulates geometry shaders | Passes on both devices (`0003`, `0009`) |
 | Conservative rasterization, tiers 2 and 3 | not needed | no | Not attempted | Not advertised |
 
 No piece turned out to have no workable route. The older plan in `worklogs/g615-dxvk/sparse-kbase-2026-10-27/README.md` and `docs/KBASE-SPARSE-FEASIBILITY.md` say that real aliasing cannot be done on these GPUs. The device result above shows that it can.
@@ -37,7 +37,7 @@ No piece turned out to have no workable route. The older plan in `worklogs/g615-
 
 The code is the sparse residency work from the separate tree `panvk-kbase-android`, on by default on v6 to v12. It covers v6 to v14 and sits on a newer Mesa base than the patch stack in this repository. Of its 15 patches, 4 apply to this stack; the others conflict in dozens of places.
 
-The last device run failed at the residency tests: job event 0x4 on v7 and a DATA_INVALID fault (0xc0058) at the texture descriptor on v6. Two causes were found and fixed afterwards. The hardware checks the upper half of the last descriptor word, where the residency index was kept. The compiler also dropped a 32-bit store that was read back through a 64-bit pointer. The fixed code passes `fl12_0_exec` on v9 hardware with 50 of 50 cases. It has not run on v6 or v7.
+The last device run failed at the residency tests: job event 0x4 on v7 and a DATA_INVALID fault (0xc0058) at the texture descriptor on v6. Two causes were found and fixed afterwards. The hardware checks the upper half of the last descriptor word, where the residency index was kept. The compiler also dropped a 32-bit store that was read back through a 64-bit pointer. The fixed code passes `fl12_0_exec` on v9 hardware with 50 of 50 cases. It passes on v6 and v7 too, since `0008`: stores to sparse BC images used to drop 3/4 of the rows, because the storage descriptor kept the extent in blocks.
 
 ## 12_1: interlock (patch 0177)
 
@@ -55,7 +55,7 @@ Each triangle is replaced by the convex hull of a pixel-sized box centred on eac
 - The box is 2/256 pixel larger than a pixel on each side. That covers the fill rule and rounding, and it is the advertised `primitiveOverestimationSize`.
 - Smooth varyings and depth are extrapolated along the triangle's plane. Flat varyings take the provoking vertex's value.
 - The draw is rasterized single-sampled, so a touched pixel is shaded once with full coverage.
-- `gl_PrimitiveID` is divided by the number of triangles drawn per input triangle.
+- `gl_PrimitiveID` is passed as a flat varying (`0009`). It used to be the hardware count divided by the triangles drawn per input triangle, which was wrong for indexed indirect and tessellated draws.
 - An application geometry shader has its output triangles grown at compile time.
 
 Known limits:
@@ -67,15 +67,16 @@ Known limits:
 
 ## Results so far
 
-Compiled: the universal driver, v6 to v14. The versions of 0177 and 0178 in `patches/jm-v7-wip` were ported to this repository's stack. They apply in order after 0176. They were syntax-checked with generated headers from the newer tree, and never built or run.
+Firebase Test Lab, 2026-12-23, one run per device. Logs: `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-fl12-run3/`.
 
-Tested without v6/v7 hardware:
+| Device | GPU | `fl12_0_exec` | `fl12_1_exec` |
+|---|---|---|---|
+| Galaxy S9 | Mali-G72, v6 | 50/50 | 46/46 |
+| Moto G20 | Mali-G52 r1, v7 | 50/50 | 46/46 |
 
-- A float32 model of the hull was compared with exact coverage for 5,519 triangles. No pixel was missed, drawn twice, or drawn too far away.
-- The tests' v6 and v7 shaders compile on a phone that reports a fake GPU ID and refuses every job. The disassembly has the intended waits.
-- On a v9 phone, `fl12_0_exec` passes 50 of 50 with this driver.
+Not covered: a draw without geometry emulation whose fragment shader reads `gl_PrimitiveID`. Tessellated draws without geometry emulation count triangles there, not patches.
 
-Tested on v6/v7 hardware: nothing from this work.
+A float32 model of the hull was also compared with exact coverage for 5,519 triangles. No pixel was missed, drawn twice, or drawn too far away.
 
 ## Tests
 
@@ -83,6 +84,6 @@ Tested on v6/v7 hardware: nothing from this work.
 
 ## Turning it off
 
-Both are on by default on v6 and v7 in the Mesa 27 driver, before `fl12_0_exec` and `fl12_1_exec` have passed there. `PANVK_SPARSE_SHADOW=0` turns off 12_0, and with it 12_1. `PANVK_BIFROST_FL12_1=0` turns off only 12_1. If the kernel refuses the sparse arena, the driver starts without 12_0.
+Both are on by default on v6 and v7 in the Mesa 27 driver. `PANVK_SPARSE_SHADOW=0` turns off 12_0, and with it 12_1. `PANVK_BIFROST_FL12_1=0` turns off only 12_1. If the kernel refuses the sparse arena, the driver starts without 12_0.
 
 Turning 12_1 on used to grow the triangles of the driver's own passthrough geometry shaders (viewport index from the vertex shader, for example), because they are compiled without pipeline state. `0004` fixes that: only a pipeline that asks for conservative rasterization gets grown triangles.

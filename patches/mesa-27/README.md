@@ -17,20 +17,22 @@ ID; `sources.lock` still pins the 26.3 series.
   `PANVK_SPARSE_SHADOW=0` turns it off.
 - `0008-…`: stores to sparse BC images on v6/v7.
   `0007` is reserved.
+- `0009-…`: conservative rasterization fixes: the first vertex of the grown
+  triangle (v6 to v10) and `gl_PrimitiveID` on v6/v7.
 
 ## Apply
 
 ```sh
 git checkout 3d8cf514edb55209111fbda3dbc6d6cb48717af0
-git apply /path/to/patches/mesa-27/000[1-68]-*.patch
+git apply /path/to/patches/mesa-27/000[1-689]-*.patch
 ```
 
 ## State per arch
 
 | Arch | State |
 |------|-------|
-| v6, v7 | `fl12_0_exec` 50/50 on a Mali-G72 and a Mali-G52. 12_1 is on by default but has known failures: with patches 0001 to 0006, `fl12_1_exec` gave 40 of 44, the failures all in conservative rasterization with a geometry shader, indexed indirect draws and tessellation. See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-v6-v7-fl12/`. |
-| v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G57. |
+| v6, v7 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G72 (v6) and a Mali-G52 (v7). See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-fl12-run3/`. |
+| v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G57, before `0009`. |
 | v10 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G710. |
 | v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
 | v11 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
