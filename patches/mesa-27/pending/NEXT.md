@@ -10,7 +10,7 @@ The other files in this folder (`02` to `05`) are older and not part of this.
 | `0011-*.patch` | v9: a fragment shader that reads the tile depth or stencil gets a late depth update. Without it the reads return wrong values (`depth.input_attachment*` on the G57). | In the tree `work/mesa-27`. The cause is shown in the code only. |
 | `0012-*.patch` | v6, v7, v9: a pass without attachments covers only the scissor boxes of its draws, not 16384x16384. The voxelize pass of fl12-3d 12_1 takes 490 ms on the G57. Off with `PANVK_JM_DRAW_AREA=0`. | In the tree. That the pass size is the cause is likely, not proven. |
 | `0013-draft-zs-preload-v9.diff` | v9: passes with such reads reload depth and stencil with `EARLY_ZS_ALWAYS` after a barrier. | Draft, not in the tree. Made before 0012, both change the same place in `panvk_cmd_draw.h`. Only needed if step 2 of the plan says so. |
-| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why `typed_uav_load` (fl12-3d 12_0) and now and then the first `voxels` check (12_1) fail on the G615. | Do not use yet: check first that it cannot fail like step 5. Applies to vkd3d-proton `22307558`. Not checked with 3.2, there was no source. Not built into PanPlay. |
+| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why `typed_uav_load` (fl12-3d 12_0) and now and then the first `voxels` check (12_1) fail on the G615. | Not compiled. Applies to vkd3d-proton `22307558`. Not checked with 3.2, there was no source. Not built into PanPlay. |
 
 The vkd3d-proton patch is not for Mesa. PanPlay builds vkd3d-proton with `apps/panvk-launcher/scripts/build-dxvk.sh`,
 which applies no vkd3d-proton patches yet: it needs a `checkout -- .` and an `apply` line and a new `VKD3D_VERSION` in
@@ -34,6 +34,9 @@ otherwise the three `depth.input_attachment*` checks fail everywhere.
 Results: `work/fl12/driver/drv-all-0012.so`, `work/fl12/tests/fl12_0_exec-0012` and `fl12_1_exec-0012`.
 
 ## Device plan and how to read the results
+
+Known from the G57 with the 0010 driver and `PANVK_ZS_PRELOAD_ALWAYS=1`: all three `depth.input_attachment*` cases still
+fail, so 0013 alone is not enough. `.read_only` reads 0/64 and stencil 0 in 4096 pixels.
 
 ### G57 (v9)
 
@@ -65,4 +68,14 @@ Steps 5 and 6 need no build, the 0010 driver is enough.
 9. After the vkd3d-proton fix, no variable: fl12-3d 12_0 and 12_1 pass on the G615. That, not 7, checks the fix.
 
 Result of step 5 (G615, 0010 driver): both scenes stop at start with `E_OUTOFMEMORY`, so it says nothing about the cause.
-Step 6 has not run. In the same run without a variable 12_0 failed again and 12_1 passed.
+vkd3d-proton's suballocation (heaps below 2 MiB) has no fallback if no memory type is `HOST_CACHED`. The patch fixes that
+too. With an unpatched vkd3d-proton, `no_wb_mmap` cannot be used. Step 6 has not run. In the same run without a variable
+12_0 failed again and 12_1 passed.
+
+Do this instead of steps 5 and 6. It needs a new `fl12-3d` exe (`FL12_SKIP_SHADERS=1`, a few seconds), not compiled yet:
+
+- `fl12-3d 12_0 stale`: `typed_uav_load` fails, its wrong texels are in the printed `stale byte=` lines (texel = byte / 4) and
+  `changed_without_map=0`: the stale CPU cache is proven. It fails without such lines: the cache is not the cause.
+  `changed_without_map` near the number of words: more likely a GPU write that lands after the fence, a driver bug.
+- `fl12-3d 12_0 remap`: must pass if the cache is the only cause. Then the same for 12_1, several times, because it comes
+  and goes there.

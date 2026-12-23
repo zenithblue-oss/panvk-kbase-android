@@ -6,9 +6,13 @@ Map(), so on a driver whose cached type is not HOST_COHERENT the CPU can read
 stale cache lines. PanVK on kbase is such a driver.
 
 Ask for HOST_COHERENT too, for READBACK heaps and custom WRITE_BACK heaps.
-HOST_CACHED is already optional, so without a cached coherent type the heap
-gets uncached coherent memory, which the CPU reads slower. Drivers whose
-cached type is coherent behave as before.
+Without a cached coherent type the heap gets uncached coherent memory, which
+the CPU reads slower. Drivers whose cached type is coherent behave as before.
+
+vkd3d_try_allocate_device_memory() already treats HOST_CACHED as optional, but
+vkd3d_suballocate_memory() does not: without a matching type its type mask is
+empty and heaps below 2 MiB fail with E_OUTOFMEMORY. So drop HOST_CACHED in
+vkd3d_select_memory_flags() if no memory type has all the flags.
 
 Base: vkd3d-proton 2230755878b01993b4b82d0ac0c0624f3ab4d333
 Not compiled or tested yet.
@@ -23,18 +27,30 @@ diff --git a/libs/vkd3d/memory.c b/libs/vkd3d/memory.c
  
          case D3D12_HEAP_TYPE_READBACK:
 -            *type_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-+            /* D3D12 allows reads through a persistent mapping after a fence, without another Map().
-+             * CACHED is optional: without a cached coherent type this becomes uncached memory. */
-+            *type_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++            /* D3D12 allows reads through a persistent mapping after a fence, without another Map(). */
++            *type_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
              break;
  
          case D3D12_HEAP_TYPE_CUSTOM:
-@@ -767,7 +769,7 @@
+@@ -767,7 +769,8 @@
              switch (heap_properties->CPUPageProperty)
              {
                  case D3D12_CPU_PAGE_PROPERTY_WRITE_BACK:
 -                    *type_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-+                    *type_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++                    *type_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
                      break;
                  case D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE:
                      *type_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+@@ -790,6 +793,10 @@
+             return E_INVALIDARG;
+     }
+ 
++    /* CACHED is optional. Suballocation builds its type mask from these flags and has no fallback for it. */
++    if (!vkd3d_find_memory_types_with_flags(device, *type_flags))
++        *type_flags &= ~VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++
+     return S_OK;
+ }
+ 
