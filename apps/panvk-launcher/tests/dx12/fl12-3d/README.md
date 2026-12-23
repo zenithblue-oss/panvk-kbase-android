@@ -10,8 +10,12 @@ FAIL. The last line is `FL12: PASS level=...` or `FL12: FAIL level=... reason=..
 `FL12: Present frame=1`. The time spent in checks is not part of the fps values.
 
 `remap` and `stale` look for old CPU cache lines in the readback buffer, which stays mapped. `remap` calls `Unmap` and `Map`
-with a read range before every read. `stale` checks the data from before that `Map` and prints each word that the `Map`
-changed, while the GPU is idle. `changed_without_map` counts the words that already changed in the 20 ms before it.
+with a read range before every read. `stale` gives the checks what the CPU read first and prints every word that was wrong
+then, while the GPU is idle. It reads twice, calls `Map` at once and reads, and does that again after 100 ms:
+
+- `cache`: wrong in both first reads, right after the `Map`. Only the `Map` helped, so it was an old cache line.
+- `late`: still changed in the 100 ms after the `Map`, so the GPU wrote it after the fence.
+- `undecided`: right in the second read without a `Map`: a late write, or the CPU dropped the old line.
 
 ## What each scene proves
 
@@ -69,10 +73,10 @@ Driver with Mesa patches 0001 to 0010, arm64ec exe. Details: `worklogs/g615-dxvk
 
 | GPU | 12_0 | 12_1 | 12_2 |
 |---|---|---|---|
-| Mali-G57 (v9) | pass | pass, about 2 fps | 6 features missing, sampler feedback passes |
+| Mali-G57 (v9) | **fail** at times: `typed_uav_load`, in 2 of 15 checks | pass, about 2 fps; 17.5 fps with driver patch 0012 | 6 features missing, sampler feedback passes |
 | Mali-G615 (v11) | **fail**: `typed_uav_load`, in every run | **fail** in 1 of 2 runs: the first `voxels` check; about 1 fps | 5 features missing, sampler feedback passes |
 
-The cause of the v11 failures is not known yet. It can be the way the test reads results back.
+The cause of the `typed_uav_load` and `voxels` failures is not known yet. It can be the way the test reads results back.
 
 ## Not proven
 

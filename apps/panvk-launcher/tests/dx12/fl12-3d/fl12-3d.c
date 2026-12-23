@@ -247,26 +247,42 @@ static void *map_again(ID3D12Resource *b, SIZE_T size)
     OK(ID3D12Resource_Map(b, 0, &all, &p));
     return p;
 }
-/* The GPU is idle here. "stale" gives the checks the data from before the new Map(). Its last loop also puts the buffer back
- * into the CPU caches, as the check before it does in a normal run. */
+/* The GPU is idle here. "stale" gives the checks what the CPU read first, and tells an old CPU cache line from a GPU write
+ * that lands after the fence. It reads twice, calls Map() at once and reads, waits 100 ms, calls Map() and reads again.
+ *   cache      old in both first reads, right after the Map(): only the Map() helped, not the time
+ *   late       still changed in the 100 ms after the Map()
+ *   undecided  the second read was right without a Map(): a late write, or the CPU dropped the line
+ * The last loop also puts the buffer back into the CPU caches, as the check before it does in a normal run. */
 static void read_again(void)
 {
-    UINT *r = (UINT *)check_map, late = 0, changed = 0;
-    if (remap == 2) {
-        memcpy(r, check_live, CHECKED);
-        Sleep(20); /* a GPU write that lands after the fence shows up without a new Map() */
-        for (UINT i = 0; i < CHECKED / 4; i++) late += r[i] != check_live[i];
-    }
-    check_live = map_again(check_rb, CHECKED);
+    static UINT mapped[CHECKED / 4];
+    static unsigned char moved[CHECKED / 4];
+    UINT *r = (UINT *)check_map, n[3] = { 0 };
+    volatile const UINT *v = check_live;
+    double t;
     if (remap == 1) {
+        check_live = map_again(check_rb, CHECKED);
         memcpy(r, check_live, CHECKED);
         return;
     }
+    for (UINT i = 0; i < CHECKED / 4; i++) r[i] = v[i];
+    for (UINT i = 0; i < CHECKED / 4; i++) moved[i] = v[i] != r[i];
+    t = now();
+    v = check_live = map_again(check_rb, CHECKED);
+    t = now() - t;
+    for (UINT i = 0; i < CHECKED / 4; i++) mapped[i] = v[i];
+    Sleep(100);
+    v = check_live = map_again(check_rb, CHECKED);
     for (UINT i = 0; i < CHECKED / 4; i++) {
-        UINT v = check_live[i];
-        if (r[i] != v && changed++ < 64) printf("FL12: stale byte=%u read=%08x after_map=%08x\n", i * 4, r[i], v);
+        static const char *const kind[3] = { "cache", "undecided", "late" };
+        UINT c = v[i], k = mapped[i] != c ? 2 : moved[i];
+        if (r[i] == c && k != 2) continue;
+        if (n[0] + n[1] + n[2] < 64)
+            printf("FL12: stale byte=%u %s read=%08x after_remap=%08x after_wait=%08x\n", i * 4, kind[k], r[i], mapped[i], c);
+        n[k]++;
     }
-    if (changed || late) printf("FL12: stale words=%u changed_without_map=%u\n", changed, late);
+    if (n[0] + n[1] + n[2])
+        printf("FL12: stale words=%u cache=%u undecided=%u late=%u map_us=%.0f\n", n[0] + n[1] + n[2], n[0], n[1], n[2], t * 1e6);
 }
 static void submit_wait(void)
 {
