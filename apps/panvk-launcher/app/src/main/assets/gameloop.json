@@ -149,6 +149,46 @@
       "okPattern": "^DX12: PASS",
       "failPattern": "^DX12: FAIL"
     },
+    "#dx12official": "Upstream tests for 12_0 and 12_1 (tests/dx12): FAIL also when the level is missing. d3d12tiled PASS = no API error only, check screen.png (red/white checkerboard on blue). vkd3d-tests have no window (noFps) and ignore DX12TEST_SECS; secsEnv marks them as exiting on their own.",
+    "d3d12tiled": {
+      "title": "D3D12 Reserved Resources sample, 12_0 (ARM64EC)",
+      "shortcut": "builtin-d3d12tiled-arm64ec",
+      "env": {
+        "VKD3D_DEBUG": "warn",
+        "VKD3D_SHADER_DEBUG": "warn"
+      },
+      "secsEnv": "DX12TEST_SECS",
+      "firstFramePattern": "^DX12: Present frame=",
+      "okPattern": "^DX12: PASS",
+      "failPattern": "^DX12: FAIL"
+    },
+    "vkd3dtiled": {
+      "title": "vkd3d-proton tests: tiled resources, 12_0 (ARM64EC)",
+      "shortcut": "builtin-vkd3dtiled-arm64ec",
+      "secsEnv": "DX12TEST_SECS",
+      "firstFramePattern": "^DX12: start",
+      "okPattern": "^DX12: PASS",
+      "failPattern": "^DX12: FAIL",
+      "noFps": true
+    },
+    "vkd3drov": {
+      "title": "vkd3d-proton tests: rasterizer ordered views, 12_1 (ARM64EC)",
+      "shortcut": "builtin-vkd3drov-arm64ec",
+      "secsEnv": "DX12TEST_SECS",
+      "firstFramePattern": "^DX12: start",
+      "okPattern": "^DX12: PASS",
+      "failPattern": "^DX12: FAIL",
+      "noFps": true
+    },
+    "vkd3dcons": {
+      "title": "vkd3d-proton tests: conservative rasterization, 12_1 (ARM64EC)",
+      "shortcut": "builtin-vkd3dcons-arm64ec",
+      "secsEnv": "DX12TEST_SECS",
+      "firstFramePattern": "^DX12: start",
+      "okPattern": "^DX12: PASS",
+      "failPattern": "^DX12: FAIL",
+      "noFps": true
+    },
     "#d3dfl": "Feature level tests (tests/dfl, worklogs/g615-dxvk/d3d-feature-levels-2026-10-27): one pass per level. UNSUPPORTED = the device cannot be created at that level (a pass, not a failure); FAIL = a feature the device claims gave a wrong result.",
     "d3d12fl_11_0": {
       "title": "D3D12 feature level 11_0 (ARM64EC)",

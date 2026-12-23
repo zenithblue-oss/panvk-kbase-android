@@ -1,0 +1,76 @@
+d3d12-reserved-resources: PanPlay build of the Microsoft D3D12 Reserved Resources sample (feature level 12_0)
+Staged 2026-12-23. Run on the desktop (x86_64) and in PanPlay on a Mali-G57 and a Mali-G615 (arm64ec):
+worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official
+
+UPSTREAM
+  Microsoft DirectX-Graphics-Samples, Samples/Desktop/D3D12ReservedResources/src
+    https://github.com/microsoft/DirectX-Graphics-Samples
+    commit 0f86e460bec17ed5231549748599a91ca5093132 (2021-07-26), the last revision before the Agility SDK port and
+    the same commit as d3d12-multithreading. Sparse git checkout. Microsoft publishes source only, no exe.
+    Git blob ids: LICENSE b8b569d7746d98d07183806fb4af673fca6dfb57, D3D12ReservedResources.cpp
+    59f96a4fa6adbb2500c8513495bbde4c5aa4f069, shaders.hlsl 725f9f2213ca19e83891f3f3d206ca5b2814f174,
+    D3D12ReservedResources.png 9d4233086ac729095b67a7c9b9b16845bc44a3d5 (source/reference-windows.png).
+  License: MIT, Microsoft Corporation (LICENSE-DirectX-Graphics-Samples.txt).
+  Microsoft DirectXMath, tag jun2026, commit 93e6399d6d15e1e57f80b5cea04d5a8eb892d693, header-only. MIT (LICENSE-DirectXMath.txt).
+
+TOOLS (build host only, not shipped)
+  llvm-mingw 20260922, UCRT, x86_64 Linux host (83924028 B)
+    https://github.com/mstorsjo/llvm-mingw/releases/download/20260922/llvm-mingw-20260922-ucrt-ubuntu-22.04-x86_64.tar.xz
+    sha256 bb7bb7654b33d5aa8712acb837c963b2e0c56352560c76105270a3268c665c21 (matches the GitHub release asset digest)
+  vkd3d 1.19 vkd3d-compiler (HLSL to DXBC SM5.0), https://dl.winehq.org/vkd3d/source/vkd3d-1.19.tar.xz
+    sha256 034613605baab8ba84674f8d272cf22b5e86bc6bc03fc5728ef9bce07308baa6, built by ../scripts/build-vkd3d-compiler.sh
+    (C_INCLUDE_PATH must hold SPIRV-Headers if the host has none).
+
+WHAT IT TESTS
+  A quad is textured with a 256x256 reserved texture (CreateReservedResource) that has 9 mips. Only the visible mip is
+  mapped: UpdateTileMappings maps it to its own heap and unmaps the previous one. Mips 0 and 1 are standard mips (4 tiles
+  and 1 tile on RADV), mips 2-8 are packed. This is the tiled resources part of feature level 12_0.
+
+BUILD
+  1. Copy upstream src/ to <dir>, convert it to LF, then: patch -p1 -d <dir> < source/d3d12reservedresources-panplay.patch
+  2. vkd3d-compiler -x hlsl -b dxbc-tpf -p vs_5_0 -e VSMain -o reserved_VSMain.cso shaders.hlsl
+     vkd3d-compiler -x hlsl -b dxbc-tpf -p ps_5_0 -e PSMain -o reserved_PSMain.cso shaders.hlsl
+  3. MINGW=<llvm-mingw> source/build-d3d12reservedresources.sh <dir> <DirectXMath/Inc> <out> x86_64 arm64ec
+  A clean rebuild from these files gave bit-identical exes.
+
+MODIFICATIONS (all in source/d3d12reservedresources-panplay.patch)
+  - The device is created at feature level 12_0 (upstream: 11_0), and TiledResourcesTier 2 is required (upstream: any
+    tier). If either is missing it prints "DX12: FAIL ..." and exits with 1; upstream shows a message box.
+  - Automatic run: OnUpdate presses the left/right arrow key once a second, mip 8 to 0 and back. One "DX12: mip=" line each.
+  - PanPlayHarness.h: -secs N, -sync N, frame/fps lines, "DX12: PASS" and quit after N seconds (default 30).
+  - A failing HRESULT inside WM_PAINT prints the FAIL line and exits.
+  - Precompiled .cso files instead of D3DCompileFromFile.
+  - Compiler fixes as in d3d12-multithreading (sprintf_s, FileHandle, L#x, max, exact -warp match).
+  The rendering, tile mapping and texture code is unchanged.
+
+RESULT
+  "DX12: PASS" means it created a 12_0 device with tiled tier 2 and ran without an API error. It does NOT check the
+  picture. Look at it: a red and white checkerboard on blue. Mip 8 is plain red, mips 7 and 6 have 2x2
+  and 4x4 cells, mips 5-0 have 8x8 cells that get sharper towards mip 0 (source/reference-radv-mip0.png). A black quad means the tile mapping does not work.
+
+DESKTOP REFERENCE (2026-12-23, Wine 11.23, x86_64 exes only)
+  d3d12.dll and d3d12core.dll: vkd3d-proton 2230755878b01993b4b82d0ac0c0624f3ab4d333, x86_64, built from source.
+  dxgi.dll: official DXVK 3.1.1, https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-3.1.1.tar.gz
+    sha256 40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608
+  RADV (Renoir): PASS, picture correct. NVIDIA GTX 1650 (620.85.02): PASS, picture correct.
+  Negative controls: VKD3D_FEATURE_LEVEL=11_1 gives "DX12: FAIL HRESULT of 0x80070057". A build without the
+  UpdateTileMappings call gives a black quad for every mip.
+
+RUNTIME IMPORTS
+  KERNEL32, USER32, SHELL32, api-ms-win-crt-*, d3d12.dll, dxgi.dll. Console subsystem.
+
+FILES TO BUNDLE (sha256; the two .cso files must sit next to the exe)
+  47bc500deada29e81a07053a1f06c0810f643f70578893bb512a21db76912b10  d3d12-reserved-resources-arm64ec.exe (392192 B)
+  2f43d2b4c867a8d65ebdee555080dbdb1b54d8da2d40dc210ae6d12f0dd47fa8  d3d12-reserved-resources-x86_64.exe (379392 B)
+  93139dfa4b285ebe12aea2426169a339b3deddcddaeb27f63a07a8f09517d683  reserved_PSMain.cso (920 B)
+  42d0fbbacfc8d9581c19d8d795866c3eac35c50201262b43395dbcc882654061  reserved_VSMain.cso (612 B)
+
+FILES HERE (sha256)
+  cf248820bf1178370bb4f1670a59f8748d46bc96d0f64080cd631511c6046409  LICENSE-DirectX-Graphics-Samples.txt (1077 B)
+  c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383  LICENSE-DirectXMath.txt (1141 B)
+  e9e44e687c0c2ec0b28ccf3ea91e95dc1f7ceeeaf9bfbd6af084153decd71866  source/PanPlayHarness.h (4033 B)
+  df5d8dc3479b21ba1ea0fb19f6ce5fdfc4e0551f499de29e8e5d3a53d73cf138  source/build-d3d12reservedresources.sh (1398 B)
+  3be67b7aed4177226cf868cdc3fffcc3c34b9af56f3b8bd09e4a1fb1088bfa59  source/d3d12reservedresources-panplay.patch (12506 B)
+  b798836e35f1b3b60ed0cc809878670f0b608d48bcd84caf61e521c77b845f3d  source/reference-radv-mip0.png (6006 B)
+  bb355fec5c3ab008e6ec8238e0647cbdc68e3b66e23f29c269709edf7ea32c18  source/reference-windows.png (32007 B)
+  3d9d8b3dde87dda391d67e5ac7a6ae80a257ba72ae213d259c29e8ee33aa96b7  source/shaders.hlsl (970 B)

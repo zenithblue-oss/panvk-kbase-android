@@ -1,0 +1,68 @@
+vkd3d-tests: PanPlay build of vkd3d-proton's own D3D12 test program (feature levels 12_0 and 12_1)
+Staged 2026-12-23. Run on the desktop (x86_64) and in PanPlay on a Mali-G57 and a Mali-G615 (arm64ec):
+worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official
+
+UPSTREAM
+  vkd3d-proton, tests/d3d12*.c, https://github.com/HansKristian-Work/vkd3d-proton
+    commit 2230755878b01993b4b82d0ac0c0624f3ab4d333, the commit PanPlay bundles. No test exe is published upstream.
+    Submodules used for headers: khronos/Vulkan-Headers ee2ec5fd83dafce291024683b50dc89219333076,
+    khronos/SPIRV-Headers f88a2d766840fc825af1fc065977953ba1fa4a91.
+  License: LGPL-2.1-or-later (COPYING-vkd3d-proton.txt, LICENSE-LGPL-2.1.txt). Source = the commit above + source/.
+  Shaders: the fxc (DXBC) and dxc (DXIL) blobs that upstream keeps in tests/. Nothing was recompiled.
+
+TOOLS (build host only, not shipped)
+  llvm-mingw 20260922, UCRT, x86_64 Linux host (83924028 B)
+    https://github.com/mstorsjo/llvm-mingw/releases/download/20260922/llvm-mingw-20260922-ucrt-ubuntu-22.04-x86_64.tar.xz
+    sha256 bb7bb7654b33d5aa8712acb837c963b2e0c56352560c76105270a3268c665c21 (matches the GitHub release asset digest)
+  widl from Wine 11.23.
+
+HOW TO RUN
+  vkd3d-tests-<arch>.exe tiled          feature level 12_0: 14 tests: 13 from d3d12_sparse.c, 1 from d3d12_resource.c
+  vkd3d-tests-<arch>.exe rov            feature level 12_1: test_rasterizer_ordered_views_dxbc, _dxil
+  vkd3d-tests-<arch>.exe conservative   feature level 12_1: test_conservative_rasterization_dxbc, _dxil
+  One test: VKD3D_TEST_MATCH=<exact name>, with a group or alone. Part of a name: VKD3D_TEST_FILTER. List: --list-tests.
+  Without a group argument it is the unmodified upstream program (every test, level 11_0 unless --feature-level is given).
+  On the desktop tiled took about 5 s, rov and conservative under 1 s.
+  There is no window. Every check is a GPU readback or an API result.
+
+RESULT LINES
+  DX12: start test=vkd3d-<group> feature_level=<level> TiledResourcesTier= ROVsSupported= ConservativeRasterizationTier=
+  DX12: test <name>
+  <name>:<line>: Test failed: ...                       one line per failed check
+  DX12: PASS test=vkd3d-<group> tests= checks= failures= skipped= todo= bugs=        exit code 0
+  DX12: FAIL test=vkd3d-<group> ...                     exit code 1
+  "DX12: FAIL ... no feature level 12_1 device" comes without a start line. "todo" are known gaps that upstream marks.
+
+BUILD
+  patch -p1 -d <vkd3d-proton> < source/vkd3d-tests-panplay.patch
+  MINGW=<llvm-mingw> source/build-vkd3d-tests.sh <vkd3d-proton> <out> x86_64 arm64ec
+  A clean rebuild gave bit-identical exes.
+
+MODIFICATIONS (source/vkd3d-tests-panplay.patch, tests/d3d12.c only)
+  The group argument, the device and capability check at the group's feature level, and the DX12: lines. No test changed.
+
+DESKTOP REFERENCE (2026-12-23, Wine 11.23, x86_64 exes only)
+  d3d12.dll and d3d12core.dll: vkd3d-proton 2230755878b01993b4b82d0ac0c0624f3ab4d333, x86_64, built from source.
+  dxgi.dll: official DXVK 3.1.1, https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-3.1.1.tar.gz
+    sha256 40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608
+  Checks passed/failed. RADV (Renoir): tiled 19229/0, rov 1599/0, conservative 57/0.
+  NVIDIA GTX 1650 (620.85.02): tiled 19321/0, rov 1599/0, conservative 57/0.
+  Negative controls:
+    VKD3D_DISABLE_EXTENSIONS=VK_EXT_fragment_shader_interlock      rov: FAIL, no feature level 12_1 device
+    VKD3D_DISABLE_EXTENSIONS=VK_EXT_conservative_rasterization     conservative: FAIL, no feature level 12_1 device
+    VKD3D_FEATURE_LEVEL=11_1                                       tiled: FAIL, no feature level 12_0 device
+    build with the rasterizer-ordered bit cleared in the 4 DXBC pixel shaders     rov: 404 of 1599 checks fail
+    build with ConservativeRaster = OFF in the PSOs                               conservative: 4 of 57 checks fail
+
+RUNTIME IMPORTS
+  KERNEL32, VERSION, api-ms-win-core-path-l1-1-0, api-ms-win-crt-*, d3d12.dll, dxgi.dll. Console subsystem.
+
+FILES TO BUNDLE (sha256)
+  10f3bfb6f6652a3ec3ecb5fa0225bb8390a23ccfbfa44b8ac596efa75de062b5  vkd3d-tests-arm64ec.exe (4082688 B)
+  11188fa1c9ae6b5bc104798bf08450a7cdfadcea732343ef5bf52495dcfcaf95  vkd3d-tests-x86_64.exe (3763712 B)
+
+FILES HERE (sha256)
+  f51ad4bf5a3bd2b5f383fe28150b23d01e6f5d7b620b194150e7c6a620c43c1f  COPYING-vkd3d-proton.txt (800 B)
+  dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551  LICENSE-LGPL-2.1.txt (26530 B)
+  efbfa89851011139b5beb2c5bc1fe7f7a7c78d764f1e62d9ca5998419a871a7a  source/build-vkd3d-tests.sh (1766 B)
+  3d720228e660f864cace945735b7f8a9a7ebf50e7ec1733b0200d841c8a75a94  source/vkd3d-tests-panplay.patch (4988 B)

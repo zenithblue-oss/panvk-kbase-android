@@ -258,3 +258,26 @@ The scripts are in `/home/flux/build-cache/dx12-test/scripts/`. Run them under `
 
 The patched trees are in `build/mt/src` and `build/gears/src`, next to the pristine `orig/` copies. The
 patches are `scripts/patches/*.patch` (`diff -ru orig src`; apply with `patch -p1 -d <dir>`).
+
+## 11. Upstream tests for feature levels 12_0 and 12_1 (2026-12-23)
+
+Bundled in `assets/builtin`; sources, licenses and sha256s are in each directory's `SOURCES.txt`. The arm64ec
+exes ran on a Mali-G57 (v9) and a Mali-G615 (v11): `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official`.
+
+| Shortcut and game-loop task | Exe, argument | Needs | Window |
+|---|---|---|---|
+| `d3d12tiled` | `d3d12-reserved-resources` | 12_0, tiled resources tier 2 | yes |
+| `vkd3dtiled` | `vkd3d-tests tiled` | 12_0, tiled resources tier 2 | no |
+| `vkd3drov` | `vkd3d-tests rov` | 12_1 | no |
+| `vkd3dcons` | `vkd3d-tests conservative` | 12_1 | no |
+
+- `reserved_VSMain.cso` and `reserved_PSMain.cso` must sit next to the exe. `BuiltinTests.extract()` copies every
+  file of `assets/builtin` into `files/games/builtin`, so they do.
+- A missing feature level is a FAIL here, unlike the `d3d12fl` tests, which report UNSUPPORTED and pass.
+- `d3d12tiled`: PASS only means that no API call failed. Look at `screen.png`: a red and white checkerboard on blue is
+  correct, a black quad means that the tile mapping does not work.
+- `vkd3d-tests` prints no `Present frame=` line, so `firstFramePattern` is `^DX12: start`. It presents nothing, so its
+  tasks set `"noFps": true`; without it the game loop fails a pass that has no fps data.
+- The tests exit on their own. The game loop stops one that still runs `warmupSec + measureSec + tailSec + 45` seconds
+  after its first line, and reports it as failed.
+- The game loop reports `ok` only for a PASS line, no FAIL line and exit code 0.

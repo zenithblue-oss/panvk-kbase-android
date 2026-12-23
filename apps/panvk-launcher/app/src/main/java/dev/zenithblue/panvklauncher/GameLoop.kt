@@ -470,7 +470,7 @@ object GameLoop {
             test.ok == false -> "test failed: ${test.line}"
             p.task.okPattern != null && test.ok != true -> "no pass line (${p.task.okPattern.pattern})"
             !harnessEnd.get() && code != 0 -> "exit code $code"
-            fps == null -> "no fps data in the window (no frames ${cfg.warmupSec}-${cfg.warmupSec + cfg.measureSec} s after the first)"
+            fps == null && !p.task.noFps -> "no fps data in the window (no frames ${cfg.warmupSec}-${cfg.warmupSec + cfg.measureSec} s after the first)"
             else -> null
         }
         r.put("status", if (reason == null) "ok" else "fail")

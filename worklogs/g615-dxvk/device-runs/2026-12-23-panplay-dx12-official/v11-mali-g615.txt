@@ -1,0 +1,66 @@
+== fl12_0_exec.log (driver d587f158)
+INFO device Mali-G615 MC6, id 0xb8a31030, driver panvk Mesa 27.0.0-devel (git-3d8cf514ed, 2026-12-23), apiVersion 1.4.370
+SUMMARY pass=50 fail=0 skip=0
+== fl12_1_exec.log (driver d587f158)
+INFO device Mali-G615 MC6, id 0xb8a31030, driver panvk Mesa 27.0.0-devel (git-3d8cf514ed, 2026-12-23), apiVersion 1.4.370
+SUMMARY pass=46 fail=0 skip=0
+== wait-latency-drv-all-0007.log (driver d587f158)
+BENCH wait_latency threads=1 waits=4852 median_ms=0.976 p95_ms=1.400 p99_ms=1.762 max_ms=3.151 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=970
+BENCH wait_latency threads=2 waits=6654 median_ms=1.172 p95_ms=1.647 p99_ms=1.902 max_ms=4.385 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=664
+BENCH wait_latency threads=4 waits=9844 median_ms=1.389 p95_ms=1.697 p99_ms=1.934 max_ms=7.134 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=492
+== wait-latency-drv-all.log (driver d1f02b70)
+BENCH wait_latency threads=1 waits=4816 median_ms=0.973 p95_ms=1.442 p99_ms=1.831 max_ms=2.605 near_20ms=0 over_25ms=0 slow_per_s=0.00 rounds_per_s=963
+BENCH wait_latency threads=2 waits=586 median_ms=4.530 p95_ms=20.454 p99_ms=20.801 max_ms=24.487 near_20ms=230 over_25ms=0 slow_per_s=45.83 rounds_per_s=58
+BENCH wait_latency threads=4 waits=972 median_ms=4.636 p95_ms=20.495 p99_ms=20.746 max_ms=24.148 near_20ms=451 over_25ms=0 slow_per_s=90.04 rounds_per_s=49
+== PanPlay 01-d3d12tiled-fl12 (driver d587f158)
+DX12: start test=d3d12-reserved-resources secs=14 sync=0 1280x720
+DX12: PASS test=d3d12-reserved-resources frames=6216 secs=14.0 fps=443.9 startup=0.9
+== PanPlay 02-vkd3dtiled-fl12 (driver d587f158)
+DX12: start test=vkd3d-tiled feature_level=12_0 TiledResourcesTier=2 ROVsSupported=1 ConservativeRasterizationTier=1
+DX12: test test_create_reserved_resource
+DX12: test test_get_resource_tiling
+test_get_resource_tiling:219:test 28: Test skipped: Tiled resources tier 3 not supported.
+test_get_resource_tiling:219:test 29: Test skipped: Tiled resources tier 3 not supported.
+test_get_resource_tiling:219:test 30: Test skipped: Tiled resources tier 3 not supported.
+test_get_resource_tiling:219:test 31: Test skipped: Tiled resources tier 3 not supported.
+test_get_resource_tiling:219:test 58: Test skipped: Tiled resources tier 4 not supported.
+DX12: test test_update_tile_mappings
+test_update_tile_mappings:1193: Test skipped: Tiled resources tier 3 not supported.
+test_update_tile_mappings:1277: Test skipped: Tiled resources tier 4 not supported.
+DX12: test test_update_tile_mappings_remap_vmem
+DX12: test test_update_tile_mappings_remap_smem
+DX12: test test_copy_tiles
+DX12: test test_buffer_feedback_instructions_sm51
+DX12: test test_buffer_feedback_instructions_dxil
+DX12: test test_texture_feedback_instructions_sm51
+DX12: test test_texture_feedback_instructions_dxil
+DX12: test test_sparse_buffer_memory_lifetime
+DX12: test test_sparse_depth_stencil_rendering
+DX12: test test_reserved_resource_mapping
+DX12: test test_sparse_default_mapping
+DX12: PASS test=vkd3d-tiled tests=14 checks=19049 failures=0 skipped=7 todo=260 bugs=0
+== PanPlay 03-vkd3drov-fl12 (driver d587f158)
+DX12: start test=vkd3d-rov feature_level=12_1 TiledResourcesTier=2 ROVsSupported=1 ConservativeRasterizationTier=1
+DX12: test test_rasterizer_ordered_views_dxbc
+DX12: test test_rasterizer_ordered_views_dxil
+DX12: PASS test=vkd3d-rov tests=2 checks=1599 failures=0 skipped=0 todo=0 bugs=0
+== PanPlay 04-vkd3dcons-fl12 (driver d587f158)
+DX12: start test=vkd3d-conservative feature_level=12_1 TiledResourcesTier=2 ROVsSupported=1 ConservativeRasterizationTier=1
+DX12: test test_conservative_rasterization_dxbc
+test_conservative_rasterization_dxbc:5527:Test 2: Test skipped: Conservative rasterization tier 3 not supported.
+DX12: test test_conservative_rasterization_dxil
+test_conservative_rasterization_dxil:5527:Test 2: Test skipped: Conservative rasterization tier 3 not supported.
+DX12: PASS test=vkd3d-conservative tests=2 checks=53 failures=0 skipped=2 todo=0 bugs=0
+== PanPlay 05-d3d12fl_12_0-fl12 (driver d587f158)
+D3DFL: caps created=12_1 reported_max=0xc100 sm=6.8 binding_tier=3 tiled_tier=2 conservative_tier=1 rov=1 typed_uav_load=1 logic_op=1
+D3DFL: feature level=12_0 typed_uav_load PASS RWTexture2D<float4> R8G8B8A8_UNORM load*2+bias: 8090c0a0 (want ~8090c0a0), 0/64 wrong
+D3DFL: feature level=12_0 binding_tier2 PASS tier 3: t0 at index 999999 of a 1000000 heap, u0..u63 table at 999900: u0=42 u63=43 (want 42, 43)
+D3DFL: feature level=12_0 tiled_tier2 PASS mapped tile: 0x1234 (want 0x1234), unmapped tile: 0 (want 0: writes dropped, reads zero)
+D3DFL: level 12_0 PASS pass=3 fail=0 unsupported=0 reported=0 device created at 12_0
+D3DFL: PASS api=d3d12 level=12_0 created typed_uav_load:PASS,binding_tier2:PASS,tiled_tier2:PASS frames=13973 secs=14.0 fps=997.9 startup=0.7
+== PanPlay 06-d3d12fl_12_1-fl12 (driver d587f158)
+D3DFL: caps created=12_1 reported_max=0xc100 sm=6.8 binding_tier=3 tiled_tier=2 conservative_tier=1 rov=1 typed_uav_load=1 logic_op=1
+D3DFL: feature level=12_1 rov PASS 3 ordered read-modify-writes per pixel: 4096/4096 px = 18 (centre 18)
+D3DFL: feature level=12_1 conservative PASS sub-pixel triangle off the pixel centre: 1 PS invocations conservative (want >= 1), 0 normal (want 0), tier 1
+D3DFL: level 12_1 PASS pass=2 fail=0 unsupported=0 reported=0 device created at 12_1
+D3DFL: PASS api=d3d12 level=12_1 created rov:PASS,conservative:PASS frames=15560 secs=14.0 fps=1111.3 startup=6.1

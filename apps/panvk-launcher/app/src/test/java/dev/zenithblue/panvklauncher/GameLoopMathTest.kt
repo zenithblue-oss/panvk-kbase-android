@@ -17,7 +17,7 @@ class GameLoopMathTest {
 
     @Test fun shippedConfigScenarios() {
         val c = cfg()
-        assertEquals((1..9).toList(), c.scenarios.keys.sorted())
+        assertEquals((1..11).toList(), c.scenarios.keys.sorted())
         assertEquals(20, c.warmupSec); assertEquals(60, c.measureSec); assertEquals(88, c.testSecs)
         assertEquals("bundled", c.driver)
         fun labels(n: Int) = GameLoopMath.passes(c, n).map { it.label }
@@ -65,6 +65,18 @@ class GameLoopMathTest {
         // The cube's PASS line has no fps or startup field.
         val cube = GameLoopMath.parseTest(cfg().tasks.getValue("d3d11"), sequenceOf("CUBE: PASS api=d3d11 frames=3912"))
         assertNull(cube.fps); assertNull(cube.startupSec)
+    }
+
+    @Test fun officialD3d12Tests() {
+        val tasks = cfg().tasks
+        for (id in listOf("d3d12tiled", "vkd3dtiled", "vkd3drov", "vkd3dcons")) assertEquals("builtin-$id-arm64ec", tasks.getValue(id).shortcut)
+        assertFalse(tasks.getValue("d3d12tiled").noFps)
+        // vkd3d-tests have no window: "start" stands in for the first frame, and no fps data is needed to pass.
+        val t = tasks.getValue("vkd3drov")
+        assertTrue(t.noFps)
+        assertTrue(t.firstFramePattern!!.containsMatchIn("DX12: start test=vkd3d-rov feature_level=12_1 TiledResourcesTier=3"))
+        assertEquals(true, GameLoopMath.parseTest(t, sequenceOf("DX12: PASS test=vkd3d-rov tests=2 checks=1599 failures=0 skipped=0 todo=0 bugs=0")).ok)
+        assertEquals(false, GameLoopMath.parseTest(t, sequenceOf("DX12: FAIL test=vkd3d-rov no feature level 12_1 device")).ok)
     }
 
     @Test fun featureLevelPatterns() {
@@ -119,13 +131,13 @@ class GameLoopMathTest {
             "envSets":{"d114":{"driver":"r114","env":{}},"short":{"env":{"DXCUBE_SECS":"12"}}},
             "scenarios":{"2":{"name":"d3d9","tasks":["d3d9"],"envSets":["default","d114","short"]}}}"""))
         val c = GameLoopMath.parseConfig(j)
-        assertEquals(mapOf("r114" to "drivers/114.so"), c.installDrivers); assertEquals(1, c.mapsSnapshotSec)
+        assertEquals(cfg().installDrivers + ("r114" to "drivers/114.so"), c.installDrivers); assertEquals(1, c.mapsSnapshotSec)
         val p = GameLoopMath.passes(c, 2)
         assertEquals("", p[0].envSet.driver); assertEquals("r114", p[1].envSet.driver)
         // An env set that sets the test's run time keeps it; the others get the window's.
         assertEquals("88", GameLoopMath.passEnv(c, p[0], null)["DXCUBE_SECS"])
         assertEquals("12", GameLoopMath.passEnv(c, p[2], null)["DXCUBE_SECS"])
-        assertEquals(0, cfg().mapsSnapshotSec); assertTrue(cfg().installDrivers.isEmpty())
+        assertEquals(0, cfg().mapsSnapshotSec); assertEquals(setOf("ab-116"), cfg().installDrivers.keys)
         try { GameLoopMath.parseConfig(GameLoopMath.merge(asset(), JSONObject("""{"installDrivers":{"../x":"a.so"}}"""))); fail() }
         catch (_: IllegalArgumentException) {}
     }
@@ -139,7 +151,7 @@ class GameLoopMathTest {
         bad("""{"tasks":{"a":{"shortcut":"x"}},"scenarios":{"1":{"tasks":["a"],"envSets":["nope"]}}}""")
         bad("""{"tasks":{"a":{}},"scenarios":{"1":{"tasks":["a"]}}}""")
         bad("""{"tasks":{"a":{"shortcut":"x"}},"scenarios":{}}""")
-        try { GameLoopMath.passes(cfg(), 10); fail() } catch (_: IllegalArgumentException) {}
+        try { GameLoopMath.passes(cfg(), 12); fail() } catch (_: IllegalArgumentException) {}
     }
 
     // Lines written by the csf-v11 233 counter in its host test (60, 30 and 45 fps, a 100 ms stall, two swapchains).

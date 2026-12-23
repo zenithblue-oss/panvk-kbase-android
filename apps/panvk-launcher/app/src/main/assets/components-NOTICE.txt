@@ -66,5 +66,19 @@ vkd3d-proton gears demo (vkd3d-gears-x86_64.exe, vkd3d-gears-arm64ec.exe)
   license texts (LGPL-2.1, glxgears MIT) are in tests/dx12/vkd3d-gears of the PanVK repository. Built with
   llvm-mingw 20260922.
 
+D3D12 Reserved Resources sample (d3d12-reserved-resources-x86_64.exe, d3d12-reserved-resources-arm64ec.exe,
+reserved_VSMain.cso, reserved_PSMain.cso)
+  License: MIT, Copyright (c) Microsoft Corporation (same text as the D3D12 Multithreading sample above).
+  Source: https://github.com/microsoft/DirectX-Graphics-Samples commit 0f86e460bec17ed5231549748599a91ca5093132
+  (Samples/Desktop/D3D12ReservedResources), with DirectXMath (MIT, tag jun2026, 93e6399d6d15e1e57f80b5cea04d5a8eb892d693)
+  and the PanPlay patch tests/dx12/d3d12-reserved-resources/source/d3d12reservedresources-panplay.patch. Shaders
+  compiled to DXBC with vkd3d-compiler 1.19 (build tool only). Built with llvm-mingw 20260922 (libc++/libunwind
+  statically linked, Apache-2.0 WITH LLVM-exception).
+
+vkd3d-proton test program (vkd3d-tests-x86_64.exe, vkd3d-tests-arm64ec.exe)
+  License: LGPL-2.1-or-later. Source: https://github.com/HansKristian-Work/vkd3d-proton commit
+  2230755878b01993b4b82d0ac0c0624f3ab4d333 (tests/), plus the PanPlay patch (tests/d3d12.c only). The patch, the build
+  script and the license text are in tests/dx12/vkd3d-tests of the PanVK repository. Built with llvm-mingw 20260922.
+
 For any LGPL/GPL component above, the corresponding source is available from the listed upstream at the
 listed revision.

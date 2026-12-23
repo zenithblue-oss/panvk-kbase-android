@@ -448,7 +448,11 @@ object BuiltinTests {
         listOf("d3d8", "Cube · D3D8", "dxcube8", ""), listOf("d3d9", "Cube · D3D9", "dxcube", "d3d9"),
         listOf("d3d10", "Cube · D3D10", "dxcube", "d3d10"), listOf("d3d11", "Cube · D3D11", "dxcube", "d3d11"),
         listOf("d3d12", "D3D12 · SquidRoom", "d3d12-multithreading", ""), listOf("d3d12gears", "D3D12 · Gears", "vkd3d-gears", ""),
-        listOf("d3d12fl", "D3D12 · Feature levels", "d3d12fl", ""), listOf("d3d11fl", "D3D11 · Feature levels", "d3d11fl", "")
+        listOf("d3d12fl", "D3D12 · Feature levels", "d3d12fl", ""), listOf("d3d11fl", "D3D11 · Feature levels", "d3d11fl", ""),
+        listOf("d3d12tiled", "D3D12 · Reserved resources (12_0)", "d3d12-reserved-resources", ""),
+        listOf("vkd3dtiled", "D3D12 · Tiled tests (12_0)", "vkd3d-tests", "tiled"),
+        listOf("vkd3drov", "D3D12 · ROV tests (12_1)", "vkd3d-tests", "rov"),
+        listOf("vkd3dcons", "D3D12 · Conservative raster tests (12_1)", "vkd3d-tests", "conservative")
     )
 
     fun isBuiltin(s: Shortcut) = s.id.startsWith("builtin-")

@@ -17,7 +17,7 @@ import org.json.JSONObject
  *                                 drivers/<id> before the passes, for env sets that name them,
  *   mapsSnapshotSec               every N s, /proc/<pid>/maps of the game processes that mapped a Vulkan driver
  *                                 into the pass dir (maps-<pid>.txt; 0 = off), for symbolizing crash addresses,
- *   tasks {id: {title, shortcut, env, secsEnv, firstFramePattern, okPattern, failPattern}},
+ *   tasks {id: {title, shortcut, env, secsEnv, firstFramePattern, okPattern, failPattern, noFps}},
  *   scenarios {"1".."N": {name, tasks [..], envSets [..] (default ["default"])}}.
  * A scenario runs, for each task in order, one pass per env set in order. Scenario numbers are 1..N without gaps
  * (Firebase runs --scenario-numbers out of com.google.test.loops = N, which the build takes from this file).
@@ -31,7 +31,9 @@ object GameLoopMath {
         val secsEnv: String,
         /** Test stdout line that marks its first frame (else: the driver fps log appearing). */
         val firstFramePattern: Regex?,
-        val okPattern: Regex?, val failPattern: Regex?
+        val okPattern: Regex?, val failPattern: Regex?,
+        /** Test without a window: missing fps data is not a failure. */
+        val noFps: Boolean = false
     )
 
     data class Scenario(val number: Int, val name: String, val tasks: List<String>, val envSets: List<String>)
@@ -101,7 +103,7 @@ object GameLoopMath {
                 tasks[k] = Task(
                     k, t.optString("title", k), sc, strMap(t.optJSONObject("env")), t.optString("secsEnv", ""),
                     regex(t.optString("firstFramePattern", "")), regex(t.optString("okPattern", "")),
-                    regex(t.optString("failPattern", ""))
+                    regex(t.optString("failPattern", "")), t.optBoolean("noFps")
                 )
             }
         }
