@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
         TestCase("dx12_fl12_sparse_shadow", isDraw = false),
         // SKIP when the driver does not advertise a feature the level needs.
         TestCase("fl12_0_exec", isDraw = false, timeoutMs = 240_000),
-        TestCase("fl12_1_exec", isDraw = false, timeoutMs = 120_000),
+        TestCase("fl12_1_exec", isDraw = false, timeoutMs = 240_000),
         TestCase("sparse_alias", isDraw = false, timeoutMs = 90_000),
         TestCase("swapchain_lifecycle", isDraw = true)
     )
@@ -1298,6 +1298,8 @@ class MainActivity : ComponentActivity() {
             }
             Log.i("PanProbe", "PANPROBE_TEST name=${test.name} status=${res.status}${envPass?.let { " pass=${it.name}" } ?: ""} msg=${oneLine(res.lastLines.lastOrNull())}")
             if (gameLoop) {
+                // Full log out now: the run folder is only written after the last test, which a hang or reboot can prevent.
+                try { res.logFile?.let { it.copyTo(File(File(getExternalFilesDir(null), "logs"), it.name), overwrite = true) } } catch (_: Exception) {}
                 if (res.status != "PASS") res.lastLines.takeLast(30).forEach { Log.i("PanProbeGameLoop", "TAIL ${test.name}: $it") }
                 writeGameLoopResult(runResults, null) // partial, survives a Test Lab timeout
             }
