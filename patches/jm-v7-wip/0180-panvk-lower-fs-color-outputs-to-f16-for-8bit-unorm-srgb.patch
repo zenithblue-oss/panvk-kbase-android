@@ -1,4 +1,4 @@
-From 8ef84fa5500f5b6860bf180107efd4ba97264942 Mon Sep 17 00:00:00 2001
+From 211cb1c7a873ecad8c950bae92e140f6886862fb Mon Sep 17 00:00:00 2001
 From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 01:52:28 +0200
 Subject: [PATCH] panvk: lower FS color outputs to f16 for 8-bit UNORM/SRGB
@@ -6,7 +6,7 @@ Subject: [PATCH] panvk: lower FS color outputs to f16 for 8-bit UNORM/SRGB
 
 When every color attachment in a graphics pipeline is a plain UNORM or
 SRGB format with at most 8 bits per channel, convert float32 fragment
-outputs (FRAG_RESULT_DATA0+) to float16 (nir_f2f16_rtne) before
+outputs (FRAG_RESULT_DATA0+) to float16 (nir_fsat + nir_f2f16_rtne) before
 pan_nir_lower_fs_outputs(). Because f16 retains 11 mantissa bits, the
 stored 8-bit value differs by at most 1 LSB (0 LSB diff measured across
 4.19M bytes on Mali-G610 MC4) while halving BLEND staging registers.
@@ -20,11 +20,11 @@ Measured A-B-B-A on Mali-G610 MC4 (v10 CSF, 1024x1024, 64 blended draws):
 - blend, shader_arith, tessellation, submit_stress, vk_opaque_fd_test,
   bc_decode and bc_verify.py: PASS, 0 GPU faults.
 ---
- src/panfrost/vulkan/panvk_vX_shader.c | 64 ++++++++++++++++++++++++++-
- 1 file changed, 63 insertions(+), 1 deletion(-)
+ src/panfrost/vulkan/panvk_vX_shader.c | 69 ++++++++++++++++++++++++++-
+ 1 file changed, 68 insertions(+), 1 deletion(-)
 
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 78730884..2acbf207 100644
+index 78730884..112343e5 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -29,7 +29,6 @@
@@ -65,7 +65,7 @@ index 78730884..2acbf207 100644
  static struct spirv_to_nir_options
  panvk_get_spirv_options(UNUSED struct vk_physical_device *vk_pdev,
                          UNUSED mesa_shader_stage stage,
-@@ -2668,6 +2676,52 @@ panvk_v7_lower_fs_prim_id(nir_builder *b, nir_intrinsic_instr *intr,
+@@ -2668,6 +2676,57 @@ panvk_v7_lower_fs_prim_id(nir_builder *b, nir_intrinsic_instr *intr,
  }
  #endif
  
@@ -110,7 +110,12 @@ index 78730884..2acbf207 100644
 +      return false;
 +
 +   b->cursor = nir_before_instr(&intr->instr);
-+   nir_src_rewrite(&intr->src[0], nir_f2f16_rtne(b, intr->src[0].ssa));
++   /* Clamp to [0, 1] before narrowing so values > 65504.0 (or < -65504.0)
++    * cannot overflow f16 to +/-Inf and produce NaN when blended with 0.0
++    * (UNORM/SRGB outputs are clamped to [0, 1] by the Vulkan spec prior to
++    * blending). */
++   nir_def *clamped = nir_fsat(b, intr->src[0].ssa);
++   nir_src_rewrite(&intr->src[0], nir_f2f16_rtne(b, clamped));
 +   nir_intrinsic_set_src_type(intr, nir_type_float16);
 +   return true;
 +}
@@ -118,7 +123,7 @@ index 78730884..2acbf207 100644
  static void
  panvk_hash_state(struct vk_physical_device *device,
                   const struct vk_graphics_pipeline_state *state,
-@@ -2747,6 +2801,11 @@ panvk_hash_state(struct vk_physical_device *device,
+@@ -2747,6 +2806,11 @@ panvk_hash_state(struct vk_physical_device *device,
        if (state->ial)
           _mesa_blake3_update(&blake3_ctx, state->ial, sizeof(*state->ial));
  
@@ -130,7 +135,7 @@ index 78730884..2acbf207 100644
        bool depth_bounds = panvk_depth_bounds_lowered(enabled_features, state);
        _mesa_blake3_update(&blake3_ctx, &depth_bounds, sizeof(depth_bounds));
  #if PAN_ARCH >= 9
-@@ -6079,6 +6138,9 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -6079,6 +6143,9 @@ panvk_compile_shader(struct panvk_device *dev,
  
        nir_assign_io_var_locations(nir, nir_var_shader_out);
        panvk_lower_nir_io(nir);
