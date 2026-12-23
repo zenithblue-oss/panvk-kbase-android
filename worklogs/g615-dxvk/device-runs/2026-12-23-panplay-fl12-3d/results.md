@@ -135,9 +135,14 @@ data before and after it. Test exe with these arguments: sha256 `3de9bb0c`.
 | `remap`, 20 s, three runs in turn with these | `7552a352` | 0 in all 15 checks |
 | `stale`, 12 s | `e272de5b` | 96 in one check; `Map` changed 96 words |
 | `stale`, 20 s, two runs | `7552a352` | 0, but the first `tiles` check fails (256 and 72 samples); `Map` changed 512 and 144 words |
+| `stale`, 20 s, exe `2fb19140` | `7552a352` | 0, but the first `tiles` check fails (40 samples); 80 words: 64 `cache`, 16 `undecided`, 0 `late` |
 
 All printed old words were 0. This fits a stale CPU cache, but does not prove it: without an argument only 2 of 15 checks failed,
 so 15 good checks with `remap` can still be luck (about 1 in 9). A GPU write that comes late is not ruled out.
+
+Exe `2fb19140` reads twice, calls `Map` and reads a third time, waits 100 ms, calls `Map` and reads a fourth time. This run does
+not decide the question either: the first two reads come right after each other, so a GPU write that lands between the second and
+the third read also counts as `cache`. The 64 printed words fill four whole, aligned 64-byte blocks, all with the old value 0.
 
 ## v9: Bindless Sponza
 
