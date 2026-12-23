@@ -1,0 +1,129 @@
+Subject: [PATCH] panvk/jm: cut the fragment job of a pass without attachments
+
+Without render targets vkd3d-proton begins rendering with the maximum
+framebuffer as the render area, 16384x16384 on v6 to v9. The fragment job then
+visits 1,048,576 tiles, also when the draws only touch 48x48 pixels. On a
+Mali-G57 such passes take about 490 ms, whatever they draw.
+
+A pass without attachments has nothing to load, clear or store, so only tiles
+that a draw can touch matter. The draws of the pass now add up their scissor
+boxes, and the fragment job covers that area. Passes with attachments are
+unchanged. If every scissor is empty, the whole render area is used as before.
+v10 and later are unchanged.
+
+PANVK_JM_DRAW_AREA=0 turns it off.
+
+Tested GPU: none yet. Not compiled yet.
+Validation test: fl12-3d 12_1, time of the voxelize pass
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -99,6 +99,11 @@
+ #if PAN_ARCH < 10
+       bool needs_load;
+       bool needs_store;
++      /* What the draws of a pass without attachments can touch, max
++       * exclusive. Empty: max_x is 0. */
++      struct {
++         uint32_t min_x, min_y, max_x, max_y;
++      } draw_area;
+ #endif
+    } fb;
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -62,6 +62,40 @@
+       (void)0;
+    }
+    return v;
++}
++
++/* Without attachments the render area can be the maximum framebuffer
++ * (vkd3d-proton), so the fragment job is cut to the draws. */
++static void
++panvk_add_draw_area(struct panvk_cmd_buffer *cmdbuf)
++{
++   struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++   const struct vk_dynamic_graphics_state *dyns =
++      &cmdbuf->vk.dynamic_graphics_state;
++
++   if (render->bound_attachments || dyns->rs.rasterizer_discard_enable)
++      return;
++
++   /* The scissors alone, a superset of what the tiler gets. */
++   for (uint32_t i = 0; i < dyns->vp.scissor_count; i++) {
++      const VkRect2D *sc = &dyns->vp.scissors[i];
++      const uint32_t x0 = MIN2(sc->offset.x, render->fb.layout.width_px);
++      const uint32_t y0 = MIN2(sc->offset.y, render->fb.layout.height_px);
++      const uint32_t x1 =
++         MIN2((uint64_t)x0 + sc->extent.width, render->fb.layout.width_px);
++      const uint32_t y1 =
++         MIN2((uint64_t)y0 + sc->extent.height, render->fb.layout.height_px);
++
++      if (x0 >= x1 || y0 >= y1)
++         continue;
++      const bool first = render->fb.draw_area.max_x == 0;
++      render->fb.draw_area.min_x =
++         first ? x0 : MIN2(render->fb.draw_area.min_x, x0);
++      render->fb.draw_area.min_y =
++         first ? y0 : MIN2(render->fb.draw_area.min_y, y0);
++      render->fb.draw_area.max_x = MAX2(render->fb.draw_area.max_x, x1);
++      render->fb.draw_area.max_y = MAX2(render->fb.draw_area.max_y, y1);
++   }
+ }
+ 
+ #if PAN_ARCH != 9
+@@ -1439,6 +1473,8 @@
+ panvk_draw_prepare_viewport(struct panvk_cmd_buffer *cmdbuf,
+                             struct panvk_draw_data *draw)
+ {
++   panvk_add_draw_area(cmdbuf);
++
+    /* When rasterizerDiscardEnable is active, it is allowed to have viewport and
+     * scissor disabled.
+     * As a result, we define an empty one.
+@@ -4898,6 +4934,7 @@
+       cfg.address = batch->tiler.ctx.valhall.desc;
+    }
+    v9_emit_scissor(cmdbuf, pan_section_ptr(job.cpu, MALLOC_VERTEX_JOB, SCISSOR));
++   panvk_add_draw_area(cmdbuf);
+    pan_section_pack(job.cpu, MALLOC_VERTEX_JOB, PRIMITIVE_SIZE, cfg) {
+       cfg.fixed_sized = rs->line.width;
+    }
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -50,6 +50,9 @@
+ #endif
+ #define fprintf(f, ...) (((f) == stderr && !panvk_trace_on_()) ? 0 : fprintf(f, __VA_ARGS__))
+ /* ---- end gate ---- */
++
++/* 0: a pass without attachments runs the tiles of its whole render area */
++DEBUG_GET_ONCE_BOOL_OPTION(jm_draw_area, "PANVK_JM_DRAW_AREA", true)
+ 
+ static VkResult
+ panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd)
+@@ -296,7 +299,18 @@
+       /* At this point, we should know sample count and the tile size should
+        * have been calculated
+        */
+-      const struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++      struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++
++      /* Nothing to load, clear or store: only the draws matter. */
++      if (debug_get_option_jm_draw_area() && !render->bound_attachments &&
++          render->fb.draw_area.max_x) {
++         render->fb.layout.render_area_px = render->fb.layout.tiling_area_px =
++            pan_fb_bbox_from_xywh(
++               render->fb.draw_area.min_x, render->fb.draw_area.min_y,
++               render->fb.draw_area.max_x - render->fb.draw_area.min_x,
++               render->fb.draw_area.max_y - render->fb.draw_area.min_y);
++      }
++
+       assert(render->fb.layout.sample_count > 0);
+       assert(render->fb.layout.tile_size_px > 0);
+ 

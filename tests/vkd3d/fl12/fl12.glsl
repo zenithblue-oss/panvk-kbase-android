@@ -145,11 +145,12 @@ void main()
    c = unpackUnorm4x8(draw + 1u);
 }
 #endif
-#ifdef ZS_READ_FS /* red = depth * 64, green = stencil */
+#ifdef ZS_READ_FS /* red = depth * 64, green = stencil, blue = draw + 1 */
 layout(input_attachment_index = 0, binding = 0) uniform subpassInput zin;
 layout(input_attachment_index = 1, binding = 1) uniform usubpassInput sten;
 layout(location = 0) out vec4 c;
-void main() { c = unpackUnorm4x8(uint(subpassLoad(zin).r * 64.0 + 0.5) | subpassLoad(sten).r << 8); }
+layout(push_constant) uniform P { float z; uint draw; };
+void main() { c = unpackUnorm4x8(uint(subpassLoad(zin).r * 64.0 + 0.5) | subpassLoad(sten).r << 8 | (draw + 1u) << 16); }
 #endif
 #ifdef GRAD /* i-th input {dx, dy, clamp}: o[3i] SampleGrad, o[3i+1] with min LOD clamp, o[3i+2] the same + feedback */
 layout(local_size_x = 1) in;

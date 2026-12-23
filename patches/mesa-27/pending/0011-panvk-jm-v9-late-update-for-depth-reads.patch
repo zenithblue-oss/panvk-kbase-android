@@ -1,0 +1,48 @@
+Subject: [PATCH] panvk/jm: update depth late on v9 when the shader reads it
+
+A fragment shader without early_fragment_tests that reads the depth or
+stencil attachment (input attachment or tile image) must see the value from
+before its own write. The v9 draw path updated depth and stencil early unless
+the shader changes coverage or depth, so the shader could read what it writes
+itself. On a Mali-G57 it read 16/64 instead of 32/64, and stencil 19 instead
+of 18.
+
+Such shaders now get a late update, as pan_earlyzs.c already gives v6, v7 and
+v10 to v14. The pixel kill is unchanged. Discard, coverage and depth writes
+and alpha to coverage already made the update late. Occlusion queries follow
+the update and count the same samples.
+
+This also covers shaders that only read. pan_earlyzs.c allows an early update
+for them only on v10, which has a read-only mode for it. It may explain the
+reads of 0 after a barrier inside the pass, but that is not proven.
+
+Tested GPU: none yet. Not compiled yet.
+Validation test: tests/vkd3d/fl12/fl12_0_exec.c, depth.input_attachment
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -4953,6 +4953,12 @@
+          const bool late_kill = late_zs ||
+             (!force_early && !fs->info.fs.early_fragment_tests &&
+              fs->info.writes_global);
++         /* A shader that reads the tile depth or stencil must not see its own
++          * write, see pan_earlyzs.c. */
++         const bool late_update = late_zs ||
++            (!force_early && !fs->info.fs.early_fragment_tests &&
++             (z_attachment_read(fs, &dyns->ial) ||
++              s_attachment_read(fs, &dyns->ial)));
+          if (panvk_skip_fs(fs->info.work_reg_count, fs->info.tls_size)) {
+             cfg.flags_0.cull_front_face = true;
+             cfg.flags_0.cull_back_face = true;
+@@ -4960,7 +4966,7 @@
+          cfg.flags_0.pixel_kill_operation =
+             late_kill ? MALI_PIXEL_KILL_FORCE_LATE : MALI_PIXEL_KILL_FORCE_EARLY;
+          cfg.flags_0.zs_update_operation =
+-            late_zs ? MALI_PIXEL_KILL_FORCE_LATE : MALI_PIXEL_KILL_FORCE_EARLY;
++            late_update ? MALI_PIXEL_KILL_FORCE_LATE : MALI_PIXEL_KILL_FORCE_EARLY;
+          /* Depth bounds emulation (csf-v11 092/116): the lowered FS reads the
+           * tile depth and clears SampleMask bits outside the bounds, which
+           * already makes ZS late without EarlyFragmentTests. With them, an

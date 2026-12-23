@@ -1598,6 +1598,7 @@ zs_input(const char *name, int write_z, int write_s, VkFormat f, PFN_vkCmdSetRen
                                     .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
                                     .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
    VkRenderingAttachmentInfo za = ca;
+   ca.clearValue.color.float32[2] = 1.0f; /* blue 255: no draw wrote the pixel */
    za.imageView = v[2];
    za.clearValue.depthStencil = (VkClearDepthStencilValue){ 0.5f, 17 };
    const VkRect2D all = { { 0, 0 }, { ZDIM, ZDIM } }, right = { { ZDIM / 2, 0 }, { ZDIM / 2, ZDIM } };
@@ -1632,10 +1633,34 @@ zs_input(const char *name, int write_z, int write_s, VkFormat f, PFN_vkCmdSetRen
    char msg[200] = "";
    for (uint32_t i = 0; i < ZDIM * ZDIM; i++) {
       const uint32_t draw = i % ZDIM >= ZDIM / 2, z = draw && write_z ? 16 : 32, s = draw && write_s ? 18 : 17, got = out.map[i];
-      if (got != (z | s << 8) && !bad++)
+      if (got != (z | s << 8 | (draw + 1) << 16) && !bad++)
          snprintf(msg, sizeof(msg), "pixel %u,%u, draw %u: read depth %u/64 stencil %u, want %u/64 and %u%s", i % ZDIM, i / ZDIM,
-                  draw, got & 0xff, got >> 8, z, s,
-                  got == ((write_z ? z / 2 : z) | (write_s ? s + 1 : s) << 8) ? ": what this fragment writes" : "");
+                  draw, got & 0xff, got >> 8 & 0xff, z, s,
+                  (got & 0xffff) == ((write_z ? z / 2 : z) | (write_s ? s + 1 : s) << 8) ? ": what this fragment writes" : "");
+   }
+   /* Every value of each half, with the 16x16 tiles that hold it: one byte per tile row, bit 0 is the left tile. */
+   for (uint32_t half = 0; bad && half < 2; half++) {
+      uint32_t seen[16], n = 0;
+      for (uint32_t i = 0; i < ZDIM * ZDIM && n < 16; i++) {
+         uint32_t k = 0, count = 0;
+         uint8_t tiles[ZDIM / 16] = { 0 };
+         while (k < n && seen[k] != out.map[i])
+            k++;
+         if (i % ZDIM / (ZDIM / 2) != half || k < n)
+            continue;
+         seen[n++] = out.map[i];
+         for (uint32_t j = i; j < ZDIM * ZDIM; j++)
+            if (j % ZDIM / (ZDIM / 2) == half && out.map[j] == out.map[i]) {
+               count++;
+               tiles[j / ZDIM / 16] |= 1u << (j % ZDIM / 16);
+            }
+         printf("INFO %s, %s half: depth %u/64 stencil %u, written by draw %d (-1: none), %u pixels, first %u,%u, tiles", name,
+                half ? "right" : "left", out.map[i] & 0xff, out.map[i] >> 8 & 0xff,
+                (out.map[i] >> 16 & 0xff) == 255 ? -1 : (int)(out.map[i] >> 16 & 0xff) - 1, count, i % ZDIM, i / ZDIM);
+         for (uint32_t t = 0; t < ZDIM / 16; t++)
+            printf(" %02x", tiles[t]);
+         printf("\n");
+      }
    }
    verdict(name, bad, msg, write_z || write_s ? "the shader reads the value from before its own write" : "the shader reads the value");
 }
@@ -1885,6 +1910,65 @@ case_reserved_bits(void)
       report(T_PASS, cur_case, "%u texture and %u sampler descriptors leave the reserved bits alone", nt, ns);
 }
 
+/* A readback buffer that stays mapped, as D3D12 programs use it, in every host-visible memory type. The CPU must see each
+ * GPU write after the fence if the type is HOST_COHERENT. Without it Vulkan allows stale data until vkInvalidate, so that is
+ * only an INFO line: a D3D12 layer must not use such a type for readback heaps. */
+static void
+case_persistent_readback(void)
+{
+   enum { WORDS = 4096, ROUNDS = 64 };
+   const VkMemoryPropertyFlags skip = VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD;
+   struct buf src = host_buf(WORDS * 4);
+   uint32_t coherent_types = 0, bad_types = 0;
+   char msg[160] = "";
+
+   for (uint32_t t = 0; t < mp.memoryTypeCount; t++) {
+      const VkMemoryPropertyFlags f = mp.memoryTypes[t].propertyFlags;
+      const int coherent = !!(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+      uint32_t stale = 0, rounds = 0, after = 0;
+      VkMemoryRequirements mr;
+      void *map;
+      if (!(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) || (f & skip))
+         continue;
+      VkBuffer b = create_buffer(WORDS * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, &mr);
+      if (!(mr.memoryTypeBits & (1u << t)))
+         continue;
+      VkDeviceMemory m = alloc_mem(mr.size, 1u << t, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+      VKC(p_BindBufferMemory(dev, b, m, 0));
+      VKC(p_MapMemory(dev, m, 0, VK_WHOLE_SIZE, 0, &map));
+      const volatile uint32_t *r = map;
+      for (uint32_t k = 0; k < ROUNDS; k++) {
+         uint32_t bad = 0;
+         for (uint32_t i = 0; i < WORDS; i++)
+            src.map[i] = k << 16 | i;
+         begin();
+         p_CmdCopyBuffer(cmd, src.b, b, 1, &(VkBufferCopy){ 0, 0, WORDS * 4 });
+         submit();
+         for (uint32_t i = 0; i < WORDS; i++)
+            bad += r[i] != (k << 16 | i);
+         stale += bad;
+         rounds += bad != 0;
+         if (coherent)
+            continue;
+         VKC(p_InvalidateMappedMemoryRanges(dev, 1, &(VkMappedMemoryRange){ .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                                                                            .memory = m, .size = VK_WHOLE_SIZE }));
+         for (uint32_t i = 0; i < WORDS; i++)
+            after += r[i] != (k << 16 | i);
+      }
+      coherent_types += coherent;
+      if (!coherent)
+         printf("INFO %s: memory type %u (flags 0x%x) is not HOST_COHERENT: stale data %s (%u words in %u of %d rounds)\n",
+                cur_case, t, f, stale ? "seen" : "not seen", stale, rounds, ROUNDS);
+      if ((coherent ? stale : after) && !bad_types++)
+         snprintf(msg, sizeof(msg), "memory type %u (flags 0x%x): %u wrong words %s", t, f, coherent ? stale : after,
+                  coherent ? "without vkInvalidate, but it is HOST_COHERENT" : "after vkInvalidate");
+   }
+   if (bad_types)
+      report(T_FAIL, cur_case, "%u memory types, the first: %s", bad_types, msg);
+   else
+      report(T_PASS, cur_case, "%u HOST_COHERENT memory types show every GPU write", coherent_types);
+}
+
 static const struct {
    const char *name;
    void (*fn)(void);
@@ -1894,6 +1978,7 @@ static const struct {
 } cases[] = {
    { "queue.wait_idle", case_queue_wait_idle, 0, 0, 0 },
    { "desc.reserved_bits", case_reserved_bits, 0, 0, 1 },
+   { "host.persistent_readback", case_persistent_readback, 0, 0, 0 },
    { "part.plain_fetch", case_part_plain, 0, 0, 0 },
    { "part.store", case_part_store, 0, 0, 0 },
    { "part.fetch_feature_off", case_part_fetch, 1, 0, 0 },

@@ -21,7 +21,7 @@
    X(GetDeviceProcAddr) X(DestroyInstance)
 #define DEV_FNS(X)                                                                                                    \
    X(DestroyDevice) X(DeviceWaitIdle) X(GetDeviceQueue) X(QueueSubmit) X(QueueBindSparse) X(CreateFence)              \
-   X(WaitForFences) X(ResetFences) X(AllocateMemory) X(FreeMemory) X(MapMemory) X(CreateBuffer) X(DestroyBuffer)      \
+   X(WaitForFences) X(ResetFences) X(AllocateMemory) X(FreeMemory) X(MapMemory) X(InvalidateMappedMemoryRanges) X(CreateBuffer) X(DestroyBuffer)      \
    X(GetBufferMemoryRequirements) X(BindBufferMemory) X(CreateBufferView) X(DestroyBufferView) X(CreateImage)         \
    X(DestroyImage) X(GetImageMemoryRequirements) X(GetImageSparseMemoryRequirements) X(BindImageMemory)               \
    X(CreateImageView) X(DestroyImageView) X(CreateSampler) X(CreateShaderModule) X(DestroyShaderModule)               \
