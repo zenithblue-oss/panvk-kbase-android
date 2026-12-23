@@ -1,6 +1,6 @@
 # kbase lost wakeups: trace, two fixes, tests (X6 Pro, 2026-12-23)
 
-Device: X6 Pro, Mali-G615 MC6 (v11), Android 16, 120 Hz screen. PanPlay 1.3.1 (versionCode 45).
+Device: X6 Pro, Mali-G615 MC6 (v11), Android 16, 120 Hz screen. PanPlay 1.3.1 (versionCode 45), a repacked A/B test build; its built-in env block was not used.
 Drivers: Mesa 3d8cf514 plus the project's series. `base` has no change to the wait code. `fix` is
 `0007-v1-single-reader.patch`. `fix2` is `0007-panvk-kbase-do-not-lose-CSF-wakeups-between-threads.patch`, the current one.
 Checksums of the last builds: `drivers.sha256`. The 12:26 and 12:32 runs used builds on the older series (0001-0006); the
@@ -33,7 +33,7 @@ number of seconds, of 40, with more than 25 ms between two drawn frames. No pass
 | 13:41 | base | 371 | 64 | 2.17 / 8.10 | 111.3 | 1.82 | 7106 | 1.91 | 19 |
 
 Three passes of the bundled driver from the same morning (`../2026-12-23-panplay-stage-timing`, same scene, forced or chosen
-cached readback) gave 383, 389 and 368 fps. They have no fix either and count as base below.
+cached readback) gave 383, 389 and 368 fps. They have no fix either and count as base below, but sparse resources were off in that driver and on in the kw builds. Without them, fix2 is -6.0 % (-10.9 to -0.1 %) against the 4 other base passes.
 
 ### D3D11 cube, egl path, cached readback (12:32, first fix only)
 

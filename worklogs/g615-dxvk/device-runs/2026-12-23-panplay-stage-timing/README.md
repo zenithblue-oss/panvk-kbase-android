@@ -1,6 +1,6 @@
 # PanPlay stage timing (2026-12-23): X6 Pro v11 and TB336FU v9
 
-Where a PanPlay frame spends its time, with the installed release APKs and only timing knobs added. Series 1 ran on both
+Where a PanPlay frame spends its time, with the installed APKs (on the X6 Pro a repacked A/B test build of 1.3.1; its built-in env block was not used) and only timing knobs added. Series 1 ran on both
 devices with default driver behaviour. Series 2 ran on the X6 Pro only, with the swapchain readback mode forced.
 Nothing was installed or changed on the devices, apart from three small files the scripts push and the run results.
 
