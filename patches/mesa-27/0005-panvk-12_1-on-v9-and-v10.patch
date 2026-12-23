@@ -1,0 +1,121 @@
+Subject: [PATCH] panvk/jm: fragment shader interlock on v9
+
+The compiler already emits the interlock waits on Valhall: the begin waits
+on all slots, depth and colour included, and the end waits on the message
+slots, so stores land before the release. What v9 lacked is the primitive
+barrier, which orders fragments of one pixel that cover different samples
+(pixel interlock with MSAA), and the advertising.
+
+PANVK_FL12_1=0 now turns 12_1 off on v6 to v10. The old name
+PANVK_BIFROST_FL12_1 still works.
+
+Tested GPU: Mali-G57 MC2 (v9): the 20 rov cases of fl12_1_exec pass.
+Mali-G615 (v11): no regression, 30/30. Compiled for v6-v14.
+Validation test: tests/vkd3d/fl12/fl12_1_exec.c
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -4983,6 +4983,10 @@
+             (fs->info.fs.sample_shading ||
+              cmdbuf->state.gfx.cb.info.needs_shader) &&
+             dyns->ms.rasterization_samples > 1;
++         /* Pixel interlock also orders fragments that cover different samples
++          * of one pixel, see CSF build_dcd_flags(). */
++         cfg.flags_0.primitive_barrier =
++            fs->info.fs.pixel_interlock && dyns->ms.rasterization_samples > 1;
+          cfg.flags_0.alpha_to_coverage = dyns->ms.alpha_to_coverage_enable;
+          /* the GPU must wait for the shader's coverage (discard,
+           * sample mask, alpha-to-coverage) before updating depth/stencil. */
+diff --git a/src/panfrost/vulkan/panvk_v7_knobs.h b/src/panfrost/vulkan/panvk_v7_knobs.h
+--- a/src/panfrost/vulkan/panvk_v7_knobs.h
++++ b/src/panfrost/vulkan/panvk_v7_knobs.h
+@@ -31,16 +31,18 @@
+    return v;
+ }
+ 
+-/* PANVK_BIFROST_FL12_1=0: do not advertise VK_EXT_fragment_shader_interlock and
+- * VK_EXT_conservative_rasterization on v6/v7. fl12_1_exec has not run on this
+- * hardware yet.
++/* PANVK_FL12_1=0: do not advertise VK_EXT_fragment_shader_interlock and
++ * VK_EXT_conservative_rasterization on v6 to v10, which have no conservative
++ * rasterization in hardware. PANVK_BIFROST_FL12_1 is the old name.
+  */
+ static inline bool
+-panvk_v7_knob_fl12_1(void)
++panvk_knob_fl12_1(void)
+ {
+    static int v = -1;
+    if (v < 0) {
+-      const char *e = getenv("PANVK_BIFROST_FL12_1");
++      const char *e = getenv("PANVK_FL12_1");
++      if (!e)
++         e = getenv("PANVK_BIFROST_FL12_1");
+       v = !e || e[0] != '0';
+    }
+    return v;
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -154,7 +154,7 @@
+       .EXT_conditional_rendering = true,
+       .EXT_color_write_enable = true,
+       .EXT_conservative_rasterization =
+-         PAN_ARCH >= 11 || (PAN_ARCH < 9 && panvk_v7_knob_fl12_1()),
++         PAN_ARCH >= 11 || (PAN_ARCH < 9 && panvk_knob_fl12_1()),
+       .EXT_custom_border_color = true,
+       .EXT_debug_marker = true,
+       .EXT_depth_bias_control = true,
+@@ -177,7 +177,7 @@
+       .EXT_external_memory_dma_buf = true,
+       .EXT_external_semaphore_drm_syncobj = true,
+       .EXT_fragment_shader_interlock =
+-         PAN_ARCH >= 10 || (PAN_ARCH < 9 && panvk_v7_knob_fl12_1()),
++         PAN_ARCH >= 11 || panvk_knob_fl12_1(),
+       .EXT_global_priority = true,
+       .EXT_global_priority_query = true,
+       .EXT_graphics_pipeline_library = true,
+@@ -659,9 +659,9 @@
+ 
+       /* VK_EXT_fragment_shader_interlock */
+       .fragmentShaderSampleInterlock =
+-         PAN_ARCH >= 10 || (PAN_ARCH < 9 && panvk_v7_knob_fl12_1()),
++         PAN_ARCH >= 11 || panvk_knob_fl12_1(),
+       .fragmentShaderPixelInterlock =
+-         PAN_ARCH >= 10 || (PAN_ARCH < 9 && panvk_v7_knob_fl12_1()),
++         PAN_ARCH >= 11 || panvk_knob_fl12_1(),
+       .fragmentShaderShadingRateInterlock = false,
+ 
+       /* VK_EXT_image_view_min_lod */
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2734,7 +2734,7 @@
+ static bool
+ panvk_v7_is_conservative(const struct vk_graphics_pipeline_state *state)
+ {
+-   return panvk_v7_knob_fl12_1() && state && state->rs &&
++   return panvk_knob_fl12_1() && state && state->rs &&
+           state->rs->conservative_mode ==
+              VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT;
+ }
+@@ -2855,7 +2855,7 @@
+     */
+    const int32_t v7_knobs[] = {
+       0x76370117, /* knob set version (117: + fl12_1) */
+-      panvk_v7_knob_fl12_1(),
++      panvk_knob_fl12_1(),
+       panvk_v7_knob_tex_waterfall(),
+       panvk_v7_knob_idvs(),
+       panvk_v7_knob_desc_reorder(),
+@@ -6279,7 +6279,7 @@
+          nir->info.fs.uses_sample_shading = true;
+ 
+ #if PAN_ARCH < 9
+-      if (panvk_v7_knob_fl12_1()) {
++      if (panvk_knob_fl12_1()) {
+          nir_foreach_shader_in_variable(var, nir) {
+             if (var->data.interpolation == INTERP_MODE_FLAT)
+                variant->fs.flat_slots |= BITFIELD64_RANGE(
