@@ -94,6 +94,13 @@ another read of the same buffer.
 - `PANVK_KBASE_COHERENT_POOLS=1` was not run, for lack of time.
 - The Bindless Sponza download was not finished after 196 s, so that test did not run.
 
+## v11: free storage after the test app is removed
+
+Right after each of the two runs, /data had about 360 MB less free space than before the install (15,743,700 to 15,382,124 KB, and
+15,383,724 to 15,024,204 KB). The loss of the first run had come back 6 minutes later. Another app of about 400 MB, installed
+the same way, showed the same loss. A check without root found nothing of ours left on the phone. A likely cause, not shown:
+the system keeps the deleted APK open for a while.
+
 ## 12_2 capabilities on v9
 
 The highest created level is 12_1. The same list is on the screen (`v9-fl12_2-1.webp`).
