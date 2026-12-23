@@ -15,6 +15,9 @@ D3D12 allows what the scene does: every CPU-accessible heap, READBACK too, may s
 `ID3D12Resource::Map`). The page also says that Map() invalidates the CPU cache when necessary, but it does not ask for a
 new Map() after a fence. So a stale line is a fault of vkd3d-proton with a memory type that is not coherent, not of the scene.
 
+vkd3d-proton 3.2 (2026-12-04), not checked in the code: its release notes say that the allocation of `WRITE_BACK` memory
+changed on purpose, and that GPUs without cached-coherent memory may get slower. So the patch is probably only needed for `22307558`.
+
 The vkd3d-proton patch is not for Mesa. PanPlay builds vkd3d-proton with `apps/panvk-launcher/scripts/build-dxvk.sh`,
 which applies no vkd3d-proton patches yet: it needs a `checkout -- .` and an `apply` line and a new `VKD3D_VERSION` in
 `components.env`. The driver stays as it is: a coherent cached memory type would also move DXVK staging memory, and
