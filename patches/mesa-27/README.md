@@ -25,8 +25,10 @@ ID; `sources.lock` still pins the 26.3 series.
   triangle (v6 to v10) and `gl_PrimitiveID` on v6/v7.
 - `0010-…`: on v9, a fragment shader that writes memory also runs for pixels
   that fail the depth or stencil test, unless it has `early_fragment_tests`.
-  Fixes 4 failures of vkd3d-tests `tiled`. **Not run on a device yet.** Test:
-  `depth.side_effects` in `fl12_0_exec`.
+  Fixes 4 failures of vkd3d-tests `tiled`. Tested on a Mali-G57:
+  `depth.side_effects` in `fl12_0_exec` fails without it and passes with it,
+  and `tiled` has 0 failures in 19049 checks. See
+  `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/`.
 
 ## Apply
 
@@ -37,17 +39,19 @@ git apply /path/to/patches/mesa-27/00[01][0-9]-*.patch
 
 ## State per arch
 
-The v9 and v11 results are from the driver with `0001` to `0009`, the others
-from the driver without `0007`. None has `0010`; its two new checks make
-`fl12_0_exec` 52 checks instead of 50.
+The v9 results and the `fl12_*` results on v11 are from the driver with `0001`
+to `0010`, except where noted. The other v11 results are from the driver with
+`0001` to `0009`, the other archs from the driver without `0007` and `0010`.
+`fl12_0_exec` now has 55 checks instead of 50; only v9 and v11 have run the
+new ones.
 
 | Arch | State |
 |------|-------|
 | v6, v7 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G72 (v6) and a Mali-G52 (v7). See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-fl12-run3/`. |
-| v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G57. No waits near 20 ms in `wait_latency`. In PanPlay with vkd3d-proton 22307558: 12_0 and 12_1 devices are created, Microsoft's reserved resources sample and vkd3d-tests `rov` (1599 checks) and `conservative` (53) pass; `tiled` has 4 failures in 19049 checks, the bug that `0010` is for. See `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`. |
+| v9 | `fl12_0_exec` 52/55 on a Mali-G57: the three `depth.input_attachment` cases fail, with and without `0010`; cause not known yet. `fl12_1_exec` 46/46. No waits near 20 ms in `wait_latency` (without `0010`). In PanPlay with vkd3d-proton 22307558: 12_0 and 12_1 devices are created, and vkd3d-tests `tiled` (19049 checks), `rov` (1599) and our 3D scenes for 12_0 and 12_1 pass. The 12_1 scene runs at 2 fps, because voxelizing takes 492 ms; cause not known yet, but it is not the conservative rasterization. Without `0010`, Microsoft's reserved resources sample and `conservative` (53 checks) pass too, and `tiled` has 4 failures. See `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/results.md` and `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`. |
 | v10 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G710. |
 | v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
-| v11 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. Waits near 20 ms in `wait_latency` with 1, 2 and 4 threads: 0, 0, 0 with `0007` and 0, 230, 451 without it. In PanPlay with vkd3d-proton 22307558: 12_0 and 12_1 devices are created, the reserved resources sample and vkd3d-tests `tiled` (19049 checks), `rov` (1599) and `conservative` (53) pass. See `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`. |
+| v11 | `fl12_0_exec` 55/55 and `fl12_1_exec` 46/46 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. Waits near 20 ms in `wait_latency` with 1, 2 and 4 threads: 0, 0, 0 with `0007` and 0, 230, 451 without it. In PanPlay with vkd3d-proton 22307558: 12_0 and 12_1 devices are created, the reserved resources sample and vkd3d-tests `tiled` (19049 checks), `rov` (1599) and `conservative` (53) pass. **Our 3D scenes FAIL**: the 12_0 scene in every run (`typed_uav_load`), the 12_1 scene in two of three runs (`voxels`); cause open. See `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/results.md` and `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`. |
 | v13 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G925-Immortalis. See `worklogs/g615-dxvk/device-runs/2026-12-23-rtl-v13-sm-x930-fl12/`. |
 | v14 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G1-Ultra. See `worklogs/g615-dxvk/device-runs/2026-12-23-rtl-v14-sm-x940-fl12/`. |
 
