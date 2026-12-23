@@ -160,7 +160,7 @@ object DriverManager {
             driversDir.mkdirs()
         }
 
-        val tempDir = File(context.filesDir, "staging/import_${System.nanoTime()}")
+        val tempDir = File(ContentManager.staging(context.filesDir), "import_${System.nanoTime()}")
         if (!tempDir.mkdirs()) {
             return@withContext Result.failure(IOException("Failed to create temporary directory for extraction"))
         }
@@ -295,7 +295,7 @@ object DriverManager {
     /** Store a verified GitHub release .so like an imported package: drivers/<id>/{meta.json, .so}. */
     fun installRelease(context: Context, so: File, r: DriverUpdate.Release) {
         val dir = File(context.filesDir, "drivers/${releaseId(r)}")
-        val stage = File(context.filesDir, "staging/update_${System.nanoTime()}").apply { mkdirs() }
+        val stage = File(ContentManager.staging(context.filesDir), "update_${System.nanoTime()}").apply { mkdirs() }
         try {
             so.copyTo(File(stage, "libvulkan_panfrost.so"), overwrite = true)
             File(stage, "meta.json").writeText(

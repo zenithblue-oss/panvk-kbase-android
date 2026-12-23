@@ -14,6 +14,19 @@ class RegFileTest {
         assertTrue(ContainerManager.isRegFile("REGEDIT4\r\n".toByteArray()))
     }
 
+    @Test fun graphicsNullIsOnlyAddedToARegistryFile() {
+        val f = java.io.File.createTempFile("user", ".reg")
+        try {
+            val text = "WINE REGISTRY Version 2\n\n[Environment]\n\"A\"=\"\u00e9\"\n"
+            f.writeText(text, Charsets.ISO_8859_1)
+            ContainerManager.setGraphicsNull(f)
+            assertTrue(f.readText(Charsets.ISO_8859_1) == text + "\n[Software\\\\Wine\\\\Drivers]\n\"Graphics\"=\"null\"\n")
+            f.writeText("")
+            ContainerManager.setGraphicsNull(f)
+            assertTrue(f.length() == 0L)
+        } finally { f.delete() }
+    }
+
     @Test fun readsX11ValuesFromUserReg() {
         val head = "WINE REGISTRY Version 2\n#arch=win64\n\n"
         val key = "[Software\\\\Wine\\\\X11 Driver]"

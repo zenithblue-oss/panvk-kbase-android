@@ -124,6 +124,9 @@ object StorageAccess {
     }
 }
 
+/** Asked before a start. [canSkip]: also offers "Start anyway". [retry] repeats the start, true = without the update. */
+private class StartQuestion(val title: String, val text: String, val yes: String, val canSkip: Boolean, val retry: (Boolean) -> Unit)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LauncherApp(
@@ -163,6 +166,9 @@ fun LauncherApp(
     var isWineRunning by remember { mutableStateOf(ContainerManager.isRunning()) }
     var runningName by remember { mutableStateOf<String?>(null) }
     var isSettingUp by remember { mutableStateOf(false) }
+    var updateText by remember { mutableStateOf<String?>(null) }
+    var noProton by remember { mutableStateOf(false) }
+    var question by remember { mutableStateOf<StartQuestion?>(null) }
     var isContainerSetup by remember { mutableStateOf(ContainerManager.isSetup(context)) }
     var recentExes by remember { mutableStateOf(ContainerManager.recentExes(context)) }
 
@@ -187,7 +193,7 @@ fun LauncherApp(
     }
 
     val hasProton = remember(installedComponents) {
-        installedComponents.any { it.type == "Proton" }
+        installedComponents.any { it.type == "Proton" && ContentManager.isComplete(it) }
     }
     val hasImagefs = remember(installedComponents) {
         installedComponents.any { it.type == "imagefs" && it.versionName == "bionic" }
@@ -196,42 +202,107 @@ fun LauncherApp(
     LaunchedEffect(Unit) {
         while (true) {
             isWineRunning = ContainerManager.isRunning()
+            updateText = ContainerManager.updateText
             delay(500)
         }
     }
 
-    ContainerProblemDialog()
+    /** Makes the container, or does with a damaged one what the user has chosen. */
+    suspend fun setupContainer(fix: Fix, ours: Boolean = false) {
+        if (isSettingUp) return
+        isSettingUp = true
+        try {
+            // The app was closed and opened again meanwhile. A repair also needs components that are not just being replaced.
+            while (ContainerManager.isSettingUp() || (fix != Fix.NONE && isComponentBusy)) kotlinx.coroutines.delay(1000)
+            addLog("Setting up container...")
+            val result = withContext(Dispatchers.IO) {
+                ContainerManager.setup(context, fix, ours) { line ->
+                    postLog(line)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (result.isSuccess) {
+                    addLog("Container setup complete.")
+                } else {
+                    addLog("Container setup failed: ${result.exceptionOrNull()?.message}")
+                }
+            }
+        } catch (t: Throwable) {
+            if (t !is kotlinx.coroutines.CancellationException) {
+                addLog("Container setup failed: ${t.message}")
+            }
+        } finally {
+            isSettingUp = false
+            isContainerSetup = ContainerManager.isSetup(context)
+        }
+    }
+
+    ContainerProblemDialog(onFix = { fix, ours -> scope.launch { setupContainer(fix, ours) } })
+    OldContainerDialog(ready = isContainerSetup && !isSettingUp)
 
     LaunchedEffect(hasProton, hasImagefs) {
-        if (hasProton && hasImagefs && !ContainerManager.isSetup(context) && !isSettingUp) {
-            isSettingUp = true
-            try {
-                addLog("Setting up container...")
-                val result = withContext(Dispatchers.IO) {
-                    ContainerManager.setup(context) { line ->
-                        postLog(line)
-                    }
+        if (hasProton && hasImagefs && !ContainerManager.isSetup(context)) setupContainer(Fix.NONE)
+    }
+
+    /** False, with the reason on screen, while Wine must not start and no component may be replaced or deleted. */
+    fun wineIdle(): Boolean {
+        val why = when {
+            ContainerManager.updating -> ContainerManager.updateText ?: ContainerManager.UPDATING
+            // Also when the app was opened again meanwhile, and while components unpack for the first setup.
+            isSettingUp || ContainerManager.isSettingUp() || (isComponentBusy && !isContainerSetup) -> ContainerManager.WAIT
+            isComponentBusy -> "PanPlay is installing components. Try again when it is done."
+            isWineRunning || ContainerManager.isRunning() -> "Stop the running game first"
+            else -> return true
+        }
+        addLog(why)
+        android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_LONG).show()
+        return false
+    }
+
+    /**
+     * Lets the container follow its Proton, then calls [retry]: with true to start, with false when the update failed, so
+     * that [canStart] asks at once. Any other reason not to start is shown.
+     */
+    fun updateThen(confirmed: Boolean, retry: (Boolean) -> Unit) {
+        if (!wineIdle()) return
+        isWineRunning = true
+        scope.launch(Dispatchers.IO) {
+            val why = ContainerManager.followProton(context, confirmed) { postLog(it) }
+            val failed = ContainerManager.updateFailed(context)
+            mainHandler.post {
+                isWineRunning = ContainerManager.isRunning()
+                if (why == null) retry(!failed) else {
+                    addLog(why)
+                    android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_LONG).show()
                 }
-                withContext(Dispatchers.Main) {
-                    if (result.isSuccess) {
-                        addLog("Container setup complete.")
-                    } else {
-                        addLog("Container setup failed: ${result.exceptionOrNull()?.message}")
-                    }
-                }
-            } catch (t: Throwable) {
-                if (t !is kotlinx.coroutines.CancellationException) {
-                    addLog("Container setup failed: ${t.message}")
-                }
-            } finally {
-                isSettingUp = false
-                isContainerSetup = ContainerManager.isSetup(context)
             }
         }
     }
 
-    fun runWineArgs(args: List<String>) {
-        if (isWineRunning || isSettingUp) return
+    /**
+     * [wineIdle], and the container's Proton is usable. Else a dialog offers to install one, or asks before another one
+     * replaces the user's own, or what to do after a failed update. [retry] repeats the start; it gets the new [anyway],
+     * true = start without the update and do not ask.
+     */
+    fun canStart(anyway: Boolean, retry: (Boolean) -> Unit): Boolean {
+        if (!wineIdle()) return false
+        noProton = ContainerManager.needsProton(context)
+        if (noProton) return false
+        val own = ContainerManager.replacesOwn(context)
+        question = when {
+            own != null -> StartQuestion("Your Proton cannot be used", own, "Continue", false, retry)
+            !anyway && ContainerManager.updateFailed(context) ->
+                StartQuestion("Windows files are not up to date", ContainerManager.UPDATE_FAILED, "Try again", true, retry)
+            else -> null
+        }
+        if (question != null) return false
+        if (anyway || !ContainerManager.updatePending(context)) return true
+        updateThen(false, retry)
+        return false
+    }
+
+    fun runWineArgs(args: List<String>, anyway: Boolean = false) {
+        if (!canStart(anyway) { runWineArgs(args, it) }) return
         isWineRunning = true
         runningName = "wine " + args.joinToString(" ")
         scope.launch(Dispatchers.IO) {
@@ -250,11 +321,8 @@ fun LauncherApp(
         }
     }
 
-    fun importReg(uri: android.net.Uri) {
-        if (isWineRunning || isSettingUp) {
-            android.widget.Toast.makeText(context, "Stop the running game first", android.widget.Toast.LENGTH_LONG).show()
-            return
-        }
+    fun importReg(uri: android.net.Uri, anyway: Boolean = false) {
+        if (!canStart(anyway) { importReg(uri, it) }) return
         isWineRunning = true
         runningName = "wine reg import"
         scope.launch(Dispatchers.IO) {
@@ -268,8 +336,8 @@ fun LauncherApp(
         }
     }
 
-    fun runWineExe(exePath: String, sc: Shortcut? = null) {
-        if (isWineRunning || isSettingUp) return
+    fun runWineExe(exePath: String, sc: Shortcut? = null, anyway: Boolean = false) {
+        if (!canStart(anyway) { runWineExe(exePath, sc, it) }) return
         isWineRunning = true
         runningName = sc?.name ?: File(exePath).nameWithoutExtension
         scope.launch(Dispatchers.IO) {
@@ -330,8 +398,8 @@ fun LauncherApp(
         }
     }
 
-    fun runExplorer() {
-        if (isWineRunning || isSettingUp) return
+    fun runExplorer(anyway: Boolean = false) {
+        if (!canStart(anyway) { runExplorer(it) }) return
         isWineRunning = true
         runningName = "Wine Explorer"
         scope.launch(Dispatchers.IO) {
@@ -492,12 +560,12 @@ fun LauncherApp(
     }
     WhatsNewDialog(enabled = !showStorageDialog)
 
-    fun runExeWithPermission(path: String, sc: Shortcut? = null) {
+    fun runExeWithPermission(path: String, sc: Shortcut? = null, anyway: Boolean = false) {
         val appFiles = context.filesDir.absolutePath
         val appData = context.applicationInfo.dataDir
         val privatePath = path.startsWith("$appFiles/") || path.startsWith("$appData/")
         if (privatePath || hasStoragePermission()) {
-            runWineExe(path, sc)
+            runWineExe(path, sc, anyway)
         } else {
             pendingStoragePath = if (sc != null) "__SC__:${sc.id}" else path
             showStorageDialog = true
@@ -537,24 +605,24 @@ fun LauncherApp(
     }
 
     var autoRunTriggered by remember { mutableStateOf(false) }
-    LaunchedEffect(autoRunExe, isContainerSetup) {
-        if (autoRunExe != null && !autoRunTriggered && isContainerSetup && !isWineRunning) {
+    LaunchedEffect(autoRunExe, isContainerSetup, isComponentBusy) {
+        if (autoRunExe != null && !autoRunTriggered && isContainerSetup && !isWineRunning && !isComponentBusy) {
             autoRunTriggered = true
-            runWineExe(autoRunExe)
+            runWineExe(autoRunExe, anyway = true) // perhaps nobody is there to answer
         }
     }
 
-    fun runShortcut(sc: Shortcut) = runExeWithPermission(ShortcutStore.resolveExe(context, sc.exe), sc)
+    fun runShortcut(sc: Shortcut, anyway: Boolean = false) = runExeWithPermission(ShortcutStore.resolveExe(context, sc.exe), sc, anyway)
 
     // adb / script: LAUNCH_SHORTCUT intent extra (debug builds). Waits for container setup + idle Wine.
     val shortcutReq = ShortcutRequests.pending.value
-    LaunchedEffect(shortcutReq, isContainerSetup, isSettingUp) {
-        if (shortcutReq != null && isContainerSetup && !isSettingUp) {
+    LaunchedEffect(shortcutReq, isContainerSetup, isSettingUp, isComponentBusy) {
+        if (shortcutReq != null && isContainerSetup && !isSettingUp && !isComponentBusy) {
             ShortcutRequests.pending.value = null
             val sc = ShortcutStore.find(context, shortcutReq)
             if (sc == null) addLog("Shortcut not found: $shortcutReq")
             else if (ContainerManager.isRunning()) addLog("Wine busy, not launching '${sc.name}' (stop it first)")
-            else runShortcut(sc)
+            else runShortcut(sc, anyway = true)
         }
     }
 
@@ -633,9 +701,7 @@ fun LauncherApp(
         busyEntryType = entry.type
         componentError = null
         // Broken install of the same version must be removed first (install refuses an existing dir).
-        if (st.status == ComponentStatus.Incomplete) {
-            withContext(Dispatchers.IO) { st.installed.forEach { ContentManager.delete(context, it) } }
-        }
+        withContext(Dispatchers.IO) { ContentManager.broken(st.installed).forEach { ContentManager.delete(context, it) } }
         val asset = ContentManager.bundledAsset(context, entry)
         val installResult = if (asset != null) {
             addLog("Installing bundled ${entry.name}...")
@@ -676,9 +742,10 @@ fun LauncherApp(
         installResult.onSuccess { installed ->
             val updatedList = withContext(Dispatchers.IO) {
                 // Update: new version is in place, drop the superseded one(s).
-                if (st.status == ComponentStatus.UpdateAvailable) {
-                    st.installed.filter { it.dir != installed.dir }.forEach { ContentManager.delete(context, it) }
+                if (st.status == ComponentStatus.UpdateAvailable && installed.type != "Proton") {
+                    ContentManager.superseded(st.installed, installed, "").forEach { ContentManager.delete(context, it) }
                 }
+                if (installed.type == "Proton") ContainerManager.updateProton(context) { postLog(it) }
                 ContentManager.list(context)
             }
             installedComponents = updatedList
@@ -693,12 +760,13 @@ fun LauncherApp(
     }
 
     fun downloadComponent(st: ComponentState) {
-        if (isComponentBusy) return
+        if (!wineIdle()) return
         isComponentBusy = true
         scope.launch {
             try {
                 installEntry(st)
             } finally {
+                isWineRunning = ContainerManager.isRunning()
                 isComponentBusy = false
                 busyEntryType = null
                 componentProgressText = null
@@ -709,27 +777,37 @@ fun LauncherApp(
     // First start after each install/update: unpack bundled components that are missing, broken or older.
     // Once per APK install, so a component the user removes stays removed until the next update.
     LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            ContentManager.staging(context.filesDir) // deletes what a killed app left there
+            ContentManager.list(context).forEach { ContentManager.ours(it) } // hashes files once, so that canStart need not
+        }
         val prefs = context.getSharedPreferences("components", Context.MODE_PRIVATE)
         val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
         if (prefs.getLong("bundledInstalledFor", 0L) == stamp || isComponentBusy) return@LaunchedEffect
+        // A game that an intent started keeps its components until it ends.
+        while (isWineRunning || isSettingUp || ContainerManager.isRunning()) delay(500)
+        if (isComponentBusy) return@LaunchedEffect
         val todo = ContentManager.CATALOG.map { ContentManager.stateFor(it, installedComponents) }
-            .filter { it.status != ComponentStatus.Installed && ContentManager.bundledAsset(context, it.entry) != null }
-        if (todo.isNotEmpty()) {
-            selectedTab = AppTab.Components
-            isComponentBusy = true
-            try {
-                todo.forEach { installEntry(it) }
-            } finally {
-                isComponentBusy = false
-                busyEntryType = null
-                componentProgressText = null
-            }
+            .filter { prefs.getLong("bundledInstalledFor", 0L) != -stamp && it.status != ComponentStatus.Installed && ContentManager.bundledAsset(context, it.entry) != null }
+        if (todo.isNotEmpty()) selectedTab = AppTab.Components
+        isComponentBusy = true
+        val clean = try {
+            todo.forEach { installEntry(it) }
+            // Also without anything to install: the app may have been killed before the old Proton was deleted.
+            withContext(Dispatchers.IO) { ContainerManager.updateProton(context) { postLog(it) } }
+        } finally {
+            isWineRunning = ContainerManager.isRunning() // the poll is late, and a waiting intent starts as soon as this is over
+            isComponentBusy = false
+            busyEntryType = null
+            componentProgressText = null
         }
-        if (componentError == null) prefs.edit().putLong("bundledInstalledFor", stamp).apply()
+        installedComponents = ContentManager.list(context)
+        // Negative: all is installed, only the Proton update is not finished. Then nothing the user removed comes back.
+        if (componentError == null) prefs.edit().putLong("bundledInstalledFor", if (clean) stamp else -stamp).apply()
     }
 
     fun deleteComponent(c: InstalledContent) {
-        if (isComponentBusy) return
+        if (!wineIdle()) return
         isComponentBusy = true
         scope.launch {
             try {
@@ -744,13 +822,47 @@ fun LauncherApp(
                 if (deleted) {
                     addLog("Deleted component: $label")
                 } else {
-                    addLog("Failed to delete component: $label")
+                    addLog("Not deleted: $label. A Windows program may still be running.")
                 }
             } finally {
                 isComponentBusy = false
             }
         }
     }
+
+    question?.let { q ->
+        AlertDialog(
+            onDismissRequest = { question = null },
+            title = { Text(q.title) },
+            text = { Text(q.text) },
+            confirmButton = {
+                TextButton(onClick = {
+                    question = null
+                    updateThen(true, q.retry)
+                }) { Text(q.yes) }
+            },
+            dismissButton = {
+                Row {
+                    if (q.canSkip) TextButton(onClick = { question = null; q.retry(true) }) { Text("Start anyway") }
+                    TextButton(onClick = { question = null }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    if (noProton) AlertDialog(
+        onDismissRequest = { noProton = false },
+        title = { Text("Wine is missing or damaged") },
+        text = { Text("Games need Wine (Proton). PanPlay can install it again. Your games, saves and settings stay.") },
+        confirmButton = {
+            TextButton(onClick = {
+                noProton = false
+                selectedTab = AppTab.Components
+                downloadComponent(ContentManager.stateFor(ContentManager.CATALOG.first { it.type == "Proton" }, ContentManager.list(context)))
+            }) { Text("Install") }
+        },
+        dismissButton = { TextButton(onClick = { noProton = false }) { Text("Not now") } }
+    )
 
     val wineBusy = isWineRunning || isSettingUp
     AppShell(
@@ -770,7 +882,7 @@ fun LauncherApp(
                 activeDriver = selectedDriver,
                 defaultResolution = displayRes,
                 busy = wineBusy,
-                runningName = if (isSettingUp) "Setting up container" else runningName,
+                runningName = if (isSettingUp) "Setting up container" else updateText ?: runningName,
                 onStop = { stopWine() },
                 onLaunch = { runShortcut(it) }
             )
@@ -780,7 +892,7 @@ fun LauncherApp(
                 installedList = installedComponents,
                 busy = isComponentBusy,
                 busyEntryType = busyEntryType,
-                progressText = componentProgressText,
+                progressText = updateText ?: componentProgressText,
                 errorText = componentError,
                 onDismissError = { componentError = null },
                 onInstallLocalClick = { componentImportLauncher.launch(arrayOf("*/*")) },

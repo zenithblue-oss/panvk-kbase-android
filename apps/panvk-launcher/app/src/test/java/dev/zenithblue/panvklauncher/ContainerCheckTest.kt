@@ -21,14 +21,18 @@ class ContainerCheckTest {
     private val app get() = ContainerFiles(c.canonicalFile)
 
     private fun put(path: String, text: String = "x") = File(c, path).apply { parentFile!!.mkdirs(); writeText(text) }
+    private val registry = "${ContainerCheck.REGISTRY_HEADER} Version 2\n"
     private fun state() = ContainerCheck.of(c).state
 
     /** A setup that was killed while Wine ran. */
     private fun halfMade() {
         ContentManager.deleteTree(c)
-        for (f in listOf(ContainerCheck.STARTED, "container.json", ".wine/system.reg", "$drive/windows/system32/ntdll.dll", "$drive/ProgramData/Microsoft/a",
+        for (f in listOf(ContainerCheck.STARTED, "container.json", ".wine/system.reg", "$drive/windows/system32/ntdll.dll",
+            "$drive/windows/system32/kernel32.dll", "$drive/windows/system32/kernelbase.dll", "$drive/ProgramData/Microsoft/a",
             "$drive/Program Files/Internet Explorer/iexplore.exe", "$drive/users/xuser/AppData/Roaming/._Microsoft",
-            "$drive/users/xuser/AppData/Local/Microsoft/a.dat", "$drive/users/xuser/Temp/a.tmp", "$drive/users/Public/Desktop/a.lnk")) put(f)
+            "$drive/users/xuser/AppData/Local/Microsoft/a.dat",
+            "$drive/users/xuser/AppData/Local/fex-emu/cache/a.bin", "$drive/users/xuser/Temp/a.tmp", "$drive/users/Public/Desktop/a.lnk")) put(f)
+        put(".wine/system.reg", registry)
     }
 
     private fun complete() {
@@ -45,7 +49,8 @@ class ContainerCheckTest {
             ContentManager.deleteTree(File(c, gone))
             val r = ContainerCheck.of(c)
             assertEquals("$gone, $file", State.DAMAGED, r.state)
-            assertTrue(r.text, File(gone).name in r.text && "untouched" in r.text && "Do not uninstall" in r.text)
+            assertEquals("$gone, $file", gone == ContainerCheck.DONE && file.isEmpty(), r.unfinished)
+            if (!r.unfinished) assertTrue(r.text, File(gone).name in r.text && "Do not uninstall" in r.text)
             assertFalse(ContainerCheck.isReady(c))
             if (file.isNotEmpty()) assertEquals("mine", File(c, file).readText())
         }
@@ -80,6 +85,23 @@ class ContainerCheckTest {
         assertEquals(State.DAMAGED, state())
     }
 
+    /** Only these may setup() delete when a check fails before it makes them again, such as the one for free storage. */
+    @Test fun onlyAnUnusedContainerOfAKilledSetupIsHalfMade() {
+        assertFalse(ContainerCheck.isHalfMade(c)) // not there
+        halfMade()
+        assertTrue(ContainerCheck.isHalfMade(c))
+        for (file in user + ContainerCheck.REPAIRING) {
+            halfMade()
+            put(file)
+            assertFalse(file, ContainerCheck.isHalfMade(c))
+        }
+        halfMade()
+        File(c, ContainerCheck.STARTED).delete()
+        assertFalse(ContainerCheck.isHalfMade(c))
+        complete()
+        assertFalse(ContainerCheck.isHalfMade(c))
+    }
+
     @Test fun aRenamedWineFolderIsTheUsers() {
         for (mark in listOf(true, false)) {
             halfMade()
@@ -92,6 +114,30 @@ class ContainerCheckTest {
         halfMade()
         for (f in listOf(".cache/fontconfig/a", ".config/a", ".local/share/a", ".fontconfig/a", ".deps-rev")) put(f)
         assertEquals(State.UNUSED, state())
+    }
+
+    @Test fun aMissingWineFolderIsNamed() {
+        complete()
+        assertTrue("Missing: " in ContainerCheck.of(c.also { put(".wine/system.reg", "") }).text)
+        assertTrue(File(c, ".wine").renameTo(File(c, "my wine")))
+        ContainerCheck.of(c).let { assertTrue(it.text, it.state == State.DAMAGED && "Not now" in it.text && "Do not uninstall" in it.text) }
+        assertTrue(File(c, "my wine").renameTo(File(c, ".wine")))
+        put(".wine/system.reg", registry)
+        assertEquals(State.READY, state())
+    }
+
+    /** Left by a kill in ContainerManager.replaceText(). A new user must not get the damage dialog for it. */
+    @Test fun aLeftTemporaryFileIsNotTheUsers() {
+        val left = listOf("container.json.tmp", ".wine/system.reg.tmp")
+        halfMade()
+        for (f in left) put(f, "")
+        assertEquals(State.UNUSED, state())
+        ContentManager.deleteTree(c)
+        put(left[0], "") // alone too
+        assertEquals(State.UNUSED, state())
+        complete()
+        for (f in left) put(f, "cut off")
+        assertEquals(State.READY, state())
     }
 
     /** Without the sign of a started setup .wine comes from use, also when only things are left that Wine writes too. */
@@ -112,10 +158,61 @@ class ContainerCheckTest {
     @Test fun runExeMakesTheContainerFirst() {
         val src = File("src/main/java/dev/zenithblue/panvklauncher/Containers.kt").readText()
         val body = src.substringAfter("fun runExe(").substringBefore("\n    }\n")
-        val setup = body.indexOf("setup(ctx, onLine).onFailure")
+        val setup = body.indexOf("setup(ctx, onLine = onLine).onFailure")
         assertTrue(setup >= 0)
         for (later in listOf("\"container", "applyGamePrefs(", "swapDdraw(", "needsHlslFix(", "ensureFo4Registry(", "run(ctx,"))
             assertTrue(later, body.indexOf(later) > setup)
+    }
+
+    /** An older version of PanPlay left no mark when its first setup was interrupted. */
+    @Test fun anUnfinishedFirstSetupOfAnOlderVersionIsOffered() {
+        halfMade()
+        File(c, ContainerCheck.STARTED).delete()
+        ContainerCheck.of(c).let { assertTrue(it.state == State.DAMAGED && it.unfinished && !it.tried && "Set up again" in it.text) }
+        put(save)
+        assertFalse(ContainerCheck.of(c).unfinished)
+        halfMade()
+        assertTrue(File(c, ContainerCheck.STARTED).renameTo(File(c, ContainerCheck.REPAIRING)))
+        ContainerCheck.of(c).let { assertTrue(it.tried && !it.unfinished) }
+    }
+
+    @Test fun emptyWindowsFilesCountAsMissing() {
+        complete()
+        put(".wine/system.reg", "")
+        assertEquals(State.DAMAGED, state())
+        assertFalse(ContainerCheck.hasWindowsFiles(c))
+        for (bad in listOf("WINE", "REGEDIT4\n\n", "\u0000".repeat(4096))) {
+            put(".wine/system.reg", bad)
+            assertEquals(bad.take(8), State.DAMAGED, state())
+        }
+        complete()
+        for (f in File(c, "$drive/windows/system32").listFiles()!!) f.delete()
+        assertEquals(State.DAMAGED, state())
+        assertFalse(ContainerCheck.hasWindowsFiles(c))
+    }
+
+    @Test fun withoutTheDllsThatWineStartsWithAContainerIsDamaged() {
+        for (dll in listOf("ntdll.dll", "kernel32.dll", "kernelbase.dll")) {
+            val path = "$drive/windows/system32/$dll"
+            complete() // whole
+            put(path, "")
+            ContainerCheck.of(c).let { assertTrue(dll, it.state == State.DAMAGED && !it.unfinished && "system32" in it.text) }
+            File(c, path).delete()
+            assertEquals(dll, State.DAMAGED, state())
+            put("container.json", """{"updating":true}""")
+            assertEquals(dll, State.READY, state())
+            put("container.json", "{}")
+            val upper = put("$drive/windows/system32/${dll.uppercase()}")
+            assertEquals(dll, State.READY, state())
+            assertTrue(upper.delete())
+            Files.createSymbolicLink(File(c, path).toPath(), put("real.dll").canonicalFile.toPath())
+            assertEquals(dll, State.READY, state())
+            assertTrue(File(c, "real.dll").delete())
+            assertEquals(dll, State.DAMAGED, state())
+            halfMade()
+            File(c, path).delete()
+            assertEquals(dll, State.UNUSED, state())
+        }
     }
 
     @Test fun notReadableIsNotMissing() {

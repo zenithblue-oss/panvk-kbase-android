@@ -119,6 +119,7 @@ fun SettingsScreen(
                 }
                 Text("To copy a save back, first rename the old file there. Else the copy gets a new name, like \"save (1).dat\", and the game does not find it.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OldContainerList(enabled = !isRunning && !isSettingUp)
             }
         }
         item { SectionTitle("Wine environment") }

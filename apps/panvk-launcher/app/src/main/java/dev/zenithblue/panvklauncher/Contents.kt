@@ -218,13 +218,78 @@ object ContentManager {
         return ComponentState(entry, status, ofType, best?.versionName)
     }
 
+    /**
+     * Every Proton that PanPlay has shipped, the current one included: version to the sha256 of its [PROTON_ID_FILES].
+     * The version alone is not enough, a user can import another build under the same name. var: tests use small files.
+     */
+    internal var SHIPPED_PROTON = mapOf(
+        "11.0-2-arm64ec" to setOf("0dc11843e4597195d284b7c0c08a896504207ea14e09f66e026f915cb396fb20",
+            "ad7b5129c9657a06e8367b66df8e672fe3431ac0893eb139a708b684329a382e"),
+        "11.0-3-arm64ec" to setOf("dd4e20ffb0290f31d8033a56174cf9c08e1f0bf2db5cabdc76e88e878d51665b",
+            "c0cf34b56764d7a69901e08c948024e9ab99be1c3c88aa6a5fef365d96f42cc4")
+    )
+    /** Each one that exists must match, so a damaged install of ours is still known. PanPlay changes neither (only wineboot.exe). */
+    private val PROTON_ID_FILES = listOf("bin/wineserver", "lib/wine/aarch64-unix/ntdll.so")
+
+    /** "PanPlay's own build" where a version is chosen; any other value is an exact version. */
+    const val PANPLAY = "panplay"
+
+    private val shaCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    internal fun sha256(f: File): String? = if (!f.isFile) null else try {
+        shaCache.getOrPut("${f.path}:${f.length()}:${f.lastModified()}") {
+            val md = MessageDigest.getInstance("SHA-256")
+            f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }
+    } catch (_: IOException) { "" } // there, but matches nothing
+
+    /** Ours to replace. Any other Proton is the user's: only the user deletes it. */
+    fun ours(c: InstalledContent): Boolean = c.type != "Proton" ||
+        SHIPPED_PROTON[c.versionName]?.let { known ->
+            PROTON_ID_FILES.mapNotNull { sha256(File(c.dir, it)) }.let { it.isNotEmpty() && known.containsAll(it) }
+        } == true
+
+    fun protonUse(c: InstalledContent): String = if (ours(c)) PANPLAY else c.versionName
+
+    /** The complete Proton for the choice [use]. Without it our newest, and the user's newest when we have none. */
+    fun protonFor(use: String, installed: List<InstalledContent>): InstalledContent? {
+        val ok = installed.filter { it.type == "Proton" && isComplete(it) }
+        return ok.firstOrNull { it.versionName == use } ?: ok.filter { ours(it) }.ifEmpty { ok }
+            .reduceOrNull { a, b -> if (isNewer(b.versionName, a.versionName)) b else a }
+    }
+
+    /** What an update to [new] replaces, except the Proton in the folder [stored], which the container still uses. */
+    fun superseded(installed: List<InstalledContent>, new: InstalledContent, stored: String): List<InstalledContent> =
+        installed.filter { it.type == new.type && it.dir != new.dir && ours(it) && it.dir.path != stored }
+
+    /** Damaged folders an install may delete first. The user's own Proton stays; the Components page shows it as incomplete. */
+    fun broken(installed: List<InstalledContent>): List<InstalledContent> = installed.filter { ours(it) && !isComplete(it) }
+
+    internal var stagingClean = false
+
+    /**
+     * files/staging, for everything that is unpacked or deleted. The first call in a process deletes what a killed one left
+     * there: nobody can use the folder yet, because all users get it here.
+     */
+    @Synchronized fun staging(filesDir: File): File {
+        val dir = File(filesDir, "staging")
+        if (!stagingClean) {
+            stagingClean = true
+            try { deleteTree(dir) } catch (_: Exception) {}
+        }
+        return dir
+    }
+
     /** Installed content of [type] (first complete one), or null. Used by launch card / settings. */
     fun current(context: Context, type: String): InstalledContent? =
         list(context).firstOrNull { it.type == type && isComplete(it) }
 
-    fun list(context: Context): List<InstalledContent> {
+    fun list(context: Context): List<InstalledContent> = list(context.filesDir)
+
+    fun list(filesDir: File): List<InstalledContent> {
         val list = mutableListOf<InstalledContent>()
-        val contentsDir = File(context.filesDir, "contents")
+        val contentsDir = File(filesDir, "contents")
         if (contentsDir.exists() && contentsDir.isDirectory) {
             val typeDirs = contentsDir.listFiles()?.filter { it.isDirectory } ?: emptyList()
             for (typeDir in typeDirs) {
@@ -264,19 +329,21 @@ object ContentManager {
         }
     }
 
-    fun delete(context: Context, c: InstalledContent): Boolean {
-        val contentsDir = File(context.filesDir, "contents")
+    fun delete(context: Context, c: InstalledContent): Boolean = delete(context.filesDir, c)
+
+    /** False, and nothing changed, while a Windows program or a prefix update runs. */
+    fun delete(filesDir: File, c: InstalledContent): Boolean {
+        val contentsDir = File(filesDir, "contents")
         val contentsCanonical = contentsDir.canonicalPath
         val dirCanonical = c.dir.canonicalPath
         if (!dirCanonical.startsWith(contentsCanonical + File.separator)) {
             return false
         }
-        return try {
-            deleteTree(c.dir)
-            !c.dir.exists()
-        } catch (_: Exception) {
-            false
-        }
+        // Renamed first: a folder under contents/ is whole or gone, also when the app dies while it deletes.
+        val trash = File(staging(filesDir), "del_${System.nanoTime()}")
+        val moved = ContainerManager.whenIdle(filesDir) { trash.parentFile?.mkdirs(); c.dir.renameTo(trash) } ?: false
+        if (moved) try { deleteTree(trash) } catch (_: Exception) {} // the next start deletes the rest
+        return moved
     }
 
     suspend fun download(
@@ -620,7 +687,7 @@ object ContentManager {
         rootfs: Boolean,
         open: () -> InputStream
     ): Result<InstalledContent> = withContext(Dispatchers.IO) {
-        val stageDir = File(context.filesDir, "staging/stage_${System.nanoTime()}")
+        val stageDir = File(staging(context.filesDir), "stage_${System.nanoTime()}")
         if (!stageDir.mkdirs()) {
             return@withContext Result.failure(IOException("Failed to create stage directory: ${stageDir.absolutePath}"))
         }
@@ -663,8 +730,9 @@ object ContentManager {
             val typeDir = File(contentsDir, type)
             val dest = File(typeDir, versionName)
 
-            if (dest.exists()) {
-                throw IllegalStateException("already installed, delete first")
+            // Without a readable profile.json it is what a cut-off deletion left. It is not listed, so the user cannot remove it.
+            if (dest.exists() && (list(context).any { it.dir == dest } || !delete(context, InstalledContent(type, versionName, "", dest)))) {
+                throw IllegalStateException("$type $versionName is already installed. Remove it in Components first")
             }
 
             dest.parentFile?.mkdirs()

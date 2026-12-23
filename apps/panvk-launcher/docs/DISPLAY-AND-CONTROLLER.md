@@ -35,6 +35,9 @@ Not legal advice. `NOTICE.md` should get a Winlator LGPL-2.1 entry before a rele
 ### Known limits
 
 - No XKB, RANDR, RENDER, XFIXES extensions (Winlator does not ship them); XInput2 only as far as raw mouse motion and buttons need it. Proton feeds DirectInput and raw input from those raw events, not from core pointer events. DRI3 removed (needs AHardwareBuffer import, not available on Mali kbase).
+- Graphical runs preload the rootfs's `libXfixes.so.3`. Proton 11.0-3's winex11 unloads the library when the server has no XFIXES, but its `SetCursorPos` still calls it, so a cursor warp would jump into unmapped memory. While the library is loaded, those calls return without sending a request.
+- A container on Proton 11.0-2 does not move to 11.0-3 while the user has an own Proton installed that is newer than 11.0-3 or is named `11.0-3-arm64ec`. PanPlay then takes the component as up to date and does not install its own 11.0-3. Games keep running on 11.0-2. To move on, remove the own Proton in Components and install PanPlay's.
+- A user's own build named `11.0-3-arm64ec` is stored in `container.json` under that version (`use_Proton`). If the user later installs PanPlay's build of the same name, the container still counts as the user's choice and stays on that version after later updates.
 - `WinHandler` is stubbed: no relative-mouse injection into Wine, no bring-to-front. Games that grab the mouse in relative mode need the touchpad cursor instead.
 - A graphical launch makes sure `user.reg` holds `GrabPointer=N` and `UseEGL=Y` under `HKCU\Software\Wine\X11 Driver`. It edits the file while no wineserver runs: a `reg add` right before the launch was lost, because the cleanup kills wineserver before it saves the registry.
 - A client's own pointer grab gets button presses, motion and releases through the grab. Upstream delivered presses only to listeners on the grab window, so core clicks were lost while Wine clipped the cursor.

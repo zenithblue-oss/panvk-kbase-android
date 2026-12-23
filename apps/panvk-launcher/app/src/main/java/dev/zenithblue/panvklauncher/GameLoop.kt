@@ -221,6 +221,7 @@ object GameLoop {
 
     /** Bundled components (the launcher's first-start rule), the Wine prefix, the built-in exes. */
     private fun prepare(ctx: Context) {
+        if (ContainerManager.isRunning()) throw IllegalStateException("a Windows program is still running")
         val prefs = ctx.getSharedPreferences("components", Context.MODE_PRIVATE)
         val stamp = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
         val installed = ContentManager.list(ctx)
@@ -229,7 +230,7 @@ object GameLoop {
         var failed = false
         for (st in todo) {
             val e = st.entry
-            if (st.status == ComponentStatus.Incomplete) st.installed.forEach { ContentManager.delete(ctx, it) }
+            ContentManager.broken(st.installed).forEach { ContentManager.delete(ctx, it) }
             val asset = ContentManager.bundledAsset(ctx, e) ?: continue
             log("installing bundled ${e.name}")
             var last = -1
@@ -239,20 +240,31 @@ object GameLoop {
                 }
             }
             r.onSuccess { inst ->
-                if (st.status == ComponentStatus.UpdateAvailable)
-                    st.installed.filter { it.dir != inst.dir }.forEach { ContentManager.delete(ctx, it) }
+                if (st.status == ComponentStatus.UpdateAvailable && inst.type != "Proton") // Proton: updateProton below
+                    ContentManager.superseded(st.installed, inst, "").forEach { ContentManager.delete(ctx, it) }
                 if (inst.type == "VKD3D" && ContainerManager.isVkd3dEnabled(ctx)) ContainerManager.setVkd3dEnabled(ctx, true)
                 log("installed ${inst.type}/${inst.versionName}")
             }.onFailure { failed = true; log("install of ${e.name} failed: ${it.message}") }
         }
-        if (!failed) prefs.edit().putLong("bundledInstalledFor", stamp).apply()
+        requireNoRepair(ctx)
         if (!ContainerManager.isSetup(ctx)) {
             log("setting up the Wine prefix (wineboot -u)")
             val r = ContainerManager.setup(ctx) { line -> Log.i(TAG, "setup: $line") }
             if (r.isFailure) throw IllegalStateException("container setup failed: ${r.exceptionOrNull()?.message}")
             log("Wine prefix ready")
         }
+        // Here, not in the time of the first pass.
+        val clean = ContainerManager.updateProton(ctx) { line -> Log.i(TAG, "setup: $line") }
+        if (!failed) prefs.edit().putLong("bundledInstalledFor", if (clean) stamp else -stamp).apply() // see LauncherApp
         BuiltinTests.extract(ctx)
+    }
+
+    /** An automatic test never moves or rebuilds a container with user files. runExe() would do it too, so each pass checks. */
+    private fun requireNoRepair(ctx: Context) {
+        if (!ContainerRescue.needsUser(ctx.filesDir)) return
+        val msg = "the Wine container is damaged and may hold user files, the game loop does not touch it. Open PanPlay once to repair it"
+        log(msg)
+        throw IllegalStateException(msg)
     }
 
     /** "bundled" (default: the driver this APK carries), "selected", or a driver id. */
@@ -300,6 +312,7 @@ object GameLoop {
     private fun sample() = Sample(SystemClock.elapsedRealtime(), GLRenderer.framesDrawn.get(), GLRenderer.contentUpdates.get())
 
     private fun runPass(ctx: Context, cfg: GameLoopMath.Config, p: GameLoopMath.Pass, drv: Driver, out: File, work: File): JSONObject {
+        requireNoRepair(ctx)
         val r = JSONObject().put("index", p.index).put("task", p.task.id).put("title", p.task.title)
             .put("envSet", p.envSet.id).put("dir", p.label)
         val dir = File(out, p.label).apply { mkdirs() }
