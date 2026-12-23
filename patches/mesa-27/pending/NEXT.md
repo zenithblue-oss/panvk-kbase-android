@@ -9,7 +9,7 @@ part of this.
 |---|---|---|
 | `0014-*.patch` | v10 and later: the same as 0012, a pass without attachments covers only the scissor boxes of its draws. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | Works on the G615 (v11): 2.25 ms instead of 2621 ms. The hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. Not run on v10 and v12 to v14. Needs 0012. |
 | `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. On v10 and later, a pass without attachments in which no scissor reaches the area runs one pixel instead of the whole area. | Passes on the G615 (v11) and the G57 (v9), not run on other archs. Needs 0014. |
-| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why the checks of fl12-3d 12_0 fail on the G615 and the G57, and now and then the first `voxels` check (12_1) on the G615. | Compiled for arm64ec, not run: `/var/tmp/panvk/vkd3d-readback/arm64ec/`, `d3d12core.dll` sha256 `146e7655`; `build.sh` beside it. `d3d12.dll` is the same file as in PanPlay (`f608f472`). Applies to vkd3d-proton `22307558`. Not needed for 3.2, see below. Not built into PanPlay. |
+| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why the checks of fl12-3d 12_0 fail on the G615 and the G57, and now and then the first `voxels` check (12_1) on the G615. | fl12-3d 12_0 and 12_1 pass on the G57 (v9), one run each, which is no proof. Arm64ec build: `/var/tmp/panvk/vkd3d-readback/arm64ec/`, `d3d12core.dll` sha256 `146e7655`; `build.sh` beside it. `d3d12.dll` is the same file as in PanPlay (`f608f472`). Applies to vkd3d-proton `22307558`. Not needed for 3.2, see below. In the PanPlay 1.4.0 test copy. |
 
 D3D12 allows what the scene does: every CPU-accessible heap, READBACK too, may stay mapped without Unmap() (Microsoft's page of
 `ID3D12Resource::Map`). The page also says that Map() invalidates the CPU cache when necessary, but it does not ask for a
@@ -142,10 +142,17 @@ cause there. If the checks still fail, that decides nothing, because the log doe
 4. 0015 on v6, v7, v10 and v12 to v14.
 5. A full PanProbe run.
 
+Next step, for 1 to 3 on the G615: the phone script in `work/fl12/tests/v11-final/`. It takes 12 minutes and needs 8,380,000 kB
+free on the phone. APK: `/var/tmp/panvk/cm-build/apk/panplay-1.4.0-test.apk` (`334d8c59`), with the patched DLL. It did not start on
+2026-12-24, because the phone had only 8,304,080 kB free. So v11 has only the direct tests (60 of 60 and 46 of 46) and one
+earlier run of the scenes with the old DLL for `85a9d4f4`.
+
 ### G57 (v9), done on 2026-12-24 with `drv-all-0015.so`
 
-`fl12_0_exec` 60 of 60, now with `no_attachments.empty_scissor`, and `fl12_1_exec` 46 of 46. No hang. The 3D scenes have not
-run with this driver.
+`fl12_0_exec` 60 of 60, now with `no_attachments.empty_scissor`, and `fl12_1_exec` 46 of 46. No hang. fl12-3d in the
+PanPlay 1.4.0 test copy with this driver and the patched `d3d12core.dll` (`146e7655`), one run each, all checks pass: 12_1 with
+`rov` 0 of 65536 wrong, 17.0 fps; 12_0 with `typed_uav_load` 0 wrong, 21.6 fps. This is the first device run of the vkd3d-proton
+patch. The old DLL failed 12_0 in 2 of 3 plain runs, so one pass proves nothing yet. Next: repeat 12_0.
 
 ### G57 (v9), done on 2026-12-23 with `drv-all-0014.so`
 

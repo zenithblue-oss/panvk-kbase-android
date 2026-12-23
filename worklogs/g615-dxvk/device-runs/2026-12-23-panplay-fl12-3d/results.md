@@ -150,6 +150,20 @@ the third read also counts as `cache`. The 64 printed words fill four whole, ali
 `no_attachments.empty_scissor`, and `fl12_1_exec` 46 of 46. No hang. Logs, not in git:
 `work/fl12/tests/runs/slot-drv-all-0015-HNY07QHT-1224-0107/`.
 
+## v9: patched vkd3d-proton, driver with patches up to 0015
+
+2026-12-24, 01:30, Mali-G57, PanPlay 1.4.0 test copy (sha256 `334d8c59`), driver sha256 `85a9d4f4`. First device run of
+`patches/mesa-27/pending/vkd3d-proton/vkd3d-coherent-readback.patch`: `d3d12core.dll` `146e7655`, checked in the container's
+`system32`. One run of 25 s each, no variable.
+
+| Scene | Result | Checks | GPU time | fps | 1 % low | Log |
+|---|---|---|---|---|---|---|
+| `fl12_1` | PASS | `rov` 0 of 65536 pixels wrong (control without ordering: 65536), `voxels` 6 of 6 pass | 56.18 ms, voxelize 8.153 ms | 17.0 | 13.9 | `v9-coherent-fl12_1.log` |
+| `fl12_0` | PASS | `tiles` 6 of 6 and `typed_uav_load` 6 of 6 pass, 0 wrong | 30.93 ms | 21.6 | 12.6 | `v9-coherent-fl12_0.log` |
+
+With the old DLL, `fl12_0` failed in 2 of 3 plain runs on this tablet, so one pass does not prove the patch. Do not compare the fps
+with the older runs: the display path is new, and readbacks now use uncached memory.
+
 ## v11: driver with patches up to 0015
 
 2026-12-24, 00:07 to 00:16, Mali-G615 MC6, driver sha256 `85a9d4f4`, vkd3d-proton 3.0.1-452 from the APK (`d3d12core.dll`
@@ -168,6 +182,8 @@ Direct tests: `fl12_0_exec` 60 of 60, now with `no_attachments.empty_scissor`, a
   other wrong readbacks, so it can be the same open readback problem. An ordering fault from the patch is not ruled out.
 - Not run: `12_0 stale`, 12_0 with the patched vkd3d-proton, and vkd3d-proton 3.2. They need files inside the test app, and `run-as`
   does not work on this phone: `couldn't set SELinux security context 'default:targetSdkVersion=28:fromRunAs': Permission denied`.
+- A second run with the patched `d3d12core.dll` (`146e7655`) did not start: the phone had 8,304,080 kB free, 76 MB below the limit of
+  8,380,000 kB. So the scenes with that DLL, the `rov` check and the D3D9 and D3D11 speed of `85a9d4f4` are open on v11.
 
 ## v9: Bindless Sponza
 
