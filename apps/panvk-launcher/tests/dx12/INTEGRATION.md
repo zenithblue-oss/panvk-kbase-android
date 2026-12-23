@@ -299,3 +299,13 @@ download, run it over adb with this override file:
 
 The program never ends by itself. The harness stops it 88 s after the first frame, or after 300 s without a frame.
 On the PC the first frame comes after about 7 s. Without 12_0 it shows a message box and draws nothing.
+
+## 13. Own 3D tests for 12_0, 12_1 and 12_2
+
+`fl12-3d` (own code, MIT, source and build script in `fl12-3d/`) is in `assets/builtin`. The shortcuts and game-loop tasks
+`fl12_0`, `fl12_1` and `fl12_2` start it with `12_0`, `12_1` or `12_2`. It checks its own picture, prints `FL12:` lines
+and stops after `FL12_SECS` seconds.
+
+No shipped scenario has `fl12_2`, because Mali GPUs lack parts of 12_2. There it runs the parts that exist and ends with
+`FL12: FAIL level=12_2 reason=missing:<features>`. The game loop shows that whole line as the reason in its log and
+`result.json`. After a normal start from the Games screen, it is in the run log. The picture shows the full list too.

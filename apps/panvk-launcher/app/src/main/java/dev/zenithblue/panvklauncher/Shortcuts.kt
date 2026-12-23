@@ -452,7 +452,10 @@ object BuiltinTests {
         listOf("d3d12tiled", "D3D12 · Reserved resources (12_0)", "d3d12-reserved-resources", ""),
         listOf("vkd3dtiled", "D3D12 · Tiled tests (12_0)", "vkd3d-tests", "tiled"),
         listOf("vkd3drov", "D3D12 · ROV tests (12_1)", "vkd3d-tests", "rov"),
-        listOf("vkd3dcons", "D3D12 · Conservative raster tests (12_1)", "vkd3d-tests", "conservative")
+        listOf("vkd3dcons", "D3D12 · Conservative raster tests (12_1)", "vkd3d-tests", "conservative"),
+        listOf("fl12_0", "D3D12 · 3D island, tiled (12_0)", "fl12-3d", "12_0"),
+        listOf("fl12_1", "D3D12 · 3D glass and voxels (12_1)", "fl12-3d", "12_1"),
+        listOf("fl12_2", "D3D12 · 3D Ultimate test (12_2)", "fl12-3d", "12_2")
     )
 
     fun isBuiltin(s: Shortcut) = s.id.startsWith("builtin-")

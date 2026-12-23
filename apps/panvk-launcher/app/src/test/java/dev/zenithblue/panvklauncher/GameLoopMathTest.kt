@@ -79,6 +79,16 @@ class GameLoopMathTest {
         assertEquals(false, GameLoopMath.parseTest(t, sequenceOf("DX12: FAIL test=vkd3d-rov no feature level 12_1 device")).ok)
     }
 
+    @Test fun own3dTests() {
+        val c = cfg()
+        for (id in listOf("fl12_0", "fl12_1", "fl12_2")) assertEquals("builtin-$id-arm64ec", c.tasks.getValue(id).shortcut)
+        // Mali GPUs lack parts of 12_2: no shipped scenario may count it, and the reason must name every missing feature.
+        assertTrue(c.scenarios.values.none { "fl12_2" in it.tasks })
+        val fail = "FL12: FAIL level=12_2 reason=missing:raytracing_tier,mesh_shader_tier,casting_fully_typed_format checks=5"
+        val r = GameLoopMath.parseTest(c.tasks.getValue("fl12_2"), sequenceOf("FL12: check mesh_shader MISSING", fail))
+        assertEquals(false, r.ok); assertEquals(fail, r.line)
+    }
+
     @Test fun featureLevelPatterns() {
         val t = cfg().tasks.getValue("d3d12fl_12_1")
         assertEquals("D3DFL_SECS", t.secsEnv)

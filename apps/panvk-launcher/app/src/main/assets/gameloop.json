@@ -189,6 +189,43 @@
       "failPattern": "^DX12: FAIL",
       "noFps": true
     },
+    "#fl12": "Own 3D scenes (tests/dx12/fl12-3d) that check their own picture. No scenario has fl12_2: Mali GPUs lack parts of 12_2, so there it ends with FL12: FAIL level=12_2 reason=missing:<features>, which the game loop shows as the reason.",
+    "fl12_0": {
+      "title": "FL12 3D island, 12_0 (ARM64EC)",
+      "shortcut": "builtin-fl12_0-arm64ec",
+      "env": {
+        "VKD3D_DEBUG": "warn",
+        "VKD3D_SHADER_DEBUG": "warn"
+      },
+      "secsEnv": "FL12_SECS",
+      "firstFramePattern": "^FL12: Present frame=",
+      "okPattern": "^FL12: PASS",
+      "failPattern": "^FL12: FAIL"
+    },
+    "fl12_1": {
+      "title": "FL12 3D glass and voxels, 12_1 (ARM64EC)",
+      "shortcut": "builtin-fl12_1-arm64ec",
+      "env": {
+        "VKD3D_DEBUG": "warn",
+        "VKD3D_SHADER_DEBUG": "warn"
+      },
+      "secsEnv": "FL12_SECS",
+      "firstFramePattern": "^FL12: Present frame=",
+      "okPattern": "^FL12: PASS",
+      "failPattern": "^FL12: FAIL"
+    },
+    "fl12_2": {
+      "title": "FL12 3D Ultimate test, 12_2 (ARM64EC)",
+      "shortcut": "builtin-fl12_2-arm64ec",
+      "env": {
+        "VKD3D_DEBUG": "warn",
+        "VKD3D_SHADER_DEBUG": "warn"
+      },
+      "secsEnv": "FL12_SECS",
+      "firstFramePattern": "^FL12: Present frame=",
+      "okPattern": "^FL12: PASS",
+      "failPattern": "^FL12: FAIL"
+    },
     "#bindless": "Works only after the user has downloaded the test on the Games screen (BindlessTest.kt); otherwise the pass fails with 'shortcut not found', so no scenario has it (run it over adb with a config override: tests/dx12/INTEGRATION.md section 12). No secsEnv: the program never ends by itself, the harness stops it after warmupSec + measureSec + tailSec. Errors are message boxes, which +msgbox writes to the log.",
     "bindless": {
       "title": "Bindless Deferred Texturing, Sponza, 12_0 (x86_64, FEX)",
