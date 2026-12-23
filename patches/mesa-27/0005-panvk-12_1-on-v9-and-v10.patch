@@ -20,6 +20,14 @@ The mode is static state on v6 to v10. Pipelines that do not ask for it
 compile as before. The pre-rasterization record version goes from 11 to 12, so
 old shader cache entries are rebuilt once.
 
+CSF indirect dispatches patch the workgroup counts into the push constants,
+at the offset of compute num_work_groups. The kernels of the geometry route
+have graphics push constants, where viewport.scale is at that offset, so the
+hull shader saw a scale of about 0 and dropped every triangle of an indirect,
+large instanced or tessellated draw. Those kernels are no longer patched. No
+other kernel launched this way reads the viewport from there, so application
+geometry shaders were not affected.
+
 PANVK_FL12_1=0 now turns 12_1 off on v6 to v10. The old name
 PANVK_BIFROST_FL12_1 still works.
 
@@ -34,13 +42,45 @@ Known limits on v9/v10 with conservative rasterization on:
 - v10: gl_CullDistance read in the fragment shader behind an application
   geometry shader is the maximum of the triangle, not interpolated.
 
-Tested GPU: Mali-G57 MC2 (v9): fl12_1_exec 44/44, fl12_0_exec 50/50.
-Mali-G615 (v11): only the interlock part so far, no regression, 30/30 of the
-fl12_1_exec of that time. v10: not run on hardware. Compiled for v6-v14.
+Tested GPU: Mali-G57 MC2 (v9): fl12_1_exec 44/44, fl12_0_exec 50/50, before
+the CSF fix, which does not touch v9. Mali-G615 (v11): 44/44 and 50/50 with
+its native mode, and 44/44 and 50/50 with a debug build that forces the hull
+route of v10. v10 itself: not run on hardware. Compiled for v6-v14.
 Validation test: tests/vkd3d/fl12/fl12_1_exec.c
 
 Generated-by: LLM
 ---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
+@@ -270,21 +270,24 @@
+                     cs_scratch_reg64(b, 0), BITFIELD_MASK(3), 0);
+          cs_move64_to(b, cs_scratch_reg64(b, 0), push_uniforms);
+ 
+-         if (shader_uses_sysval(cs, compute, num_work_groups.x)) {
++         if (!info->gfx_sysvals &&
++             shader_uses_sysval(cs, compute, num_work_groups.x)) {
+             cs_store32(b, cs_sr_reg32(b, COMPUTE, JOB_SIZE_X),
+                        cs_scratch_reg64(b, 0),
+                        shader_remapped_sysval_offset(
+                           cs, sysval_offset(compute, num_work_groups.x)));
+          }
+ 
+-         if (shader_uses_sysval(cs, compute, num_work_groups.y)) {
++         if (!info->gfx_sysvals &&
++             shader_uses_sysval(cs, compute, num_work_groups.y)) {
+             cs_store32(b, cs_sr_reg32(b, COMPUTE, JOB_SIZE_Y),
+                        cs_scratch_reg64(b, 0),
+                        shader_remapped_sysval_offset(
+                           cs, sysval_offset(compute, num_work_groups.y)));
+          }
+ 
+-         if (shader_uses_sysval(cs, compute, num_work_groups.z)) {
++         if (!info->gfx_sysvals &&
++             shader_uses_sysval(cs, compute, num_work_groups.z)) {
+             cs_store32(b, cs_sr_reg32(b, COMPUTE, JOB_SIZE_Z),
+                        cs_scratch_reg64(b, 0),
+                        shader_remapped_sysval_offset(
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
@@ -58,7 +98,19 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
  
     pan_pack(&out->flags_0, DCD_FLAGS_0, cfg) {
        if (fs) {
-@@ -4488,10 +4495,10 @@
+@@ -4335,8 +4342,10 @@
+    compute_state_set_dirty(cmdbuf, DESC_STATE);
+    compute_state_set_dirty(cmdbuf, PUSH_UNIFORMS);
+ 
++   struct panvk_dispatch_info gfx_info = *info;
++   gfx_info.gfx_sysvals = true;
+    panvk_per_arch(cmd_dispatch_shader)(cmdbuf, cs, desc, push_uniforms, tsd,
+-                                       info);
++                                       &gfx_info);
+ 
+    compute_state_set_dirty(cmdbuf, CS);
+    compute_state_set_dirty(cmdbuf, DESC_STATE);
+@@ -4488,10 +4497,10 @@
  
     const struct panvk_pstats_query_state *pstats =
        &cmdbuf->state.gfx.pstats_query;
@@ -71,7 +123,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
        pstats, VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_PRIMITIVES_BIT,
        true));
     STORE_GS64(stats[2], panvk_pstats_counter_addr(
-@@ -4500,6 +4507,13 @@
+@@ -4500,6 +4509,13 @@
        pstats, VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT, true));
     STORE_GS64(prims_generated, cmdbuf->state.gfx.prims_generated_query.ptr);
     STORE_GS64(strips, arena + PANVK_GPU_PRERAST_GS_STRIP_OFFSET);
@@ -85,7 +137,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
  #undef STORE_GS32
  #undef STORE_GS64
  
-@@ -6647,6 +6661,11 @@
+@@ -6647,6 +6663,11 @@
     if (!draw.gpu_prerast_generated && gs && gs->gpu_prerast.gs.pt_skip &&
         !cmdbuf->state.gfx.pstats_query.report)
        eff = NULL;
@@ -169,6 +221,19 @@ diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm
     if (eff_gs != cmdbuf->state.gfx.gs_pt_last) {
        gfx_state_set_dirty(cmdbuf, VS);
        gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
+diff --git a/src/panfrost/vulkan/panvk_cmd_dispatch.h b/src/panfrost/vulkan/panvk_cmd_dispatch.h
+--- a/src/panfrost/vulkan/panvk_cmd_dispatch.h
++++ b/src/panfrost/vulkan/panvk_cmd_dispatch.h
+@@ -84,6 +84,9 @@
+ 
+ #if PAN_ARCH >= 10
+    enum panvk_csf_barrier barrier;
++
++   /* The shader has graphics sysvals: compute ones have other data there. */
++   bool gfx_sysvals;
+ #endif
+ };
+ 
 diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
