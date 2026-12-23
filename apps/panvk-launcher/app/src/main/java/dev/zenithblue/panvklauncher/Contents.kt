@@ -99,13 +99,13 @@ object ContentManager {
         ),
         CatalogEntry(
             type = "VKD3D",
-            name = "vkd3d-proton 3.0.1-452-g22307558, ARM64EC + i686 (built from HansKristian-Work/vkd3d-proton source)",
+            name = "vkd3d-proton 3.0.1-452-g22307558 + readback fix, ARM64EC + i686 (built from HansKristian-Work/vkd3d-proton source)",
             url = "",
             sha256 = null,
             title = "vkd3d-proton",
-            versionName = "3.0.1-452-g22307558",
+            versionName = "3.0.1-452-2-g22307558",
             note = "Direct3D 12 to Vulkan (commit 22307558)",
-            asset = "components/vkd3d-3.0.1-452-g22307558.wcp"
+            asset = "components/vkd3d-3.0.1-452-2-g22307558.wcp"
         ),
         CatalogEntry(
             type = "Box64",
@@ -273,7 +273,7 @@ object ContentManager {
                 "66ff7541a6fd943a4ebb36d1fa4f038e3df11eb2c4b56071f2216ed901b93131")) +
             ("3.2.1-1-arm64ec" to setOf("3fb90efb4c6866b30b90188f7051336d7608d52239518c715c7313ca2a4d2f49",
                 "1d683f1e4bac4a7780e46a5ec0a33dac31fa3308757e2e19c064454ee31fd745")),
-        "VKD3D" to mapOf("3.0.1-452-g22307558" to emptySet<String>()),
+        "VKD3D" to mapOf("3.0.1-452-g22307558" to emptySet<String>(), "3.0.1-452-2-g22307558" to emptySet<String>()),
         "Box64" to mapOf("0.4.5-2f47bdf" to setOf("6ed76e135b1cc403731e88961f65c42652d557bac2a170563e45a1493389d225"),
             "0.4.5-2-76a690c" to setOf("ec9df3dfb27fda1ca70bf8e9475f368b79ca12a10c7b81308e9154a8add494b7")),
         "PulseAudio" to mapOf("17.0-2" to setOf("26e5498bd4f3d4cb445709ebd6be4a2d79295ec9d8029ced5e98c484bde2949e")),
