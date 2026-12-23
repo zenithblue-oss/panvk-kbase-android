@@ -15,7 +15,7 @@ ID; `sources.lock` still pins the 26.3 series.
   v6 to v10 (the old name `PANVK_BIFROST_FL12_1` still works).
 - `0006-…`: 12_0 on by default on v13/v14. Not run on v13/v14 hardware.
   `PANVK_SPARSE_SHADOW=0` turns it off.
-- `0008-…`: stores to sparse BC images on v6/v7. Not run on hardware yet.
+- `0008-…`: stores to sparse BC images on v6/v7.
   `0007` is reserved.
 
 ## Apply
@@ -29,9 +29,9 @@ git apply /path/to/patches/mesa-27/000[1-68]-*.patch
 
 | Arch | State |
 |------|-------|
-| v6, v7 | 12_0 and 12_1 are on by default and have known failures. On a Mali-G72 and a Mali-G52, `fl12_0_exec` fails its 10 BC format cases (before `0008`) and `fl12_1_exec` gives 40/44. See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-v6-v7-fl12/`. |
+| v6, v7 | `fl12_0_exec` 50/50 on a Mali-G72 and a Mali-G52. 12_1 is on by default but has known failures: with patches 0001 to 0006, `fl12_1_exec` gave 40 of 44, the failures all in conservative rasterization with a geometry shader, indexed indirect draws and tessellation. See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-v6-v7-fl12/`. |
 | v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G57. |
-| v10 | `fl12_1_exec` 44/44 on a Mali-G710. 12_0 passes the PanProbe tests on hardware; `fl12_0_exec` has not run there. With the v10 code path forced on v11, it gives 50/50. |
+| v10 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G710. |
 | v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
 | v11 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
 | v13, v14 | 12_0 is on by default. 12_0 and 12_1 have not run on hardware. |
