@@ -13,7 +13,7 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0005-…`: 12_1 on v9 and v10: interlock on v9, conservative rasterization on
   both (known limits in the patch header). `PANVK_FL12_1=0` turns 12_1 off on
   v6 to v10 (the old name `PANVK_BIFROST_FL12_1` still works).
-- `0006-…`: 12_0 on by default on v13/v14. Not run on v13/v14 hardware.
+- `0006-…`: 12_0 on by default on v13/v14. Passes on v14 hardware. Not run on v13 hardware.
   `PANVK_SPARSE_SHADOW=0` turns it off.
 - `0008-…`: stores to sparse BC images on v6/v7.
   `0007` is reserved.
@@ -36,7 +36,8 @@ git apply /path/to/patches/mesa-27/000[1-689]-*.patch
 | v10 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G710. |
 | v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
 | v11 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
-| v13, v14 | 12_0 is on by default. 12_0 and 12_1 have not run on hardware. |
+| v13 | 12_0 is on by default. 12_0 and 12_1 have not run on hardware. |
+| v14 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G1-Ultra. See `worklogs/g615-dxvk/device-runs/2026-12-23-rtl-v14-sm-x940-fl12/`. |
 
 ## Other directories
 

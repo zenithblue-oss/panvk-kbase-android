@@ -180,6 +180,7 @@ Start: 98 credits (2026-10-16). Cost: 2 credits per 30 minutes. Update this tabl
 | 2026-10-16 | Galaxy S20+ SM-G985F (Russia), 2nd session | v9 G77 | v9fix driver test | 2 | (user to confirm) |
 | 2026-10-16 | Galaxy A14 SM-A145F (RTL) | v7 G52 (Exynos 850 s5e3830, NOT Helio) | jm-v7 baseline | 2 | (user to confirm) |
 | 2026-10-16 | Galaxy A06 SM-A065F (RTL) | v7 G52 MC2 r1 (Helio G85 mt6768) | jm-v7 baseline | 2 | (user to confirm) |
+| 2026-12-23 | Galaxy Tab S12 SM-X940 (RTL) | v14 Mali-G1-Ultra (MT6993) | fl12_0_exec and fl12_1_exec, tests done 13:44 IST | (user to confirm) | (user to confirm) |
 
 ## Baseline results 2026-10-16
 
