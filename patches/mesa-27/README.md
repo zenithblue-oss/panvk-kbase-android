@@ -30,7 +30,7 @@ git apply /path/to/patches/mesa-27/000[1-6]-*.patch
 | v6, v7 | 12_0 and 12_1 are on by default and have known failures. On a Mali-G72 and a Mali-G52, `fl12_0_exec` fails its 10 BC format cases and `fl12_1_exec` gives 40/44. See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-v6-v7-fl12/`. |
 | v9 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G57. |
 | v10 | 12_0 passes the PanProbe tests on hardware. 12_1 is on by default but has a known bug: with the v10 code path forced on v11, `fl12_1_exec` gives 39/44. Conservative rasterization draws nothing for indirect, large instanced and tessellated draws. Not run on v10 hardware. |
-| v12 | 12_0 passes the PanProbe tests on hardware. 12_1 has not run. |
+| v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
 | v11 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G615. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
 | v13, v14 | 12_0 is on by default. 12_0 and 12_1 have not run on hardware. |
 
