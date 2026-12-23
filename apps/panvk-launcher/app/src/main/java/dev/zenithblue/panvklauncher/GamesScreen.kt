@@ -110,7 +110,7 @@ fun GamesScreen(
 
     // Read-only own test programs bundled in the APK, extracted to files/games/builtin on first run.
     var builtin by remember { mutableStateOf(emptyList<Shortcut>()) }
-    LaunchedEffect(Unit) { builtin = withContext(Dispatchers.IO) { BuiltinTests.extract(ctx); BuiltinTests.list(ctx) } }
+    LaunchedEffect(BindlessTest.revision) { builtin = withContext(Dispatchers.IO) { BuiltinTests.extract(ctx); BuiltinTests.list(ctx) } }
 
     // Shortcuts written over adb have arch/icon = auto: resolve them here.
     LaunchedEffect(games) {
@@ -194,6 +194,7 @@ fun GamesScreen(
                                 readOnly = true
                             )
                         }
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
                     }
                 }
             }

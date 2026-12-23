@@ -480,5 +480,5 @@ object BuiltinTests {
                 arch = arch, icon = "res:ic_directx_cube", created = 0
             )
         }
-    }
+    } + listOfNotNull(BindlessTest.shortcut(ctx))
 }

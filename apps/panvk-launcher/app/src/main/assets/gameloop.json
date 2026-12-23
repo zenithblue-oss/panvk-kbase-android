@@ -189,6 +189,17 @@
       "failPattern": "^DX12: FAIL",
       "noFps": true
     },
+    "#bindless": "Works only after the user has downloaded the test on the Games screen (BindlessTest.kt); otherwise the pass fails with 'shortcut not found', so no scenario has it (run it over adb with a config override: tests/dx12/INTEGRATION.md section 12). No secsEnv: the program never ends by itself, the harness stops it after warmupSec + measureSec + tailSec. Errors are message boxes, which +msgbox writes to the log.",
+    "bindless": {
+      "title": "Bindless Deferred Texturing, Sponza, 12_0 (x86_64, FEX)",
+      "shortcut": "builtin-bindless-x86_64",
+      "env": {
+        "WINEDEBUG": "fixme-all,+msgbox",
+        "VKD3D_DEBUG": "warn",
+        "VKD3D_SHADER_DEBUG": "warn"
+      },
+      "failPattern": "MSGBOX_OnInit|^wine: U"
+    },
     "#d3dfl": "Feature level tests (tests/dfl, worklogs/g615-dxvk/d3d-feature-levels-2026-10-27): one pass per level. UNSUPPORTED = the device cannot be created at that level (a pass, not a failure); FAIL = a feature the device claims gave a wrong result.",
     "d3d12fl_11_0": {
       "title": "D3D12 feature level 11_0 (ARM64EC)",

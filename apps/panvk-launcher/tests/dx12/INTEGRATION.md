@@ -281,3 +281,21 @@ exes ran on a Mali-G57 (v9) and a Mali-G615 (v11): `worklogs/g615-dxvk/device-ru
 - The tests exit on their own. The game loop stops one that still runs `warmupSec + measureSec + tailSec + 45` seconds
   after its first line, and reports it as failed.
 - The game loop reports `ok` only for a PASS line, no FAIL line and exit code 0.
+
+## 12. Downloadable test: Bindless Deferred Texturing v1.0 (12_0)
+
+`BindlessTest.kt`. The program (MIT, Matt Pettineo) is not in the APK. The user downloads it on the Games screen from
+the official GitHub release; the app checks its sha256 and unpacks it to `files/games/bindless-v1.0`. The APK only has
+our helper `d3dcompiler_47.dll` (`assets/bindless`), which goes next to that exe and nowhere else. Source and reason:
+`bindless-v1.0/SOURCES.txt`.
+
+The game-loop task `bindless` is in no scenario, because the files are missing on a fresh install (Firebase). After the
+download, run it over adb with this override file:
+
+    {"scenarios": {"1": {"name": "bindless", "tasks": ["bindless"]}}}
+
+    adb push bindless.json /data/local/tmp/bindless.json
+    adb shell am start -a com.google.intent.action.TEST_LOOP -n dev.zenithblue.panvklauncher/.MainActivity --ei scenario 1 --es gameloop_config /data/local/tmp/bindless.json
+
+The program never ends by itself. The harness stops it 88 s after the first frame, or after 300 s without a frame.
+On the PC the first frame comes after about 7 s. Without 12_0 it shows a message box and draws nothing.

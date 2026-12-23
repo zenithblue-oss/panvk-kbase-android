@@ -1,0 +1,25 @@
+bindless-v1.0: helper d3dcompiler_47.dll for Matt Pettineo's BindlessDeferred v1.0 (feature level 12_0)
+Made 2026-12-23. Run on the desktop (Wine 11.23, RADV and GTX 1650); not yet run on a device.
+
+THE PROGRAM (not in this repository and not in the APK; the user downloads it)
+  https://github.com/TheRealMJP/DeferredTexturing/releases/tag/v1.0 , BindlessDeferred.zip, 123877444 B
+  sha256 002227bf77ac696b9561c9e067b22c43599ab923d431b36619b57f03ddebe0fd (measured; GitHub shows no digest for it)
+  364 files, 149157821 B unpacked. MIT: LICENSE in the source repository, and a note in each source file.
+  x86_64 exe and assimp.dll. Shader models 5.0 and 5.1. Minimum feature level 12_0 (BindlessDeferred.cpp line 76,
+  checked in DX12.cpp line 94). No command line options and no settings file; window 1280x720, vsync on (menu).
+
+WHY A HELPER
+  The 58 shaders are precompiled in ShaderCache/Release and are read with D3DDecompressShaders. Wine's d3dcompiler_47
+  (11.23, and Proton 11.0-2 in PanPlay) has only a stub for it, so the program aborts at the start.
+
+THE HELPER (own code, MIT, see LICENSE; no Microsoft or Wine code)
+  d3dcompiler_47.c, d3dcompiler_47.def: does D3DDecompressShaders, passes all other calls on to Wine's DLL in system32.
+  It goes only into the folder of this one test, never into the Wine prefix.
+  Shipped as app/src/main/assets/bindless/d3dcompiler_47.dll, 13824 B
+  sha256 8551eecae4e14dde349f703890cc68028b800264cd0bdaaa8925307a528c33c4
+  Limit: D3DCompressShaders also goes to Wine's stub. The program calls it only for a shader that is not in the cache.
+
+BUILD (reproducible) AND SELF-CHECK
+  ./build.sh <llvm-mingw 20260922 dir> <out dir>
+  wine <out dir>/test.exe <any .cso from another compiler> <unpacked>/BindlessDeferred/ShaderCache/Release/*.cache
+  It must print "PASS: 58 cache files, 0 errors". It also feeds 300 damaged copies of each file to the helper.
