@@ -2,6 +2,9 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -38,8 +41,7 @@ object GamepadBridge {
     private var pBtn = 0; private var pKeyHat = 0; private var pAxisHat = 0
     private var pStick = FloatArray(4); private var pLtAxis = 0f; private var pRtAxis = 0f
     private var pLtKey = false; private var pRtKey = false
-    private var vBtn = 0; private var vHat = 0
-    private var vStick = FloatArray(4); private var vLt = 0f; private var vRt = 0f
+    private var virt = PadState.REST
 
     private fun map(ctx: Context): File {
         val f = File(File(ctx.filesDir, "gamepad_shm").apply { mkdirs() }, "gamepad.mem")
@@ -71,6 +73,8 @@ object GamepadBridge {
 
     fun start(ctx: Context) {
         if (ControllerInput.padNeeded) map(ctx)
+        vibrator = ctx.getSystemService(Vibrator::class.java)
+        lastRumble = rumbleSeq()
         synchronized(lock) { active = true; flush() }
     }
 
@@ -80,7 +84,7 @@ object GamepadBridge {
     fun clearInput() = synchronized(lock) {
         pBtn = 0; pKeyHat = 0; pAxisHat = 0; pStick = FloatArray(4); pLtAxis = 0f; pRtAxis = 0f
         pLtKey = false; pRtKey = false
-        vBtn = 0; vHat = 0; vStick = FloatArray(4); vLt = 0f; vRt = 0f
+        virt = PadState.REST
         flush()
     }
 
@@ -96,6 +100,28 @@ object GamepadBridge {
     /** Low 16 bits = low-frequency rumble, high 16 = high-frequency (0..65535), as requested by Wine. */
     fun rumble(): Int = synchronized(lock) { buf?.getInt(24) ?: 0 }
     fun rumbleSeq(): Int = synchronized(lock) { buf?.getInt(28) ?: 0 }
+
+    private var vibrator: Vibrator? = null
+    private var lastRumble = 0
+    /** Game rumble shakes the phone: true while the game screen is in front and the setting is on. */
+    @Volatile var rumbleOn = false
+        set(v) { field = v; if (!v) vibrator?.cancel() }
+
+    /** Called from the pad ticker: passes a new rumble request on to the phone, unless a hardware pad is in use. */
+    fun pollRumble() {
+        val seq = rumbleSeq()
+        if (seq == lastRumble) return
+        lastRumble = seq
+        val v = vibrator ?: return
+        if (!rumbleOn || !v.hasVibrator()) return
+        val r = rumble()
+        val amp = max(r and 0xFFFF, r ushr 16) / 257 // 0..65535 to 0..255
+        // A phone without amplitude control would run at full power for the faintest rumble.
+        if (amp < (if (v.hasAmplitudeControl()) 1 else 64) || physicalConnected()) return v.cancel()
+        // shortcut: a rumble the game holds longer than 60 s stops, repeat the effect if a game needs more.
+        v.vibrate(VibrationEffect.createOneShot(60_000, amp), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build())
+        if (!rumbleOn) v.cancel() // switched off on the UI thread meanwhile
+    }
 
     // ---- physical input ----
     private fun isPad(src: Int) = (src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
@@ -161,30 +187,16 @@ object GamepadBridge {
     }
 
     // ---- virtual (overlay) input ----
-    fun setVirtualButton(bit: Int, down: Boolean) = synchronized(lock) {
-        vBtn = if (down) vBtn or (1 shl bit) else vBtn and (1 shl bit).inv(); flush()
-    }
-
-    /** x right positive, y down positive, -1..1. */
-    fun setVirtualStick(left: Boolean, x: Float, y: Float) = synchronized(lock) {
-        val o = if (left) 0 else 2
-        vStick[o] = x; vStick[o + 1] = y; flush()
-    }
-
-    fun setVirtualTrigger(left: Boolean, v: Float) = synchronized(lock) {
-        if (left) vLt = v else vRt = v; flush()
-    }
-
-    fun setVirtualHat(mask: Int) = synchronized(lock) { vHat = mask and 15; flush() }
+    /** Everything the touch controls hold now. */
+    fun setVirtual(s: PadState) = synchronized(lock) { virt = s; flush() }
 
     // ---- merge + write (lock held) ----
     private fun s16(v: Float) = (v.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
 
     /** Per-stick: whichever source deflects further wins; physical gets a deadzone. */
-    private fun stick(o: Int): Pair<Float, Float> {
+    private fun stick(o: Int, vx: Float, vy: Float): Pair<Float, Float> {
         var px = pStick[o]; var py = pStick[o + 1]
         if (px * px + py * py < DEADZONE * DEADZONE) { px = 0f; py = 0f }
-        val vx = vStick[o]; val vy = vStick[o + 1]
         return if (vx * vx + vy * vy > px * px + py * py) vx to vy else px to py
     }
 
@@ -194,14 +206,14 @@ object GamepadBridge {
     }
 
     private fun flush() {
-        val (lx, ly) = stick(0); val (rx, ry) = stick(2)
-        val s = PadState(lx, ly, rx, ry, trig(pLtAxis, pLtKey, vLt), trig(pRtAxis, pRtKey, vRt), pBtn or vBtn, pKeyHat or pAxisHat or vHat)
+        val v = virt
+        val (lx, ly) = stick(0, v.lx, v.ly); val (rx, ry) = stick(2, v.rx, v.ry)
+        val s = PadState(lx, ly, rx, ry, trig(pLtAxis, pLtKey, v.lt), trig(pRtAxis, pRtKey, v.rt), pBtn or v.btn, pKeyHat or pAxisHat or v.hat, v.direct)
         // Keys / mouse per the game's config; inputs bound to "gamepad" go to the virtual pad below.
         ControllerInput.update(s)
         val b = buf ?: return
-        val c = ControllerInput.config
-        if (!c.usesPad) return
-        val p = ControllerInput.padOut(c, s)
+        if (!ControllerInput.padNeeded) return
+        val p = ControllerInput.padOut(ControllerInput.config, s)
         b.putShort(8, s16(p.lx)); b.putShort(10, s16(p.ly)); b.putShort(12, s16(p.rx)); b.putShort(14, s16(p.ry))
         b.putShort(16, s16(p.lt)); b.putShort(18, s16(p.rt))
         b.putShort(20, p.btn.toShort())

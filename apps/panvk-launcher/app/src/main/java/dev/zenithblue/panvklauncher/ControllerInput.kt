@@ -4,8 +4,16 @@ package dev.zenithblue.panvklauncher
 import com.winlator.xserver.Pointer
 import com.winlator.xserver.XKeycode
 
-/** Pad state. Sticks -1..1 (y down positive), triggers 0..1, btn = GamepadBridge.BTN_* bits, hat = HAT_* bits. */
-class PadState(val lx: Float, val ly: Float, val rx: Float, val ry: Float, val lt: Float, val rt: Float, val btn: Int, val hat: Int)
+/**
+ * Pad state. Sticks -1..1 (y down positive), triggers 0..1, btn = GamepadBridge.BTN_* bits, hat = HAT_* bits.
+ * [direct] = bindings held by touch controls that skip the controller config (binding to amount 0..1).
+ */
+data class PadState(
+    val lx: Float, val ly: Float, val rx: Float, val ry: Float, val lt: Float, val rt: Float, val btn: Int, val hat: Int,
+    val direct: Map<String, Float> = emptyMap()
+) {
+    companion object { val REST = PadState(0f, 0f, 0f, 0f, 0f, 0f, 0, 0) }
+}
 
 /**
  * Turns the merged pad state (overlay + physical, from [GamepadBridge]) into X11 keyboard / pointer input on the
@@ -15,8 +23,10 @@ class PadState(val lx: Float, val ly: Float, val rx: Float, val ry: Float, val l
  */
 object ControllerInput {
     @Volatile var config: ControllerConfig = ControllerConfig.FALLBACK
+    /** On-screen controls of the running game. */
+    @Volatile var layout: TouchLayout = TouchLayout.FALLBACK
     /** libpadshim is needed: some input goes to the virtual Xbox pad. */
-    val padNeeded get() = config.usesPad
+    val padNeeded get() = config.usesPad || layout.usesPad
 
     private const val PX_PER_SEC = 900f
     private val lock = Any()
@@ -53,6 +63,7 @@ object ControllerInput {
             }
         }
         for ((id, v) in held(s)) fire(c.bindings[id] ?: continue, v > 0.5f, if (v > 0.05f) v else 0f)
+        for ((t, v) in s.direct) fire(t, v > 0.5f, v)
         for ((st, x0, y0) in listOf(Triple(c.leftStick, s.lx, s.ly), Triple(c.rightStick, s.rx, s.ry))) {
             val x = if (st.invertX) -x0 else x0
             val y = if (st.invertY) -y0 else y0
@@ -121,6 +132,7 @@ object ControllerInput {
             }
         }
         for ((id, v) in held(s)) c.bindings[id]?.takeIf { it.startsWith("pad:") }?.let { add(it.substring(4), v) }
+        for ((t, v) in s.direct) if (t.startsWith("pad:")) add(t.substring(4), v)
         for ((st, x0, y0, p) in listOf(Quad(c.leftStick, s.lx, s.ly, "LS_"), Quad(c.rightStick, s.rx, s.ry, "RS_"))) {
             if (st.mode != "keys") continue
             val x = if (st.invertX) -x0 else x0
@@ -161,6 +173,9 @@ object ControllerInput {
         wheelHeld.retainAll(wheels)
     }
 
+    /** A touch control or pad holds this mouse button. */
+    fun holds(b: Pointer.Button) = synchronized(lock) { b in heldMouse }
+
     /** Called when the X server starts. */
     fun start() {
         if (running) return
@@ -170,6 +185,7 @@ object ControllerInput {
             var last = System.nanoTime()
             while (running) {
                 try { Thread.sleep(8) } catch (_: InterruptedException) { break }
+                GamepadBridge.pollRumble()
                 val now = System.nanoTime(); val dt = (now - last) / 1e9f; last = now
                 val vx = mvx; val vy = mvy
                 if (vx == 0f && vy == 0f) { accX = 0f; accY = 0f; continue }

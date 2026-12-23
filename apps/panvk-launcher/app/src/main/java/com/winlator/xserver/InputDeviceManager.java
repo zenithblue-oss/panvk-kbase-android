@@ -134,9 +134,20 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
         }
         else {
             Window grabWindow = xServer.grabManager.getWindow();
+            // panvk-launcher: a client's own grab (Wine's cursor clipping) gets the press through its grab listener, like
+            // motion and release. Upstream sent it only to the listeners of the grab window, which may have none.
+            boolean clientGrab = grabWindow != null && !xServer.grabManager.isReleaseWithButtons();
+            Window window = null;
             if (grabWindow == null) {
                 grabWindow = pointWindow.getAncestorWithEventId(Event.BUTTON_PRESS);
                 if (grabWindow != null) xServer.grabManager.activatePointerGrab(grabWindow);
+            }
+            else if (clientGrab && xServer.grabManager.isOwnerEvents()) {
+                window = pointWindow.getAncestorWithEventId(Event.BUTTON_PRESS);
+                while (window != null && window.getButtonPressListener().client != xServer.grabManager.getClient()) {
+                    window = window.getParent() != null ? window.getParent().getAncestorWithEventId(Event.BUTTON_PRESS) : null;
+                }
+                if (window != null) grabWindow = window;
             }
 
             if (grabWindow != null && grabWindow.attributes.isEnabled()) {
@@ -149,7 +160,9 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
 
                 Window child = grabWindow.isAncestorOf(pointWindow) ? pointWindow : null;
                 if (DEBUG) com.winlator.core.XLog.log("ButtonPress " + button.code() + " at " + x + "," + y + " -> " + grabWindow.id + " (point " + pointWindow.id + ")");
-                grabWindow.sendEvent(Event.BUTTON_PRESS, new ButtonPress(button.code(), xServer.windowManager.rootWindow, grabWindow, child, x, y, localPoint[0], localPoint[1], eventMask));
+                ButtonPress buttonPress = new ButtonPress(button.code(), xServer.windowManager.rootWindow, grabWindow, child, x, y, localPoint[0], localPoint[1], eventMask);
+                if (clientGrab) sendEvent(window, Event.BUTTON_PRESS, buttonPress);
+                else grabWindow.sendEvent(Event.BUTTON_PRESS, buttonPress);
             }
         }
     }

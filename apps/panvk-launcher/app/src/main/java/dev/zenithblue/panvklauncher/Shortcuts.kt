@@ -186,6 +186,7 @@ object ShortcutStore {
         File(dir(ctx), "${s.id}.json").delete()
         File(dir(ctx), "${s.id}.png").delete()
         ControllerConfig.file(ctx, s.id).delete()
+        TouchLayouts.assign(ctx, s.id, "")
     }
 
     fun duplicate(ctx: Context, s: Shortcut): Shortcut {
@@ -197,6 +198,7 @@ object ShortcutStore {
             icon = dst.name
         }
         ControllerConfig.file(ctx, s.id).takeIf { it.isFile }?.copyTo(ControllerConfig.file(ctx, id), overwrite = true)
+        TouchLayouts.assign(ctx, id, TouchLayouts.assignment(ctx, s.id))
         val copy = s.copy(id = id, name = s.name + " (copy)", icon = icon, created = System.currentTimeMillis(), lastPlayed = 0)
         save(ctx, copy)
         return copy

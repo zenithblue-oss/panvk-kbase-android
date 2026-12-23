@@ -410,6 +410,8 @@ private fun ShortcutEditorSheet(
             ControllerLibrary.user(ctx).forEach { add(it.ref to it.config.name) }
         }
     }
+    var layoutRef by remember { mutableStateOf(TouchLayouts.assignment(ctx, initial.id)) }
+    val layoutOptions = remember(ctlRef) { TouchLayouts.options(ctx, initial.id, ctlRef) }
     if (editCtl) {
         GameControllerEditor(initial.id, name.ifBlank { "this game" }, ShortcutStore.resolveExe(ctx, exe)) {
             editCtl = false; ctlRef = ControllerLibrary.assignment(ctx, initial.id); ctlRev++
@@ -524,6 +526,7 @@ private fun ShortcutEditorSheet(
                 onClick = { ControllerLibrary.assign(ctx, initial.id, ctlRef); editCtl = true },
                 modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Edit controller config" }
             ) { Text("Edit controls…") }
+            DropdownField("Touch layout", layoutOptions, layoutRef, { layoutRef = it })
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
@@ -532,6 +535,7 @@ private fun ShortcutEditorSheet(
                     onClick = {
                         val n = name.ifBlank { File(exe.replace('\\', '/')).nameWithoutExtension }
                         if (ctlRef != ControllerLibrary.assignment(ctx, initial.id)) ControllerLibrary.assign(ctx, initial.id, ctlRef)
+                        TouchLayouts.assign(ctx, initial.id, layoutRef)
                         onSave(
                             initial.copy(
                                 name = n, exe = exe.trim(), args = args.trim(), env = ShortcutStore.parseEnv(env),

@@ -5,9 +5,15 @@ import android.util.SparseArray;
 import com.winlator.core.Callback;
 import com.winlator.renderer.Texture;
 
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
+
 public class DrawableManager extends XResourceManager implements XResourceManager.OnResourceLifecycleListener {
     private final XServer xServer;
     private final SparseArray<Drawable> drawables = new SparseArray<>();
+    /** panvk-launcher: every drawable that can hold a texture, cursor images (id 0) included. */
+    private final Set<Drawable> textured = Collections.newSetFromMap(new WeakHashMap<>());
 
     public DrawableManager(XServer xServer) {
         this.xServer = xServer;
@@ -23,11 +29,20 @@ public class DrawableManager extends XResourceManager implements XResourceManage
     }
 
     public Drawable createDrawable(int id, short width, short height, Visual visual) {
-        if (id == 0) return new Drawable(id, width, height, visual);
-        if (drawables.indexOfKey(id) >= 0) return null;
+        if (id != 0 && drawables.indexOfKey(id) >= 0) return null;
         Drawable drawable = new Drawable(id, width, height, visual);
-        drawables.put(id, drawable);
+        if (id != 0) drawables.put(id, drawable);
+        synchronized (textured) { textured.add(drawable); }
         return drawable;
+    }
+
+    /** panvk-launcher: GL thread, new EGL context, before the first draw: texture names of the old context mean nothing here, so upload again. */
+    public void resetTextures() {
+        Drawable[] all;
+        synchronized (textured) { all = textured.toArray(new Drawable[0]); }
+        for (Drawable drawable : all) {
+            synchronized (drawable.renderLock) { drawable.getTexture().destroy(); }
+        }
     }
 
     public void removeDrawable(int id) {

@@ -207,6 +207,7 @@ fun SettingsScreen(
             var opacity by remember { mutableStateOf(OverlayPrefs.opacity(ctx)) }
             var size by remember { mutableStateOf(OverlayPrefs.size(ctx)) }
             var haptics by remember { mutableStateOf(OverlayPrefs.haptics(ctx)) }
+            var rumble by remember { mutableStateOf(OverlayPrefs.gameRumble(ctx)) }
             SettingsCard {
                 Column {
                     Row { Text("Opacity", Modifier.weight(1f)); Text("${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
@@ -219,12 +220,12 @@ fun SettingsScreen(
                 Column {
                     Row { Text("Button size", Modifier.weight(1f)); Text("${(size * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
                     androidx.compose.material3.Slider(
-                        size, { size = it }, valueRange = OverlayPrefs.SIZE_MIN..OverlayPrefs.maxSize(ctx),
+                        size, { size = it }, valueRange = OverlayPrefs.SIZE_MIN..OverlayPrefs.SIZE_MAX,
                         onValueChangeFinished = { OverlayPrefs.setSize(ctx, size) },
                         modifier = Modifier.semantics { contentDescription = "Overlay button size ${(size * 100).toInt()} percent" }
                     )
                     Text(
-                        "Scales with screen size, so phones and tablets look alike. Buttons never go below 40dp and never overlap; if a size does not fit, the largest size that fits is used.",
+                        "Scales with screen size, so phones and tablets look alike. If controls would overlap at a size, the largest size that fits is used.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -240,7 +241,9 @@ fun SettingsScreen(
                         ) { Text(label) }
                     }
                 }
-                OutlinedButton(onClick = onOpenControls, modifier = Modifier.heightIn(min = 48.dp)) { Text("Controller configs") }
+                SwitchRow("Game vibration", "The phone vibrates when the game rumbles its Xbox pad. Off while a physical controller is connected.", rumble,
+                    { rumble = it; OverlayPrefs.setGameRumble(ctx, it) })
+                OutlinedButton(onClick = onOpenControls, modifier = Modifier.heightIn(min = 48.dp)) { Text("Touch layouts and controller configs") }
             }
         }
 

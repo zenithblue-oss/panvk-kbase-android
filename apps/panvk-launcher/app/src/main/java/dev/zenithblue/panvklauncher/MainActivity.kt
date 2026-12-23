@@ -284,6 +284,7 @@ fun LauncherApp(
                 }
                 // Controller mapping (shortcut file, exe preset or default) must be set before Wine/X server start.
                 ControllerInput.config = ControllerConfig.resolve(context, sc?.id, exePath)
+                ControllerInput.layout = TouchLayouts.resolve(context, sc?.id)
                 GameSession.set(sc, exePath)
                 ContainerManager.addRecent(context, exePath)
                 mainHandler.post {

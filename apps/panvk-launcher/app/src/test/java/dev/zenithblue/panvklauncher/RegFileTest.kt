@@ -14,6 +14,18 @@ class RegFileTest {
         assertTrue(ContainerManager.isRegFile("REGEDIT4\r\n".toByteArray()))
     }
 
+    @Test fun readsX11ValuesFromUserReg() {
+        val head = "WINE REGISTRY Version 2\n#arch=win64\n\n"
+        val key = "[Software\\\\Wine\\\\X11 Driver]"
+        val both = "\"GrabPointer\"=\"N\"\n\"UseEGL\"=\"Y\"\n"
+        assertTrue(ContainerManager.hasX11Values("$head$key 1791799511\n#time=1dd5a312b279616\n$both\n[Volatile]\n\"A\"=\"B\"\n"))
+        assertFalse(ContainerManager.hasX11Values(head)) // the key is gone
+        assertFalse(ContainerManager.hasX11Values("$head$key\n\"GrabPointer\"=\"N\"\n"))
+        assertFalse(ContainerManager.hasX11Values("$head$key\n\n[Software\\\\Wine\\\\Other]\n$both")) // same names in another key
+        assertTrue(ContainerManager.hasX11Values("$head$key\n\"GrabPointer\"=\"Y\"\n\n$key\n$both")) // the later one wins
+        assertFalse(ContainerManager.hasX11Values("$head$key\n$both\n$key\n\"GrabPointer\"=\"Y\"\n"))
+    }
+
     @Test fun rejectsOthers() {
         assertFalse(ContainerManager.isRegFile("MZ\u0090\u0000".toByteArray()))
         assertFalse(ContainerManager.isRegFile(ByteArray(0)))

@@ -18,8 +18,10 @@ import com.winlator.winhandler.WinHandler;
 import com.winlator.xserver.Pointer;
 import com.winlator.xserver.XServer;
 
+import dev.zenithblue.panvklauncher.ControllerInput;
+
 public class TouchpadView extends View {
-    private static final byte MAX_FINGERS = 4;
+    private static final byte MAX_FINGERS = 10; // panvk-launcher: ids of fingers here can be high while others hold touch controls
     private static final short MAX_TWO_FINGERS_SCROLL_DISTANCE = 350;
     public static final byte MAX_TAP_TRAVEL_DISTANCE = 10;
     public static final short MAX_TAP_MILLISECONDS = 200;
@@ -117,7 +119,6 @@ public class TouchpadView extends View {
         int actionIndex = event.getActionIndex();
         int pointerId = event.getPointerId(actionIndex);
         int actionMasked = event.getActionMasked();
-        if (pointerId >= MAX_FINGERS) return true;
 
         switch (actionMasked) {
             case MotionEvent.ACTION_DOWN:
@@ -130,10 +131,7 @@ public class TouchpadView extends View {
                     xServer.injectPointerButtonPress((bs & MotionEvent.BUTTON_SECONDARY) != 0 ? Pointer.Button.BUTTON_RIGHT : Pointer.Button.BUTTON_LEFT);
                     return true;
                 }
-                scrollAccumY = 0;
-                scrolling = false;
-                fingers[pointerId] = new Finger(event.getX(actionIndex), event.getY(actionIndex));
-                numFingers++;
+                fingerDown(pointerId, event.getX(actionIndex), event.getY(actionIndex));
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (event.isFromSource(InputDevice.SOURCE_MOUSE)) injectMouseMove(event.getX(), event.getY());
@@ -141,10 +139,7 @@ public class TouchpadView extends View {
                     for (byte i = 0; i < MAX_FINGERS; i++) {
                         if (fingers[i] != null) {
                             int pointerIndex = event.findPointerIndex(i);
-                            if (pointerIndex >= 0) {
-                                fingers[i].update(event.getX(pointerIndex), event.getY(pointerIndex));
-                                handleFingerMove(fingers[i]);
-                            }
+                            if (pointerIndex >= 0) fingerMove(i, event.getX(pointerIndex), event.getY(pointerIndex));
                             else {
                                 handleFingerUp(fingers[i]);
                                 fingers[i] = null;
@@ -161,20 +156,57 @@ public class TouchpadView extends View {
                     xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
                     return true;
                 }
-                if (fingers[pointerId] != null) {
-                    fingers[pointerId].update(event.getX(actionIndex), event.getY(actionIndex));
-                    handleFingerUp(fingers[pointerId]);
-                    fingers[pointerId] = null;
-                    numFingers--;
-                }
+                fingerUp(pointerId, event.getX(actionIndex), event.getY(actionIndex));
                 break;
             case MotionEvent.ACTION_CANCEL:
-                for (byte i = 0; i < MAX_FINGERS; i++) fingers[i] = null;
-                numFingers = 0;
+                if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                    releaseButton(Pointer.Button.BUTTON_LEFT);
+                    releaseButton(Pointer.Button.BUTTON_RIGHT);
+                    return true;
+                }
+                cancelFingers();
                 break;
         }
 
         return true;
+    }
+
+    // panvk-launcher: finger handling split out of onTouchEvent, so the touch controls on top can pass on the fingers that
+    // miss them (Android sends every finger of a gesture to one view).
+    public void fingerDown(int id, float x, float y) {
+        if (id >= MAX_FINGERS) return;
+        scrollAccumY = 0;
+        scrolling = false;
+        if (fingers[id] == null) numFingers++;
+        fingers[id] = new Finger(x, y);
+    }
+
+    public void fingerMove(int id, float x, float y) {
+        if (id >= MAX_FINGERS || fingers[id] == null) return;
+        fingers[id].update(x, y);
+        handleFingerMove(fingers[id]);
+    }
+
+    public void fingerUp(int id, float x, float y) {
+        if (id >= MAX_FINGERS || fingers[id] == null) return;
+        fingers[id].update(x, y);
+        handleFingerUp(fingers[id]);
+        fingers[id] = null;
+        numFingers--;
+    }
+
+    // A touch control or pad may have pressed the same button meanwhile; it releases it itself.
+    private void releaseButton(Pointer.Button button) {
+        if (!ControllerInput.INSTANCE.holds(button)) xServer.injectPointerButtonRelease(button);
+    }
+
+    /** Forgets all fingers and releases the mouse buttons they hold. */
+    public void cancelFingers() {
+        for (byte i = 0; i < MAX_FINGERS; i++) fingers[i] = null;
+        numFingers = 0;
+        if (fingerPointerButtonLeft != null) releaseButton(Pointer.Button.BUTTON_LEFT);
+        if (fingerPointerButtonRight != null) releaseButton(Pointer.Button.BUTTON_RIGHT);
+        fingerPointerButtonLeft = fingerPointerButtonRight = null;
     }
 
     private void handleFingerUp(Finger finger1) {
@@ -188,7 +220,7 @@ public class TouchpadView extends View {
                 break;
             case 4:
                 if (fourFingersTapCallback != null) {
-                    for (byte i = 0; i < 4; i++) {
+                    for (byte i = 0; i < MAX_FINGERS; i++) {
                         if (fingers[i] != null && !fingers[i].isTap()) return;
                     }
                     fourFingersTapCallback.run();
@@ -238,7 +270,7 @@ public class TouchpadView extends View {
                 WinHandler winHandler = xServer.getWinHandler();
                 winHandler.mouseEvent(MouseEventFlags.MOVE, dx, dy, 0);
             }
-            else xServer.injectPointerMoveDelta(dx, dy);
+            else if (dx != 0 || dy != 0) xServer.injectPointerMoveDelta(dx, dy); // panvk-launcher: no empty motion events
         }
     }
 
@@ -266,7 +298,7 @@ public class TouchpadView extends View {
     private void releasePointerButtonLeft(final Finger finger) {
         if (pointerButtonLeftEnabled && finger == fingerPointerButtonLeft && xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
             postDelayed(() -> {
-                xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+                releaseButton(Pointer.Button.BUTTON_LEFT);
                 fingerPointerButtonLeft = null;
             }, 30);
         }
@@ -275,7 +307,7 @@ public class TouchpadView extends View {
     private void releasePointerButtonRight(final Finger finger) {
         if (pointerButtonRightEnabled && finger == fingerPointerButtonRight && xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_RIGHT)) {
             postDelayed(() -> {
-                xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT);
+                releaseButton(Pointer.Button.BUTTON_RIGHT);
                 fingerPointerButtonRight = null;
             }, 30);
         }

@@ -34,8 +34,10 @@ Not legal advice. `NOTICE.md` should get a Winlator LGPL-2.1 entry before a rele
 
 ### Known limits
 
-- No XKB, RANDR, RENDER, XFIXES, XInput2 extensions (Winlator does not ship them). DRI3 removed (needs AHardwareBuffer import, not available on Mali kbase).
+- No XKB, RANDR, RENDER, XFIXES extensions (Winlator does not ship them); XInput2 only as far as raw mouse motion and buttons need it. Proton feeds DirectInput and raw input from those raw events, not from core pointer events. DRI3 removed (needs AHardwareBuffer import, not available on Mali kbase).
 - `WinHandler` is stubbed: no relative-mouse injection into Wine, no bring-to-front. Games that grab the mouse in relative mode need the touchpad cursor instead.
+- A graphical launch makes sure `user.reg` holds `GrabPointer=N` and `UseEGL=Y` under `HKCU\Software\Wine\X11 Driver`. It edits the file while no wineserver runs: a `reg add` right before the launch was lost, because the cleanup kills wineserver before it saves the registry.
+- A client's own pointer grab gets button presses, motion and releases through the grab. Upstream delivered presses only to listeners on the grab window, so core clicks were lost while Wine clipped the cursor.
 - Software present only (CPU copy). Performance claims in the test results are for that path.
 
 ## Controller
@@ -45,7 +47,17 @@ Chosen: SDL virtual joystick via an LD_PRELOAD shim (own code, `app/src/main/cpp
 - Proton's `winebus.so` has an SDL backend only (no udev, Android apps cannot read `/dev/input`). Imagefs ships SDL 2.32.6 with `SDL_JoystickAttachVirtualEx`.
 - `GamepadBridge` maps Android `KeyEvent`/`MotionEvent` (SOURCE_GAMEPAD/JOYSTICK) and the touch overlay to a 64-byte file in `files/gamepad_shm/gamepad.mem`.
 - `libpadshim.so`, injected via `LD_PRELOAD` into Wine processes, waits for `winebus.so` to load, then attaches an Xbox 360 (045e:028e) virtual joystick and polls the file every 4 ms. Wine exposes it as XInput/DInput.
-- Touch overlay (`GamepadOverlayView`): left/right stick, D-pad, A/B/X/Y, LB/RB/LT/RT, Start/Back. Shown when no hardware pad is connected; four-finger tap toggles.
+- Touch overlay (`TouchOverlayView`): draws the game's touch layout, see below. Shown when no hardware pad is connected; a four-finger tap or the in-game menu toggles it. Only the small menu icon stays, and Back opens the menu too. Tablets with their own three-finger gestures (Lenovo ZUI) cancel the four-finger tap, and can also take three fingers that land at the same moment for a screenshot; turn those gestures off in the system settings.
+
+### Touch layouts
+
+A layout is JSON: `{"version":1,"name","scale","opacity","madeW","madeH","controls":[...]}`. Bundled templates are in `app/src/main/assets/touch-layouts/`, user layouts in `files/touch-layouts/<id>.json`. The `touch_layout` preferences hold the choice per game (`game_<shortcutId>`) and for all games (`default`); without either, or if that layout is gone, `keyboard-mouse.json` is used, except for a game the user chose a controller config for (that config maps the pad): its own, a library one, or a template without an `exe` list. Templates with an `exe` list do not count, because matching games get them automatically. Such a game gets `pad.json`, or `pad-wide.json` if that one can be drawn bigger on this screen at the size set in Settings or the in-game menu. The editor is `TouchLayoutActivity`.
+
+- A control has `type`, `bind`, a position and a look: `shape` (round, pill, rect), `color` (`#RRGGBB`), `label`, `icon` (a name in `TouchIcons`), `opacity`, `haptic`, for buttons `mode` (hold, toggle, turbo), for sticks `floating`.
+- Position: `ax` / `ay` pick the anchor (0 left / top, 1 centre, 2 right / bottom of the safe area), `x` / `y` are the offset of the control's centre, `w` / `h` the size. One unit is 1 dp on a screen 360 dp high, times the scale; it shrinks in proportion on smaller screens and grows with the square root of the height on bigger ones, so a tablet (800 dp) gets buttons 1.5 times a phone's. If controls would overlap that are apart on the safe area the layout was made on (`madeW` x `madeH` units), the layout shrinks.
+- `bind` lists up to four targets pressed together. Sticks and D-pads have one of `in:LS`, `in:RS`, `in:DPAD`, or four targets (up, down, left, right). `in:<id>` is a controller input that the game's controller config maps; `w`, `mouse:left`, `pad:B` and so on are sent directly; `app:menu` opens the in-game menu.
+- `TouchEngine` builds one state from all held controls and hands it to `GamepadBridge.setVirtual`, so two controls with the same target do not release each other. A control up to 48 units also takes a finger that missed it by up to 8 units and hit nothing else. Fingers that miss every control are passed to `TouchpadView`.
+- New control type: one `ControlType` object in `TouchControls.kt` plus its entry in `ControlTypes.all`. The editor offers it under Add; settings of its own need a row in `ControlPanel`.
 
 Alternatives rejected: Winlator `winhandler.exe` UDP protocol (needs a helper exe and patched Wine, source gone upstream), GameNative `evshim` (GPL-3.0, hard-coded package path in the prebuilt copy in imagefs), evdev/uinput (no access), xinput DLL replacement (per-arch builds, fragile).
 
@@ -54,6 +66,6 @@ Alternatives rejected: Winlator `winhandler.exe` UDP protocol (needs a helper ex
 - dxcube arm64ec (D3D11, DXVK 3.1.1, PanVK): renders in the app, 40-51 FPS with the full HUD (software PutImage present). 5+ minute run, launcher stays foreground, no freezer kill.
 - dxdraw x64: renders (HUD visible). Screenshots: `tests/results/builtin-xserver/`.
 - Black display root cause was a missing core request (GetPointerMapping, opcode 117; Wine's X11 driver aborts window creation) plus a leaked Termux:X11 owning the abstract socket. Both fixed; the built-in server now kills own stale `termux-x11` processes at start.
-- Overlay: size = dp base * scale, minimum 40dp touch targets, safe-area insets and cutout respected, search for the biggest non-overlapping layout, otherwise drops LT/RT, then right stick, then LB/RB. Checked at 320, 480 and 640 dpi, portrait and landscape (`controller-dpi-*.png`). HIDE/SHOW button collapses it.
+- Overlay (before touch layouts): size = dp base * scale, minimum 40dp touch targets, safe-area insets and cutout respected, search for the biggest non-overlapping layout, otherwise drops LT/RT, then right stick, then LB/RB. Checked at 320, 480 and 640 dpi, portrait and landscape (`controller-dpi-*.png`). HIDE/SHOW button collapses it.
 - XInput: `xinput_probe` sees pad0 through the SDL virtual pad; overlay A gives 0x1000, Y 0x8000, left stick axis values arrive. A physical Android pad uses the same path (not tested, no pad on hand).
 - FPS vs Termux:X11: not measured in this session (Termux:X11 path unchanged and kept as fallback).

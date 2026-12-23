@@ -1,9 +1,11 @@
 package dev.zenithblue.panvklauncher
 
+import android.app.Activity
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -14,13 +16,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,16 +44,25 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.winlator.core.XLog
 import com.winlator.widget.TouchpadView
 import com.winlator.widget.XServerView
 import java.io.File
+import kotlin.math.roundToInt
 
 /** The game this launch runs, for the in-game menu. Set before the X server starts. */
 object GameSession {
@@ -63,6 +77,20 @@ object GameSession {
     }
 }
 
+private const val PAD_RESTART = "Restart the game to apply gamepad changes."
+/** libpadshim is LD_PRELOADed at launch only when the config or touch layout then used the Xbox pad. */
+private fun padMissing() = ControllerInput.padNeeded && !GamepadBridge.padLoaded
+
+internal fun Activity.hideSystemBars() = window.hideSystemBars()
+
+private fun Window.hideSystemBars() {
+    @Suppress("DEPRECATION")
+    decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or
+        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+}
+
 /**
  * Surface + input for the built-in X server. Games render into the X server's
  * windows; XServerView composites them with GLES, TouchpadView turns touches
@@ -71,7 +99,7 @@ object GameSession {
 class XServerActivity : ComponentActivity() {
     private var touchpad: TouchpadView? = null
     private var xView: XServerView? = null
-    private var overlay: GamepadOverlayView? = null
+    private var overlay: TouchOverlayView? = null
     private var menuOpen by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,13 +114,12 @@ class XServerActivity : ComponentActivity() {
         val view = XServerView(this, xs)
         xs.setRenderer(view.renderer)
         val pad = TouchpadView(this, xs)
-        val overlay = GamepadOverlayView(this)
-        // Touch overlay collapses to a SHOW button when a hardware pad is attached; four-finger tap toggles.
+        val overlay = TouchOverlayView(this)
+        overlay.touchpad = pad
+        // Only the menu icon shows when a hardware pad is attached; four-finger tap toggles.
         // Game loop (Firebase): collapsed too, so screenshots and the video show the game and the HUD only.
         overlay.hidden = GamepadBridge.physicalConnected() || GameLoop.active
         pad.setFourFingersTapCallback { overlay.hidden = !overlay.hidden }
-        // EXIT (held): close the game, wineserver and the X server; the run thread then opens the session logs.
-        overlay.onExit = { stopGame() }
         overlay.onMenu = { openMenu() }
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
@@ -106,8 +133,11 @@ class XServerActivity : ComponentActivity() {
         root.addView(ComposeView(this).apply {
             setContent {
                 if (menuOpen) PanvkTheme(mode = UiPrefs.theme(this@XServerActivity), dynamic = UiPrefs.dynamic(this@XServerActivity)) {
+                    var hidden by remember { mutableStateOf(overlay.hidden) }
                     InGameMenu(
-                        onControlsChanged = { overlay.invalidate() },
+                        hidden, { overlay.hidden = it; hidden = it },
+                        onControlsChanged = { overlay.reload() },
+                        onEditLayout = { menuOpen = false; editLayout() },
                         onStop = { stopGame() },
                         onDismiss = { menuOpen = false; pad.requestFocus() }
                     )
@@ -133,7 +163,7 @@ class XServerActivity : ComponentActivity() {
         @Volatile private var current: java.lang.ref.WeakReference<XServerActivity>? = null
 
         /**
-         * Game loop: PNG of what the display view shows (game + DXVK HUD), via PixelCopy. Call off the UI thread;
+         * Game loop, layout editor: PNG of what the display view shows (game + DXVK HUD), via PixelCopy. Call off the UI thread;
          * false when no display is up or the copy fails.
          */
         fun capture(out: File, timeoutMs: Long = 5000): Boolean {
@@ -158,7 +188,7 @@ class XServerActivity : ComponentActivity() {
         }
     }
 
-    /** Same path as overlay EXIT: stop Wine + wineserver, then the X server (finishes this activity, back to the launcher). */
+    /** Stops Wine + wineserver, then the X server; that finishes this activity and the run thread opens the session logs. */
     private fun stopGame() {
         menuOpen = false
         val app = applicationContext
@@ -168,30 +198,52 @@ class XServerActivity : ComponentActivity() {
     /** Releases everything the game holds, then shows the menu; the game keeps running behind it. */
     private fun openMenu() {
         if (menuOpen) return
-        overlay?.releaseAll()
-        GamepadBridge.clearInput()
+        releaseInput()
         menuOpen = true
     }
 
-    private fun hideSystemBars() {
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+    private var fromEditor = false
+
+    /** Opens the layout editor over a still picture of the game; [onResume] picks up what it saved. */
+    private fun editLayout() {
+        val ref = TouchLayouts.resolveRef(this, GameSession.shortcutId)
+        Thread({
+            val shot = File(cacheDir, "touch-editor.png")
+            val ok = capture(shot, 1500)
+            runOnUiThread {
+                fromEditor = true
+                if (!isFinishing) startActivity(TouchLayoutActivity.intent(this, ref, assign = true, GameSession.shortcutId, shot.path.takeIf { ok }))
+            }
+        }, "editor-shot").start()
+    }
+
+    /** Lets go of everything touch and pads hold, so nothing stays pressed in the game while this screen gets no input. */
+    private fun releaseInput() {
+        overlay?.releaseAll()
+        GamepadBridge.clearInput()
+        touchpad?.cancelFingers()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (hasFocus) hideSystemBars() else releaseInput()
+        GamepadBridge.rumbleOn = hasFocus && OverlayPrefs.gameRumble(this)
     }
 
     override fun onResume() {
         super.onResume()
         xView?.onResume()
+        GamepadBridge.rumbleOn = hasWindowFocus() && OverlayPrefs.gameRumble(this)
+        // The layout or the overlay settings may have been edited meanwhile.
+        ControllerInput.layout = TouchLayouts.resolve(this, GameSession.shortcutId)
+        overlay?.reload()
+        if (fromEditor && padMissing()) android.widget.Toast.makeText(this, PAD_RESTART, android.widget.Toast.LENGTH_LONG).show()
+        fromEditor = false
     }
 
     override fun onPause() {
+        releaseInput()
+        GamepadBridge.rumbleOn = false
         xView?.onPause()
         super.onPause()
     }
@@ -230,13 +282,13 @@ class XServerActivity : ComponentActivity() {
 }
 
 /**
- * In-game menu: active controller config (switch / edit, applied live), FPS limit (saved to the shortcut, next launch).
- * Controls and FPS need a game shortcut; a bare exe run only shows the active config. Stop game asks first, then
- * ends the run the same way as overlay EXIT. Centered card over the dimmed game; D-pad / pad focus, B or Back closes.
+ * In-game menu: a panel at the right edge, so the running game and the touch controls stay visible while the layout,
+ * opacity and size are changed (all live). Controller config and FPS limit need a game shortcut; without one the layout
+ * choice counts for all games. Stop asks first. Pad: D-pad moves, B or Back closes; a tap on the game closes too.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun InGameMenu(onControlsChanged: () -> Unit, onStop: () -> Unit, onDismiss: () -> Unit) {
+private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsChanged: () -> Unit, onEditLayout: () -> Unit, onStop: () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val id = GameSession.shortcutId
     var rev by remember { mutableStateOf(0) }
@@ -245,18 +297,19 @@ private fun InGameMenu(onControlsChanged: () -> Unit, onStop: () -> Unit, onDism
     val ref = remember(rev) { id?.let { ControllerLibrary.assignment(ctx, it) } ?: "" }
     val options = remember(rev) {
         buildList {
-            add("" to "Automatic (exe template or Default)")
+            add("" to "Automatic")
             if (ref == "own") add("own" to "This game's own config")
-            ControllerLibrary.templates(ctx).forEach { add(it.ref to "${it.config.name} (template)") }
-            ControllerLibrary.user(ctx).forEach { add(it.ref to it.config.name) }
+            ControllerLibrary.all(ctx).forEach { add(it.ref to it.config.name) }
         }
     }
-    val sc = remember { id?.let { ShortcutStore.find(ctx, it) }?.takeIf { !BuiltinTests.isBuiltin(it) } }
+    val game = remember { id?.let { ShortcutStore.find(ctx, it) } }
+    val sc = game?.takeIf { !BuiltinTests.isBuiltin(it) }
     var fps by remember { mutableStateOf(sc?.fpsLimit ?: GameSession.launchFps) }
 
     fun reload() {
         // Key / mouse bindings take effect on the next pad update; nothing is held (menu released it).
         if (id != null) ControllerInput.config = ControllerConfig.resolve(ctx, id, GameSession.exePath)
+        ControllerInput.layout = TouchLayouts.resolve(ctx, id)
         onControlsChanged(); rev++
     }
 
@@ -272,92 +325,92 @@ private fun InGameMenu(onControlsChanged: () -> Unit, onStop: () -> Unit, onDism
     }
     val cs = MaterialTheme.colorScheme
     val res = BuiltinXServer.xServer?.screenInfo?.let { "${it.width}x${it.height}" }
-    val runFps = if (GameSession.launchFps > 0) "${GameSession.launchFps} FPS" else "Off"
-    val subtitle = listOfNotNull(res, "FPS limit $runFps").joinToString(" · ")
+    val subtitle = listOfNotNull(res, if (GameSession.launchFps > 0) "${GameSession.launchFps} FPS limit" else null).joinToString(" · ")
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setDimAmount(0.2f); window?.hideSystemBars() }
         val first = remember { FocusRequester() }
         val inputMode = LocalInputModeManager.current
         LaunchedEffect(Unit) {
-            // Leave touch mode so the first row shows focus and the pad / D-pad drives the menu at once.
+            // Leave touch mode so the first tile shows focus and the pad / D-pad drives the menu at once.
             inputMode.requestInputMode(InputMode.Keyboard)
             runCatching { first.requestFocus() }
         }
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures { onDismiss() } } // tap on the dimmed game = Resume
-                .safeDrawingPadding()
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } } // tap on the game = Resume
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(8.dp),
+            contentAlignment = Alignment.CenterEnd
         ) {
             Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = cs.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
+                shape = RoundedCornerShape(24.dp),
+                color = cs.surfaceContainer.copy(alpha = 0.97f),
+                contentColor = cs.onSurface,
                 modifier = Modifier
-                    .widthIn(max = 420.dp)
-                    .fillMaxWidth()
-                    .pointerInput(Unit) { detectTapGestures { } } // taps inside the card never reach the scrim
+                    .width(340.dp)
+                    .fillMaxHeight()
+                    .pointerInput(Unit) { detectTapGestures { } } // taps inside the panel never reach the scrim
                     .onPreviewKeyEvent {
                         // B closes like Back (consume both edges so no BACK fallback fires twice).
                         if (it.key != Key.ButtonB) false else { if (it.type == KeyEventType.KeyUp) onDismiss(); true }
                     }
             ) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp)) {
-                    Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(GameSession.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                        Text("Game keeps running. Its input is paused while this menu is open.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (game != null) GameIcon(game, size = 44)
+                        Column {
+                            Text(GameSession.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                    }
+                    // Two rows when large text would not fit into a quarter of the panel.
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 2 else 4
+                    ) {
+                        MenuTile(Icons.Rounded.PlayArrow, "Resume", onDismiss, Modifier.weight(1f).focusRequester(first), cs.primaryContainer, cs.onPrimaryContainer)
+                        MenuTile(if (hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (hidden) "Show" else "Hide", { onHide(!hidden) }, Modifier.weight(1f), desc = if (hidden) "Show touch controls" else "Hide touch controls")
+                        MenuTile(Icons.Rounded.Edit, "Edit", onEditLayout, Modifier.weight(1f), desc = "Edit touch layout")
+                        MenuTile(Icons.Rounded.Stop, "Stop", { confirmStop = true }, Modifier.weight(1f), content = cs.error, desc = "Stop game")
                     }
 
-                    Column(Modifier.padding(horizontal = 8.dp)) {
-                        MenuRow(Icons.Rounded.PlayArrow, "Resume", onDismiss, Modifier.focusRequester(first))
-                        MenuRow(
-                            Icons.Rounded.SportsEsports, "Controls", { editing = true },
-                            supporting = if (id != null) "${cfg.name} · ${cfg.summary()}" else "${cfg.name}. Add this exe as a game to change its controls.",
-                            enabled = id != null
-                        )
+                    MenuTitle(if (id != null) "Touch controls" else "Touch controls for all games")
+                    val current = remember(rev) { TouchLayouts.assignment(ctx, id) }
+                    Column(Modifier.selectableGroup()) {
+                        remember(rev) { TouchLayouts.options(ctx, id) }.forEach { (r, name) ->
+                            MenuChoice(name, r == current) { TouchLayouts.assign(ctx, id, r); reload() }
+                        }
                     }
-                    if (id != null) {
-                        DropdownField(
-                            "Controller config", options, ref, { ControllerLibrary.assign(ctx, id, it); reload() },
-                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)
-                        )
-                    }
-                    // libpadshim is LD_PRELOADed at launch only when the config then used the Xbox pad.
-                    if (cfg.usesPad && !GamepadBridge.padLoaded) {
-                        Text("Restart the game to apply gamepad changes.", style = MaterialTheme.typography.bodySmall, color = cs.error, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+                    if (remember(rev) { padMissing() }) Text(PAD_RESTART, style = MaterialTheme.typography.bodySmall, color = cs.error)
+                    var opacity by remember { mutableStateOf(OverlayPrefs.opacity(ctx)) }
+                    var size by remember { mutableStateOf(OverlayPrefs.size(ctx)) }
+                    MenuSlider("Opacity", opacity, 0.2f..1f) { opacity = it; OverlayPrefs.setOpacity(ctx, it); onControlsChanged() }
+                    val pad = remember(rev) { TouchLayouts.padRef(ctx) }
+                    MenuSlider("Size", size, OverlayPrefs.SIZE_MIN..OverlayPrefs.SIZE_MAX) {
+                        size = it; OverlayPrefs.setSize(ctx, it)
+                        if (TouchLayouts.padRef(ctx) != pad) reload() else onControlsChanged() // the automatic pad depends on the size
                     }
 
-                    HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-                    Row(Modifier.padding(horizontal = 24.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Icon(Icons.Rounded.Speed, contentDescription = null, tint = cs.onSurfaceVariant)
-                        Text("FPS limit", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        Text("This run: $runFps", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                    }
                     if (sc != null) {
+                        MenuTitle("FPS limit")
                         val presets = listOf(30, 40, 45, 60, 90, 120)
-                        FlowRow(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(selected = fps == 0, onClick = { setFps(0) }, label = { Text("Off") })
                             presets.forEach { p -> FilterChip(selected = fps == p, onClick = { setFps(p) }, label = { Text("$p") }) }
                             val isCustom = fps > 0 && fps !in presets
-                            FilterChip(selected = isCustom, onClick = { customFps = true }, label = { Text(if (isCustom) "Custom ($fps)" else "Custom…") })
+                            FilterChip(selected = isCustom, onClick = { customFps = true }, label = { Text(if (isCustom) "$fps" else "Custom") })
                         }
-                        Text(
-                            if (fps != GameSession.launchFps) "Saved. Applies on next launch." else "Applies on next launch.",
-                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
-                        )
-                    } else {
-                        Text("Add this exe as a game to set an FPS limit.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+                        if (fps != GameSession.launchFps) Text("Applies on next launch.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
-
-                    HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-                    Column(Modifier.padding(horizontal = 8.dp)) {
-                        MenuRow(Icons.Rounded.Stop, "Stop game", { confirmStop = true }, color = cs.error)
-                    }
+                    if (id != null) {
+                        MenuTitle("Controller config")
+                        Text("Automatic touch controls follow this choice.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        DropdownField("Config", options, ref, { ControllerLibrary.assign(ctx, id, it); reload() }, Modifier.fillMaxWidth())
+                        TextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit ${cfg.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    } else Text("Add this exe as a game to set its FPS limit and controller config.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
         }
@@ -377,42 +430,52 @@ private fun InGameMenu(onControlsChanged: () -> Unit, onStop: () -> Unit, onDism
     }
 }
 
-/** 56dp menu row: icon + label (+ dim second line). Focus draws a primary outline on a tinted fill so the pad cursor is obvious. */
 @Composable
-private fun MenuRow(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    supporting: String? = null,
-    color: Color = MaterialTheme.colorScheme.onSurface,
-    enabled: Boolean = true
+private fun MenuTitle(text: String) =
+    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+
+/** Outline around the focused item, so the pad cursor is obvious. */
+@Composable
+private fun focusBorder(src: MutableInteractionSource): BorderStroke? {
+    val focused by src.collectIsFocusedAsState()
+    return if (focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+}
+
+@Composable
+private fun MenuTile(
+    icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerHighest, content: Color = MaterialTheme.colorScheme.onSurface, desc: String = label
 ) {
     val src = remember { MutableInteractionSource() }
-    val focused by src.collectIsFocusedAsState()
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(16.dp),
-        color = if (focused) cs.secondaryContainer else Color.Transparent,
-        contentColor = if (enabled) color else cs.onSurfaceVariant,
-        border = if (focused) BorderStroke(2.dp, cs.primary) else null,
-        interactionSource = src,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+    Surface(onClick, modifier.semantics { contentDescription = desc }, shape = RoundedCornerShape(16.dp), color = color, contentColor = content, border = focusBorder(src), interactionSource = src) {
+        Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(icon, contentDescription = null)
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (supporting != null) {
-                    Text(supporting, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }
+
+@Composable
+private fun MenuChoice(name: String, selected: Boolean, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        selected, onClick, Modifier.fillMaxWidth().semantics { role = Role.RadioButton }, shape = RoundedCornerShape(12.dp),
+        color = if (selected) cs.secondaryContainer else Color.Transparent, contentColor = if (selected) cs.onSecondaryContainer else cs.onSurface,
+        border = focusBorder(src), interactionSource = src
+    ) {
+        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (selected) Icon(Icons.Rounded.Check, contentDescription = null, Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun MenuSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) =
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val shown = "${(value * 100).roundToInt()}%"
+        Text(label, Modifier.widthIn(min = 64.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+        Slider(value, { onChange((it * 20).roundToInt() / 20f) }, Modifier.weight(1f).semantics { contentDescription = "$label $shown" }, valueRange = range)
+        Text(shown, Modifier.width(48.dp * maxOf(1f, LocalDensity.current.fontScale)), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End, maxLines = 1)
+    }

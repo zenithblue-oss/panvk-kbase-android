@@ -748,28 +748,11 @@ object ContainerManager {
                         onLine("Wine Graphics=x11 failed (exit=$regCode). Refusing graphical launch.")
                         return -1
                     }
+                    wineserver(ctx, "-k", 10) // saves the registry; killPrefixProcesses below would lose the write
                     try {
                         x11Marker.createNewFile()
                         File(containerDir, ".graphics-null").delete()
                     } catch (_: Exception) {}
-                }
-                // No XInput2 on our X servers: Wine's cursor clipping (ClipCursor / fullscreen clip) cannot grab, resets,
-                // and retries in a tight loop on the game's input thread, so clicks and keys stall. GrabPointer=N makes
-                // Wine skip clipping; mouse look still works through SetCursorPos warps.
-                val noGrabMarker = File(containerDir, ".grabpointer-off")
-                if (!noGrabMarker.isFile) {
-                    val code = runInternal(ctx, listOf("reg", "add", """HKCU\Software\Wine\X11 Driver""", "/v", "GrabPointer", "/d", "N", "/f"),
-                        containerDir, onLine, session.env)
-                    if (code == 0) try { noGrabMarker.createNewFile() } catch (_: Exception) {}
-                    else onLine("Wine GrabPointer=N failed (exit=$code); mouse clicks may stall in fullscreen games.")
-                }
-                // No libGL on Android: OpenGL goes through winex11's EGL backend (Mesa-Zink component, see RenderApi).
-                val eglMarker = File(containerDir, ".useegl-on")
-                if (!eglMarker.isFile) {
-                    val code = runInternal(ctx, listOf("reg", "add", """HKCU\Software\Wine\X11 Driver""", "/v", "UseEGL", "/d", "Y", "/f"),
-                        containerDir, onLine, session.env)
-                    if (code == 0) try { eglMarker.createNewFile() } catch (_: Exception) {}
-                    else onLine("Wine UseEGL=Y failed (exit=$code); OpenGL games will not render.")
                 }
                 if (synchronized(lifecycleLock) {
                         LaunchGate.cancelled(stopRequested, state == State.STOPPING)
@@ -791,6 +774,7 @@ object ContainerManager {
             // A game from an earlier session (crashed launcher, detached child) must not keep its GPU and RAM.
             killPrefixProcesses(ctx)
             selectWow64Emulator(ctx, Box64Presets.isBox(launchOpts.get()?.fexMode ?: ""))
+            setX11Driver(ctx, onLine)
             audioEnv.set(GameAudio.start(ctx, GameAudio.resolve(ctx, launchOpts.get()?.audio),
                 File(containerDir, ".wine").absolutePath, onLine))
             val code = runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env)
@@ -1092,6 +1076,30 @@ object ContainerManager {
             val out = re.replace(text) { it.groupValues[1] + want + it.groupValues[2] }
             if (out != text) reg.writeText(out, Charsets.ISO_8859_1)
         } catch (_: Exception) {}
+    }
+
+    // Wine's cursor clipping (ClipCursor / fullscreen clip) holds a pointer grab, and where it cannot grab, it resets
+    // and retries in a tight loop on the game's input thread, so clicks and keys stall. GrabPointer=N makes
+    // Wine skip clipping; mouse look still works through SetCursorPos warps.
+    // No libGL on Android: OpenGL goes through winex11's EGL backend (Mesa-Zink component, see RenderApi).
+    private const val X11_KEY = """[Software\\Wine\\X11 Driver]"""
+    private val X11_VALUES = listOf("\"GrabPointer\"=\"N\"", "\"UseEGL\"=\"Y\"")
+
+    /** True if this user.reg text has our winex11 values. The last line of a value counts, as when Wine loads the file. */
+    fun hasX11Values(userReg: String): Boolean {
+        var inKey = false
+        val lines = userReg.lines().filter { l -> if (l.startsWith("[")) inKey = l.startsWith(X11_KEY, true); inKey }
+        return X11_VALUES.all { v -> lines.lastOrNull { it.startsWith(v.substringBefore('=') + "=", true) } == v }
+    }
+
+    /** Appended to user.reg directly, for the same reason as in [selectWow64Emulator]; Wine merges a repeated key. */
+    private fun setX11Driver(ctx: Context, onLine: (String) -> Unit) {
+        try {
+            val reg = File(ctx.filesDir, "container/.wine/user.reg")
+            if (!hasX11Values(reg.readText(Charsets.ISO_8859_1))) reg.appendText("\n$X11_KEY\n" + X11_VALUES.joinToString("\n") + "\n")
+        } catch (e: Exception) {
+            onLine("Wine GrabPointer=N / UseEGL=Y not set (${e.message}); mouse clicks may stall in fullscreen games, OpenGL games will not render.")
+        }
     }
 
     private fun killPrefixProcesses(ctx: Context) {

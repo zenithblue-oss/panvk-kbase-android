@@ -35,7 +35,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlin.math.roundToInt
 
 /** Overlay controls in editor order, with the name shown in the editor. */
-private val CONTROL_ROWS = listOf(
+internal val CONTROL_ROWS = listOf(
     "A" to "A", "B" to "B", "X" to "X", "Y" to "Y",
     "LB" to "LB", "RB" to "RB", "LT" to "LT", "RT" to "RT",
     "BACK" to "Select / Back", "START" to "Start", "GUIDE" to "Guide / Home", "L3" to "L3 (left stick press)", "R3" to "R3 (right stick press)",
@@ -161,7 +161,7 @@ private fun OverlayPreview(cfg: ControllerConfig, onTap: (String) -> Unit) {
         modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().aspectRatio(w / h.toFloat()).semantics { contentDescription = "Controller overlay preview" }
     ) {
         AndroidView(
-            factory = { c -> GamepadOverlayView(c).apply { previewW = w; previewH = h; preview = cfg; onPreviewTap = onTap } },
+            factory = { c -> TouchOverlayView(c).apply { previewW = w; previewH = h; preview = cfg; onPreviewTap = onTap } },
             update = { v -> v.preview = cfg; v.onPreviewTap = onTap },
             modifier = Modifier.fillMaxSize()
         )
@@ -193,23 +193,39 @@ private fun ButtonRow(id: String, title: String, binding: String, readOnly: Bool
 
 /** Type (None / Keyboard / Mouse / Gamepad) and Key dropdowns for one binding; [same] = pad input "Same" means. */
 @Composable
-private fun TargetPicker(binding: String, same: String, readOnly: Boolean, desc: String, onChange: (String) -> Unit) {
-    val type = ControllerKeys.type(binding)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Dropdown("Type", ControllerKeys.TYPES.first { it.first == type }.second, readOnly, "$desc type", Modifier.weight(0.42f)) { close ->
-            ControllerKeys.TYPES.forEach { (t, l) ->
-                MenuItem(l, t == type) { close(); if (t != type) onChange(ControllerKeys.defaultFor(t)) }
+private fun TargetPicker(binding: String, same: String, readOnly: Boolean, desc: String, onChange: (String) -> Unit) =
+    TargetPicker(binding, readOnly, desc, ControllerKeys.TYPES, ControllerKeys.type(binding), ControllerKeys::defaultFor, ControllerKeys::options,
+        { ControllerKeys.describe(it, same) }, onChange = onChange)
+
+/** The same with other binding [types] (id, name); [type] = the one [binding] has. [stacked]: one below the other, for a narrow panel. */
+@Composable
+internal fun TargetPicker(
+    binding: String, readOnly: Boolean, desc: String, types: List<Pair<String, String>>, type: String,
+    defaultFor: (String) -> String, options: (String) -> List<Pair<String, List<String>>>, describe: (String) -> String, stacked: Boolean = false, onChange: (String) -> Unit
+) {
+    val typeField: @Composable (Modifier) -> Unit = { m ->
+        Dropdown("Type", types.first { it.first == type }.second, readOnly, "$desc type", m) { close ->
+            types.forEach { (t, l) ->
+                MenuItem(l, t == type) { close(); if (t != type) onChange(defaultFor(t)) }
             }
         }
-        if (type == "none") Spacer(Modifier.weight(0.58f))
-        else Dropdown(if (type == "keyboard") "Key" else if (type == "mouse") "Action" else "Input", ControllerKeys.describe(binding, same),
-            readOnly, "$desc ${type}", Modifier.weight(0.58f)) { close ->
-            ControllerKeys.options(type).forEach { (g, ks) ->
+    }
+    val keyField: @Composable (Modifier) -> Unit = { m ->
+        Dropdown(if (type == "keyboard") "Key" else if (type == "mouse") "Action" else "Input", describe(binding),
+            readOnly, "$desc ${type}", m) { close ->
+            options(type).forEach { (g, ks) ->
                 if (g.isNotEmpty()) Text(g, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
-                ks.forEach { k -> MenuItem(ControllerKeys.describe(k, same), k == binding) { close(); onChange(k) } }
+                ks.forEach { k -> MenuItem(describe(k), k == binding) { close(); onChange(k) } }
             }
         }
+    }
+    if (stacked) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        typeField(Modifier.fillMaxWidth())
+        if (type != "none") keyField(Modifier.fillMaxWidth())
+    } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        typeField(Modifier.weight(0.42f))
+        if (type == "none") Spacer(Modifier.weight(0.58f)) else keyField(Modifier.weight(0.58f))
     }
 }
 
@@ -302,7 +318,7 @@ private fun StickRow(title: String, prefix: String, s: StickConfig, expanded: Bo
 }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, readOnly: Boolean, set: (Boolean) -> Unit) = Row(
+internal fun Toggle(label: String, on: Boolean, readOnly: Boolean, set: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !readOnly) { set(!on) },
     verticalAlignment = Alignment.CenterVertically
 ) {
@@ -312,7 +328,10 @@ private fun Toggle(label: String, on: Boolean, readOnly: Boolean, set: (Boolean)
 
 /** Slider with − / + buttons of one [step] each, for precise tuning on touch; values snap to [step]. */
 @Composable
-private fun StepperSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, step: Float, shown: String, readOnly: Boolean, onChange: (Float) -> Unit) {
+internal fun StepperSlider(
+    label: String, value: Float, range: ClosedFloatingPointRange<Float>, step: Float, shown: String, readOnly: Boolean,
+    onDone: (() -> Unit)? = null, onChange: (Float) -> Unit
+) {
     fun set(v: Float) = onChange(((v / step).roundToInt() * step).coerceIn(range))
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -321,7 +340,7 @@ private fun StepperSlider(label: String, value: Float, range: ClosedFloatingPoin
             Text(shown, style = MaterialTheme.typography.labelLarge, modifier = Modifier.widthIn(min = 48.dp), maxLines = 1)
             IconButton(onClick = { set(value + step) }, enabled = !readOnly && value < range.endInclusive) { Icon(Icons.Rounded.Add, contentDescription = "Increase $label") }
         }
-        Slider(value = value.coerceIn(range), onValueChange = ::set, valueRange = range, enabled = !readOnly,
+        Slider(value = value.coerceIn(range), onValueChange = ::set, valueRange = range, enabled = !readOnly, onValueChangeFinished = onDone,
             modifier = Modifier.semantics { contentDescription = "$label $shown" })
     }
 }

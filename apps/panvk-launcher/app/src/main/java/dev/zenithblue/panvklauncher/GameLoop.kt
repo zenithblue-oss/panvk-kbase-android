@@ -371,6 +371,7 @@ object GameLoop {
         } catch (t: Throwable) { log("watchdog: $t") } }, "gameloop-watchdog")
 
         ControllerInput.config = ControllerConfig.resolve(ctx, sc.id, exePath)
+        ControllerInput.layout = TouchLayouts.resolve(ctx, sc.id)
         GameSession.set(sc, exePath)
         DisplayServer.launchOverride = sc.resolution.takeIf { Resolution.parse(it) != null }
         var code = Int.MIN_VALUE
