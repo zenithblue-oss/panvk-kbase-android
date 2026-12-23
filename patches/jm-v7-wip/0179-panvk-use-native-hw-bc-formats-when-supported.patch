@@ -1,4 +1,4 @@
-From 3046a34dba9c8e64caf5ad4c1c5632f9761fbe99 Mon Sep 17 00:00:00 2001
+From fa62128fb9d559479d9c31dde69e6abb02e9aa5c Mon Sep 17 00:00:00 2001
 From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 01:25:27 +0200
 Subject: [PATCH] panvk: use native hardware BC formats when reported by
@@ -45,10 +45,10 @@ Verified on Mali-G610 MC4 (v10, CSF uAPI 1.18):
   (204.8 ms total), 0 crashes, 0 GPU faults.
 ---
  src/panfrost/vulkan/panvk_image.c           |  3 +-
- src/panfrost/vulkan/panvk_physical_device.c | 60 ++++++++++++++++++---
+ src/panfrost/vulkan/panvk_physical_device.c | 49 ++++++++++++++++++---
  src/panfrost/vulkan/panvk_physical_device.h |  2 +
  src/panfrost/vulkan/panvk_vX_cmd_meta.c     |  2 +-
- 4 files changed, 58 insertions(+), 9 deletions(-)
+ 4 files changed, 47 insertions(+), 9 deletions(-)
 
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
 index 305a11b9..ee54d372 100644
@@ -65,14 +65,14 @@ index 305a11b9..ee54d372 100644
      * (geometryShader, v10+) and 2D layers; 3D images stay on compute. */
     image->bc_gfx = image->bc_emul &&
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 06c661e7..7d9c79da 100644
+index 06c661e7..6ff59368 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
 @@ -1366,6 +1366,8 @@ fail:
     return result;
  }
  
-+static bool panvk_bc_use_native(void);
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_bc_native, "PANVK_BC_NATIVE", true)
 +
  #if defined(HAVE_PAN_KMOD_KBASE)
  VkResult
@@ -87,7 +87,7 @@ index 06c661e7..7d9c79da 100644
 +   const uint32_t compr_mask =
 +      pan_query_compressed_formats(&device->kmod.dev->props);
 +   const uint32_t native_bc_mask =
-+      (panvk_bc_emul_enabled(device) && panvk_bc_use_native())
++      (panvk_bc_emul_enabled(device) && debug_get_option_panvk_bc_native())
 +         ? (compr_mask & 0x1ff80u)
 +         : 0;
 +   if (native_bc_mask) {
@@ -105,21 +105,10 @@ index 06c661e7..7d9c79da 100644
  
     unsigned core_count =
        pan_query_core_count(&device->kmod.dev->props);
-@@ -1993,6 +2010,37 @@ panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
+@@ -1993,6 +2010,26 @@ panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
     return false;
  }
  
-+static bool
-+panvk_bc_use_native(void)
-+{
-+   static int on = -1;
-+
-+   if (p_atomic_read(&on) < 0)
-+      p_atomic_set(&on, debug_get_bool_option("PANVK_BC_NATIVE", true));
-+
-+   return p_atomic_read(&on);
-+}
-+
 +bool
 +panvk_bc_format_emulated(const struct panvk_physical_device *physical_device,
 +                         VkFormat format)
@@ -127,7 +116,7 @@ index 06c661e7..7d9c79da 100644
 +   if (!panvk_format_is_bc(format) || PANVK_DEBUG(NO_BC_EMUL))
 +      return false;
 +
-+   if (panvk_bc_use_native()) {
++   if (debug_get_option_panvk_bc_native()) {
 +      const enum pipe_format pfmt = vk_format_to_pipe_format(format);
 +      const struct pan_format fmt = physical_device->formats.all[pfmt];
 +      const uint32_t supported_compr_fmts =
@@ -143,7 +132,7 @@ index 06c661e7..7d9c79da 100644
  /* BC lowmem: on v10+ (CSF) with BC emulation and the fragment decode path
   * (no PANVK_DEBUG=bc_compute/no_gs), when every ETC2/EAC format is native.
   * On by default; PANVK_BC_MODE=exact keeps the exact decoded shadows. */
-@@ -2075,7 +2123,7 @@ get_image_plane_format_features(struct panvk_physical_device *physical_device,
+@@ -2075,7 +2112,7 @@ get_image_plane_format_features(struct panvk_physical_device *physical_device,
     unsigned arch = pan_arch(physical_device->kmod.dev->props.gpu_id);
  
     /* Without emulation, BC formats take the native per-format path below. */
@@ -152,7 +141,7 @@ index 06c661e7..7d9c79da 100644
        features = VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
                   VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT |
                   VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
-@@ -2344,7 +2392,7 @@ panvk_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice,
+@@ -2344,7 +2381,7 @@ panvk_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice,
     VkFormatFeatureFlags buffer_legacy =
        vk_format_features2_to_features(buffer);
  
@@ -161,7 +150,7 @@ index 06c661e7..7d9c79da 100644
  
     pFormatProperties->formatProperties = (VkFormatProperties){
        .linearTilingFeatures = optimal_only ? 0 : tex_legacy,
-@@ -2596,7 +2644,7 @@ get_image_format_properties(struct panvk_physical_device *physical_device,
+@@ -2596,7 +2633,7 @@ get_image_format_properties(struct panvk_physical_device *physical_device,
        goto unsupported;
     }
  
