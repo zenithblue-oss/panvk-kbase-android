@@ -1,8 +1,9 @@
 Subject: [PATCH] panvk/jm: cut the fragment job of a pass without attachments
 
 Without render targets vkd3d-proton begins rendering with the maximum
-framebuffer as the render area, 16384x16384 on v6 to v9. The fragment job then
-visits 1,048,576 tiles, also when the draws only touch 48x48 pixels. On a
+framebuffer as the render area, 16384x16384 on v6 to v9 with 256 layers. The
+fragment jobs then visit 1,048,576 tiles in each layer, also when the draws
+only touch 48x48 pixels. On a
 Mali-G57 such passes take about 490 ms, whatever they draw.
 
 A pass without attachments has nothing to load, clear or store, so only tiles

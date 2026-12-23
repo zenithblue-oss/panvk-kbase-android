@@ -1,0 +1,219 @@
+Subject: [PATCH] panvk/csf: cut the fragment jobs of a pass without attachments
+
+The CSF part of 0012. Without render targets vkd3d-proton and DXVK begin
+rendering with the maximum framebuffer: 32768x32768 on v10, 65536x65536 on
+v11 and later, with 256 layers. On a Mali-G615 (32x32 tiles) that is 4,194,304
+tiles in each of 256 fragment jobs. Such passes take about 2.7 s there,
+whatever they draw.
+
+The draws of the pass add up their scissor boxes, and the bounding box that
+RUN_FRAGMENT gets is cut to that area. The framebuffer descriptors keep the
+whole render area, because they are written before the draws are known. The
+box stays inside theirs. Passes with attachments are unchanged.
+
+- Secondary command buffers hand their area to the primary before the primary
+  runs them, because that can already end a context with their draws.
+- A pass that is split (sample count change) keeps the area of all its draws.
+  Without attachments a suspended pass ends its context, and the resumed one
+  starts with an empty area.
+- Fragment jobs that a secondary issues for an inherited context are not cut.
+- The incremental rendering of the tiler OOM handler uses the same registers,
+  so it is cut too. The tiler descriptor and heap are unchanged.
+- Occlusion queries count samples of draws, which are inside the area, and
+  are signalled by the command stream after the jobs, not by a tile.
+- If every scissor is empty, the whole render area is used as before.
+
+The 256 layers remain, with one small fragment job each.
+PANVK_CSF_DRAW_AREA=0 turns it off.
+
+Needs 0012. Tested GPU: none yet. Not compiled yet.
+Validation test: fl12-3d 12_1, time of the voxelize pass
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -104,6 +104,11 @@
+       struct {
+          uint32_t min_x, min_y, max_x, max_y;
+       } draw_area;
++#else
++      /* What the draws of the pass can touch. Only complete without
++       * attachments, see add_scissor_area(). */
++      struct pan_fb_bbox draw_area;
++      bool has_draw_area;
+ #endif
+    } fb;
+ 
+@@ -150,6 +155,24 @@
+ #endif
+ };
+ 
++#if PAN_ARCH >= 10
++static inline void
++panvk_add_draw_area(struct panvk_rendering_state *render,
++                    struct pan_fb_bbox box)
++{
++   const struct pan_fb_bbox old = render->fb.draw_area;
++
++   if (render->fb.has_draw_area) {
++      box.min_x = MIN2(box.min_x, old.min_x);
++      box.min_y = MIN2(box.min_y, old.min_y);
++      box.max_x = MAX2(box.max_x, old.max_x);
++      box.max_y = MAX2(box.max_y, old.max_y);
++   }
++   render->fb.draw_area = box;
++   render->fb.has_draw_area = true;
++}
++#endif
++
+ enum panvk_cmd_graphics_dirty_state {
+    PANVK_CMD_GRAPHICS_DIRTY_BASE_INSTANCE,
+    PANVK_CMD_GRAPHICS_DIRTY_VS,
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -3359,6 +3359,36 @@
+ 
+ static VkResult split_render_ctx(struct panvk_cmd_buffer *cmdbuf);
+ 
++/* Without attachments the render area can be the maximum framebuffer
++ * (vkd3d-proton, DXVK), so fragment_area() cuts the fragment jobs to the
++ * draws. A secondary tracks always, it may not know the attachments. */
++static void
++add_scissor_area(struct panvk_cmd_buffer *cmdbuf)
++{
++   const struct vk_viewport_state *vp = &cmdbuf->vk.dynamic_graphics_state.vp;
++   struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++
++   if (render->bound_attachments &&
++       cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY)
++      return;
++
++   for (uint32_t i = 0; i < vp->scissor_count; i++) {
++      const VkRect2D *sc = &vp->scissors[i];
++
++      if (!sc->extent.width || !sc->extent.height)
++         continue;
++
++      const uint64_t max_x = (uint64_t)sc->offset.x + sc->extent.width - 1;
++      const uint64_t max_y = (uint64_t)sc->offset.y + sc->extent.height - 1;
++      panvk_add_draw_area(render, (struct pan_fb_bbox){
++                                     .min_x = MIN2(sc->offset.x, UINT16_MAX),
++                                     .min_y = MIN2(sc->offset.y, UINT16_MAX),
++                                     .max_x = MIN2(max_x, UINT16_MAX),
++                                     .max_y = MIN2(max_y, UINT16_MAX),
++                                  });
++   }
++}
++
+ static VkResult
+ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+              const struct panvk_draw_info *draw)
+@@ -3403,6 +3433,8 @@
+    bool reemit_render_ctx = false;
+ 
+    if (!cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable) {
++      add_scissor_area(cmdbuf);
++
+       const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
+       uint32_t *nr_samples = &cmdbuf->state.gfx.render.fb.nr_samples;
+       uint32_t rasterization_samples =
+@@ -7124,6 +7156,7 @@
+ 
+    assert(pBeginInfo->pInheritanceInfo);
+    cmdbuf->state.gfx.render.vmr_samples = 0;
++   cmdbuf->state.gfx.render.fb.has_draw_area = false;
+    util_dynarray_clear(&cmdbuf->vmr_segs);
+    char gcbiar_data[VK_GCBIARR_DATA_SIZE(MAX_RTS)];
+    const VkRenderingInfo *resume_info =
+@@ -7850,6 +7883,34 @@
+    return (((uint32_t)hi) << 16) | (uint32_t)lo;
+ }
+ 
++/* 0: a pass without attachments runs the tiles of its whole render area */
++DEBUG_GET_ONCE_BOOL_OPTION(csf_draw_area, "PANVK_CSF_DRAW_AREA", true)
++
++/* The pixels that the fragment jobs of the current context visit. Without
++ * attachments there is nothing to load, clear or store, so only the draws
++ * matter. The union also holds the draws of earlier contexts of the pass:
++ * too large, never too small. An inherited context can hold draws that this
++ * command buffer does not know. */
++static struct pan_fb_bbox
++fragment_area(struct panvk_cmd_buffer *cmdbuf)
++{
++   const struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++   const struct pan_fb_bbox area = render->fb.layout.tiling_area_px;
++   const struct pan_fb_bbox draws = render->fb.draw_area;
++
++   if (render->bound_attachments || !render->fb.has_draw_area ||
++       inherits_render_ctx(cmdbuf) || !debug_get_option_csf_draw_area())
++      return area;
++
++   const struct pan_fb_bbox cut = {
++      .min_x = MAX2(area.min_x, draws.min_x),
++      .min_y = MAX2(area.min_y, draws.min_y),
++      .max_x = MIN2(area.max_x, draws.max_x),
++      .max_y = MIN2(area.max_y, draws.max_y),
++   };
++   return pan_fb_bbox_is_valid(cut) ? cut : area;
++}
++
+ #if PAN_ARCH >= 14
+ static void
+ cs_emit_static_fragment_state(struct cs_builder *b,
+@@ -7866,7 +7927,7 @@
+    const struct pan_fb_bbox fb_area_px =
+       pan_fb_bbox_from_xywh(0, 0, fb->width_px, fb->height_px);
+    const struct pan_fb_bbox bbox_px =
+-      pan_fb_bbox_clamp(fb->tiling_area_px, fb_area_px);
++      pan_fb_bbox_clamp(fragment_area(cmdbuf), fb_area_px);
+ 
+    assert(pan_fb_bbox_is_valid(fb->tiling_area_px));
+ 
+@@ -7946,13 +8007,11 @@
+ #if PAN_ARCH >= 14
+       cs_emit_static_fragment_state(b, cmdbuf);
+ #else
+-      const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
++      const struct pan_fb_bbox area = fragment_area(cmdbuf);
+       cs_move32_to(b, cs_sr_reg32(b, FRAGMENT, BBOX_MIN),
+-                   pack_32_2x16(fb->tiling_area_px.min_x,
+-                                fb->tiling_area_px.min_y));
++                   pack_32_2x16(area.min_x, area.min_y));
+       cs_move32_to(b, cs_sr_reg32(b, FRAGMENT, BBOX_MAX),
+-                   pack_32_2x16(fb->tiling_area_px.max_x,
+-                                fb->tiling_area_px.max_y));
++                   pack_32_2x16(area.max_x, area.max_y));
+ #endif
+    }
+ 
+@@ -8415,6 +8474,13 @@
+       cfg.scissor_maximum_x = CLAMP(rect.x1 - 1, 0, UINT16_MAX);
+       cfg.scissor_maximum_y = CLAMP(rect.y1 - 1, 0, UINT16_MAX);
+    }
++   panvk_add_draw_area(&cmdbuf->state.gfx.render,
++                       (struct pan_fb_bbox){
++                          .min_x = MIN2(rect.x0, UINT16_MAX),
++                          .min_y = MIN2(rect.y0, UINT16_MAX),
++                          .max_x = MIN2(rect.x1 - 1, UINT16_MAX),
++                          .max_y = MIN2(rect.y1 - 1, UINT16_MAX),
++                       });
+ 
+    cs_update_vt_ctx(b) {
+       cs_move64_to(b, cs_sr_reg64(b, IDVS, SCISSOR_BOX),
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+@@ -1860,6 +1860,10 @@
+       primary->state.tls.info.tls.size =
+          MAX2(primary->state.tls.info.tls.size,
+               secondary->state.tls.info.tls.size);
++      /* First: the calls below can end a context that runs these draws. */
++      if (secondary->state.gfx.render.fb.has_draw_area)
++         panvk_add_draw_area(&primary->state.gfx.render,
++                             secondary->state.gfx.render.fb.draw_area);
+       const struct panvk_vmr_segment *segs = secondary->vmr_segs.data;
+       const uint32_t seg_count = util_dynarray_num_elements(
+          &secondary->vmr_segs, struct panvk_vmr_segment);

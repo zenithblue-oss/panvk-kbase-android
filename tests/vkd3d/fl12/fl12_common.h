@@ -31,7 +31,7 @@
    X(EndCommandBuffer) X(CmdPipelineBarrier) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants)          \
    X(CmdDispatch) X(CmdBeginRendering) X(CmdEndRendering) X(CmdDraw) X(CmdDrawIndexed) X(CmdDrawIndirect) X(CmdDrawIndexedIndirect) X(CmdBindIndexBuffer) X(CmdCopyBuffer) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) \
    X(CmdCopyImage) X(CmdClearColorImage) X(CmdSetViewport) X(CmdSetScissor) X(CreateQueryPool) X(DestroyQueryPool)     \
-   X(CmdResetQueryPool) X(CmdBeginQuery) X(CmdEndQuery) X(GetQueryPoolResults)
+   X(CmdResetQueryPool) X(CmdBeginQuery) X(CmdEndQuery) X(GetQueryPoolResults) X(CmdExecuteCommands)
 #define DECL(n) static PFN_vk##n p_##n;
 INST_FNS(DECL)
 DEV_FNS(DECL)
