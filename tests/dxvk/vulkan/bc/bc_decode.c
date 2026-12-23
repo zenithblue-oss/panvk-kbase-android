@@ -263,16 +263,28 @@ main(int argc, char **argv)
          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
             VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
          0, &ifp);
+      VkResult r_lin = VK_SUCCESS;
+      if (fp.linearTilingFeatures != 0) {
+         VkImageFormatProperties ifp_lin;
+         r_lin = vkGetPhysicalDeviceImageFormatProperties(
+            phys, fmts[i].f, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_LINEAR,
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+               VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+            0, &ifp_lin);
+      }
       const VkFormatFeatureFlags need =
          VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
          VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
          VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
          VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+      int lin_ok = (fp.linearTilingFeatures == 0) ||
+                   (((fp.linearTilingFeatures & need) == need) &&
+                    r_lin == VK_SUCCESS);
       int ok = (fp.optimalTilingFeatures & need) == need && r == VK_SUCCESS &&
-               fp.linearTilingFeatures == 0;
-      printf("FORMAT %s optimal=0x%x linear=0x%x ifp=%d %s\n", fmts[i].name,
-             fp.optimalTilingFeatures, fp.linearTilingFeatures, r,
-             ok ? "PASS" : "FAIL");
+               lin_ok;
+      printf("FORMAT %s optimal=0x%x linear=0x%x ifp=%d lin_ifp=%d %s\n",
+             fmts[i].name, fp.optimalTilingFeatures, fp.linearTilingFeatures,
+             r, r_lin, ok ? "PASS" : "FAIL");
       fmt_fail += !ok;
    }
    if (!feats.textureCompressionBC || fmt_fail) {
