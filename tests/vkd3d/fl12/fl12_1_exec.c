@@ -9,8 +9,9 @@
  *   conservative.<1x|4x>.<shape>
  *      Thin triangles that miss every sample: no pixel without the extension, every touched pixel with OVERESTIMATE
  *      (all samples covered), and nothing further than half a pixel away (D3D12 tier 1 limit).
- *   conservative.attributes.<vs|gs>
- *      Smooth and flat varyings, depth and gl_PrimitiveID are right on every pixel, the added ones included.
+ *   conservative.attributes.<kind of draw>
+ *      Smooth and flat varyings, depth and gl_PrimitiveID are right on every pixel, the added ones included, and each
+ *      triangle covers its pixels exactly once. Not covered: multiview, transform feedback, queries, noperspective.
  *
  * SKIP = the driver does not advertise the feature. RESULT PASS only when nothing failed and nothing was skipped.
  * usage: fl12_1_exec <vulkan ICD .so> [case name prefix]
@@ -273,28 +274,77 @@ case_conservative(void)
    }
 }
 
-/* Varyings, depth and gl_PrimitiveID of the pixels only the overestimation adds, with and without a geometry shader. */
-static int attr_gs;
+/* Varyings, depth and gl_PrimitiveID of the pixels only the overestimation adds, for each kind of draw. */
+#define CUT 0xffffu /* primitive restart */
+#define COPIES 20000u /* 120000 vertices, 40000 triangles: more than one round of the v9/v10 geometry emulation takes */
+struct draw {
+   const char *n;
+   uint32_t tris, tri[4][3]; /* the vertices of each triangle, the provoking one first */
+   uint32_t verts, inst;     /* verts: also the indices */
+   uint16_t idx[8];
+   int indexed, indirect, strip, gs, level;
+   uint32_t copies; /* 0 = 1, else how often the 6 vertices repeat */
+   VkCullModeFlags cull;
+};
+static const struct draw draws[] = {
+   { "vs", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1 },
+   { "gs", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1, .gs = 1 },
+   { "indexed", 2, { { 5, 3, 4 }, { 2, 1, 0 } }, 6, 1, { 5, 3, 4, 2, 1, 0 }, .indexed = 1 },
+   { "strip", 4, { { 0, 1, 2 }, { 1, 3, 2 }, { 2, 3, 4 }, { 3, 5, 4 } }, 6, 1, .strip = 1 },
+   { "restart", 3, { { 0, 1, 2 }, { 1, 3, 2 }, { 3, 4, 5 } }, 8, 1, { 0, 1, 2, 3, CUT, 3, 4, 5 }, .indexed = 1, .strip = 1 },
+   { "restart.gs", 3, { { 0, 1, 2 }, { 1, 3, 2 }, { 3, 4, 5 } }, 8, 1, { 0, 1, 2, 3, CUT, 3, 4, 5 }, .indexed = 1, .strip = 1,
+     .gs = 1 },
+   { "instanced", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 3, 2 },
+   { "indexed_instanced", 2, { { 2, 0, 1 }, { 5, 3, 4 } }, 3, 2, { 2, 0, 1 }, .indexed = 1 },
+   { "indirect", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1, .indirect = 1 },
+   { "indexed_indirect", 2, { { 2, 0, 1 }, { 5, 3, 4 } }, 3, 2, { 2, 0, 1 }, .indexed = 1, .indirect = 1 },
+   { "big", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6 * COPIES, 1, .copies = COPIES },
+   { "big_instanced", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 3, 2 * COPIES, .copies = COPIES },
+   { "cull.list", 2, { { 5, 3, 4 }, { 2, 1, 0 } }, 6, 1, { 5, 3, 4, 2, 1, 0 }, .indexed = 1, .cull = VK_CULL_MODE_BACK_BIT },
+   { "cull.strip", 3, { { 0, 1, 2 }, { 1, 3, 2 }, { 3, 5, 4 } }, 8, 1, { 0, 1, 2, 3, CUT, 3, 5, 4 }, .indexed = 1, .strip = 1,
+     .cull = VK_CULL_MODE_FRONT_BIT },
+   { "tess.level1", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1, .level = 1 },
+   { "tess.level3", 2, { { 0, 1, 2 }, { 3, 4, 5 } }, 6, 1, .level = 3 },
+};
+
+static const struct draw *draw_cur;
 static void
 case_attributes(void)
 {
+   const struct draw *d = draw_cur;
    if (!has_conservative) {
       report(T_SKIP, cur_case, "VK_EXT_conservative_rasterization not advertised");
       return;
    }
-   if (!feat.fragmentStoresAndAtomics || !feat.geometryShader) {
-      report(T_SKIP, cur_case, "fragmentStoresAndAtomics %d, geometryShader %d", feat.fragmentStoresAndAtomics, feat.geometryShader);
+   if (!feat.fragmentStoresAndAtomics || !feat.geometryShader || (d->level && !feat.tessellationShader)) {
+      report(T_SKIP, cur_case, "fragmentStoresAndAtomics %d, geometryShader %d, tessellationShader %d", feat.fragmentStoresAndAtomics,
+             feat.geometryShader, feat.tessellationShader);
       return;
    }
-   const uint32_t px = CS * CS;
-   const struct { float v[6][2], size; uint32_t split; } pc = {
-      { { 4.25f, 5.5f }, { 28.75f, 9.f }, { 9.5f, 50.25f }, { 36.f, 40.5f }, { 58.5f, 6.25f }, { 57.25f, 57.f } }, CS, 32 };
-   struct img cnt = storage(CS, 2, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
-   struct buf bc = host_buf(px * 8);
-   struct gfx g = { .samples = VK_SAMPLE_COUNT_1_BIT, .conservative = 1 };
-   if (attr_gs) {
+   const uint32_t px = CS * CS, copies = d->copies ? d->copies : 1;
+   struct { float v[6][2], size, level; } pc = {
+      { { 4.25f, 5.5f }, { 28.75f, 9.f }, { 9.5f, 50.25f }, { 36.f, 40.5f }, { 58.5f, 6.25f }, { 57.25f, 57.f } }, CS, (float)d->level };
+   if (d->copies) { /* small ones, the fragments of all copies add up */
+      static const float small[6][2] = { { 5.25f, 6.5f }, { 15.75f, 8.f }, { 7.5f, 18.25f }, { 36.f, 20.5f }, { 50.5f, 8.25f }, { 49.25f, 27.f } };
+      memcpy(pc.v, small, sizeof(small));
+   }
+   struct img cnt = storage(CS, 18, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+   struct buf bc = host_buf(px * 18 * 4), bd = host_buf(64);
+   const uint32_t args[5] = { d->verts, d->inst };
+   memcpy(bd.map, args, sizeof(args));
+   memcpy(bd.map + 8, d->idx, sizeof(d->idx));
+   struct gfx g = { .samples = VK_SAMPLE_COUNT_1_BIT, .conservative = 1, .restart = d->strip && d->indexed, .cull = d->cull,
+                    .topology = d->level ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : d->strip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
+                                                                                      : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
+   if (d->gs) {
       g.gs = attr_gs_spv;
       g.gs_size = sizeof(attr_gs_spv);
+   }
+   if (d->level) {
+      g.tcs = attr_tcs_spv;
+      g.tcs_size = sizeof(attr_tcs_spv);
+      g.tes = attr_tes_spv;
+      g.tes_size = sizeof(attr_tes_spv);
    }
    VkPipeline pipe = GFX_PIPE(attr_vs_spv, attr_fs_spv, g);
    begin();
@@ -303,22 +353,55 @@ case_attributes(void)
    barrier();
    begin_draw(pipe, VK_NULL_HANDLE, (VkRect2D){ { 0, 0 }, { CS, CS } }, CS, CS, &(struct bnd){ .slot = 1, .view = cnt.v }, 1,
               &pc, sizeof(pc));
-   p_CmdDraw(cmd, 6, 1, 0, 0);
+   if (d->indexed)
+      p_CmdBindIndexBuffer(cmd, bd.b, 32, VK_INDEX_TYPE_UINT16);
+   if (d->indexed && d->indirect)
+      p_CmdDrawIndexedIndirect(cmd, bd.b, 0, 1, 0);
+   else if (d->indexed)
+      p_CmdDrawIndexed(cmd, d->verts, d->inst, 0, 0, 0);
+   else if (d->indirect)
+      p_CmdDrawIndirect(cmd, bd.b, 0, 1, 0);
+   else
+      p_CmdDraw(cmd, d->verts, d->inst, 0, 0);
    p_CmdEndRendering(cmd);
    barrier();
-   copy_out(cnt, CS, 2, bc);
+   copy_out(cnt, CS, 18, bc);
    submit();
    uint32_t bad = 0, drawn = 0;
-   char msg[160] = "";
-   for (uint32_t i = 0; i < px; i++) {
-      float x = (float)(i % CS), y = (float)(i / CS);
-      const float e = 1.f / 128;
-      int must = touches(pc.v, x + e, y + e, x + 1 - e, y + 1 - e) || touches(pc.v + 3, x + e, y + e, x + 1 - e, y + 1 - e);
-      uint32_t n = bc.map[i], ok = bc.map[px + i];
-      drawn += n != 0;
-      if ((n ? n != 1 || ok != 15 : must) && !bad++)
-         snprintf(msg, sizeof(msg), "pixel %u,%u: %u invocations, right: smooth %u flat %u gl_PrimitiveID %u depth %u", i % CS,
-                  i / CS, n, ok & 1, ok >> 1 & 1, ok >> 2 & 1, ok >> 3 & 1);
+   char msg[200] = "";
+   for (uint32_t first = 0; first < 6; first++) {
+      /* Which triangle has this provoking vertex? None: nothing may show up here. */
+      uint32_t t = 0, want = 0;
+      float v[3][2];
+      while (t < d->tris && d->tri[t][0] != first)
+         t++;
+      int visible = t < d->tris;
+      if (visible) {
+         float area = 0; /* in y-down pixels: negative is counter-clockwise, the front */
+         for (int i = 0; i < 3; i++)
+            memcpy(v[i], pc.v[d->tri[t][i]], sizeof(v[i]));
+         for (int i = 0; i < 3; i++)
+            area += v[i][0] * v[(i + 1) % 3][1] - v[(i + 1) % 3][0] * v[i][1];
+         visible = !(d->cull & (area < 0 ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_BACK_BIT));
+         /* gl_PrimitiveID starts again in each instance. Copy k is 6 k vertices and 2 k triangles further. */
+         want = copies * ((d->inst > 1 ? 0 : t) + 7919 * first) +
+                (uint32_t)((uint64_t)copies * (copies - 1) / 2) * ((d->inst > 1 ? 0 : 2) + 7919 * 6);
+      }
+      for (uint32_t i = 0; i < px; i++) {
+         float x = (float)(i % CS), y = (float)(i / CS);
+         const float e = 1.f / 128, far = 0.5f + e;
+         int must = visible && touches(v, x + e, y + e, x + 1 - e, y + 1 - e);
+         int may = visible && touches(v, x - far, y - far, x + 1 + far, y + 1 + far);
+         const uint32_t *r = bc.map + px * 3 * first + i;
+         uint32_t n = r[0], sum = r[px], wrong = r[2 * px];
+         drawn += n != 0;
+         /* The triangles inside a patch overlap once grown. */
+         int ok = n ? may && !wrong && (d->level > 1 ? sum == n * want : n == copies && sum == want) : !must;
+         if (!ok && !bad++)
+            snprintf(msg, sizeof(msg), "provoking vertex %u, pixel %u,%u: %u invocations (%s), right: smooth %d flat %d depth %d, "
+                     "sum of ids %u want %u", first, i % CS, i / CS, n, must ? "must be drawn" : may ? "may be drawn" : "must not be drawn",
+                     !(wrong & 1), !(wrong & 2), !(wrong & 4), sum, d->level > 1 ? n * want : want);
+      }
    }
    if (bad)
       report(T_FAIL, cur_case, "mismatch=%u of %u drawn, first: %s", bad, drawn, msg);
@@ -349,7 +432,10 @@ main(int argc, char **argv)
             }
    for (cons_samples = 1; cons_samples <= 4; cons_samples += 3)
       run_case(cons_samples == 1 ? "conservative.1x" : "conservative.4x", case_conservative);
-   for (attr_gs = 0; attr_gs < 2; attr_gs++)
-      run_case(attr_gs ? "conservative.attributes.gs" : "conservative.attributes.vs", case_attributes);
+   for (draw_cur = draws; draw_cur < draws + sizeof(draws) / sizeof(draws[0]); draw_cur++) {
+      char name[64];
+      snprintf(name, sizeof(name), "conservative.attributes.%s", draw_cur->n);
+      run_case(name, case_attributes);
+   }
    return finish();
 }

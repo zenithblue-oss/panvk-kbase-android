@@ -41,6 +41,8 @@ spv() { # name stage defines...
     spv cons_vs_spv vert -DCONS_VS
     spv cons_fs_spv frag -DCONS_FS
     spv attr_vs_spv vert -DATTR_VS
+    spv attr_tcs_spv tesc -DATTR_TCS
+    spv attr_tes_spv tese -DATTR_TES
     spv attr_gs_spv geom -DATTR_GS
     spv attr_fs_spv frag -DATTR_FS
     printf '#endif\n'

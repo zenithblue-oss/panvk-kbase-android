@@ -29,7 +29,7 @@
    X(UpdateDescriptorSets) X(CreatePipelineLayout) X(CreateComputePipelines) X(CreateGraphicsPipelines)               \
    X(DestroyPipeline) X(CreateCommandPool) X(AllocateCommandBuffers) X(ResetCommandBuffer) X(BeginCommandBuffer)      \
    X(EndCommandBuffer) X(CmdPipelineBarrier) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants)          \
-   X(CmdDispatch) X(CmdBeginRendering) X(CmdEndRendering) X(CmdDraw) X(CmdCopyBuffer) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) \
+   X(CmdDispatch) X(CmdBeginRendering) X(CmdEndRendering) X(CmdDraw) X(CmdDrawIndexed) X(CmdDrawIndirect) X(CmdDrawIndexedIndirect) X(CmdBindIndexBuffer) X(CmdCopyBuffer) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) \
    X(CmdCopyImage) X(CmdClearColorImage) X(CmdSetViewport) X(CmdSetScissor)
 #define DECL(n) static PFN_vk##n p_##n;
 INST_FNS(DECL)
@@ -213,7 +213,8 @@ host_buf(VkDeviceSize size)
 {
    struct buf r;
    r.b = create_buffer(size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, &r.mr);
+                                VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, 0, &r.mr);
    VkDeviceMemory m = alloc_mem(r.mr.size, r.mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
    VKC(p_BindBufferMemory(dev, r.b, m, 0));
@@ -365,29 +366,46 @@ struct gfx {
    int sample_rate, conservative;
    const uint32_t *gs; /* optional geometry shader */
    size_t gs_size;
+   const uint32_t *tcs, *tes; /* optional tessellation shaders, for patches of 3 vertices */
+   size_t tcs_size, tes_size;
+   VkPrimitiveTopology topology; /* 0 = triangle list */
+   int restart;
+   VkCullModeFlags cull;
 };
 
 #define GFX_PIPE(vs, fs, g) gfx_pipe(module(vs, sizeof(vs)), module(fs, sizeof(fs)), g)
 static VkPipeline
 gfx_pipe(VkShaderModule vs, VkShaderModule fs, struct gfx g)
 {
-   VkPipelineShaderStageCreateInfo st[3] = {
+   VkPipelineShaderStageCreateInfo st[5] = {
       { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main" },
       { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main" },
-      { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_GEOMETRY_BIT, .pName = "main" },
    };
-   if (g.gs)
-      st[2].module = module(g.gs, g.gs_size);
+   uint32_t nst = 2;
+#define STAGE(s, bit)                                                                                                 \
+   if (g.s) {                                                                                                         \
+      st[nst] = st[0];                                                                                                \
+      st[nst].stage = bit;                                                                                            \
+      st[nst++].module = module(g.s, g.s##_size);                                                                     \
+   }
+   STAGE(gs, VK_SHADER_STAGE_GEOMETRY_BIT)
+   STAGE(tcs, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT)
+   STAGE(tes, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT)
+#undef STAGE
+   VkPipelineTessellationStateCreateInfo ts = { .sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO,
+                                                .patchControlPoints = 3 };
    VkPipelineVertexInputStateCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
    VkPipelineInputAssemblyStateCreateInfo ia = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-                                                 .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
+                                                 .topology = g.topology ? g.topology : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                                                 .primitiveRestartEnable = g.restart ? VK_TRUE : VK_FALSE };
    VkPipelineViewportStateCreateInfo vp = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
                                             .viewportCount = 1, .scissorCount = 1 };
    VkPipelineRasterizationConservativeStateCreateInfoEXT cr = {
       .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_CONSERVATIVE_STATE_CREATE_INFO_EXT,
       .conservativeRasterizationMode = VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT };
    VkPipelineRasterizationStateCreateInfo rs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-                                                 .pNext = g.conservative ? &cr : NULL, .lineWidth = 1.0f };
+                                                 .pNext = g.conservative ? &cr : NULL, .cullMode = g.cull,
+                                                 .lineWidth = 1.0f };
    VkPipelineMultisampleStateCreateInfo ms = { .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                .rasterizationSamples = g.samples,
                                                .sampleShadingEnable = g.sample_rate ? VK_TRUE : VK_FALSE,
@@ -401,16 +419,15 @@ gfx_pipe(VkShaderModule vs, VkShaderModule fs, struct gfx g)
    VkPipelineRenderingCreateInfo ri = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
                                         .colorAttachmentCount = g.color != VK_FORMAT_UNDEFINED, .pColorAttachmentFormats = &g.color };
    VkGraphicsPipelineCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri,
-                                       .stageCount = g.gs ? 3 : 2, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
+                                       .stageCount = nst, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
+                                       .pTessellationState = g.tcs ? &ts : NULL,
                                        .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms,
                                        .pColorBlendState = &cb, .pDynamicState = &ds, .layout = pl };
    VkPipeline p;
    VKC(p_CreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &ci, NULL, &p));
    TRACK(O_PIPE, p);
-   p_DestroyShaderModule(dev, vs, NULL);
-   p_DestroyShaderModule(dev, fs, NULL);
-   if (g.gs)
-      p_DestroyShaderModule(dev, st[2].module, NULL);
+   for (uint32_t i = 0; i < nst; i++)
+      p_DestroyShaderModule(dev, st[i].module, NULL);
    return p;
 }
 
@@ -561,7 +578,8 @@ setup(int argc, char **argv)
                                             .samplerFilterMinmax = feat12.samplerFilterMinmax,
                                             .descriptorBindingSampledImageUpdateAfterBind =
                                                feat12.descriptorBindingSampledImageUpdateAfterBind };
-   VkPhysicalDeviceFeatures ef = { .sparseBinding = feat.sparseBinding, .geometryShader = feat.geometryShader, .sparseResidencyBuffer = feat.sparseResidencyBuffer,
+   VkPhysicalDeviceFeatures ef = { .sparseBinding = feat.sparseBinding, .geometryShader = feat.geometryShader, .tessellationShader = feat.tessellationShader,
+                                   .sparseResidencyBuffer = feat.sparseResidencyBuffer,
                                    .sparseResidencyImage2D = feat.sparseResidencyImage2D,
                                    .sparseResidencyAliased = feat.sparseResidencyAliased,
                                    .shaderResourceResidency = feat.shaderResourceResidency && !no_residency,

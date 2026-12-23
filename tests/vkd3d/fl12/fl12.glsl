@@ -254,19 +254,53 @@ void main()
 }
 #endif
 
-#ifdef ATTR_VS /* two triangles, w differs per vertex: P.v holds pixel positions */
+#ifdef ATTR_VS /* w differs per vertex: P.v holds pixel positions, used again every 6 vertices; an instance takes the next 3 */
 layout(push_constant) uniform P { vec2 v[6]; float size; };
 layout(location = 0) out vec3 pos; /* (pixel position, 1) * w: linear in clip space, so xy / z is the screen position */
 layout(location = 1) flat out vec2 fl;
 layout(location = 2) flat out uint id;
 void main()
 {
-   float w = 1.0 + float(gl_VertexIndex % 3);
-   vec2 p = v[gl_VertexIndex];
+   int i = gl_VertexIndex + 3 * gl_InstanceIndex;
+   float w = 1.0 + float(i % 3);
+   vec2 p = v[i % 6];
    pos = vec3(p * w, w);
-   fl = vec2(gl_VertexIndex);
-   id = uint(gl_VertexIndex);
+   fl = vec2(i);
+   id = uint(i);
    gl_Position = vec4((p * 2 / size - 1) * w, 0.5 * w, w);
+}
+#endif
+
+#ifdef ATTR_TCS
+layout(vertices = 3) out;
+layout(push_constant) uniform P { vec2 v[6]; float size, level; };
+layout(location = 0) in vec3 ipos[];
+layout(location = 2) flat in uint iid[];
+layout(location = 0) out vec3 pos[];
+layout(location = 2) out uint id[];
+void main()
+{
+   gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position;
+   pos[gl_InvocationID] = ipos[gl_InvocationID];
+   id[gl_InvocationID] = iid[gl_InvocationID];
+   gl_TessLevelOuter[0] = gl_TessLevelOuter[1] = gl_TessLevelOuter[2] = gl_TessLevelInner[0] = level;
+}
+#endif
+
+#ifdef ATTR_TES /* the flat values are those of the patch's first vertex: the provoking vertex is not specified here */
+layout(triangles, equal_spacing, ccw) in;
+layout(location = 0) in vec3 ipos[];
+layout(location = 2) in uint iid[];
+layout(location = 0) out vec3 pos;
+layout(location = 1) flat out vec2 fl;
+layout(location = 2) flat out uint id;
+void main()
+{
+   vec3 c = gl_TessCoord;
+   gl_Position = gl_in[0].gl_Position * c.x + gl_in[1].gl_Position * c.y + gl_in[2].gl_Position * c.z;
+   pos = ipos[0] * c.x + ipos[1] * c.y + ipos[2] * c.z;
+   fl = vec2(iid[0]);
+   id = iid[0];
 }
 #endif
 
@@ -292,20 +326,19 @@ void main()
 }
 #endif
 
-#ifdef ATTR_FS /* layer 0: invocations; layer 1: 1 = smooth right, 2 = flat right, 4 = gl_PrimitiveID right, 8 = depth right */
+#ifdef ATTR_FS /* 3 layers per provoking vertex (mod 6): invocations, sum of gl_PrimitiveID + 7919 * vertex, OR of what is wrong */
 layout(location = 0) in vec3 pos;
 layout(location = 1) flat in vec2 fl;
 layout(location = 2) flat in uint id;
 layout(binding = 1, r32ui) uniform uimage2DArray cnt;
-layout(push_constant) uniform P { vec2 v[6]; float size; uint split; };
 void main()
 {
-   uint prim = gl_FragCoord.x < float(split) ? 0u : 1u;
-   uint ok = all(lessThan(abs(pos.xy / pos.z - gl_FragCoord.xy), vec2(1.0 / 16))) ? 1u : 0u;
-   ok |= id == prim * 3u && fl == vec2(prim * 3u) ? 2u : 0u;
-   ok |= uint(gl_PrimitiveID) == prim ? 4u : 0u;
-   ok |= abs(gl_FragCoord.z - 0.5) < 1.0 / 1024 ? 8u : 0u;
-   imageAtomicAdd(cnt, ivec3(gl_FragCoord.xy, 0), 1u);
-   imageAtomicOr(cnt, ivec3(gl_FragCoord.xy, 1), ok);
+   uint wrong = all(lessThan(abs(pos.xy / pos.z - gl_FragCoord.xy), vec2(1.0 / 16))) ? 0u : 1u;
+   wrong |= fl == vec2(id) ? 0u : 2u;
+   wrong |= abs(gl_FragCoord.z - 0.5) < 1.0 / 1024 ? 0u : 4u;
+   ivec3 p = ivec3(gl_FragCoord.xy, 3u * (id % 6u));
+   imageAtomicAdd(cnt, p, 1u);
+   imageAtomicAdd(cnt, p + ivec3(0, 0, 1), uint(gl_PrimitiveID) + 7919u * id);
+   imageAtomicOr(cnt, p + ivec3(0, 0, 2), wrong);
 }
 #endif
