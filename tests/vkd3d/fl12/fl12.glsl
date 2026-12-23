@@ -256,26 +256,27 @@ void main()
 
 #ifdef ATTR_VS /* two triangles, w differs per vertex: P.v holds pixel positions */
 layout(push_constant) uniform P { vec2 v[6]; float size; };
-layout(location = 0) out vec2 pos;
+layout(location = 0) out vec3 pos; /* (pixel position, 1) * w: linear in clip space, so xy / z is the screen position */
 layout(location = 1) flat out vec2 fl;
 layout(location = 2) flat out uint id;
 void main()
 {
    float w = 1.0 + float(gl_VertexIndex % 3);
-   pos = v[gl_VertexIndex];
+   vec2 p = v[gl_VertexIndex];
+   pos = vec3(p * w, w);
    fl = vec2(gl_VertexIndex);
    id = uint(gl_VertexIndex);
-   gl_Position = vec4((pos * 2 / size - 1) * w, 0.5 * w, w);
+   gl_Position = vec4((p * 2 / size - 1) * w, 0.5 * w, w);
 }
 #endif
 
 #ifdef ATTR_GS
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 3) out;
-layout(location = 0) in vec2 ipos[];
+layout(location = 0) in vec3 ipos[];
 layout(location = 1) flat in vec2 ifl[];
 layout(location = 2) flat in uint iid[];
-layout(location = 0) out vec2 pos;
+layout(location = 0) out vec3 pos; /* (pixel position, 1) * w: linear in clip space, so xy / z is the screen position */
 layout(location = 1) flat out vec2 fl;
 layout(location = 2) flat out uint id;
 void main()
@@ -292,7 +293,7 @@ void main()
 #endif
 
 #ifdef ATTR_FS /* layer 0: invocations; layer 1: 1 = smooth right, 2 = flat right, 4 = gl_PrimitiveID right, 8 = depth right */
-layout(location = 0) in vec2 pos;
+layout(location = 0) in vec3 pos;
 layout(location = 1) flat in vec2 fl;
 layout(location = 2) flat in uint id;
 layout(binding = 1, r32ui) uniform uimage2DArray cnt;
@@ -300,7 +301,7 @@ layout(push_constant) uniform P { vec2 v[6]; float size; uint split; };
 void main()
 {
    uint prim = gl_FragCoord.x < float(split) ? 0u : 1u;
-   uint ok = all(lessThan(abs(pos - gl_FragCoord.xy), vec2(1.0 / 16))) ? 1u : 0u;
+   uint ok = all(lessThan(abs(pos.xy / pos.z - gl_FragCoord.xy), vec2(1.0 / 16))) ? 1u : 0u;
    ok |= id == prim * 3u && fl == vec2(prim * 3u) ? 2u : 0u;
    ok |= uint(gl_PrimitiveID) == prim ? 4u : 0u;
    ok |= abs(gl_FragCoord.z - 0.5) < 1.0 / 1024 ? 8u : 0u;
