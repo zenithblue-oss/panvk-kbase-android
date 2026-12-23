@@ -19,6 +19,11 @@ new kind of box for the hardware. The draw stays, because its vertex shader
 can have side effects; occlusion queries count 0 samples. On v12 and later the
 scissor register now also depends on the viewport.
 
+On v10 and later, a pass without attachments ran the fragment jobs of its
+whole area if all scissors were empty or outside of it. Nothing is drawn
+there, so fragment_area() of 0014 now returns one pixel. That also keeps the
+pixel 65535,65535 out of such a pass.
+
 Checked in the code: indirect draws use the same box. The internal draws have
 their own boxes, which are never empty. Several viewports on v9 and later use
 the tests in the shader, which already handle this. No code needs the single
@@ -26,15 +31,16 @@ pixel. A viewport of height 0 keeps its one row: triangles draw nothing there,
 points and lines can.
 
 Limit: v11 and later have framebuffers of 65536x65536, where that pixel
-exists. It is only drawn if the draw reaches it.
+exists. It is only drawn if the draw reaches it and the pass has attachments
+or another draw that covers it.
 
-Tested GPU: none yet. Not compiled yet.
+Tested GPU: none yet. Compiled for v6 to v14.
 Validation test: tests/vkd3d/fl12/fl12_0_exec.c, no_attachments.empty_scissor
 
 Generated-by: LLM
 ---
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 1530102..0ca5b7f 100644
+index 1530102..a206b6f 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 @@ -1285,7 +1285,8 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
@@ -67,6 +73,38 @@ index 1530102..0ca5b7f 100644
  
              /* Clamp viewport scissor to valid range */
              cfg.scissor_minimum_x = CLAMP(minx, 0, UINT16_MAX);
+@@ -7898,17 +7905,28 @@ fragment_area(struct panvk_cmd_buffer *cmdbuf)
+    const struct pan_fb_bbox area = render->fb.layout.tiling_area_px;
+    const struct pan_fb_bbox draws = render->fb.draw_area;
+ 
+-   if (render->bound_attachments || !render->fb.has_draw_area ||
+-       inherits_render_ctx(cmdbuf) || !debug_get_option_csf_draw_area())
++   if (render->bound_attachments || inherits_render_ctx(cmdbuf) ||
++       !debug_get_option_csf_draw_area())
+       return area;
+ 
++   /* No draw reaches the area. A box cannot be empty, so take one pixel; not
++    * the last one, which is where prepare_vp() puts empty scissors. */
++   const struct pan_fb_bbox none = {
++      .min_x = area.min_x,
++      .min_y = area.min_y,
++      .max_x = area.min_x,
++      .max_y = area.min_y,
++   };
++   if (!render->fb.has_draw_area)
++      return none;
++
+    const struct pan_fb_bbox cut = {
+       .min_x = MAX2(area.min_x, draws.min_x),
+       .min_y = MAX2(area.min_y, draws.min_y),
+       .max_x = MIN2(area.max_x, draws.max_x),
+       .max_y = MIN2(area.max_y, draws.max_y),
+    };
+-   return pan_fb_bbox_is_valid(cut) ? cut : area;
++   return pan_fb_bbox_is_valid(cut) ? cut : none;
+ }
+ 
+ #if PAN_ARCH >= 14
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 index d3e041e..4ff7793 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c

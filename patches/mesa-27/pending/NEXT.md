@@ -7,8 +7,8 @@ part of this.
 
 | File | Fixes | State |
 |---|---|---|
-| `0014-*.patch` | v10 and later: the same as 0012, a pass without attachments covers only the scissor boxes of its draws. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | Built into `drv-all-0014.so`, not run on v10 or later. Needs 0012. Unproven: the hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. |
-| `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. | Not compiled, not in `drv-all-0014.so`. One build after the G615 result of 0014. |
+| `0014-*.patch` | v10 and later: the same as 0012, a pass without attachments covers only the scissor boxes of its draws. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | Built into `drv-all-0014.so` and `drv-all-0015.so`, not run on v10 or later. Needs 0012. Unproven: the hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. |
+| `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. On v10 and later, a pass without attachments in which no scissor reaches the area runs one pixel instead of the whole area. | Built into `drv-all-0015.so`, not run on a phone. |
 | `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why the checks of fl12-3d 12_0 fail on the G615 and the G57, and now and then the first `voxels` check (12_1) on the G615. | Compiled for arm64ec, not run: `/var/tmp/panvk/vkd3d-readback/arm64ec/`, `d3d12core.dll` sha256 `146e7655`; `build.sh` beside it. `d3d12.dll` is the same file as in PanPlay (`f608f472`). Applies to vkd3d-proton `22307558`. Not needed for 3.2, see below. Not built into PanPlay. |
 
 D3D12 allows what the scene does: every CPU-accessible heap, READBACK too, may stay mapped without Unmap() (Microsoft's page of
@@ -74,23 +74,25 @@ no cut, so D3D11 and D3D12 passes that only write UAVs are slow there too. 0012,
 
 Ask before the start. Other sessions build with the same lock, and the SSD must stay cool.
 
-    setsid -f bash /home/abhaybyte/repos/panvk/work/fl12/driver/build-0014.sh
+    setsid -f bash /home/abhaybyte/repos/panvk/work/fl12/driver/build-0015.sh
 
 `work/` is not in git. The script regenerates `tests/vkd3d/fl12/fl12_spv.h`, builds Mesa, strips the driver, builds the
 tests for Android, checks that 0001 to 0012, 0014 and 0015 give exactly the tree and runs the new cases (`depth`,
-`host.persistent_readback`, `no_attachments`) on lavapipe and RADV. The log is `build-0014.log` beside it. `gate-0012.py` waits for 2 minutes below 62 C, stops the job at 70 C and ends it above 75 C.
-Only the series check: `bash build-0014.sh series`.
+`host.persistent_readback`, `no_attachments`) on lavapipe and RADV. The log is `build-0015.log` beside it.
+`gate-0012.py` waits for 2 minutes below 62 C, pauses the job at 66 C, queues it again after a pause of 5 minutes and ends
+it above 75 C. Only the series check: `bash build-0015.sh series`. The script ends with 1 because of the lavapipe failures below.
 
-Results of the PC tests on 2026-12-23, all cases of both tests: RADV 59 pass, 1 skip and 46 pass. lavapipe 26.3.2: `fl12_1_exec`
+Results of the PC tests, the same for the 0014 and the 0015 build, all cases of both tests: RADV 59 pass, 1 skip and 46 pass. lavapipe 26.3.2: `fl12_1_exec`
 21 pass, 19 skip; `fl12_0_exec` 47 pass, 6 skip, 7 fail (`part.res_plain_fetch` crashes, 2 `rebind.render_target_*`, 4
 `bc.BC4_*` and `bc.BC5_*`). These 7 are known lavapipe results: the test source from before 0011 to 0015 gives the same ones.
 The `no_attachments` cases that were added for 0015 pass on both.
 
-Results: `work/fl12/driver/drv-all-0014.so`, `work/fl12/tests/fl12_0_exec-0014` and `fl12_1_exec-0014`. The next build, with 0015, needs new names.
+Results: `work/fl12/driver/drv-all-0015.so` (sha256 `85a9d4f4`), `work/fl12/tests/fl12_0_exec-0015` (`04ec6e75`) and
+`fl12_1_exec-0015` (`17b6d3d6`). The 0014 files are beside them. The next build needs new names.
 
 ## Device plan and how to read the results
 
-Driver `drv-all-0014.so`, tests `fl12_0_exec-0014` and `fl12_1_exec-0014`.
+Driver `drv-all-0015.so`, tests `fl12_0_exec-0015` and `fl12_1_exec-0015`.
 
 ### G615 (v11)
 
@@ -103,10 +105,11 @@ Driver `drv-all-0014.so`, tests `fl12_0_exec-0014` and `fl12_1_exec-0014`.
    - a hang: `returned 2` (timeout) after 20 s. After a fault or a hang fl12_1_exec reports the rest as "not run";
    - lost work: "the shader ran N times" with N too small, or a wrong occlusion count. More than wanted would mean that
      tiles ran twice.
-   Expected and no reason to stop: `no_attachments.empty_scissor` fails with 1 run instead of 0. That is 0015, not 0014.
-   For any other failure stop, no fl12-3d. Run the failed case again with `PANVK_CSF_DRAW_AREA=0`. Passes = 0014 is the cause. Fails too =
-   something else, compare with the 0010 driver.
-2. `fl12_0_exec no_attachments` with `PANVK_CSF_DRAW_AREA=0`: the same result. It checks the old path.
+   After any failure stop, no fl12-3d. Run the failed case with `drv-all-0014.so`: passes there = 0015 is the cause (for
+   `no_attachments.empty_scissor` 0014 always fails, so that one is 0015). Fails too = run it with `PANVK_CSF_DRAW_AREA=0`.
+   Passes = 0014 is the cause. Fails too = something else, compare with the 0010 driver.
+2. `fl12_0_exec no_attachments` with `PANVK_CSF_DRAW_AREA=0`: the same result. It checks the old path. Only
+   `empty_scissor` may fail, with "draw 9": without the cut, the pixel 65535,65535 is inside of the area.
 3. fl12-3d 12_1, no variable, then `PANVK_CSF_DRAW_AREA=0`. Voxelize and the ROV check: some milliseconds, then near
    2.7 s = 0014 works. 2.7 s both times = 0014 has no effect. `voxels` can also fail from the stale readback, so a failure
    counts against 0014 only if it goes away with the variable in several runs.
@@ -115,7 +118,7 @@ Driver `drv-all-0014.so`, tests `fl12_0_exec-0014` and `fl12_1_exec-0014`.
    HOST_COHERENT type is stale, or data is wrong after vkInvalidate.
 5. `fl12-3d 12_0 stale`, then `remap`, see below. Needs no new driver.
 6. After the vkd3d-proton fix, no variable: fl12-3d 12_0 and 12_1 pass. That, not 4, checks the fix.
-7. With the 0015 build, here and on the G57: `no_attachments.empty_scissor` passes, and nothing else changes.
+7. On the G57 with the 0015 build: `no_attachments.empty_scissor` passes, and nothing else changes.
 
 ### G57 (v9), done on 2026-12-23 with `drv-all-0014.so`
 
