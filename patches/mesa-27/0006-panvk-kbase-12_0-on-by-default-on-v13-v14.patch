@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: abhay-byte <abhay02delhi@gmail.com>
+Date: Wed, 23 Dec 2026 00:00:00 +0530
+Subject: [PATCH] panvk/kbase: 12_0 on by default on v13/v14
+
+Sparse residency (PANVK_SPARSE_SHADOW) is now on for every arch unless the
+variable is 0. An audit of the sparse paths found no difference between v12
+and v13/v14 that needs other code. If kbase refuses the arena, the physical
+device still starts, without sparse features and so without 12_0.
+
+Tested GPU: none for v13/v14. Syntax-checked only.
+Validation test: tests/vkd3d/fl12/fl12_0_exec.c,
+tests/kbase-probe/sparse_alias.c
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index f5137e20f37..ae5e51622b3 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -376,12 +376,11 @@ create_kmod_dev_kbase(struct panvk_physical_device *device,
+ 
+    snprintf(device->kbase_node_path, sizeof(device->kbase_node_path), "%s",
+             path);
+-   /* On by default where the D3D12 tiled resource tests pass on hardware, and
+-    * on v6/v7, where they have not run yet. PANVK_SPARSE_SHADOW=0 turns it off.
++   /* The D3D12 tiled resource tests pass on v9 to v12 hardware. They have not
++    * run on v6, v7, v13 and v14 yet. PANVK_SPARSE_SHADOW=0 turns it off.
+     */
+-   const unsigned arch = pan_arch(device->kmod.dev->props.gpu_id);
+    device->kbase_sparse =
+-      debug_get_bool_option("PANVK_SPARSE_SHADOW", arch <= 12) &&
++      debug_get_bool_option("PANVK_SPARSE_SHADOW", true) &&
+       !kbase_kmod_sparse_init(device->kmod.dev);
+    configure_kbase_dvfs(path);
+ 

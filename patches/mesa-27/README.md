@@ -11,12 +11,14 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0004-…`: 12_0 and 12_1 on by default on v6/v7. Compiled, not run on v6/v7
   hardware. `PANVK_SPARSE_SHADOW=0` turns 12_0 off, `PANVK_BIFROST_FL12_1=0`
   turns 12_1 off.
+- `0006-…`: 12_0 on by default on v13/v14. Not run on v13/v14 hardware.
+  `PANVK_SPARSE_SHADOW=0` turns it off.
 
 ## Apply
 
 ```sh
 git checkout 3d8cf514edb55209111fbda3dbc6d6cb48717af0
-git apply /path/to/patches/mesa-27/000[1234]-*.patch
+git apply /path/to/patches/mesa-27/000[12346]-*.patch
 ```
 
 ## State per arch
@@ -25,8 +27,8 @@ git apply /path/to/patches/mesa-27/000[1234]-*.patch
 |------|-------|
 | v6, v7 | 12_0 and 12_1 are on by default. Neither the 12_0 fix nor 12_1 has run on hardware. |
 | v9, v10, v12 | 12_0 passes the PanProbe tests on hardware. |
-| v11 | 12_0 passes the PanProbe tests on hardware. D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
-| v13, v14 | Not tested. |
+| v11 | `fl12_0_exec` 50/50 and `fl12_1_exec` 30/30 on a Mali-G615 (driver without 0006). D3D11 is about 0.78x of v26.3.1; cause known, not fixed. |
+| v13, v14 | 12_0 is on by default. 12_0 and 12_1 have not run on hardware. |
 
 ## Other directories
 
