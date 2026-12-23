@@ -1,34 +1,297 @@
-Subject: [PATCH] panvk/jm: fragment shader interlock on v9
+Subject: [PATCH] panvk: feature level 12_1 on v9 and v10
 
-The compiler already emits the interlock waits on Valhall: the begin waits
-on all slots, depth and colour included, and the end waits on the message
-slots, so stores land before the release. What v9 lacked is the primitive
-barrier, which orders fragments of one pixel that cover different samples
-(pixel interlock with MSAA), and the advertising.
+Fragment shader interlock on v9. The compiler already emits the interlock
+waits on Valhall: the begin waits on all slots, depth and colour included,
+and the end waits on the message slots, so stores land before the release.
+What v9 lacked is the primitive barrier, which orders fragments of one pixel
+that cover different samples (pixel interlock with MSAA), and the
+advertising. v10 already had both.
+
+Conservative rasterization (overestimate) on v9 and v10. Their rasterizer has
+none, so the emitter that v6/v7 use grows the triangles here too, now through
+the GPU pre-rasterization geometry shader path:
+- A draw without a geometry shader gets a generated one that emits the hull of
+  each triangle. It stores to the varying layout the fragment shader is linked
+  to. Tessellated draws go the same way.
+- An application geometry shader grows the triangles it emits.
+- Active transform feedback wins: that draw is not conservative.
+- These draws rasterize one sample at the pixel centre with full coverage.
+The mode is static state on v6 to v10. Pipelines that do not ask for it
+compile as before. The pre-rasterization record version goes from 11 to 12, so
+old shader cache entries are rebuilt once.
 
 PANVK_FL12_1=0 now turns 12_1 off on v6 to v10. The old name
 PANVK_BIFROST_FL12_1 still works.
 
-Tested GPU: Mali-G57 MC2 (v9): the 20 rov cases of fl12_1_exec pass.
-Mali-G615 (v11): no regression, 30/30. Compiled for v6-v14.
+Known limits on v9/v10 with conservative rasterization on:
+- v10: draws in a multiview pass are not conservative.
+- noperspective varyings are extrapolated perspective-correct.
+- The API sample mask is ignored, and an occlusion query may count one sample
+  per pixel instead of all of them.
+- Matrix and 16-bit outputs of an application geometry shader are not
+  extrapolated, and its degenerate triangles are not counted in the primitive
+  statistics.
+- v10: gl_CullDistance read in the fragment shader behind an application
+  geometry shader is the maximum of the triangle, not interpolated.
+
+Tested GPU: Mali-G57 MC2 (v9): fl12_1_exec 44/44, fl12_0_exec 50/50.
+Mali-G615 (v11): only the interlock part so far, no regression, 30/30 of the
+fl12_1_exec of that time. v10: not run on hardware. Compiled for v6-v14.
 Validation test: tests/vkd3d/fl12/fl12_1_exec.c
 
 Generated-by: LLM
 ---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -2975,6 +2975,13 @@
+        */
+       msaa = false;
+    }
++#if PANVK_SW_CONSERVATIVE
++   /* The grown triangle covers the centre of every pixel to draw, and all of
++    * the pixel's samples belong to it. */
++   const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
++   if (gs && gs->gpu_prerast.gs.conservative)
++      msaa = false;
++#endif
+ 
+    pan_pack(&out->flags_0, DCD_FLAGS_0, cfg) {
+       if (fs) {
+@@ -4488,10 +4495,10 @@
+ 
+    const struct panvk_pstats_query_state *pstats =
+       &cmdbuf->state.gfx.pstats_query;
+-   STORE_GS64(stats[0], panvk_pstats_counter_addr(
++   STORE_GS64(stats[0], gsi->internal ? 0 : panvk_pstats_counter_addr(
+       pstats, VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_INVOCATIONS_BIT,
+       true));
+-   STORE_GS64(stats[1], panvk_pstats_counter_addr(
++   STORE_GS64(stats[1], gsi->internal ? 0 : panvk_pstats_counter_addr(
+       pstats, VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_PRIMITIVES_BIT,
+       true));
+    STORE_GS64(stats[2], panvk_pstats_counter_addr(
+@@ -4500,6 +4507,13 @@
+       pstats, VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT, true));
+    STORE_GS64(prims_generated, cmdbuf->state.gfx.prims_generated_query.ptr);
+    STORE_GS64(strips, arena + PANVK_GPU_PRERAST_GS_STRIP_OFFSET);
++#if PANVK_SW_CONSERVATIVE
++   if (gsi->conservative) {
++      const struct panvk_shader_variant *fs =
++         panvk_shader_only_variant(cmdbuf->state.gfx.fs.shader);
++      STORE_GS64(flat_slots, fs ? fs->fs.flat_slots : 0);
++   }
++#endif
+ #undef STORE_GS32
+ #undef STORE_GS64
+ 
+@@ -6647,6 +6661,11 @@
+    if (!draw.gpu_prerast_generated && gs && gs->gpu_prerast.gs.pt_skip &&
+        !cmdbuf->state.gfx.pstats_query.report)
+       eff = NULL;
++#if PANVK_SW_CONSERVATIVE
++   /* Splits and tessellation come back here with the generated one bound. */
++   if (!draw.gpu_prerast_generated && !gs)
++      eff = panvk_per_arch(cmd_conservative_gs)(cmdbuf, draw.prim);
++#endif
+    if (eff != cmdbuf->state.gfx.gs_pt_last) {
+       gfx_state_set_dirty(cmdbuf, VS);
+       gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
-@@ -4983,6 +4983,10 @@
+@@ -4915,12 +4915,17 @@
+       if (tess_nocull)
+          (void)0;
+    }
++   /* The grown triangle covers the centre of every pixel to draw, and all of
++    * the pixel's samples belong to it. */
++   const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
++   const bool msaa = dyns->ms.rasterization_samples > 1 &&
++                     !(gs && gs->gpu_prerast.gs.conservative);
+    pan_section_pack(job.cpu, MALLOC_VERTEX_JOB, DRAW, cfg) {
+       cfg.flags_0.cull_front_face = !tess_nocull && polygon && (rs->cull_mode & VK_CULL_MODE_FRONT_BIT);
+       cfg.flags_0.cull_back_face = !tess_nocull && polygon && (rs->cull_mode & VK_CULL_MODE_BACK_BIT);
+       cfg.flags_0.front_face_ccw =
+          rs->front_face == VK_FRONT_FACE_COUNTER_CLOCKWISE;
+-      cfg.flags_0.multisample_enable = dyns->ms.rasterization_samples > 1;
++      cfg.flags_0.multisample_enable = msaa;
+       cfg.flags_1.sample_mask = cfg.flags_0.multisample_enable ? dyns->ms.sample_mask : 0xFFFF;
+       cfg.flags_0.aligned_line_ends = rs->line.mode == VK_LINE_RASTERIZATION_MODE_BRESENHAM;
+       cfg.vertex_array.packet = true;
+@@ -4983,6 +4988,10 @@
              (fs->info.fs.sample_shading ||
               cmdbuf->state.gfx.cb.info.needs_shader) &&
              dyns->ms.rasterization_samples > 1;
 +         /* Pixel interlock also orders fragments that cover different samples
 +          * of one pixel, see CSF build_dcd_flags(). */
 +         cfg.flags_0.primitive_barrier =
-+            fs->info.fs.pixel_interlock && dyns->ms.rasterization_samples > 1;
++            fs->info.fs.pixel_interlock && msaa;
           cfg.flags_0.alpha_to_coverage = dyns->ms.alpha_to_coverage_enable;
           /* the GPU must wait for the shader's coverage (discard,
            * sample mask, alpha-to-coverage) before updating depth/stencil. */
+@@ -5390,6 +5399,8 @@
+ 
+    const struct panvk_pstats_query_state *pstats =
+       &cmdbuf->state.gfx.pstats_query;
++   const struct panvk_shader_variant *fs =
++      panvk_shader_only_variant(cmdbuf->state.gfx.fs.shader);
+    struct panvk_gpu_prerast_gs_params *p = params.cpu;
+    *p = (struct panvk_gpu_prerast_gs_params){
+       .vs_records = arena + PANVK_GPU_PRERAST_RECORD_OFFSET,
+@@ -5412,10 +5423,10 @@
+       .raster_stream =
+          cmdbuf->vk.dynamic_graphics_state.rs.rasterization_stream,
+       .stats = {
+-         panvk_pstats_counter_addr(
++         gsi->internal ? 0 : panvk_pstats_counter_addr(
+             pstats, VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_INVOCATIONS_BIT,
+             true),
+-         panvk_pstats_counter_addr(
++         gsi->internal ? 0 : panvk_pstats_counter_addr(
+             pstats, VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_PRIMITIVES_BIT,
+             true),
+          panvk_pstats_counter_addr(
+@@ -5425,6 +5436,7 @@
+       },
+       .prims_generated = cmdbuf->state.gfx.prims_generated_query.ptr,
+       .strips = arena + PANVK_GPU_PRERAST_GS_STRIP_OFFSET,
++      .flat_slots = fs ? fs->fs.flat_slots : 0,
+    };
+ 
+    struct pan_ptr push;
+@@ -7125,6 +7137,8 @@
+        bound_gs->gpu_prerast.gs.pt_skip &&
+        !cmdbuf->state.gfx.pstats_query.report)
+       eff_gs = NULL;
++   if (!bound_gs)
++      eff_gs = panvk_per_arch(cmd_conservative_gs)(cmdbuf, info->prim);
+    if (eff_gs != cmdbuf->state.gfx.gs_pt_last) {
+       gfx_state_set_dirty(cmdbuf, VS);
+       gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -772,6 +772,10 @@
+ 
+ #if PAN_ARCH >= 9
+ void panvk_per_arch(cmd_select_db_alt_fs)(struct panvk_cmd_buffer *cmdbuf);
++#if PANVK_SW_CONSERVATIVE && PAN_ARCH >= 9
++const struct panvk_shader *panvk_per_arch(cmd_conservative_gs)(
++   struct panvk_cmd_buffer *cmdbuf, enum mesa_prim prim);
++#endif
+ #endif
+ 
+ void panvk_per_arch(cmd_select_tile_size)(struct panvk_cmd_buffer *cmdbuf);
+diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
+--- a/src/panfrost/vulkan/panvk_gpu_prerast.h
++++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
+@@ -15,7 +15,7 @@
+ #include "util/macros.h"
+ #include "vulkan/vulkan_core.h"
+ 
+-#define PANVK_GPU_PRERAST_ABI_VERSION 11
++#define PANVK_GPU_PRERAST_ABI_VERSION 12
+ #define PANVK_GPU_PRERAST_MAX_EXECUTION_BYTES (256ull * 1024 * 1024)
+ #define PANVK_GPU_PRERAST_VS_REGION_END (32ull * 1024 * 1024)
+ #define PANVK_GPU_PRERAST_GS_INDEX_OFFSET PANVK_GPU_PRERAST_VS_REGION_END
+@@ -149,6 +149,11 @@
+     * copied unchanged) whose VS draws with the same varying layout: draws
+     * skip the GS and run the VS on the hardware. */
+    bool pt_skip;
++   /* v9/v10: emits triangles grown for conservative rasterization, to be
++    * sampled at the pixel centre with full coverage. */
++   bool conservative;
++   /* The driver made this GS, the application must not see it in queries. */
++   bool internal;
+ };
+ 
+ /* TCS/TES state the tessellation kernels need. The tessellation modes are
+@@ -225,6 +230,8 @@
+    uint64_t prims_generated;
+    /* panlib_gs_strip_table() output when primitive restart is on. */
+    uint64_t strips;
++   /* The FS inputs without interpolation, for a conservative GS. */
++   uint64_t flat_slots;
+ };
+ 
+ /* The GS strip table lives in the polygon-mode index region: a GS draw has
+diff --git a/src/panfrost/vulkan/panvk_gs.h b/src/panfrost/vulkan/panvk_gs.h
+--- a/src/panfrost/vulkan/panvk_gs.h
++++ b/src/panfrost/vulkan/panvk_gs.h
+@@ -211,6 +211,11 @@
+ #define PANVK_CONSERVATIVE_VERTS 9
+ #define PANVK_CONSERVATIVE_PRIMS (PANVK_CONSERVATIVE_VERTS - 2)
+ 
++/* v6 to v10 have no conservative rasterization in hardware: a geometry shader
++ * grows the triangles.
++ */
++#define PANVK_SW_CONSERVATIVE (PAN_ARCH < 11)
++
+ #define PANVK_GS_CULL_FRONT (1u << 0)
+ #define PANVK_GS_CULL_BACK  (1u << 1)
+ #define PANVK_GS_FRONT_CCW  (1u << 2)
+diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -21,9 +21,8 @@
+ #include "panvk_mempool.h"
+ #if PAN_ARCH >= 9
+ #include "panvk_gpu_prerast.h"
+-#else
+-#include "panvk_gs.h"
+ #endif
++#include "panvk_gs.h"
+ 
+ #include "poly/nir/poly_nir.h"
+ 
+@@ -542,7 +541,7 @@
+          bool depth_bounds_app_mask;
+          /* device->depth_bounds_fs: only needed while the test is on. */
+          bool depth_bounds_only;
+-#if PAN_ARCH < 9
++#if PANVK_SW_CONSERVATIVE
+          /* Input slots without interpolation, for the conservative
+           * rasterization geometry shader.
+           */
+@@ -710,9 +709,12 @@
+     * (line, point) and class (triangles, triangles with adjacency).
+     */
+    struct panvk_shader *polygon_gs[2][2];
++#endif
+ 
++#if PANVK_SW_CONSERVATIVE
+    /* The same for conservative rasterization: [triangles, triangles with
+-    * adjacency], see panvk_conservative_gs().
++    * adjacency], see panvk_conservative_gs(). On v9/v10 of a vertex or tess
++    * eval shader.
+     */
+    struct panvk_shader *conservative_gs[2];
+ #endif
+@@ -960,7 +962,9 @@
+    struct panvk_shader **shader_out);
+ 
+ VkResult panvk_per_arch(create_shader)(
+-   struct panvk_device *dev, nir_shader *nir, struct panvk_shader **shader_out);
++   struct panvk_device *dev, nir_shader *nir,
++   const struct pan_varying_layout *varying_layout,
++   struct panvk_shader **shader_out);
+ 
+ #if PAN_ARCH < 9
+ /* The passthrough geometry shader a vertex shader with gs.vs_clip_space
+@@ -980,7 +984,12 @@
+ const struct panvk_shader *panvk_per_arch(polygon_gs)(
+    struct panvk_device *dev, const struct panvk_shader *vs,
+    enum mesa_prim prim, VkPolygonMode mode);
++#endif
+ 
++#if PANVK_SW_CONSERVATIVE
++/* The geometry shader a triangle topology is drawn through for conservative
++ * rasterization when no geometry shader is bound. NULL when out of memory.
++ */
+ const struct panvk_shader *panvk_per_arch(conservative_gs)(
+    struct panvk_device *dev, const struct panvk_shader *vs_shader,
+    enum mesa_prim prim);
 diff --git a/src/panfrost/vulkan/panvk_v7_knobs.h b/src/panfrost/vulkan/panvk_v7_knobs.h
 --- a/src/panfrost/vulkan/panvk_v7_knobs.h
 +++ b/src/panfrost/vulkan/panvk_v7_knobs.h
@@ -56,19 +319,92 @@ diff --git a/src/panfrost/vulkan/panvk_v7_knobs.h b/src/panfrost/vulkan/panvk_v7
        v = !e || e[0] != '0';
     }
     return v;
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -1546,3 +1546,61 @@
+    }
+    cmdbuf->state.gfx.ib.index_size = vk_index_type_to_bytes(indexType);
+ }
++
++#if PANVK_SW_CONSERVATIVE && PAN_ARCH >= 9
++/* The geometry shader that grows the triangles of a draw without one, for
++ * conservative rasterization. NULL when the draw does not want it. Same rules
++ * as v7_conservative_draw(): transform feedback captures the vertex or tess
++ * eval shader and wins.
++ */
++const struct panvk_shader *
++panvk_per_arch(cmd_conservative_gs)(struct panvk_cmd_buffer *cmdbuf,
++                                    enum mesa_prim prim)
++{
++   const struct panvk_cmd_graphics_state *gfx = &cmdbuf->state.gfx;
++   const struct vk_rasterization_state *rs =
++      &cmdbuf->vk.dynamic_graphics_state.rs;
++
++   if (rs->conservative_mode !=
++          VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT ||
++       rs->polygon_mode != VK_POLYGON_MODE_FILL ||
++       rs->rasterizer_discard_enable || gfx->xfb.active)
++      return NULL;
++
++   /* shortcut: no conservative rasterization in a multiview pass on v10, whose
++    * GS passthrough has no per-view positions. Lift this with GS + multiview.
++    * v9 draws once per view.
++    */
++   if (PAN_ARCH >= 10 && gfx->render.view_mask)
++      return NULL;
++
++   const struct panvk_shader *vs = gfx->vs.shader;
++   if (prim == MESA_PRIM_PATCHES) {
++      const struct panvk_shader *tcs = gfx->tcs.shader;
++
++      vs = gfx->tes.shader;
++      if (!tcs || !vs)
++         return NULL;
++
++      const struct panvk_gpu_prerast_tess_info *tc = &tcs->gpu_prerast.tess;
++      const struct panvk_gpu_prerast_tess_info *te = &vs->gpu_prerast.tess;
++      const uint32_t domain =
++         te->domain != PANVK_GPU_PRERAST_TESS_UNSET ? te->domain : tc->domain;
++      if (tc->point_mode || te->point_mode || domain == 2 /* isolines */)
++         return NULL;
++      prim = MESA_PRIM_TRIANGLES;
++   }
++
++   const int cls = panvk_xfb_gs_class(prim);
++   if ((cls != PANVK_XFB_GS_TRIANGLES && cls != PANVK_XFB_GS_TRIANGLES_ADJ) ||
++       !vs || !vs->gpu_prerast.lowered_vs_compiled ||
++       !vs->gpu_prerast.passthrough_vs_compiled)
++      return NULL;
++
++   const struct panvk_shader *gs = panvk_per_arch(conservative_gs)(
++      to_panvk_device(cmdbuf->vk.base.device), vs, prim);
++   if (!gs)
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++   return gs;
++}
++#endif
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -154,7 +154,7 @@
+@@ -24,6 +24,7 @@
+ #include "panvk_buffer.h"
+ #include "panvk_cmd_draw.h"
+ #include "panvk_descriptor_set_layout.h"
++#include "panvk_gs.h"
+ #include "panvk_perf_knobs.h"
+ #include "panvk_physical_device.h"
+ #include "kmod/kbase_sparse.h"
+@@ -154,7 +155,7 @@
        .EXT_conditional_rendering = true,
        .EXT_color_write_enable = true,
        .EXT_conservative_rasterization =
 -         PAN_ARCH >= 11 || (PAN_ARCH < 9 && panvk_v7_knob_fl12_1()),
-+         PAN_ARCH >= 11 || (PAN_ARCH < 9 && panvk_knob_fl12_1()),
++         PAN_ARCH >= 11 || panvk_knob_fl12_1(),
        .EXT_custom_border_color = true,
        .EXT_debug_marker = true,
        .EXT_depth_bias_control = true,
-@@ -177,7 +177,7 @@
+@@ -177,7 +178,7 @@
        .EXT_external_memory_dma_buf = true,
        .EXT_external_semaphore_drm_syncobj = true,
        .EXT_fragment_shader_interlock =
@@ -77,7 +413,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulka
        .EXT_global_priority = true,
        .EXT_global_priority_query = true,
        .EXT_graphics_pipeline_library = true,
-@@ -659,9 +659,9 @@
+@@ -659,9 +660,9 @@
  
        /* VK_EXT_fragment_shader_interlock */
        .fragmentShaderSampleInterlock =
@@ -89,19 +425,107 @@ diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulka
        .fragmentShaderShadingRateInterlock = false,
  
        /* VK_EXT_image_view_min_lod */
+@@ -1431,9 +1432,9 @@
+       .resolveSrgbFormatSupportsTransferFunctionControl = true,
+ 
+       /* VK_EXT_conservative_rasterization */
+-      /* v6/v7: PANVK_CONSERVATIVE_GROW in panvk_vX_shader.c */
++      /* v6 to v10: PANVK_CONSERVATIVE_GROW in panvk_vX_shader.c */
+       .primitiveOverestimationSize =
+-         PAN_ARCH < 9 ? 2.0f / 256.0f : 1.0f / 512.0f,
++         PANVK_SW_CONSERVATIVE ? 2.0f / 256.0f : 1.0f / 512.0f,
+       .maxExtraPrimitiveOverestimationSize = 0.0f,
+       .extraPrimitiveOverestimationSizeGranularity = 0.0f,
+       .primitiveUnderestimation = false,
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -2734,7 +2734,7 @@
+@@ -11,6 +11,8 @@
+ 
+ #include "genxml/gen_macros.h"
+ 
++#include <float.h>
++
+ #include "panvk_cmd_buffer.h"
+ #include "panvk_descriptor_set_layout.h"
+ #include "panvk_device.h"
+@@ -2064,10 +2066,17 @@
+                                                       : 3;
+          nir_def *len = nir_iadd_imm(b, nir_load_var(b, s->strip_len), 1);
+          nir_store_var(b, s->strip_len, len, 1);
+-         nir_store_var(b, s->prims,
+-                       nir_iadd(b, nir_load_var(b, s->prims),
+-                                nir_b2i32(b, nir_uge_imm(b, len, prim_verts))),
+-                       1);
++         /* A grown triangle is a strip of its own and counts once.
++          * shortcut: a degenerate triangle of an application GS emits nothing
++          * and is not counted, if that ever matters count it in
++          * panvk_lower_conservative_gs(). */
++         nir_store_var(
++            b, s->prims,
++            nir_iadd(b, nir_load_var(b, s->prims),
++                     nir_b2i32(b, gs->conservative
++                                     ? nir_ieq_imm(b, len, PANVK_CONSERVATIVE_VERTS)
++                                     : nir_uge_imm(b, len, prim_verts))),
++            1);
+          if (raster)
+             nir_pop_if(b, raster);
+       }
+@@ -2427,6 +2436,10 @@
+     * emitted primitives for the GS primitive and clipping counters. */
+    nir_push_if(b, valid);
+    {
++      /* The internal conservative GS drops degenerate triangles, which count
++       * without it. */
++      if (gs->internal)
++         nir_store_var(b, s.prims, nir_imm_int(b, 1), 1);
+       nir_def *emitted = nir_u2u64(b, nir_load_var(b, s.prims));
+       for (unsigned i = 0; i < 4; i++) {
+          nir_def *counter = nir_load_global(
+@@ -2579,7 +2592,6 @@
+    b.shader->num_outputs = idx;
+    return b.shader;
+ }
+-#undef GS_PARAM
+ #endif
+ 
+ /* The FS tests the depth bounds against the tile-resident depth (LD_TILE
+@@ -2723,22 +2735,27 @@
+            BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_RS_POLYGON_MODE) ||
+            state->rs->polygon_mode != VK_POLYGON_MODE_FILL);
+ }
++#endif
+ 
++#if PANVK_SW_CONSERVATIVE
+ /* Whether the pipeline rasterizes conservatively. The vertex shader then feeds
+- * the conservative passthrough and keeps no_idvs too, and a geometry shader
+- * grows its own triangles. The mode is never dynamic on v6/v7, and a pipeline
+- * with pre-rasterization shaders always has the rasterization state. Without
+- * one it is an internal shader (panvk_create_shader()): the passthrough, polygon
+- * and conservative geometry shaders, whose triangles must not be grown here.
++ * the conservative passthrough (v6/v7: and keeps no_idvs too, v9/v10: and gets
++ * the gpu_prerast variants), and a geometry shader grows its own triangles. The
++ * mode is never dynamic on v6 to v10, and a pipeline with pre-rasterization
++ * shaders always has the rasterization state. Without one it is an internal
++ * shader (panvk_create_shader()): the passthrough, polygon and conservative
++ * geometry shaders, whose triangles must not be grown here.
+  */
  static bool
- panvk_v7_is_conservative(const struct vk_graphics_pipeline_state *state)
+-panvk_v7_is_conservative(const struct vk_graphics_pipeline_state *state)
++panvk_is_conservative(const struct vk_graphics_pipeline_state *state)
  {
 -   return panvk_v7_knob_fl12_1() && state && state->rs &&
 +   return panvk_knob_fl12_1() && state && state->rs &&
            state->rs->conservative_mode ==
               VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT;
  }
-@@ -2855,7 +2855,7 @@
++#endif
+ 
++#if PAN_ARCH < 9
+ /* The primitive index the hardware counts is that of the triangles the
+  * passthrough geometry shader emitted, a fixed number per input primitive.
+  */
+@@ -2855,7 +2872,7 @@
      */
     const int32_t v7_knobs[] = {
        0x76370117, /* knob set version (117: + fl12_1) */
@@ -110,12 +534,659 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
        panvk_v7_knob_tex_waterfall(),
        panvk_v7_knob_idvs(),
        panvk_v7_knob_desc_reorder(),
-@@ -6279,7 +6279,7 @@
+@@ -2877,11 +2894,14 @@
+                            panvk_v7_vs_may_draw_nonfill(enabled_features,
+                                                         state);
+    _mesa_blake3_update(&blake3_ctx, &v7_nonfill, sizeof(v7_nonfill));
+-
+-   const bool v7_conservative =
+-      (stages & (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_GEOMETRY_BIT)) &&
+-      panvk_v7_is_conservative(state);
+-   _mesa_blake3_update(&blake3_ctx, &v7_conservative, sizeof(v7_conservative));
++#endif
++#if PANVK_SW_CONSERVATIVE
++   const bool conservative =
++      (stages & (VK_SHADER_STAGE_VERTEX_BIT |
++                 VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT |
++                 VK_SHADER_STAGE_GEOMETRY_BIT)) &&
++      panvk_is_conservative(state);
++   _mesa_blake3_update(&blake3_ctx, &conservative, sizeof(conservative));
+ #endif
+ 
+    if (state != NULL) {
+@@ -4226,6 +4246,8 @@
+             panvk_shader_destroy(vk_dev, &shader->polygon_gs[m][c]->vk, NULL);
+       }
+    }
++#endif
++#if PANVK_SW_CONSERVATIVE
+    for (unsigned c = 0; c < ARRAY_SIZE(shader->conservative_gs); c++) {
+       if (shader->conservative_gs[c])
+          panvk_shader_destroy(vk_dev, &shader->conservative_gs[c]->vk, NULL);
+@@ -4419,9 +4441,11 @@
+    }
+    variant->gs.xfb_output_count = n;
+ }
++#endif
+ 
++#if PANVK_SW_CONSERVATIVE
+ /* Conservative rasterization (VK_EXT_conservative_rasterization, overestimate)
+- * for v6/v7, whose rasterizer has none. The geometry emulation replaces each
++ * for v6 to v10, whose rasterizer has none. The geometry emulation replaces each
+  * triangle by the convex hull of a pixel-sized box centred on each of its
+  * vertices (Hasselgren et al., GPU Gems 2, chapter 42). A pixel centre is
+  * inside that polygon exactly when the pixel's square touches the triangle.
+@@ -4476,6 +4500,55 @@
+                     nir_bcsel(b, nir_ieq_imm(b, i, 1), v[1], v[2]));
+ }
+ 
++/* The x and y viewport transform of viewport idx, NULL for the first one. */
++static void
++conservative_viewport(nir_builder *b, nir_def *idx, nir_def **scale,
++                      nir_def **offset)
++{
++#if PAN_ARCH >= 9
++   if (!idx) {
++      *scale =
++         nir_trim_vector(b, load_sysval(b, graphics, 32, viewport.scale), 2);
++      *offset =
++         nir_trim_vector(b, load_sysval(b, graphics, 32, viewport.offset), 2);
++      return;
++   }
++
++   /* As panvk_prerast_viewport_xform(), which the grown triangle goes through
++    * next.
++    */
++   static const uint8_t off[4] = {0, 4, 16, 20};
++   nir_def *table = load_sysval(b, graphics, 64, gpu_prerast_viewports);
++   nir_def *count = nir_load_global(b, 1, 32, table, .align_mul = 4);
++   idx = nir_iclamp(b, idx, nir_imm_int(b, 0),
++                    nir_imax(b, nir_iadd_imm(b, count, -1), nir_imm_int(b, 0)));
++   nir_def *xf = nir_iadd(
++      b, nir_iadd_imm(b, table, offsetof(struct panvk_prerast_vp_table, vp)),
++      nir_u2u64(b,
++                nir_imul_imm(b, idx, sizeof(struct panvk_prerast_viewport))));
++#else
++   if (!idx) {
++      *scale =
++         nir_trim_vector(b, load_sysval(b, compute, 32, gs.viewport_scale), 2);
++      *offset =
++         nir_trim_vector(b, load_sysval(b, compute, 32, gs.viewport_offset), 2);
++      return;
++   }
++
++   static const uint8_t off[4] = {0, 4, 12, 16};
++   idx = nir_umin(b, idx, nir_imm_int(b, PANVK_GS_MAX_VIEWPORTS - 1));
++   nir_def *xf = nir_iadd(
++      b, load_sysval(b, compute, 64, gs.viewports),
++      nir_u2u64(b, nir_imul_imm(b, idx, PANVK_GS_VIEWPORT_STRIDE)));
++#endif
++   nir_def *c[4];
++   for (unsigned k = 0; k < 4; k++)
++      c[k] = nir_load_global(b, 1, 32, nir_iadd_imm(b, xf, off[k]),
++                             .align_mul = 4);
++   *scale = nir_vec2(b, c[0], c[1]);
++   *offset = nir_vec2(b, c[2], c[3]);
++}
++
+ /* Emits the grown triangle. slots[0] is gl_Position. swap: the triangle is
+  * (0, 2, 1), an odd one of a strip.
+  */
+@@ -4494,31 +4567,28 @@
+       last = raw2;                                                             \
+    } while (0)
+    nir_def *last;
++#if PAN_ARCH >= 9
++   nir_def *params = load_sysval(b, graphics, 64, gpu_prerast_params);
++   nir_def *first_provokes =
++      nir_ieq_imm(b, GS_PARAM(b, params, 32, provoking_last), 0);
++   nir_def *flat_mask =
++      nir_unpack_64_2x32(b, GS_PARAM(b, params, 64, flat_slots));
++#else
+    nir_def *first_provokes =
+       nir_ieq_imm(b, load_sysval(b, compute, 32, gs.provoking), 0);
++   nir_def *flat_mask = load_sysval(b, compute, 32, gs.flat_slots);
++#endif
+ 
+    /* The transform of the viewport the triangle selects. */
+-   nir_def *vp_scale = nir_trim_vector(
+-      b, load_sysval(b, compute, 32, gs.viewport_scale), 2);
+-   nir_def *vp_offset = nir_trim_vector(
+-      b, load_sysval(b, compute, 32, gs.viewport_offset), 2);
++   nir_def *vp_scale, *vp_offset;
++   conservative_viewport(b, NULL, &vp_scale, &vp_offset);
+    for (unsigned s = 1; s < nslots; s++) {
+       if (slots[s].out->data.location != VARYING_SLOT_VIEWPORT)
+          continue;
+       nir_def *v[3];
+       LOAD3(v, &slots[s]);
+-      nir_def *idx = nir_umin(b, nir_bcsel(b, first_provokes, v[0], last),
+-                              nir_imm_int(b, PANVK_GS_MAX_VIEWPORTS - 1));
+-      nir_def *xf = nir_iadd(
+-         b, load_sysval(b, compute, 64, gs.viewports),
+-         nir_u2u64(b, nir_imul_imm(b, idx, PANVK_GS_VIEWPORT_STRIDE)));
+-      nir_def *c[4];
+-      static const uint8_t off[4] = {0, 4, 12, 16};
+-      for (unsigned k = 0; k < 4; k++)
+-         c[k] = nir_load_global(b, 1, 32, nir_iadd_imm(b, xf, off[k]),
+-                                .align_mul = 4);
+-      vp_scale = nir_vec2(b, c[0], c[1]);
+-      vp_offset = nir_vec2(b, c[2], c[3]);
++      conservative_viewport(b, nir_bcsel(b, first_provokes, v[0], last),
++                            &vp_scale, &vp_offset);
+    }
+ 
+    nir_def *p[3], *rw[3], *x[3], *y[3];
+@@ -4651,10 +4721,11 @@
+    }
+ 
+    /* Zero area: a degenerate triangle, culled (degenerateTrianglesRasterized
+-    * is false).
++    * is false). det is NaN for the infinite positions lower_layer_writes()
++    * gives the triangles of other layers, those go as well.
+     */
+    nir_push_if(b, nir_bcsel(b, use_hull, nir_ine_imm(b, cross, 0),
+-                            nir_fneu_imm(b, det, 0.0f)));
++                            nir_fge_imm(b, nir_fabs(b, det), FLT_MIN)));
+ 
+    nir_variable *n_var =
+       nir_local_variable_create(b->impl, glsl_uint_type(), "conservative_n");
+@@ -4748,18 +4819,34 @@
+ 
+       nir_store_deref(b, conservative_deref(b, slots[0].out, slots[0].elem), pos,
+                       0xf);
+-      nir_def *flat_mask = load_sysval(b, compute, 32, gs.flat_slots);
+       for (unsigned s = 1; s < nslots; s++) {
++         const struct nir_variable_data *data = &slots[s].out->data;
+          const unsigned loc =
+-            slots[s].out->data.location + MAX2(slots[s].elem, 0);
++            data->location +
++            (data->compact ? (data->location_frac + slots[s].elem) / 4
++                           : MAX2(slots[s].elem, 0));
+          nir_def *v[3];
+          LOAD3(v, &slots[s]);
+          nir_def *val;
+-         if (loc == VARYING_SLOT_CULL_DIST0 || loc == VARYING_SLOT_CULL_DIST1) {
++         if (loc == PANVK_FS_CULL_KILL_SLOT0 ||
++             loc == PANVK_FS_CULL_KILL_SLOT1) {
+             /* Kill flags: the fragment shader kills where all three are set,
+-             * which must not depend on the extrapolation.
++             * which must not depend on the extrapolation. v9 records hold the
++             * distances, its own passthrough makes the flags.
+              */
++            if (PAN_ARCH == 9) {
++               for (unsigned k = 0; k < 3; k++)
++                  v[k] = nir_b2f32(b, nir_flt_imm(b, v[k], 0.0f));
++            }
+             val = nir_fmin(b, v[0], nir_fmin(b, v[1], v[2]));
++         } else if (data->compact && (loc == VARYING_SLOT_CULL_DIST0 ||
++                                      loc == VARYING_SLOT_CULL_DIST1)) {
++            /* v10: panvk_fixup_gs_passthrough() makes the flags from these,
++             * negative only where all three are.
++             * shortcut: the gl_CullDistance an FS reads is this maximum, not
++             * interpolated. Give the flags slots of their own to fix it.
++             */
++            val = nir_fmax(b, v[0], nir_fmax(b, v[1], v[2]));
+          } else {
+             val = nir_bcsel(b, first_provokes, v[0], last);
+             if (glsl_get_base_type(glsl_without_array(slots[s].out->type)) ==
+@@ -4810,7 +4897,8 @@
+    nir_foreach_shader_out_variable(var, nir) {
+       const struct glsl_type *type = glsl_without_array(var->type);
+       const bool array = glsl_type_is_array(var->type);
+-      if (var->data.compact || !glsl_type_is_vector_or_scalar(type) ||
++      /* The v6/v7 emulation does not carry the compact ones. */
++      if ((PAN_ARCH < 9 && var->data.compact) || !glsl_type_is_vector_or_scalar(type) ||
+           glsl_get_bit_size(type) != 32)
+          continue;
+ 
+@@ -4889,17 +4977,31 @@
+    return true;
+ }
+ 
++/* The variant that has the varying layout a fragment shader is linked to. */
++static const struct panvk_shader_variant *
++panvk_vs_layout_variant(const struct panvk_shader *vs)
++{
++#if PAN_ARCH >= 9
++   return &vs->variants[vs->gpu_prerast.vp_scissor_loc
++                           ? PANVK_VS_VARIANT_GPU_PASSTHROUGH
++                           : PANVK_VS_VARIANT_HW];
++#else
++   return panvk_hw_vs_variant(vs);
++#endif
++}
++
+ /* The passthrough geometry shader for a vertex shader's varying layout:
+  * every generic slot and gl_Position copied from each input vertex to an
+  * output vertex, in primitive order (adjacency vertices dropped), with the
+  * vertex shader's xfb outputs. 16-bit slots are widened, the emulation only
+- * carries 32-bit outputs.
++ * carries 32-bit outputs. v9/v10 only use it for conservative rasterization.
+  */
+ static nir_shader *
+-panvk_build_passthrough_gs(const struct panvk_shader_variant *vs,
++panvk_build_passthrough_gs(const struct panvk_shader *vs_shader,
+                            enum panvk_xfb_gs_class cls, VkPolygonMode poly,
+                            bool conservative)
+ {
++   const struct panvk_shader_variant *vs = panvk_vs_layout_variant(vs_shader);
+    static const struct {
+       enum mesa_prim in, out;
+       uint8_t vin, nemit, emit[3];
+@@ -4944,6 +5046,7 @@
+    nir->info.gs.invocations = 1;
+    nir->info.gs.active_stream_mask = 1;
+ 
++#if PAN_ARCH < 9
+    /* A clip-space vertex shader drawn without its geometry shader (shader
+     * objects) still needs the emulation to rasterize, with nothing to
+     * capture.
+@@ -4972,6 +5075,7 @@
+       nir->xfb_info = xfb;
+       nir->info.has_transform_feedback_varyings = true;
+    }
++#endif
+ 
+    nir_variable *in_vars[PAN_MAX_VARYINGS + 2], *out_vars[PAN_MAX_VARYINGS + 2];
+    nir_alu_type types[PAN_MAX_VARYINGS + 2];
+@@ -4995,7 +5099,15 @@
+          continue;
+ 
+       const nir_alu_type base = nir_alu_type_get_base_type(slot->alu_type);
++#if PAN_ARCH >= 9
++      /* The passthrough adds the slots the records do not have. */
++      if (!(vs_shader->gpu_prerast.io.outputs_written &
++            BITFIELD64_BIT(slot->location)))
++         continue;
++      const unsigned bits = 32;
++#else
+       const unsigned bits = nir_alu_type_get_type_size(slot->alu_type);
++#endif
+       if ((bits != 16 && bits != 32) ||
+           (base != nir_type_float && base != nir_type_int &&
+            base != nir_type_uint))
+@@ -5022,6 +5134,29 @@
+       types[n++] = base | bits;
+    }
+ 
++#if PAN_ARCH >= 9
++   const uint64_t selects = vs_shader->gpu_prerast.io.outputs_written &
++                            (VARYING_BIT_LAYER | VARYING_BIT_VIEWPORT);
++   u_foreach_bit64(loc, selects) {
++      in_vars[n] = nir_variable_create(
++         nir, nir_var_shader_in, glsl_array_type(glsl_int_type(), 6, 0),
++         "in_select");
++      in_vars[n]->data.location = loc;
++      out_vars[n] = nir_variable_create(nir, nir_var_shader_out,
++                                        glsl_int_type(), "out_select");
++      out_vars[n]->data.location = loc;
++      types[n++] = nir_type_int32;
++   }
++
++   /* The hardware would count the triangles of the hull. */
++   in_vars[n] =
++      nir_local_variable_create(b.impl, glsl_int_type(), "prim_id");
++   nir_store_var(&b, in_vars[n], nir_load_primitive_id(&b), 0x1);
++   out_vars[n] = nir_variable_create(nir, nir_var_shader_out, glsl_int_type(),
++                                     "out_prim_id");
++   out_vars[n]->data.location = VARYING_SLOT_PRIMITIVE_ID;
++   types[n++] = nir_type_int32;
++#else
+    /* Points keep the vertex shader's gl_PointSize (jm-v7 033). */
+    if (cls == PANVK_XFB_GS_POINTS && !poly_line && !poly_point &&
+        vs->info.vs.writes_point_size) {
+@@ -5034,6 +5169,7 @@
+       out_vars[n]->data.location = VARYING_SLOT_PSIZ;
+       types[n++] = nir_type_float32;
+    }
++#endif
+ 
+    if (conservative) {
+       struct panvk_conservative_slot slots[PAN_MAX_VARYINGS + 2];
+@@ -5042,7 +5178,9 @@
+          slots[j].elem = -1;
+          for (unsigned v = 0; v < 3; v++) {
+             slots[j].in[v] = in_vars[j];
+-            slots[j].in_elem[v] = classes[cls].emit[v];
++            slots[j].in_elem[v] = in_vars[j]->data.mode == nir_var_shader_in
++                                     ? classes[cls].emit[v]
++                                     : -1;
+          }
+       }
+       panvk_emit_conservative_tri(&b, slots, n, nir_imm_false(&b));
+@@ -5050,6 +5188,9 @@
+       return nir;
+    }
+ 
++#if PAN_ARCH >= 9
++   UNREACHABLE("only conservative rasterization has a passthrough on v9+");
++#else
+    /* Polygon mode: the tiler only sees lines or points, so the faces are
+     * culled here, with the Vulkan area rule in framebuffer coordinates
+     * (a = -1/2 sum(x_i y_i+1 - x_i+1 y_i); the viewport offset cancels).
+@@ -5114,8 +5255,11 @@
+ 
+    nir_validate_shader(nir, "panvk xfb passthrough");
+    return nir;
++#endif
+ }
++#endif
+ 
++#if PAN_ARCH < 9
+ const struct panvk_shader *
+ panvk_per_arch(passthrough_gs)(struct panvk_device *dev,
+                                    const struct panvk_shader *vs_shader,
+@@ -5136,12 +5280,12 @@
+    if (gs)
+       return gs;
+ 
+-   nir_shader *nir = panvk_build_passthrough_gs(vs, cls, VK_POLYGON_MODE_FILL, false);
++   nir_shader *nir = panvk_build_passthrough_gs(vs_shader, cls, VK_POLYGON_MODE_FILL, false);
+    if (!nir)
+       return NULL;
+ 
+    panvk_per_arch(compiler_lock)();
+-   VkResult result = panvk_per_arch(create_shader)(dev, nir, &gs);
++   VkResult result = panvk_per_arch(create_shader)(dev, nir, NULL, &gs);
+    panvk_per_arch(compiler_unlock)();
+    ralloc_free(nir);
+    if (result != VK_SUCCESS)
+@@ -5161,7 +5305,6 @@
+                            const struct panvk_shader *vs_shader,
+                            enum mesa_prim prim, VkPolygonMode mode)
+ {
+-   const struct panvk_shader_variant *vs = panvk_hw_vs_variant(vs_shader);
+    const int cls = panvk_xfb_gs_class(prim);
+    const int c = cls == PANVK_XFB_GS_TRIANGLES       ? 0
+                  : cls == PANVK_XFB_GS_TRIANGLES_ADJ ? 1
+@@ -5179,12 +5322,12 @@
+    if (gs)
+       return gs;
+ 
+-   nir_shader *nir = panvk_build_passthrough_gs(vs, cls, mode, false);
++   nir_shader *nir = panvk_build_passthrough_gs(vs_shader, cls, mode, false);
+    if (!nir)
+       return NULL;
+ 
+    panvk_per_arch(compiler_lock)();
+-   VkResult result = panvk_per_arch(create_shader)(dev, nir, &gs);
++   VkResult result = panvk_per_arch(create_shader)(dev, nir, NULL, &gs);
+    panvk_per_arch(compiler_unlock)();
+    ralloc_free(nir);
+    if (result != VK_SUCCESS)
+@@ -5199,13 +5342,14 @@
+ 
+    return gs;
+ }
++#endif
+ 
++#if PANVK_SW_CONSERVATIVE
+ const struct panvk_shader *
+ panvk_per_arch(conservative_gs)(struct panvk_device *dev,
+                                 const struct panvk_shader *vs_shader,
+                                 enum mesa_prim prim)
+ {
+-   const struct panvk_shader_variant *vs = panvk_hw_vs_variant(vs_shader);
+    const int cls = panvk_xfb_gs_class(prim);
+    assert(cls == PANVK_XFB_GS_TRIANGLES || cls == PANVK_XFB_GS_TRIANGLES_ADJ);
+ 
+@@ -5218,18 +5362,30 @@
+       return gs;
+ 
+    nir_shader *nir =
+-      panvk_build_passthrough_gs(vs, cls, VK_POLYGON_MODE_FILL, true);
++      panvk_build_passthrough_gs(vs_shader, cls, VK_POLYGON_MODE_FILL, true);
+    if (!nir)
+       return NULL;
+ 
+    panvk_per_arch(compiler_lock)();
+-   VkResult result = panvk_per_arch(create_shader)(dev, nir, &gs);
++   VkResult result = panvk_per_arch(create_shader)(
++      dev, nir, &panvk_vs_layout_variant(vs_shader)->info.varyings.formats,
++      &gs);
+    panvk_per_arch(compiler_unlock)();
+    ralloc_free(nir);
+    if (result != VK_SUCCESS)
+       return NULL;
++#if PAN_ARCH < 9
+    assert(!gs->variants[0].gs.conservative); /* else grown twice */
+    gs->variants[0].gs.conservative = true;
++#else
++   /* The fragment shader reads the scissor planes there. */
++   assert(gs->gpu_prerast.gs.scissor_clip_loc ==
++          vs_shader->gpu_prerast.vp_scissor_loc);
++#endif
++#if PAN_ARCH == 9
++   /* The VS already moved the triangles of other layers away. */
++   gs->writes_layer = vs_shader->writes_layer;
++#endif
+ 
+    struct panvk_shader *old = p_atomic_cmpxchg_ptr(slot, NULL, gs);
+    if (old) {
+@@ -5238,7 +5394,9 @@
+    }
+    return gs;
+ }
++#endif
+ 
++#if PAN_ARCH < 9
+ /* Tessellation (jm-v7 014), see panvk_gs.h. */
+ static void
+ panvk_v7_tess_record_info(struct panvk_tess_info *t, const nir_shader *nir)
+@@ -5481,6 +5639,46 @@
+ }
+ #endif
+ 
++#if PAN_ARCH >= 9 && PANVK_SW_CONSERVATIVE
++/* Makes the passthrough of an internal GS store to the varying layout the
++ * fragment shader is linked to. What that layout lacks is dropped, except the
++ * hardware varyings (PrimitiveID), which have no place in the generic section.
++ */
++static void
++panvk_force_varying_layout(nir_shader *pt, struct pan_varying_layout *layout,
++                           const struct pan_varying_layout *linked)
++{
++   struct pan_varying_layout merged = *linked;
++
++   nir_foreach_block(block, nir_shader_get_entrypoint(pt)) {
++      nir_foreach_instr_safe(instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++         if (intr->intrinsic != nir_intrinsic_store_output)
++            continue;
++
++         const gl_varying_slot loc = nir_intrinsic_io_semantics(intr).location;
++         const struct pan_varying_slot *slot =
++            pan_varying_layout_find_slot(&merged, loc);
++         if (!slot) {
++            const struct pan_varying_slot *own =
++               pan_varying_layout_find_slot(layout, loc);
++            if (own->section == PAN_VARYING_SECTION_GENERIC) {
++               nir_instr_remove(instr);
++               continue;
++            }
++            assert(merged.count < ARRAY_SIZE(merged.slots));
++            merged.slots[merged.count] = *own;
++            slot = &merged.slots[merged.count++];
++         }
++         nir_intrinsic_set_base(intr, slot - merged.slots);
++      }
++   }
++   *layout = merged;
++}
++#endif
++
+ static VkResult
+ panvk_compile_shader(struct panvk_device *dev,
+                      struct vk_shader_compile_info *info,
+@@ -5616,7 +5814,7 @@
+                               prod == 0x7201 /* G76 */;
+       const bool polygon_mode =
+          panvk_v7_vs_may_draw_nonfill(&dev->vk.enabled_features, state) ||
+-         panvk_v7_is_conservative(state);
++         panvk_is_conservative(state);
+       nir_shader_gather_info(info->nir, nir_shader_get_entrypoint(info->nir));
+       const bool writes_memory = info->nir->info.writes_memory;
+ 
+@@ -5649,6 +5847,9 @@
+       const bool want_prerast =
+          PANVK_DEBUG(GPU_PRERAST) || info->nir->xfb_info ||
+          info->nir->info.writes_memory ||
++#if PANVK_SW_CONSERVATIVE
++         panvk_is_conservative(state) ||
++#endif
+          (info->next_stage_mask & (VK_SHADER_STAGE_GEOMETRY_BIT |
+                                    VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT)) ||
+          (dev->vk.enabled_features.fillModeNonSolid &&
+@@ -5940,6 +6141,18 @@
+       struct panvk_gpu_prerast_out_types out_types = {0};
+       nir_shader *nir = info->nir;
+       panvk_unmerge_cull_vars(nir);
++#if PANVK_SW_CONSERVATIVE
++      /* Only panvk_conservative_gs() gives a GS the layout of the VS. */
++      gs->internal = gs->conservative = vs_varying_layout != NULL;
++      if (panvk_is_conservative(state) && panvk_lower_conservative_gs(nir)) {
++         gs->conservative = true;
++         /* It reads outputs back. */
++         NIR_PASS(_, nir, nir_lower_io_vars_to_temporaries,
++                  nir_shader_get_entrypoint(nir), nir_var_shader_out);
++         NIR_PASS(_, nir, nir_lower_global_vars_to_local);
++         NIR_PASS(_, nir, nir_lower_var_copies);
++      }
++#endif
+       shader->gpu_prerast.io.abi_version = PANVK_GPU_PRERAST_ABI_VERSION;
+       shader->gpu_prerast.has_side_effects = nir->info.writes_memory;
+ 
+@@ -5972,6 +6185,14 @@
+           (gs->outputs_written & VARYING_BIT_POS))
+          gs->scissor_clip_loc = panvk_prerast_scissor_slot(
+             gs->outputs_written & ~VARYING_BIT_VIEWPORT);
++#if PANVK_SW_CONSERVATIVE
++      /* The records of a VS have no undefined lanes, and v10 ones carry the
++       * cull flags. */
++      if (gs->internal) {
++         nir->info.clip_distance_array_size = 8;
++         nir->info.cull_distance_array_size = 8;
++      }
++#endif
+       nir_shader *pt_nir = panvk_fixup_gs_passthrough(gs, nir, panvk_gpu_prerast_gs_passthrough_nir(
+          info->nir->options, gs, &out_types, gs->scissor_clip_loc));
+       struct panvk_shader_desc_info pt_desc_info = {0};
+@@ -5981,6 +6202,10 @@
+       struct pan_varying_layout pt_layout;
+       pan_varying_collect_formats(&pt_layout, pt_nir, PAN_ARCH, false);
+       pan_build_varying_layout_compact(&pt_layout, pt_nir, PAN_ARCH);
++#if PANVK_SW_CONSERVATIVE
++      if (gs->internal)
++         panvk_force_varying_layout(pt_nir, &pt_layout, vs_varying_layout);
++#endif
+       struct pan_compile_inputs pt_inputs = inputs;
+       pt_inputs.varying_layout = &pt_layout;
+       pt_inputs.skip_viewport_transform = gs->scissor_clip_loc != 0;
+@@ -6074,7 +6299,7 @@
+          (struct panvk_shader_variant *)panvk_shader_only_variant(shader);
+       nir_shader *nir = info->nir;
+ 
+-      if (panvk_v7_is_conservative(state))
++      if (panvk_is_conservative(state))
+          variant->gs.conservative = panvk_lower_conservative_gs(nir);
+ 
+       const unsigned in_verts =
+@@ -6278,17 +6503,18 @@
+       if (state && state->ms && state->ms->sample_shading_enable)
           nir->info.fs.uses_sample_shading = true;
  
++#if PANVK_SW_CONSERVATIVE
++      nir_foreach_shader_in_variable(var, nir) {
++         if (var->data.interpolation == INTERP_MODE_FLAT)
++            variant->fs.flat_slots |= BITFIELD64_RANGE(
++               var->data.location,
++               glsl_count_attribute_slots(var->type, false));
++      }
++#endif
  #if PAN_ARCH < 9
 -      if (panvk_v7_knob_fl12_1()) {
-+      if (panvk_knob_fl12_1()) {
-          nir_foreach_shader_in_variable(var, nir) {
-             if (var->data.interpolation == INTERP_MODE_FLAT)
-                variant->fs.flat_slots |= BITFIELD64_RANGE(
+-         nir_foreach_shader_in_variable(var, nir) {
+-            if (var->data.interpolation == INTERP_MODE_FLAT)
+-               variant->fs.flat_slots |= BITFIELD64_RANGE(
+-                  var->data.location,
+-                  glsl_count_attribute_slots(var->type, false));
+-         }
++      if (panvk_knob_fl12_1())
+          NIR_PASS(_, nir, nir_shader_intrinsics_pass, panvk_v7_lower_fs_prim_id,
+                   nir_metadata_control_flow, NULL);
+-      }
+ #endif
+ 
+       uint64_t prev_dist_outputs =
+@@ -6737,9 +6963,12 @@
+       nir_shader *alt_nir =
+          want_alt ? nir_shader_clone(NULL, infos[i].nir) : NULL;
+ #if PAN_ARCH >= 9
+-      const bool gs_pt = infos[i].stage == MESA_SHADER_GEOMETRY && i > 0 &&
+-                         infos[i - 1].stage == MESA_SHADER_VERTEX &&
+-                         gs_is_passthrough(infos[i].nir);
++      bool gs_pt = infos[i].stage == MESA_SHADER_GEOMETRY && i > 0 &&
++                   infos[i - 1].stage == MESA_SHADER_VERTEX &&
++                   gs_is_passthrough(infos[i].nir);
++#if PANVK_SW_CONSERVATIVE
++      gs_pt = gs_pt && !panvk_is_conservative(state);
++#endif
+ #endif
+ 
+       result = panvk_compile_shader(dev, &infos[i], state, vs_varying_layout,
+@@ -6960,7 +7189,7 @@
+                       sizeof(shader->fs.depth_bounds));
+       blob_copy_bytes(blob, &shader->fs.depth_bounds_app_mask,
+                       sizeof(shader->fs.depth_bounds_app_mask));
+-#if PAN_ARCH < 9
++#if PANVK_SW_CONSERVATIVE
+       blob_copy_bytes(blob, &shader->fs.flat_slots,
+                       sizeof(shader->fs.flat_slots));
+ #endif
+@@ -7168,7 +7397,7 @@
+                        sizeof(shader->fs.depth_bounds));
+       blob_write_bytes(blob, &shader->fs.depth_bounds_app_mask,
+                        sizeof(shader->fs.depth_bounds_app_mask));
+-#if PAN_ARCH < 9
++#if PANVK_SW_CONSERVATIVE
+       blob_write_bytes(blob, &shader->fs.flat_slots,
+                        sizeof(shader->fs.flat_slots));
+ #endif
+@@ -7926,7 +8155,9 @@
+ }
+ 
+ VkResult panvk_per_arch(create_shader)(
+-   struct panvk_device *dev, nir_shader *nir, struct panvk_shader **shader_out)
++   struct panvk_device *dev, nir_shader *nir,
++   const struct pan_varying_layout *varying_layout,
++   struct panvk_shader **shader_out)
+ {
+    const struct vk_pipeline_robustness_state rs = {
+       .images = VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_DISABLED_EXT,
+@@ -7944,8 +8175,8 @@
+    panvk_preprocess_nir(dev->vk.physical, nir, &rs);
+ 
+    struct vk_shader *vk_shader;
+-   VkResult result = panvk_compile_shader(dev, &info, NULL, NULL, NULL, 0, NULL, false, NULL,
+-                                          &vk_shader);
++   VkResult result = panvk_compile_shader(dev, &info, NULL, varying_layout, NULL,
++                                          0, NULL, false, NULL, &vk_shader);
+    if (result != VK_SUCCESS)
+       return result;
+ 
+@@ -8139,9 +8370,9 @@
+          nir_intrinsic_set_write_mask(intr, 0xf);
+          nir_intrinsic_set_src_type(intr, nir_type_float32);
+ 
+-         if (cull) {
+-            const gl_varying_slot flag_loc =
+-               PANVK_CULL_FLAG_SLOT0 + (loc - VARYING_SLOT_CULL_DIST0);
++         const gl_varying_slot flag_loc =
++            PANVK_CULL_FLAG_SLOT0 + (loc - VARYING_SLOT_CULL_DIST0);
++         if (cull && !(gs->outputs_written & BITFIELD64_BIT(flag_loc))) {
+             b.cursor = nir_after_instr(instr);
+             nir_store_output(&b, nir_vec(&b, flags, 4), nir_imm_int(&b, 0),
+                              .base = pt->num_outputs++, .write_mask = 0xf,
