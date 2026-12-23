@@ -8,7 +8,7 @@ part of this.
 | File | Fixes | State |
 |---|---|---|
 | `0014-*.patch` | v10 and later: the same as 0012, a pass without attachments covers only the scissor boxes of its draws. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | Works on the G615 (v11): 2.25 ms instead of 2621 ms. The hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. Not run on v10 and v12 to v14. Needs 0012. |
-| `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. On v10 and later, a pass without attachments in which no scissor reaches the area runs one pixel instead of the whole area. | Passes on the G615 (v11), not run on other archs. Needs 0014. |
+| `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. On v10 and later, a pass without attachments in which no scissor reaches the area runs one pixel instead of the whole area. | Passes on the G615 (v11) and the G57 (v9), not run on other archs. Needs 0014. |
 | `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why the checks of fl12-3d 12_0 fail on the G615 and the G57, and now and then the first `voxels` check (12_1) on the G615. | Compiled for arm64ec, not run: `/var/tmp/panvk/vkd3d-readback/arm64ec/`, `d3d12core.dll` sha256 `146e7655`; `build.sh` beside it. `d3d12.dll` is the same file as in PanPlay (`f608f472`). Applies to vkd3d-proton `22307558`. Not needed for 3.2, see below. Not built into PanPlay. |
 
 D3D12 allows what the scene does: every CPU-accessible heap, READBACK too, may stay mapped without Unmap() (Microsoft's page of
@@ -112,7 +112,8 @@ One run each, no reset or hang. Log: `worklogs/g615-dxvk/device-runs/2026-12-23-
 - The box is written once per context, before its jobs. The cut changes only these two registers. The barrier before the
   copy still waits for all fragment jobs, and the copy still waits for that barrier.
 - The per-frame passes with rasterizer ordered views have a depth attachment, so 0014 does not touch them.
-- `rov.*.nocolor.*` of `fl12_1_exec` checks the order with the same cut, and all cases pass.
+- `rov.*.nocolor.*` of `fl12_1_exec` checks the order without attachments, and all cases pass. This is weak evidence: the
+  render area is as large as the scissor (128x128), so 0014 cuts nothing there.
 
 An old CPU cache line explains the failure better. Just before, the check without ordering fills the same readback buffer, and
 the CPU reads all of it. All 65536 pixels are wrong there, so every old line gives 16 wrong pixels: 272 = 17 lines. Without
@@ -130,11 +131,21 @@ Without a new APK: `PANVK_KBASE_COHERENT_POOLS=1`, valid only if the log has "co
 old lines in cached memory of the driver, except in memory that is a dma-buf. If 12_0 then passes 6 of 6, old lines are the
 cause there. If the checks still fail, that decides nothing, because the log does not say which kind the readback buffer is.
 
-### Next runs
+### Open on 2026-12-24
 
-1. G615: the `rov` question above.
+0014 and 0015 stay in `pending/` until the `rov` check is settled. The candidate for 1.4.0 is `drv-all-0015.so`
+(`85a9d4f4`), the fallback is `drv-all-0010.so` (`e272de5b`).
+
+1. G615: the `rov` check of fl12-3d 12_1 with 0014 and the patched vkd3d-proton DLL, see above.
 2. After the vkd3d-proton fix or with vkd3d-proton 3.2, no variable: fl12-3d 12_0 and 12_1 pass.
-3. G57 with `drv-all-0015.so`: `no_attachments.empty_scissor` passes, and nothing else changes.
+3. D3D9 and D3D11 speed of `85a9d4f4` against `b5401628`.
+4. 0015 on v6, v7, v10 and v12 to v14.
+5. A full PanProbe run.
+
+### G57 (v9), done on 2026-12-24 with `drv-all-0015.so`
+
+`fl12_0_exec` 60 of 60, now with `no_attachments.empty_scissor`, and `fl12_1_exec` 46 of 46. No hang. The 3D scenes have not
+run with this driver.
 
 ### G57 (v9), done on 2026-12-23 with `drv-all-0014.so`
 

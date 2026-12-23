@@ -144,6 +144,12 @@ Exe `2fb19140` reads twice, calls `Map` and reads a third time, waits 100 ms, ca
 not decide the question either: the first two reads come right after each other, so a GPU write that lands between the second and
 the third read also counts as `cache`. The 64 printed words fill four whole, aligned 64-byte blocks, all with the old value 0.
 
+## v9: driver with patches up to 0015
+
+2026-12-24, about 01:08, Mali-G57, driver sha256 `85a9d4f4`, direct tests only, one run: `fl12_0_exec` 60 of 60, now with
+`no_attachments.empty_scissor`, and `fl12_1_exec` 46 of 46. No hang. Logs, not in git:
+`work/fl12/tests/runs/slot-drv-all-0015-HNY07QHT-1224-0107/`.
+
 ## v11: driver with patches up to 0015
 
 2026-12-24, 00:07 to 00:16, Mali-G615 MC6, driver sha256 `85a9d4f4`, vkd3d-proton 3.0.1-452 from the APK (`d3d12core.dll`
@@ -200,5 +206,4 @@ The highest created level is 12_1. The same list is on the screen (`v9-fl12_2-1.
 ## Open points
 
 - `fl12_0` on v9 and v11 and `fl12_1` on v11: stale CPU cache or late GPU write, see above.
-- `no_attachments.empty_scissor` on v9 (passes on v11 with 0015).
 - `rov` in `fl12_1` on v11 with the draw area patch: 272 wrong pixels in the only run. Readback or ordering.
