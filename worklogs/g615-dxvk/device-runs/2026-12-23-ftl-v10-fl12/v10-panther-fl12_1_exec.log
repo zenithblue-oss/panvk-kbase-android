@@ -1,0 +1,111 @@
+MESA: info: kbase: CSF driver, uAPI version 1.14, page_size=4096
+MESA: info: kbase: uAPI 1.14, KBASE_IOCTL_MEM_JIT_INIT
+MESA: info: kbase: coherency mode 31 (none), shaderDeviceClock off (strict, PANVK_KBASE_STRICT_DEVICE_CLOCK=0 = 114), coherent pools off (PANVK_KBASE_COHERENT_POOLS=1 enables)
+MESA: info: kbase: timestamp calibration: CSF, keeping cntfrq 24576000 Hz (PANVK_KBASE_TS_CALIBRATE=1 = measure)
+MESA: info: kbase: GPU not IO-coherent: HOST_COHERENT dma-heap BOs from /dev/dma_heap/system-uncached (PANVK_KBASE_UNCACHED_HEAP=0 = 115)
+MESA: info: kbase: mem_alloc via ALLOC_EX
+MESA: info: kbase: sparse arena at 0x3f00000000, 3 x 32768 MiB
+MESA: info: panvk: gpu_id 0xa8620004 variant 0 arch v10 model Mali-G710 texture_features 0xc1fe001e 0 0 0
+MESA: info: panvk: BC emulation on, lowmem (native compressed mask 0xc1fe001e)
+MESA: warning: No gralloc hwmodule detected (video buffers won't be supported)
+MESA: info: Using fallback gralloc implementation
+INFO device Mali-G710 MC7, id 0xa8620004, driver panvk Mesa 27.0.0-devel (git-3d8cf514ed, 2026-12-23), apiVersion 1.4.370
+MESA: info: kbase: CSF driver, uAPI version 1.14, page_size=4096
+MESA: info: kbase: uAPI 1.14, KBASE_IOCTL_MEM_JIT_INIT
+MESA: info: kbase: coherency mode 31 (none), shaderDeviceClock off (strict, PANVK_KBASE_STRICT_DEVICE_CLOCK=0 = 114), coherent pools off (PANVK_KBASE_COHERENT_POOLS=1 enables)
+MESA: info: kbase: GPU not IO-coherent: HOST_COHERENT dma-heap BOs from /dev/dma_heap/system-uncached (PANVK_KBASE_UNCACHED_HEAP=0 = 115)
+MESA: info: kbase: mem_alloc via ALLOC_EX
+MESA: info: kbase: queue_group_create layout=32 bytes, 1 CS, csi_handlers 0x0
+MESA: info: kbase: tiler heaps 4 initial / 400 max chunks of 1024 KiB
+MESA: info: kbase: tiler_heap_init layout=16 bytes
+INFO interlock pixel 1 / sample 1, conservative rasterization 1
+RUN rov.control
+INFO control without interlock: 111033 wrong words, so this GPU does run the layers concurrently and the rov cases can detect a missing interlock
+RUN rov.pixel.1x.color.one_draw
+PASS rov.pixel.1x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.1x.color.draws
+PASS rov.pixel.1x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.1x.nocolor.one_draw
+PASS rov.pixel.1x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.1x.nocolor.draws
+PASS rov.pixel.1x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.4x.color.one_draw
+PASS rov.pixel.4x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.4x.color.draws
+PASS rov.pixel.4x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.4x.nocolor.one_draw
+PASS rov.pixel.4x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.4x.nocolor.draws
+PASS rov.pixel.4x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.1x.color.one_draw
+PASS rov.sample.1x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.1x.color.draws
+PASS rov.sample.1x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.1x.nocolor.one_draw
+PASS rov.sample.1x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.1x.nocolor.draws
+PASS rov.sample.1x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.4x.color.one_draw
+PASS rov.sample.4x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.4x.color.draws
+PASS rov.sample.4x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.4x.nocolor.one_draw
+PASS rov.sample.4x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.4x.nocolor.draws
+PASS rov.sample.4x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample_rate.4x.color.one_draw
+PASS rov.sample_rate.4x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample_rate.4x.color.draws
+PASS rov.sample_rate.4x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample_rate.4x.nocolor.one_draw
+PASS rov.sample_rate.4x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample_rate.4x.nocolor.draws
+PASS rov.sample_rate.4x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN conservative.1x
+MESA: info: panvk: gpu_prerast draw arena committed (64 MiB)
+MESA: info: panvk: device TLS 256 B/thread x 2048 threads x 25 core IDs (7 cores, mask 0x1110055) = 12 MiB of VA, 3 MiB backed
+PASS conservative.1x.tiny: all 1 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.1x.horizontal: all 60 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.1x.vertical: all 62 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.1x.diagonal: all 112 touched pixels covered once with every sample, 0 without the extension
+RUN conservative.4x
+PASS conservative.4x.tiny: all 1 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.4x.horizontal: all 60 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.4x.vertical: all 62 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.4x.diagonal: all 112 touched pixels covered once with every sample, 0 without the extension
+RUN conservative.attributes.vs
+PASS conservative.attributes.vs: 1237 pixels, all attributes right
+RUN conservative.attributes.gs
+MESA: info: panvk: device TLS 512 B/thread x 2048 threads x 25 core IDs (7 cores, mask 0x1110055) = 25 MiB of VA, 7 MiB backed
+PASS conservative.attributes.gs: 1237 pixels, all attributes right
+RUN conservative.attributes.indexed
+PASS conservative.attributes.indexed: 1237 pixels, all attributes right
+RUN conservative.attributes.strip
+PASS conservative.attributes.strip: 2197 pixels, all attributes right
+RUN conservative.attributes.restart
+PASS conservative.attributes.restart: 1758 pixels, all attributes right
+RUN conservative.attributes.restart.gs
+PASS conservative.attributes.restart.gs: 1758 pixels, all attributes right
+RUN conservative.attributes.instanced
+PASS conservative.attributes.instanced: 1237 pixels, all attributes right
+RUN conservative.attributes.indexed_instanced
+PASS conservative.attributes.indexed_instanced: 1237 pixels, all attributes right
+RUN conservative.attributes.indirect
+PASS conservative.attributes.indirect: 1237 pixels, all attributes right
+RUN conservative.attributes.indexed_indirect
+PASS conservative.attributes.indexed_indirect: 1237 pixels, all attributes right
+RUN conservative.attributes.big
+PASS conservative.attributes.big: 245 pixels, all attributes right
+RUN conservative.attributes.big_instanced
+PASS conservative.attributes.big_instanced: 245 pixels, all attributes right
+RUN conservative.attributes.cull.list
+PASS conservative.attributes.cull.list: 610 pixels, all attributes right
+RUN conservative.attributes.cull.strip
+PASS conservative.attributes.cull.strip: 1131 pixels, all attributes right
+RUN conservative.attributes.tess.level1
+MESA: info: panvk: gpu_prerast tessellation arena committed (72 MiB)
+PASS conservative.attributes.tess.level1: 1237 pixels, all attributes right
+RUN conservative.attributes.tess.level3
+PASS conservative.attributes.tess.level3: 1237 pixels, all attributes right
+SUMMARY pass=44 fail=0 skip=0
+RESULT PASS
