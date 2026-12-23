@@ -21,26 +21,20 @@ import androidx.compose.ui.unit.dp
 /** Release notes shown once per versionCode. Update these two lists each release. */
 object WhatsNew {
     val added = listOf(
-        "MangoHud 0.8.4 overlay, built from source: install it in Components; on with every item (full) by default",
-        "MangoHud page (Settings > Graphics, and per game in Edit game): on/off and every MangoHud option, global or per game",
-        "DXVK HUD on/off switch and HUD items in Settings > Graphics, plus a DXVK HUD choice per game",
-        "Mesa PanVK 26.3.0-devel driver, now also for Mali Bifrost GPUs (v6/v7)",
-        "OpenGL games through Mesa Zink 26.2.4",
-        "Render API per game: Auto, DXVK, VKD3D, WineD3D, OpenGL (Zink), Vulkan or cnc-ddraw",
-        "The launch sheet shows the detected graphics API (with Godot, Unity and Unreal hints) and the API of the last run",
-        "Built-in Direct3D feature level tests: D3D12 11_0 to 12_2 and D3D11 10_0 to 11_1",
-        "Present path: Default or EGL (frames in AHardwareBuffers, no GL upload), in Settings > Display and per game",
-        "WineD3D-Zink Render API, named clearly: D3D9-11 through OpenGL, Zink and PanVK (D3D12 stays on VKD3D)",
-        "Built-in Fallout 4 controller key config (\"Fallout 4 (keyboard)\" template, incl. Enter and T); Fallout 4 itself uses the Xbox gamepad by default",
+        "Choose the versions of DXVK, vkd3d-proton, FEX, Box64 and Proton, for all games or for one game. Download other versions in Components",
+        "Damaged Windows files can be repaired, or made new. Your saves are kept",
+        "Newer DXVK 3.2.1, FEX 2611.1 and Box64 0.4.5-2",
+        "New touch controls: edit, import and export layouts, for all games or for one game",
+        "Changed how the picture reaches the screen, to prevent shifted lines on some phones",
+        "A new menu beside the game, and vibration of the phone for game rumble",
+        "Newer Mesa PanVK 27.0.0-devel driver",
+        "More built-in tests for Direct3D 12 feature levels 12_0, 12_1 and 12_2",
     )
     val fixed = listOf(
-        "The DXVK HUD was always on with every item: the game's DXVK_HUD setting was ignored",
-        "Fallout 4: launch fixes, less memory, no black heads",
-        "Game audio in WMA (xWMA): Fallout 4 music, voices and sound effects no longer go silent once gameplay starts",
-        "The launch sheet no longer saves stale values",
-        "Browse for .exe: files picked from Downloads (msf: picker URIs) now resolve to the real path",
-        "Built-in X server: MIT-SHM requests check the segment owner and the image bounds",
-        "Fallout 4: the Xbox gamepad (on-screen or physical) works again; Wine services stay on unless the GOG Galaxy64.dll is present",
+        "When Windows files were damaged, PanPlay could delete the Wine container with its saves",
+        "Clicks and keys were lost in some games",
+        "The picture went black when Android opened the game screen again, for example after a font size change",
+        "Deleting a Wine folder in the Files app could also delete files in Download",
     )
 
     private const val KEY = "changelog_seen"
