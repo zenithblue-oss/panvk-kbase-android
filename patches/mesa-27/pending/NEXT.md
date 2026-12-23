@@ -9,7 +9,11 @@ part of this.
 |---|---|---|
 | `0014-*.patch` | v10 and later: the same as 0012, a pass without attachments covers only the scissor boxes of its draws. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | Built into `drv-all-0014.so`, not run on v10 or later. Needs 0012. Unproven: the hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. |
 | `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. | Not compiled, not in `drv-all-0014.so`. One build after the G615 result of 0014. |
-| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Shown on the G57 in one `12_0 stale` run. Likely, not proven, also why `typed_uav_load` (fl12-3d 12_0) and now and then the first `voxels` check (12_1) fail on the G615. | Not compiled. Applies to vkd3d-proton `22307558`. Not checked with 3.2, there was no source. Not built into PanPlay. |
+| `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why the checks of fl12-3d 12_0 fail on the G615 and the G57, and now and then the first `voxels` check (12_1) on the G615. | Not compiled. Applies to vkd3d-proton `22307558`. Not checked with 3.2, there was no source. Not built into PanPlay. |
+
+D3D12 allows what the scene does: every CPU-accessible heap, READBACK too, may stay mapped without Unmap() (Microsoft's page of
+`ID3D12Resource::Map`). The page also says that Map() invalidates the CPU cache when necessary, but it does not ask for a
+new Map() after a fence. So a stale line is a fault of vkd3d-proton with a memory type that is not coherent, not of the scene.
 
 The vkd3d-proton patch is not for Mesa. PanPlay builds vkd3d-proton with `apps/panvk-launcher/scripts/build-dxvk.sh`,
 which applies no vkd3d-proton patches yet: it needs a `checkout -- .` and an `apply` line and a new `VKD3D_VERSION` in
@@ -115,15 +119,17 @@ runs (15 checks). That can still be luck, about 1 in 9. The first `stale` could 
 right 20 ms later without a Map(), which fits a late GPU write and also a cache line that the CPU dropped. In one run 16 of
 144 words, one cache line, only became right after the Map(), which points to the cache.
 
-The new `stale` decides it: `work/dx12-official/out-stale/fl12-3d-stale2-{arm64ec,x86_64}.exe`, run `12_0 stale` on the
-G615, where it fails in every run. Per wrong word it prints `cache` (still old in a second read, right in the Map() straight
-after it), `late` (changed in the 100 ms after the Map()) or `undecided`:
+The second `stale` (`fl12-3d-stale2-*`, sha256 `2fb19140`) did not decide it either. G57, one run with the 0014 driver:
+`words=80 cache=64 undecided=16 late=0`. The 64 words, four whole cache lines, were old in two reads and correct after a
+Map() straight after them. But a GPU write that lands between the second read and the Map() looks the same. The G57 results
+so far exclude neither cause.
 
-- `cache` above 0 and `late` 0: the stale CPU cache is the cause, so the vkd3d-proton patch is the fix.
-- `late` above 0: a GPU write lands after the fence, a driver bug.
-- `typed_uav_load` fails without `stale` lines: neither.
+The third `stale` closes that gap: `work/dx12-official/out-stale/fl12-3d-stale3-{arm64ec,x86_64}.exe`. It waits 100 ms
+without any access between the first two reads. The source is in `/var/tmp/panvk/fl12-3d-copy` until the freeze of
+`apps/panvk-launcher` is over. Per wrong word it prints:
 
-G57, one run with the 0014 driver: `words=80 cache=64 undecided=16 late=0 map_us=86`. The 64 words are four whole 64-byte
-cache lines. They were still 0 in the second read, right after a Map() of 86 us, and did not change in the 100 ms after it.
-So on v9 the stale CPU cache is the cause in that run. The failed check was the first `tiles`; it reads the same buffer as
-`typed_uav_load`, which passed. The G615 has not run it yet.
+- `cache`: still old after 100 ms through the old pointer, correct right after a new Map(). A stale CPU cache line, so the
+  vkd3d-proton patch is the fix.
+- `late`: changed in the 100 ms after the Map(). A GPU write lands after the fence, a driver bug.
+- `undecided`: correct after the first 100 ms without a Map(): a late write, or the CPU dropped the old line in that time.
+- A check fails without `stale` lines: neither.
