@@ -248,10 +248,11 @@ static void *map_again(ID3D12Resource *b, SIZE_T size)
     return p;
 }
 /* The GPU is idle here. "stale" gives the checks what the CPU read first, and tells an old CPU cache line from a GPU write
- * that lands after the fence. It reads twice, calls Map() at once and reads, waits 100 ms, calls Map() and reads again.
- *   cache      old in both first reads, right after the Map(): only the Map() helped, not the time
+ * that lands after the fence. It reads, waits 100 ms, reads through the same pointer, calls Map() at once and reads, waits
+ * 100 ms, calls Map() and reads again. Both waits are without any access to the buffer.
+ *   cache      still old after the first wait, correct after the Map(): the Map() helped, not the time
  *   late       still changed in the 100 ms after the Map()
- *   undecided  the second read was right without a Map(): a late write, or the CPU dropped the line
+ *   undecided  correct after the first wait without a Map(): a late write, or the CPU dropped the line
  * The last loop also puts the buffer back into the CPU caches, as the check before it does in a normal run. */
 static void read_again(void)
 {
@@ -262,10 +263,13 @@ static void read_again(void)
     double t;
     if (remap == 1) {
         check_live = map_again(check_rb, CHECKED);
+        t = now();
         memcpy(r, check_live, CHECKED);
+        printf("FL12: readback copy_us=%.0f bytes=%u\n", (now() - t) * 1e6, CHECKED);
         return;
     }
     for (UINT i = 0; i < CHECKED / 4; i++) r[i] = v[i];
+    for (t = now(); now() - t < 0.1;) {} /* busy: a sleeping core can drop its caches */
     for (UINT i = 0; i < CHECKED / 4; i++) moved[i] = v[i] != r[i];
     t = now();
     v = check_live = map_again(check_rb, CHECKED);

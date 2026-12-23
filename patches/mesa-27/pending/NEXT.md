@@ -125,11 +125,14 @@ Map() straight after them. But a GPU write that lands between the second read an
 so far exclude neither cause.
 
 The third `stale` closes that gap: `work/dx12-official/out-stale/fl12-3d-stale3-{arm64ec,x86_64}.exe`. It waits 100 ms
-without any access between the first two reads. The source is in `/var/tmp/panvk/fl12-3d-copy` until the freeze of
-`apps/panvk-launcher` is over. Per wrong word it prints:
+without any access between the first two reads. It passes on RADV, which has no wrong words, and has not run on a
+phone yet. Per wrong word it prints:
 
 - `cache`: still old after 100 ms through the old pointer, correct right after a new Map(). A stale CPU cache line, so the
   vkd3d-proton patch is the fix.
 - `late`: changed in the 100 ms after the Map(). A GPU write lands after the fence, a driver bug.
 - `undecided`: correct after the first 100 ms without a Map(): a late write, or the CPU dropped the old line in that time.
 - A check fails without `stale` lines: neither.
+
+Cost of the vkd3d-proton patch: `12_0 remap` prints `copy_us`, the time in which the CPU copies the 512 KiB readback buffer
+after the Map(). Compare it with the old and the patched DLL. RADV: mostly 24 to 104 us.

@@ -11,11 +11,14 @@ FAIL. The last line is `FL12: PASS level=...` or `FL12: FAIL level=... reason=..
 
 `remap` and `stale` look for old CPU cache lines in the readback buffer, which stays mapped. `remap` calls `Unmap` and `Map`
 with a read range before every read. `stale` gives the checks what the CPU read first and prints every word that was wrong
-then, while the GPU is idle. It reads twice, calls `Map` at once and reads, and does that again after 100 ms:
+then, while the GPU is idle. It reads, waits 100 ms, reads through the same pointer, calls `Map` at once and reads, and calls
+`Map` and reads again after another 100 ms:
 
-- `cache`: wrong in both first reads, right after the `Map`. Only the `Map` helped, so it was an old cache line.
+- `cache`: still wrong after the first wait, correct after the `Map`. The `Map` helped, not the time: an old cache line.
 - `late`: still changed in the 100 ms after the `Map`, so the GPU wrote it after the fence.
-- `undecided`: right in the second read without a `Map`: a late write, or the CPU dropped the old line.
+- `undecided`: correct after the first wait without a `Map`: a late write, or the CPU dropped the old line in that time.
+
+`remap` also prints how long the CPU needs to copy the 512 KiB (`copy_us`), to compare cached and uncached memory.
 
 ## What each scene proves
 
