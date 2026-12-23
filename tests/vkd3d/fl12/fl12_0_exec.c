@@ -13,6 +13,8 @@
  *   sample.grad*, minmax.*  SampleGrad with a min LOD clamp, min/max reduction with implicit LOD
  *   depth.side_effects*     a fragment shader that writes memory also runs behind the depth buffer, unless it has
  *                           early_fragment_tests; colour, depth and occlusion queries do not see those pixels
+ *   depth.input_attachment* a fragment shader that reads depth/stencil as an input attachment gets the value from before
+ *                           its own fragment's depth/stencil write
  *
  * SKIP = the driver does not advertise the feature. RESULT PASS only when nothing failed and nothing was skipped.
  * usage: fl12_0_exec <vulkan ICD .so> [case name prefix]
@@ -1534,6 +1536,140 @@ case_depth_side_effects(void)
    depth_side_effects("depth.side_effects.early", 1);
 }
 
+/* ---- depth/stencil as input attachment ---- */
+/* Feedback loop inside a fragment: fragment shading comes before the depth and stencil tests (no EarlyFragmentTests), so
+ * the shader must read the old value. VK_KHR_dynamic_rendering_local_read allows it without a barrier for an image with
+ * input attachment usage; a by-region barrier comes before each draw. Draw 0 covers everything, draw 1 the right
+ * half. Depth starts at 0.5 and the draws write 0.25 and 0.125; stencil starts at 17 and every draw adds 1. */
+static void
+zs_input(const char *name, int write_z, int write_s, VkFormat f, PFN_vkCmdSetRenderingInputAttachmentIndicesKHR set_indices)
+{
+   const VkStencilOpState so = { .passOp = write_s ? VK_STENCIL_OP_INCREMENT_AND_WRAP : VK_STENCIL_OP_KEEP,
+                                 .compareOp = VK_COMPARE_OP_ALWAYS, .compareMask = 0xff, .writeMask = write_s ? 0xff : 0 };
+   const VkPipelineDepthStencilStateCreateInfo zs = {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = VK_TRUE,
+      .depthWriteEnable = write_z ? VK_TRUE : VK_FALSE, .depthCompareOp = VK_COMPARE_OP_LESS,
+      .stencilTestEnable = VK_TRUE, .front = so, .back = so };
+   static const uint32_t unused = VK_ATTACHMENT_UNUSED, zero = 0, one = 1;
+   const VkRenderingInputAttachmentIndexInfoKHR ia = { .sType = VK_STRUCTURE_TYPE_RENDERING_INPUT_ATTACHMENT_INDEX_INFO_KHR,
+                                                       .colorAttachmentCount = 1, .pColorAttachmentInputIndices = &unused,
+                                                       .pDepthInputAttachmentIndex = &zero, .pStencilInputAttachmentIndex = &one };
+   const struct gfx g = { .color = RGBA8, .samples = VK_SAMPLE_COUNT_1_BIT, .depth = f, .zs = &zs, .ia = &ia };
+   VkPipeline p = GFX_PIPE(depth_vs_spv, zs_read_fs_spv, g);
+   struct img col = plain_image(RGBA8, ZDIM, ZDIM, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_VIEW_TYPE_2D);
+   VkImage dep = create_image(f, ZDIM, ZDIM, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+                              VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT, 0);
+   VkMemoryRequirements mr;
+   p_GetImageMemoryRequirements(dev, dep, &mr);
+   VKC(p_BindImageMemory(dev, dep, alloc_mem(mr.size, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT), 0));
+   VkImageView v[3]; /* depth, stencil, both */
+   for (uint32_t i = 0; i < 3; i++) {
+      VkImageViewCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = dep,
+                                   .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = f,
+                                   .subresourceRange = { (i != 1 ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) |
+                                                            (i != 0 ? VK_IMAGE_ASPECT_STENCIL_BIT : 0), 0, 1, 0, 1 } };
+      VKC(p_CreateImageView(dev, &ci, NULL, &v[i]));
+      TRACK(O_IVIEW, v[i]);
+   }
+   VkDescriptorSetAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = dpool,
+                                      .descriptorSetCount = 1, .pSetLayouts = &dsl };
+   VkDescriptorSet set;
+   VKC(p_AllocateDescriptorSets(dev, &ai, &set));
+   const VkDescriptorImageInfo ii[2] = { { VK_NULL_HANDLE, v[0], VK_IMAGE_LAYOUT_GENERAL },
+                                         { VK_NULL_HANDLE, v[1], VK_IMAGE_LAYOUT_GENERAL } };
+   for (uint32_t i = 0; i < 2; i++)
+      p_UpdateDescriptorSets(dev, 1, &(VkWriteDescriptorSet){
+         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = i, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, .pImageInfo = &ii[i] }, 0, NULL);
+   struct buf out = host_buf(ZDIM * ZDIM * 4);
+
+   begin();
+   to_general(col.i);
+   VkImageMemoryBarrier zb = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                               .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                               .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                               .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = dep,
+                               .subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1 } };
+   p_CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL,
+                        1, &zb);
+   p_CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &set, 0, NULL);
+   VkRenderingAttachmentInfo ca = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = col.v,
+                                    .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+   VkRenderingAttachmentInfo za = ca;
+   za.imageView = v[2];
+   za.clearValue.depthStencil = (VkClearDepthStencilValue){ 0.5f, 17 };
+   const VkRect2D all = { { 0, 0 }, { ZDIM, ZDIM } }, right = { { ZDIM / 2, 0 }, { ZDIM / 2, ZDIM } };
+   VkRenderingInfo ri = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = all, .layerCount = 1,
+                          .colorAttachmentCount = 1, .pColorAttachments = &ca, .pDepthAttachment = &za,
+                          .pStencilAttachment = &za };
+   VkViewport vp = { 0, 0, ZDIM, ZDIM, 0, 1 };
+   p_CmdBeginRendering(cmd, &ri);
+   p_CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+   set_indices(cmd, &ia);
+   p_CmdSetViewport(cmd, 0, 1, &vp);
+   for (uint32_t i = 0; i < 2; i++) {
+      const struct { float z; uint32_t draw; } pc = { i ? 0.125f : 0.25f, i };
+      /* After the clear and after the first draw. */
+      const VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+      VkMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                            .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                            .dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT };
+      p_CmdPipelineBarrier(cmd, tests, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &b, 0, NULL, 0, NULL);
+      p_CmdSetScissor(cmd, 0, 1, i ? &right : &all);
+      p_CmdPushConstants(cmd, pl, VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
+      p_CmdDraw(cmd, 3, 1, 0, 0);
+   }
+   p_CmdEndRendering(cmd);
+   barrier();
+   p_CmdCopyImageToBuffer(cmd, col.i, VK_IMAGE_LAYOUT_GENERAL, out.b, 1,
+                          &(VkBufferImageCopy){ .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                                                .imageExtent = { ZDIM, ZDIM, 1 } });
+   submit();
+
+   uint32_t bad = 0;
+   char msg[200] = "";
+   for (uint32_t i = 0; i < ZDIM * ZDIM; i++) {
+      const uint32_t draw = i % ZDIM >= ZDIM / 2, z = draw && write_z ? 16 : 32, s = draw && write_s ? 18 : 17, got = out.map[i];
+      if (got != (z | s << 8) && !bad++)
+         snprintf(msg, sizeof(msg), "pixel %u,%u, draw %u: read depth %u/64 stencil %u, want %u/64 and %u%s", i % ZDIM, i / ZDIM,
+                  draw, got & 0xff, got >> 8, z, s,
+                  got == ((write_z ? z / 2 : z) | (write_s ? s + 1 : s) << 8) ? ": what this fragment writes" : "");
+   }
+   verdict(name, bad, msg, write_z || write_s ? "the shader reads the value from before its own write" : "the shader reads the value");
+}
+
+static void
+case_zs_input(void)
+{
+   if (missing(has_local_read, cur_case, "VK_KHR_dynamic_rendering_local_read"))
+      return;
+   PFN_vkCmdSetRenderingInputAttachmentIndicesKHR set_indices =
+      (PFN_vkCmdSetRenderingInputAttachmentIndicesKHR)p_GetDeviceProcAddr(dev, "vkCmdSetRenderingInputAttachmentIndicesKHR");
+   VkFormatProperties fp;
+   p_GetPhysicalDeviceFormatProperties(phys, VK_FORMAT_D32_SFLOAT_S8_UINT, &fp);
+   /* One of the two is mandatory. */
+   const VkFormat f = fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT ? VK_FORMAT_D32_SFLOAT_S8_UINT
+                                                                                                : VK_FORMAT_D24_UNORM_S8_UINT;
+   /* This case has its own device: the common layout is not needed again. */
+   VkDescriptorSetLayoutBinding lb[2];
+   for (uint32_t i = 0; i < 2; i++)
+      lb[i] = (VkDescriptorSetLayoutBinding){ i, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
+   VkDescriptorSetLayoutCreateInfo li = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 2, .pBindings = lb };
+   VKC(p_CreateDescriptorSetLayout(dev, &li, NULL, &dsl));
+   VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 6 };
+   VkDescriptorPoolCreateInfo dpi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 3, .poolSizeCount = 1, .pPoolSizes = &ps };
+   VKC(p_CreateDescriptorPool(dev, &dpi, NULL, &dpool));
+   VkPushConstantRange pcr = { VK_SHADER_STAGE_ALL, 0, 64 };
+   VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
+                                      .pSetLayouts = &dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
+   VKC(p_CreatePipelineLayout(dev, &pli, NULL, &pl));
+   zs_input("depth.input_attachment.read_only", 0, 0, f, set_indices);
+   zs_input("depth.input_attachment", 1, 0, f, set_indices);
+   zs_input("depth.input_attachment.stencil", 0, 1, f, set_indices);
+}
+
 /* ---- queues ---- */
 /* Host memory with 4 KiB of poison behind every allocation: a driver that takes one kind of queue for another and reads
  * past its end gets a bad pointer every time, not only when the heap happens to hold one. */
@@ -1793,6 +1929,7 @@ static const struct {
    { "minmax.late_sampler", case_minmax_late, 0, 0, 0 },
    { "minmax", case_minmax, 0, 6, 0 },
    { "depth.side_effects", case_depth_side_effects, 0, 2, 0 },
+   { "depth.input_attachment", case_zs_input, 0, 3, 0 },
 };
 
 static void
@@ -1818,6 +1955,7 @@ run_child(int argc, char **argv, size_t i, int first)
       memset(counts, 0, sizeof(counts)); /* the parent adds them up */
       quiet = !first;
       no_residency = cases[i].no_residency;
+      want_local_read = cases[i].fn == case_zs_input;
       if (cases[i].diag) {
          const int log = (int)syscall(__NR_memfd_create, "stderr", 0);
          if (log >= 0)

@@ -46,7 +46,7 @@ static VkPhysicalDeviceFeatures feat;                 /* advertised, not only en
 static VkPhysicalDeviceVulkan12Properties props12;
 static VkPhysicalDeviceVulkan12Features feat12;
 static VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT feat_ilk;
-static int has_conservative, has_sparse_queue;
+static int has_conservative, has_sparse_queue, has_local_read;
 static VkCommandPool cpool;
 static VkCommandBuffer cmd;
 static VkFence fence;
@@ -57,7 +57,8 @@ static VkPipelineLayout pl;
 /* ---- report ---- */
 enum { T_PASS, T_FAIL, T_SKIP };
 static int counts[3], lost;
-static int quiet, no_residency; /* set before setup(): no INFO lines; leave shaderResourceResidency disabled */
+/* Set before setup(): no INFO lines; leave shaderResourceResidency disabled; enable dynamicRenderingLocalRead. */
+static int quiet, no_residency, want_local_read;
 static const char *cur_case = "setup", *filter;
 static jmp_buf case_jmp;
 
@@ -374,6 +375,8 @@ struct gfx {
    int restart;
    VkCullModeFlags cull;
    VkFormat depth; /* VK_FORMAT_UNDEFINED = no depth attachment; else test LESS, write */
+   const VkPipelineDepthStencilStateCreateInfo *zs; /* instead of that state, `depth` then has a stencil aspect */
+   const VkRenderingInputAttachmentIndexInfoKHR *ia;
 };
 
 #define GFX_PIPE(vs, fs, g) gfx_pipe(module(vs, sizeof(vs)), module(fs, sizeof(fs)), g)
@@ -422,12 +425,13 @@ gfx_pipe(VkShaderModule vs, VkShaderModule fs, struct gfx g)
    static const VkDynamicState dyn[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
    VkPipelineDynamicStateCreateInfo ds = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
                                            .dynamicStateCount = 2, .pDynamicStates = dyn };
-   VkPipelineRenderingCreateInfo ri = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+   VkPipelineRenderingCreateInfo ri = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .pNext = g.ia,
                                         .colorAttachmentCount = g.color != VK_FORMAT_UNDEFINED, .pColorAttachmentFormats = &g.color,
-                                        .depthAttachmentFormat = g.depth };
+                                        .depthAttachmentFormat = g.depth,
+                                        .stencilAttachmentFormat = g.zs ? g.depth : VK_FORMAT_UNDEFINED };
    VkGraphicsPipelineCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri,
                                        .stageCount = nst, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
-                                       .pTessellationState = g.tcs ? &ts : NULL, .pDepthStencilState = g.depth ? &zs : NULL,
+                                       .pTessellationState = g.tcs ? &ts : NULL, .pDepthStencilState = g.zs ? g.zs : g.depth ? &zs : NULL,
                                        .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms,
                                        .pColorBlendState = &cb, .pDynamicState = &ds, .layout = pl };
    VkPipeline p;
@@ -545,6 +549,7 @@ setup(int argc, char **argv)
    p_EnumerateDeviceExtensionProperties(phys, NULL, &nx, xp);
    int has_ilk = has_ext(xp, nx, VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
    has_conservative = has_ext(xp, nx, VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME);
+   has_local_read = has_ext(xp, nx, VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME);
    free(xp);
 
    feat_ilk.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT;
@@ -595,12 +600,19 @@ setup(int argc, char **argv)
                                    .sampleRateShading = feat.sampleRateShading,
                                    .occlusionQueryPrecise = feat.occlusionQueryPrecise,
                                    .textureCompressionBC = feat.textureCompressionBC };
-   const char *dx[2];
+   VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR e_lr = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR, .pNext = e13.pNext,
+      .dynamicRenderingLocalRead = VK_TRUE }; /* the extension requires the feature */
+   if (want_local_read && has_local_read)
+      e13.pNext = &e_lr;
+   const char *dx[3];
    uint32_t ndx = 0;
    if (has_ilk)
       dx[ndx++] = VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME;
    if (has_conservative)
       dx[ndx++] = VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME;
+   if (want_local_read && has_local_read)
+      dx[ndx++] = VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME;
    VkDeviceCreateInfo dci = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &e12,
                               .queueCreateInfoCount = has_sparse_queue && sq != gq ? 2 : 1, .pQueueCreateInfos = qci,
                               .enabledExtensionCount = ndx, .ppEnabledExtensionNames = dx, .pEnabledFeatures = &ef };
