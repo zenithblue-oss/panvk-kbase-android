@@ -1,14 +1,14 @@
 # Open work of 2026-12-23: 0014, 0015, vkd3d-proton readback
 
 0014 and 0015 are in the driver tree `work/mesa-27`, but not in the series: the apply command in `../README.md` takes every
-`00[01][0-9]-*.patch` one level up. Move them there after the G615 has passed, and add them to that README and
-`PANVK_CSF_DRAW_AREA` to `docs/ENVIRONMENT-VARIABLES.md`. The other files in this folder (`02` to `05`) are older and not
+`00[01][0-9]-*.patch` one level up. Both wait for the open `rov` failure on the G615, see below; 0015 changes code of
+0014, so they move together. Then add them to that README and `PANVK_CSF_DRAW_AREA` to `docs/ENVIRONMENT-VARIABLES.md`. The other files in this folder (`02` to `05`) are older and not
 part of this.
 
 | File | Fixes | State |
 |---|---|---|
-| `0014-*.patch` | v10 and later: the same as 0012, a pass without attachments covers only the scissor boxes of its draws. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | Built into `drv-all-0014.so` and `drv-all-0015.so`, not run on v10 or later. Needs 0012. Unproven: the hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. |
-| `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. On v10 and later, a pass without attachments in which no scissor reaches the area runs one pixel instead of the whole area. | Built into `drv-all-0015.so`, not run on a phone. |
+| `0014-*.patch` | v10 and later: the same as 0012, a pass without attachments covers only the scissor boxes of its draws. On the G615 (v11) such a pass takes 2.7 s. Off with `PANVK_CSF_DRAW_AREA=0`. | Works on the G615 (v11): 2.25 ms instead of 2621 ms. The hardware accepts a RUN_FRAGMENT box that is smaller than the one in the framebuffer descriptor. Not run on v10 and v12 to v14. Needs 0012. |
+| `0015-*.patch` | v6 to v14: a draw with an empty scissor, or with a scissor beside the viewport, draws nothing instead of one pixel, row or column. On v10 and later, a pass without attachments in which no scissor reaches the area runs one pixel instead of the whole area. | Passes on the G615 (v11), not run on other archs. Needs 0014. |
 | `vkd3d-proton/vkd3d-coherent-readback.patch` | Stale CPU cache in readback buffers that stay mapped. Likely, not proven, why the checks of fl12-3d 12_0 fail on the G615 and the G57, and now and then the first `voxels` check (12_1) on the G615. | Compiled for arm64ec, not run: `/var/tmp/panvk/vkd3d-readback/arm64ec/`, `d3d12core.dll` sha256 `146e7655`; `build.sh` beside it. `d3d12.dll` is the same file as in PanPlay (`f608f472`). Applies to vkd3d-proton `22307558`. Not needed for 3.2, see below. Not built into PanPlay. |
 
 D3D12 allows what the scene does: every CPU-accessible heap, READBACK too, may stay mapped without Unmap() (Microsoft's page of
@@ -94,31 +94,47 @@ Results: `work/fl12/driver/drv-all-0015.so` (sha256 `85a9d4f4`), `work/fl12/test
 
 Driver `drv-all-0015.so`, tests `fl12_0_exec-0015` and `fl12_1_exec-0015`.
 
-### G615 (v11)
+### G615 (v11), done on 2026-12-24 with `drv-all-0015.so`
 
-1. Direct tests before any D3D12 program, no variable: `fl12_0_exec no_attachments`, then all of fl12_0_exec, then
-   fl12_1_exec. The 0010 driver passed 55 of 55 and 46 of 46; fl12_0_exec now has more checks.
-   A fault of the smaller box would show in passes without attachments (`no_attachments.*`, `rov.*.nocolor.*`,
-   `*attributes.*`) as one of these:
-   - a GPU fault: `vkWaitForFences returned -4` (device lost), and a fault line in logcat or the kernel log, for example
-     `TILE_RANGE_FAULT` or `DATA_INVALID_FAULT`;
-   - a hang: `returned 2` (timeout) after 20 s. After a fault or a hang fl12_1_exec reports the rest as "not run";
-   - lost work: "the shader ran N times" with N too small, or a wrong occlusion count. More than wanted would mean that
-     tiles ran twice.
-   After any failure stop, no fl12-3d. Run the failed case with `drv-all-0014.so`: passes there = 0015 is the cause (for
-   `no_attachments.empty_scissor` 0014 always fails, so that one is 0015). Fails too = run it with `PANVK_CSF_DRAW_AREA=0`.
-   Passes = 0014 is the cause. Fails too = something else, compare with the 0010 driver.
-2. `fl12_0_exec no_attachments` with `PANVK_CSF_DRAW_AREA=0`: the same result. It checks the old path. Only
-   `empty_scissor` may fail, with "draw 9": without the cut, the pixel 65535,65535 is inside of the area.
-3. fl12-3d 12_1, no variable, then `PANVK_CSF_DRAW_AREA=0`. Voxelize and the ROV check: some milliseconds, then near
-   2.7 s = 0014 works. 2.7 s both times = 0014 has no effect. `voxels` can also fail from the stale readback, so a failure
-   counts against 0014 only if it goes away with the variable in several runs.
-4. `host.persistent_readback`, no variable. Expected: PASS, and one INFO line for the cached type without HOST_COHERENT.
-   "stale data seen" there is allowed by Vulkan. "not seen" does not prove that the type is safe. FAIL = driver bug: a
-   HOST_COHERENT type is stale, or data is wrong after vkInvalidate.
-5. `fl12-3d 12_0 stale`, then `remap`, see below. Needs no new driver.
-6. After the vkd3d-proton fix, no variable: fl12-3d 12_0 and 12_1 pass. That, not 4, checks the fix.
-7. On the G57 with the 0015 build: `no_attachments.empty_scissor` passes, and nothing else changes.
+One run each, no reset or hang. Log: `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/results.md`.
+
+| Test | No variable | `PANVK_CSF_DRAW_AREA=0` |
+|---|---|---|
+| `fl12_0_exec` | 60 of 60 | 59 of 60, only draw 9 of `empty_scissor`, as expected |
+| `fl12_1_exec` | 46 of 46 | not run |
+| fl12-3d 12_1 | voxelize 2.25 ms, 97.5 fps, `rov` 272 of 65536 pixels wrong, `voxels` passes | voxelize 2621 ms, 1.0 fps, `rov` passes, `voxels` wrong in 1 of 6 |
+| fl12-3d 12_0 | `typed_uav_load` wrong in 6 of 6 | not run |
+
+**The `rov` failure.** From the code, 0014 and 0015 do not change the order inside a pass:
+
+- The check has no attachments, so 0014 cuts its box, to 256x256. It is one pass with one draw of 96 instances. The pass is
+  only split when the sample count changes, so all triangles are in one fragment job. The other layers have no triangles.
+- The box is written once per context, before its jobs. The cut changes only these two registers. The barrier before the
+  copy still waits for all fragment jobs, and the copy still waits for that barrier.
+- The per-frame passes with rasterizer ordered views have a depth attachment, so 0014 does not touch them.
+- `rov.*.nocolor.*` of `fl12_1_exec` checks the order with the same cut, and all cases pass.
+
+An old CPU cache line explains the failure better. Just before, the check without ordering fills the same readback buffer, and
+the CPU reads all of it. All 65536 pixels are wrong there, so every old line gives 16 wrong pixels: 272 = 17 lines. Without
+0014 the next draw takes 2.6 s, in which the CPU drops these lines; with it, 6.4 ms. So `PANVK_CSF_DRAW_AREA=0` cannot
+tell the two causes apart. This is not proven yet.
+
+To decide it in one run: `fl12-3d-stale3-arm64ec.exe 12_1 stale` (it must be in the APK). Look at the `FL12: stale words=` line
+just before `check rov FAIL`:
+
+- `cache` covers the wrong pixels: the readback is the cause.
+- No such line: the GPU wrote wrong values, so the order or a barrier is wrong.
+- `late`: a GPU write lands after the fence, a driver bug.
+
+Without a new APK: `PANVK_KBASE_COHERENT_POOLS=1`, valid only if the log has "coherent pools on". Then the CPU does not see
+old lines in cached memory of the driver, except in memory that is a dma-buf. If 12_0 then passes 6 of 6, old lines are the
+cause there. If the checks still fail, that decides nothing, because the log does not say which kind the readback buffer is.
+
+### Next runs
+
+1. G615: the `rov` question above.
+2. After the vkd3d-proton fix or with vkd3d-proton 3.2, no variable: fl12-3d 12_0 and 12_1 pass.
+3. G57 with `drv-all-0015.so`: `no_attachments.empty_scissor` passes, and nothing else changes.
 
 ### G57 (v9), done on 2026-12-23 with `drv-all-0014.so`
 
