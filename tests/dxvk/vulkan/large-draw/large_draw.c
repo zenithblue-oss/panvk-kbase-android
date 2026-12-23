@@ -570,12 +570,27 @@ run_job(struct dx7 *t, const struct job *j, struct result *r)
    return 0;
 }
 
-/* LARGE_DRAW_ONLY=substr runs only the cases whose name contains it. */
+/* LARGE_DRAW_ONLY=substr runs only the cases whose name contains it.
+ * PT_QUICK (PanProbe's quick mode) runs one case per path of the driver. */
+static char quick_skipped[1024];
+
 static int
 want(const char *name)
 {
+   static const char *const quick[] = {
+      "points_direct", "points_indirect", "restart_direct", "fan_indirect",
+      "base_inst_direct", "gs_direct", "tess_direct", "tess_indirect",
+      "indirect_count"};
    const char *only = getenv("LARGE_DRAW_ONLY");
 
+   if (getenv("PT_QUICK")) {
+      for (size_t i = 0; i < sizeof(quick) / sizeof(quick[0]); i++)
+         if (!strcmp(name, quick[i]))
+            return 1;
+      const size_t n = strlen(quick_skipped);
+      snprintf(quick_skipped + n, sizeof(quick_skipped) - n, " %s", name);
+      return 0;
+   }
    return !only || strstr(name, only);
 }
 
@@ -1410,6 +1425,8 @@ main(int argc, char **argv)
       printf("SKIP multi_indirect: multiDrawIndirect not exposed\n");
    }
 
+   if (quick_skipped[0])
+      printf("QUICK large_draw skipped:%s\n", quick_skipped);
    printf("XFB_FAILS=%d\n", fails);
    printf("RESULT %s\n", fails ? "FAIL" : "PASS");
    return fails ? 1 : 0;

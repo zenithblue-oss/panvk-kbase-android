@@ -89,6 +89,10 @@ adb -s <SERIAL> push panprobe-env-ab.json /data/local/tmp/panprobe-env-ab.json
 adb -s <SERIAL> shell am start -a com.google.intent.action.TEST_LOOP \
   -n dev.zenithblue.panvktest/.MainActivity --ei scenario 3 --ez uploadDryRun true
 
+# Quick run (same tests, short time budgets, fewer cases in the slow ones, results marked "quick"); also the "Quick run" button in the app
+adb -s <SERIAL> shell am start -n dev.zenithblue.panvktest/.MainActivity \
+  --es autorun all --ez quick true --ez uploadDryRun true
+
 # Multi-variant driver sweep (directory list holding libvulkan_panfrost.so)
 ./scripts/rtl-v7-panprobe.sh -o test-results/<label> <SERIAL> <dir1> <dir2>
 
@@ -101,6 +105,52 @@ gcloud firebase test android run --project panvk-device-test --type game-loop \
   --other-files "/data/local/tmp/panprobe-env-ab.json=panprobe-env-ab.json" \
   --timeout 15m --results-dir "panprobe/panther-33-$(date +%Y%m%d-%H%M%S)"
 ```
+
+**Quick mode** runs every test, but gives the tests with a fixed run time less of it
+(`PerfRules.kt`), and the slow tests run fewer cases (`PT_QUICK=1`). A Firebase run cannot pass extras, so there use scenario 3 with
+`"quick": true` in a pass of `env-ab.json`.
+
+| Budget | Full | Quick |
+|---|---|---|
+| `submit_stress` | 30 s | 2 s |
+| `tess_perf` per config (`PT_TESS_MS`) | 700 ms | 150 ms |
+| `workload_perf` per case (`PT_WP_MS`) | 400 ms | 50 ms |
+| `wait_latency` per phase (`PT_WL_MS`) | 2000 ms | 500 ms |
+| FPS loop of the draw tests (`PT_FPS_MS`) | 1000 ms | 200 ms |
+
+These tests run fewer cases in quick mode: `bc_perf` (3 formats), `tess_perf` (one variant),
+`large_draw`, `robust_image_access2` (no benchmark), `fl12_0_exec` (only `residency.*`),
+`sparse_alias` and `swapchain_lifecycle` (fewer rounds and frames). Each writes a
+`QUICK <test> skipped: ...` line that names what it left out. Use a full run before a release.
+
+Quick results are marked everywhere: the run folder and zip name end in `-quick`,
+`"mode": "quick"` is in the JSON files and in the upload record, and ` mode=quick` is at the
+end of the `RESULT`, `AUTORUN DONE` and `PANPROBE_RESULT` lines. Do not compare quick numbers
+with full ones.
+
+**Perf output.** `BENCH` and `PERF` lines keep their old fields. New lines next to them:
+
+- `SPLIT <test> ...`: `cpu_ms` (CPU time of the test process per frame), `gpu_ms` (timestamps,
+  from extra frames after the timed loop), `low1_ms` and `fps_1low` (mean of the slowest 1 % of
+  frames, needs 100 frames). `swapchain_lifecycle` has `post_lock_ms`, `post_copy_ms` and
+  `post_queue_ms`: the present thread's wait for a window buffer, copy and hand-over, as logged
+  by Mesa PanVK. `bc_perf` has one line for the whole run (`encode_ms` is its own CPU work).
+- `DEVICE <test> before|after ...`: thermal status, battery temperature, CPU and GPU clocks.
+- ` unreliable=<reason>` at the end of a `RESULT` line: the thermal status rose above 0 or a
+  clock limit dropped while the test ran. The test's PASS or FAIL does not change. A phone
+  without a thermal HAL always reports status 0.
+
+A value that could not be measured is `unavailable:<reason>`, never 0.
+
+`wait_latency` measures `vkWaitForFences` with 1, 2 and 4 threads that each wait on their own
+fence, in rounds like frames, and counts waits near 20 ms (threads that take each other's kbase
+notification). Slow waits are reported, not failed: Vulkan promises no wake-up latency.
+A full run from the app ("Run all") or with `--es autorun all` includes it, as the last test,
+about 7 s. "All tests" in game-loop scenarios 1 to 3 leaves it out unless the run is quick; name
+it to run it there.
+
+Host checks: `tests/panprobe/perf_stats_test.c`, `tests/panprobe/PerfRulesTest.kt` (the build
+lines are in the files).
 
 ### 4. Run PanPlay Benchmarks, Feature Levels & Driver A/B (vs `v26.3.1`)
 

@@ -22,7 +22,8 @@
  * env:   BCPERF_SIZE (default 2048), BCPERF_SRC (RGBA8 picture), BCPERF_DUMP
  *        (dir for LOD0 dumps), BCPERF_XC=1 (XC_* transcode entries),
  *        BCPERF_EACENC=1 (GPU EAC encode cost after BC4_UNORM)
- * Output: "PROBE ..." and "PERF ..." lines, then "RESULT DONE".
+ * Output: "PROBE ..." and "PERF ..." lines, a "SPLIT bc_perf ..." line with
+ * where the run time went, then "RESULT DONE".
  */
 #include <dlfcn.h>
 #include <math.h>
@@ -34,6 +35,7 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 #include "bc-perf-spv.h"
+#include "perf-stats.h"
 
 typedef PFN_vkVoidFunction (*icd_gipa_fn)(VkInstance, const char *);
 
@@ -144,6 +146,7 @@ static uint8_t *src_rgba;
  * rounded base only otherwise (sampling cost, 27x faster to encode). */
 static int xc_full;
 static double ts_period_ns = 1.0;
+static uint32_t ts_bits;
 
 /* ---------------------------------------------------------------- content */
 
@@ -153,6 +156,26 @@ lcg(void)
 {
    rng = rng * 1664525u + 1013904223u;
    return rng >> 8;
+}
+
+/* Red and green of texel() before the noise, for every level 0 texel. The
+ * sinf/sqrtf/cosf behind them were over half of the CPU time of the run when
+ * computed again for every format. A smaller level samples level 0 exactly. */
+static float (*base)[2];
+
+static void
+base_init(void)
+{
+   if (src_rgba || (size_px & (size_px - 1)))
+      return;
+   base = malloc((size_t)size_px * size_px * sizeof(*base));
+   for (uint32_t y = 0; base && y < size_px; y++)
+      for (uint32_t x = 0; x < size_px; x++) {
+         const float u = (float)x / size_px, v = (float)y / size_px;
+         const float r = sqrtf((u - 0.5f) * (u - 0.5f) + (v - 0.4f) * (v - 0.4f));
+         base[y * size_px + x][0] = 0.5f + 0.45f * sinf(u * 18.0f + v * 3.0f);
+         base[y * size_px + x][1] = 0.5f + 0.45f * cosf(r * 40.0f);
+      }
 }
 
 /* Smooth bands, rings and a little noise; values 0..1. */
@@ -167,12 +190,24 @@ texel(uint32_t x, uint32_t y, uint32_t w, float c[4])
       return;
    }
    const float u = (float)x / w, v = (float)y / w;
-   const float r = sqrtf((u - 0.5f) * (u - 0.5f) + (v - 0.4f) * (v - 0.4f));
    const float n = (float)(lcg() & 255) / 255.0f * 0.06f;
-   c[0] = 0.5f + 0.45f * sinf(u * 18.0f + v * 3.0f) + n;
-   c[1] = 0.5f + 0.45f * cosf(r * 40.0f) - n;
+   if (base) {
+      const uint32_t step = size_px / w;
+      const float *b = base[(size_t)(y * step) * size_px + x * step];
+      c[0] = b[0] + n;
+      c[1] = b[1] - n;
+   } else {
+      const float r = sqrtf((u - 0.5f) * (u - 0.5f) + (v - 0.4f) * (v - 0.4f));
+      c[0] = 0.5f + 0.45f * sinf(u * 18.0f + v * 3.0f) + n;
+      c[1] = 0.5f + 0.45f * cosf(r * 40.0f) - n;
+   }
    c[2] = 0.3f + 0.6f * v * u + n;
-   c[3] = 0.6f + 0.35f * sinf(v * 11.0f);
+   static float alpha_v = -1, alpha; /* the same for a whole row */
+   if (v != alpha_v) {
+      alpha_v = v;
+      alpha = 0.6f + 0.35f * sinf(v * 11.0f);
+   }
+   c[3] = alpha;
    for (int i = 0; i < 4; i++)
       c[i] = c[i] < 0.0f ? 0.0f : c[i] > 1.0f ? 1.0f : c[i];
 }
@@ -1190,8 +1225,8 @@ encode_level(VkFormat f, uint32_t w, uint32_t h, uint8_t *dst)
          for (int t = 0; t < 16; t++)
             texel(MIN2(bx * 4 + t % 4, w - 1), MIN2(by * 4 + t / 4, h - 1), w,
                   px[t]);
-         uint8_t *o = dst + (by * bw + bx) * ub;
-         memset(o, 0, ub);
+         /* dst is GPU memory, slow to read back: build the block here. */
+         uint8_t o[16] = {0};
          switch (f) {
          case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
          case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
@@ -1239,7 +1274,32 @@ encode_level(VkFormat f, uint32_t w, uint32_t h, uint8_t *dst)
                o[k] = lcg();
             break;
          }
+         memcpy(dst + (by * bw + bx) * ub, o, ub);
       }
+}
+
+/* Formats with the same value here get the same bytes from encode_level(). */
+static VkFormat
+content_of(VkFormat f)
+{
+   switch (f) {
+   case VK_FORMAT_BC3_SRGB_BLOCK:
+      return VK_FORMAT_BC3_UNORM_BLOCK;
+   case VK_FORMAT_BC7_SRGB_BLOCK:
+      return VK_FORMAT_BC7_UNORM_BLOCK;
+   case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
+      return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+   default:
+      return f;
+   }
+}
+
+static double
+now_ms(void)
+{
+   struct timespec ts;
+   clock_gettime(CLOCK_MONOTONIC, &ts);
+   return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
 }
 
 /* ---------------------------------------------------------------- vulkan */
@@ -1302,6 +1362,9 @@ begin(void)
    vkCmdResetQueryPool(cb, qp, 0, 2);
 }
 
+/* Sums over the run, for the SPLIT line. */
+static double sum_submit_ms, sum_gpu_ms = -1; /* -1 = no good timestamps */
+
 static double
 submit(void)
 {
@@ -1310,12 +1373,17 @@ submit(void)
                       .commandBufferCount = 1,
                       .pCommandBuffers = &cb};
    CK(vkResetFences(dev, 1, &fence), "ResetFence");
+   const double t0 = now_ms();
    CK(vkQueueSubmit(q, 1, &si, fence), "Submit");
    CK(vkWaitForFences(dev, 1, &fence, VK_TRUE, 20000000000ull), "Wait");
+   sum_submit_ms += now_ms() - t0;
    uint64_t t[2];
    CK(vkGetQueryPoolResults(dev, qp, 0, 2, sizeof(t), t, 8,
                             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
       "Query");
+   const double gpu_ms = ps_ts_ms(t[0], t[1], ts_bits, ts_period_ns);
+   if (gpu_ms > 0)
+      sum_gpu_ms = (sum_gpu_ms < 0 ? 0 : sum_gpu_ms) + gpu_ms;
    return (double)(t[1] - t[0]) * ts_period_ns / 1e6;
 }
 
@@ -1451,6 +1519,7 @@ main(int argc, char **argv)
       return 2;
    }
    setvbuf(stdout, NULL, _IONBF, 0);
+   const double run0 = now_ms();
    if (getenv("BCPERF_SIZE"))
       size_px = atoi(getenv("BCPERF_SIZE"));
    if (getenv("BCPERF_SRC")) {
@@ -1512,6 +1581,7 @@ main(int argc, char **argv)
    VkQueueFamilyProperties qfp[4];
    uint32_t nq = 4;
    vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, qfp);
+   ts_bits = qfp[0].timestampValidBits;
    printf("DEVICE %s driver=0x%x bc=%d etc2=%d astc=%d ts_bits=%u "
           "ts_period=%.3f size=%u\n",
           props.deviceName, props.driverVersion, feats.textureCompressionBC,
@@ -1758,8 +1828,19 @@ main(int argc, char **argv)
    for (uint32_t s = size_px; s; s >>= 1)
       mips++;
 
+   double encode_ms = now_ms();
+   base_init();
+   encode_ms = now_ms() - encode_ms;
+   struct buf stg = {0};
+   VkFormat stg_content = VK_FORMAT_UNDEFINED;
+
+   if (getenv("PT_QUICK"))
+      printf("QUICK bc_perf skipped: all formats but BC1_RGB_UNORM, BC7_UNORM and REF_RGBA8\n");
    for (unsigned fi = 0; fi < sizeof(fmts) / sizeof(fmts[0]); fi++) {
       const VkFormat f = fmts[fi].f;
+      if (getenv("PT_QUICK") && f != VK_FORMAT_BC1_RGB_UNORM_BLOCK &&
+          f != VK_FORMAT_BC7_UNORM_BLOCK && f != VK_FORMAT_R8G8B8A8_UNORM)
+         continue;
       if (filter && !strstr(fmts[fi].name, filter))
          continue;
       /* XC_* (transcode probe, slow CPU encode): only with BCPERF_XC */
@@ -1784,10 +1865,18 @@ main(int argc, char **argv)
                           : (VkDeviceSize)w * w * ub;
          total = (total + 15) & ~15ull;
       }
-      struct buf stg = mkbuf(total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-      rng = 0x12345678u;
-      for (uint32_t l = 0; l < mips; l++)
-         encode_level(f, size_px >> l, size_px >> l, (uint8_t *)stg.p + lvl_off[l]);
+      if (content_of(f) != stg_content) {
+         if (stg.b)
+            freebuf(&stg);
+         stg = mkbuf(total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+         const double e0 = now_ms();
+         rng = 0x12345678u;
+         for (uint32_t l = 0; l < mips; l++)
+            encode_level(f, size_px >> l, size_px >> l,
+                         (uint8_t *)stg.p + lvl_off[l]);
+         encode_ms += now_ms() - e0;
+         stg_content = content_of(f);
+      }
 
       VkImageCreateInfo ici2 = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                 .imageType = VK_IMAGE_TYPE_2D,
@@ -2078,8 +2167,15 @@ main(int argc, char **argv)
       vkDestroyImageView(dev, view, NULL);
       vkDestroyImage(dev, img, NULL);
       vkFreeMemory(dev, im, NULL);
-      freebuf(&stg);
    }
+   if (stg.b)
+      freebuf(&stg);
+   free(base);
+   char gpu[64];
+   printf("SPLIT bc_perf total_ms=%.0f encode_ms=%.0f submit_wait_ms=%.0f "
+          "gpu_ms=%s\n",
+          now_ms() - run0, encode_ms, sum_submit_ms,
+          ps_fmt(gpu, sum_gpu_ms, ps_ts_why(ts_bits, ts_period_ns)));
    mem_report("end", phys);
    printf("RESULT DONE\n");
    return 0;

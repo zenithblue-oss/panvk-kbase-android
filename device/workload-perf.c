@@ -28,12 +28,16 @@
  *     6 BC textures 1024^2 with mips (BC1, BC3, BC4, BC5, BC6H, BC7) as a
  *     level load, ms from the first vkCreateImage to the upload fence;
  *     also device_ms (vkCreateDevice + harness setup)               item 7
+ * A SPLIT line after each BENCH line has the CPU time of the process per frame
+ * (the frame is recorded once, so recording is not in it), the GPU time of the
+ * frame from timestamps in extra frames, and the 1 % low of the timed frames.
  * Present cost (item 16) is in swapchain_lifecycle (BENCH present).
  *
  * usage: workload-perf <libvulkan_panfrost.so>
  */
 #include "../tests/dxvk/vulkan/dx7_harness.h"
 #include "workload-perf-spv.h"
+#include "perf-stats.h"
 
 #define X_FUNCS(X)                                                             \
    X(EnumerateDeviceExtensionProperties) X(GetPhysicalDeviceFeatures2)         \
@@ -324,6 +328,8 @@ make_pipe(struct dx7 *t, const struct pipe_desc *d)
 static double budget_ms = 400;
 static double fps_headline;
 static int fails;
+static struct ps_samples wall;
+static struct ps_gpu gpu;
 
 /* Times an already recorded frame; returns ms per frame. */
 static double
@@ -333,18 +339,26 @@ bench(struct dx7 *t, VkCommandBuffer cmd, const char *name, int ops,
    submit_wait(t, cmd);
    submit_wait(t, cmd);
    long frames = 0;
-   double start = now_ms(), el;
+   wall.n = 0;
+   const double cpu0 = ps_clock_ms(CLOCK_PROCESS_CPUTIME_ID);
+   double start = now_ms(), el = 0;
    do {
+      const double before = el;
       submit_wait(t, cmd);
       if (per_frame)
          per_frame(t, data);
       frames++;
       el = now_ms() - start;
+      ps_add(&wall, el - before);
    } while (el < budget_ms || frames < 3);
+   const double cpu_ms = (ps_clock_ms(CLOCK_PROCESS_CPUTIME_ID) - cpu0) / frames;
    const double ms = el / frames;
    printf("BENCH workload_perf case=%s ms=%.3f us_op=%.2f fps=%.1f ops=%d "
           "frames=%ld\n",
           name, ms, ms * 1000.0 / ops, 1000.0 / ms, ops, frames);
+   const double gpu_ms = ps_gpu_ms(&gpu, cmd, budget_ms < 100 ? budget_ms : 100);
+   printf("SPLIT workload_perf case=%s", name);
+   ps_print_split(&wall, cpu_ms, gpu_ms, gpu.why);
    return ms;
 }
 
@@ -936,6 +950,9 @@ bc_level(const char *icd)
           "device_ms=%.1f create_ms=%.1f record_ms=%.1f gpu_wait_ms=%.1f\n",
           total, total * 1000.0 / nf, 1000.0 / total, nf, device_ms, create_ms,
           record_ms, total - create_ms - record_ms);
+   /* One cold upload, never repeated: gpu_wait_ms above is wall time. */
+   printf("SPLIT workload_perf case=bc_level gpu_ms=unavailable:one_cold_upload "
+          "fps_1low=unavailable:one_cold_upload\n");
    for (int i = 0; i < nf; i++)
       xDestroyImage(t.dev, img[i], NULL);
    teardown(&t);
@@ -965,6 +982,7 @@ main(int argc, char **argv)
    struct dx7 t;
    dx7_init(&t, argv[1], NULL);
    load_x(&t);
+   ps_gpu_init(&gpu, gipa, t.inst, t.phys, t.dev, t.queue);
    printf("workload_perf device=%s gs=%d xfb=%d cond=%d pg=%d cbc=%d/%d a2one=%d "
           "sshade=%d\n",
           t.props.deviceName, t.feats.geometryShader, has_xfb, has_cond, has_pg,

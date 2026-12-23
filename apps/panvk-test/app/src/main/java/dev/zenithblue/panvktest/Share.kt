@@ -374,6 +374,7 @@ fun buildUploadRecord(
     putText("gpu_id", gpu?.opt("gpuId"))
     putText("arch", gpu?.opt("arch"))
     val glExtra = JSONObject()
+    if (manifest.optString("mode") == "quick") glExtra.put("mode", "quick")
     putText("glVendor", gpu?.opt("glVendor"), target = glExtra)
     putText("glVersion", gpu?.opt("glVersion"), target = glExtra)
     // Compliance verdicts (full item lists stay in the zip: vulkan-info.json, <run>/compliance.json).

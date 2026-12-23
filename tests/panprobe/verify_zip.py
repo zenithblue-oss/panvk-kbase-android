@@ -87,7 +87,12 @@ def main(argv):
     counts = {}
     for r in summary.get("results", []):
         counts[r.get("status")] = counts.get(r.get("status"), 0) + 1
-    print(f"run {run}: {len(summary.get('results', []))} tests {counts}")
+    # Added later: zips of older app versions have no mode, and those were all full runs.
+    mode = summary.get("mode", "full")
+    check(mode in {"quick", "full"}, f"summary.json: mode {mode!r}")
+    check(manifest.get("mode", "full") == mode, "summary.json and manifest.json mode differ")
+    unreliable = {r["name"]: r["unreliable"] for r in summary.get("results", []) if r.get("unreliable")}
+    print(f"run {run}: mode={mode} {len(summary.get('results', []))} tests {counts} unreliable={unreliable}")
     return report(errs)
 
 

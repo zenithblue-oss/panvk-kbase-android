@@ -877,17 +877,20 @@ main(int argc, char **argv)
    else
       F("zones: arena at %p is not well below mmap(NULL) at %p", (void *)arena, g);
 
+   const unsigned n = getenv("PT_QUICK") ? 2000 : 10000;
+   if (n != 10000)
+      printf("QUICK sparse_alias skipped: 4 of 5 rebinds\n");
    check_alias();
-   churn_test(EXACT, TILE, 10000);
-   churn_test(NEAR, TILE, 10000);
-   churn_test(MIX, TILE, 10000);
-   churn_test(KBASE_OTHER, TILE, 10000);
+   churn_test(EXACT, TILE, n);
+   churn_test(NEAR, TILE, n);
+   churn_test(MIX, TILE, n);
+   churn_test(KBASE_OTHER, TILE, n);
    if (control)
-      churn_test(KBASE_SAME, TILE, 10000);
-   churn_test(EXACT, MIB, full ? 10000 : 2000);
-   churn_test(MIX, MIB, full ? 10000 : 2000);
+      churn_test(KBASE_SAME, TILE, n);
+   churn_test(EXACT, MIB, full ? 10000 : n / 5);
+   churn_test(MIX, MIB, full ? 10000 : n / 5);
    if (!control) {
-      check_neighbours(10000);
+      check_neighbours(n);
       check_count(full ? 200000 : 8192);
    }
    if (gpu_dead)

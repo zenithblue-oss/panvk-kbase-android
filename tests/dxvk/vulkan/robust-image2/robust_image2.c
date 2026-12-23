@@ -1195,7 +1195,10 @@ main(int argc, char **argv)
       run_variant(&t, "r32ui_nofmt", VK_FORMAT_R32_UINT, ri2_r32ui_nofmt_spv, sizeof(ri2_r32ui_nofmt_spv), &passes, &fails);
       run_variant(&t, "rgba8_nofmt", VK_FORMAT_R8G8B8A8_UNORM, ri2_rgba8_nofmt_spv, sizeof(ri2_rgba8_nofmt_spv), &passes, &fails);
    }
-   bench(&t);
+   if (getenv("PT_QUICK"))
+      printf("QUICK robust_image_access2 skipped: the 4096x4096 load benchmark\n");
+   else
+      bench(&t);
 
    if (fails > 0) {
       printf("BENCH failed=%d:", fails);

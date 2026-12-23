@@ -33,6 +33,7 @@ add_vk_test(bc_decode tests/dxvk/vulkan/bc/bc_decode.c)
 add_vk_test(bc_perf device/bc-perf.c)
 add_vk_test(tess_perf device/tess-perf.c)
 add_vk_test(workload_perf device/workload-perf.c)
+add_vk_test(wait_latency device/wait-latency.c)
 add_vk_test(geometry tests/dxvk/vulkan/geometry/geometry.c)
 add_vk_test(tessellation tests/dxvk/vulkan/tessellation/tessellation.c)
 add_vk_test(xfb tests/dxvk/vulkan/xfb/xfb.c)
@@ -99,7 +100,8 @@ target_compile_options(panvktest PRIVATE -w -O2 -fvisibility=default)
 target_compile_definitions(panvktest PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
 target_include_directories(panvktest PRIVATE
     "${VULKAN_INCLUDE_DIR}"
-    "${REPO_ROOT}/tests/dxvk/vulkan/clip-cull")
+    "${REPO_ROOT}/tests/dxvk/vulkan/clip-cull"
+    "${REPO_ROOT}/device")
 target_link_libraries(panvktest PRIVATE android log dl m)
 
 # Executable runner packaged as libpt_runner.so

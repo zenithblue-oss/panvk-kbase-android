@@ -18,11 +18,12 @@ import java.security.MessageDigest
  * passes, restored after the last); it loads the driver once per process, so a value the driver caches per process
  * (not per instance or device) keeps its first-pass value in that one test.
  * Keys must look like PANVK_*, MESA_* or PAN_* (as for --es env); others are dropped.
+ * "quick": true in a pass runs it with the short budgets of quick mode (PerfRules.kt) and marks its results.
  * No file, a bad file or no passes = one "defaults" pass without env, which runs exactly like scenario 2.
  * Overrides (first found wins, whole file): --es env_ab <path>, <external files>/env-ab.json,
  * /data/local/tmp/panprobe-env-ab.json (Firebase --other-files can push there).
  */
-data class EnvPass(val index: Int, val count: Int, val name: String, val env: List<String>, val tests: String?)
+data class EnvPass(val index: Int, val count: Int, val name: String, val env: List<String>, val tests: String?, val quick: Boolean = false)
 
 object EnvPasses {
     private val KEY = Regex("(PANVK|MESA|PAN)_[A-Za-z0-9_]*")
@@ -46,7 +47,7 @@ object EnvPasses {
             if (text.isNotBlank()) Log.w("PanProbe", "PANPROBE_ENVAB bad file: $e")
             null
         } ?: JSONArray()
-        data class Raw(val name: String, val env: List<String>, val tests: String?)
+        data class Raw(val name: String, val env: List<String>, val tests: String?, val quick: Boolean)
         val raw = ArrayList<Raw>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -58,14 +59,15 @@ object EnvPasses {
                     else if (!k.startsWith("#")) Log.w("PanProbe", "PANPROBE_ENVAB pass=$name rejected key=$k")
                 }
             }
-            raw += Raw(name, env.sorted(), o.optString("tests", "").trim().ifEmpty { null })
+            raw += Raw(name, env.sorted(), o.optString("tests", "").trim().ifEmpty { null }, o.optBoolean("quick", false))
         }
-        if (raw.isEmpty()) raw += Raw("defaults", emptyList(), null)
-        return raw.mapIndexed { i, r -> EnvPass(i + 1, raw.size, r.name, r.env, r.tests) }
+        if (raw.isEmpty()) raw += Raw("defaults", emptyList(), null, false)
+        return raw.mapIndexed { i, r -> EnvPass(i + 1, raw.size, r.name, r.env, r.tests, r.quick) }
     }
 
     fun toJson(p: EnvPass, source: String): JSONObject = JSONObject().put("name", p.name).put("index", p.index)
         .put("count", p.count).put("env", JSONArray(p.env)).put("tests", p.tests ?: "all").put("source", source)
+        .apply { if (p.quick) put("quick", true) }
 
     private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 }

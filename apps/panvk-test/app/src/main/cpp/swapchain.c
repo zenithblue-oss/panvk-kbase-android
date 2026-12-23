@@ -16,22 +16,24 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "clip_cull_spv.h"
+#include "perf-stats.h"
 
 #define FRAMES 2
 #define MAX_IMG 16
 #define WAIT_NS 2000000000ull
 #define LOG_TAG "PanVKSwap"
 
-/* Phase tracker (watchdog thread) + cached ICD. Nothing else is process-global. */
+/* Phase tracker (watchdog thread). */
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static char g_phase[64] = "idle";
 static struct timespec g_t0;
 static volatile int g_done = 1;
 static int g_t0_ready;
-static void *g_icd;
 
 static void
 set_phase(const char *name)
@@ -73,6 +75,7 @@ struct Images {
 
 struct Ctx {
     FILE *log;
+    void *icd;
     ANativeWindow *win;
     int failed;
     int timed_out;
@@ -227,6 +230,81 @@ ms_since(const struct timespec *a)
 
 static double g_present_ms;
 static int g_presents;
+static struct ps_samples g_frames;
+static double g_low1_ms;
+
+/* Mesa PanVK copies each frame to the window on a thread of its own, so
+ * ms_present (time inside vkQueuePresentKHR) misses that cost. The driver can
+ * log it (PANVK_FPS_LOG, read once per process at the first present): averages
+ * since that present. The interval set here is an hour, so the driver writes
+ * only when a swapchain is destroyed and never inside a timed present. A log
+ * the user has set is used as it is. */
+static char g_post_log[512];
+static long g_post_start; /* log size when this run started */
+
+/* Frames and summed lock, copy and queue ms at the last look, per driver.
+ * shortcut: 8 driver files per app start, make it a list if more get imported. */
+static struct {
+    void *icd;
+    double sum[4];
+} g_post[8];
+
+static void
+post_log_start(const char *test_log)
+{
+    const char *slash = strrchr(test_log, '/');
+    struct stat st;
+    if (!g_post_log[0]) {
+        const char *set = getenv("PANVK_FPS_LOG");
+        if (set) {
+            snprintf(g_post_log, sizeof g_post_log, "%s", set);
+        } else {
+            snprintf(g_post_log, sizeof g_post_log, "%.*s/../present-post.txt",
+                     slash ? (int)(slash - test_log) : 1, slash ? test_log : ".");
+            unlink(g_post_log);
+            setenv("PANVK_FPS_LOG", g_post_log, 1);
+            setenv("PANVK_FPS_LOG_MS", "3600000", 1);
+        }
+    }
+    g_post_start = stat(g_post_log, &st) ? 0 : (long)st.st_size;
+}
+
+/* Average lock, copy and queue ms of the frames since the last call for this
+ * driver. 0 when the driver has logged nothing new in this run. */
+static int
+post_since(void *icd, double ms[3])
+{
+    char line[512];
+    double now[4] = {0};
+    int i, k = 0, found = 0;
+    FILE *f = fopen(g_post_log, "r");
+    if (!f)
+        return 0;
+    while (k < 7 && g_post[k].icd && g_post[k].icd != icd)
+        k++;
+    fseek(f, g_post_start, SEEK_SET);
+    while (fgets(line, sizeof line, f)) {
+        double n, v[3];
+        const char *total = strstr(line, " total=");
+        const char *post = strstr(line, " post_lock_ms=");
+        if (total && post && sscanf(total, " total=%lf", &n) == 1 &&
+            sscanf(post, " post_lock_ms=%lf post_copy_ms=%lf post_queue_ms=%lf",
+                   &v[0], &v[1], &v[2]) == 3) {
+            now[0] = n;
+            for (i = 0; i < 3; i++)
+                now[i + 1] = n * v[i];
+            found = 1;
+        }
+    }
+    fclose(f);
+    if (!found || now[0] <= g_post[k].sum[0])
+        return 0;
+    for (i = 0; i < 3; i++)
+        ms[i] = (now[i + 1] - g_post[k].sum[i + 1]) / (now[0] - g_post[k].sum[0]);
+    g_post[k].icd = icd;
+    memcpy(g_post[k].sum, now, sizeof now);
+    return 1;
+}
 
 static double
 ms_exact(const struct timespec *a)
@@ -406,16 +484,26 @@ static int
 open_icd(struct Ctx *c, const char *path)
 {
     PFN_vkGetInstanceProcAddr gipa;
-    if (!g_icd) {
-        g_icd = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        if (!g_icd)
-            return fail(c, "dlopen", errno ? (VkResult)errno : -1);
-    }
-    gipa = (PFN_vkGetInstanceProcAddr)dlsym(g_icd, "vk_icdGetInstanceProcAddr");
+    struct stat want, got;
+    Dl_info di;
+    /* Never closed: a driver can leave threads behind. The same file gives the
+     * same handle again, another file loads next to the drivers before it. */
+    c->icd = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!c->icd)
+        return fail(c, "dlopen", errno ? (VkResult)errno : -1);
+    gipa = (PFN_vkGetInstanceProcAddr)dlsym(c->icd, "vk_icdGetInstanceProcAddr");
     if (!gipa)
-        gipa = (PFN_vkGetInstanceProcAddr)dlsym(g_icd, "vkGetInstanceProcAddr");
+        gipa = (PFN_vkGetInstanceProcAddr)dlsym(c->icd, "vkGetInstanceProcAddr");
     if (!gipa)
         return fail(c, "dlsym", -1);
+    if (dladdr((void *)gipa, &di) && di.dli_fname) {
+        lg(c, "DRIVER file=%s", di.dli_fname);
+        if (!stat(path, &want) && !stat(di.dli_fname, &got) &&
+            (want.st_ino != got.st_ino || want.st_dev != got.st_dev)) {
+            lg(c, "SKIP the linker gave %s, not the selected driver %s", di.dli_fname, path);
+            return 0;
+        }
+    }
     {
         PFN_vkCreateInstance create =
             (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance");
@@ -1074,13 +1162,18 @@ present_n(struct Ctx *c, int frames, int kind)
 {
     struct timespec a;
     int i;
-    double ms;
+    double ms, last = 0;
     clock_gettime(CLOCK_MONOTONIC, &a);
     g_present_ms = 0;
     g_presents = 0;
-    for (i = 0; i < frames; i++)
+    g_frames.n = 0;
+    for (i = 0; i < frames; i++) {
         if (!draw_frame(c, i))
             return 0;
+        ms = ms_exact(&a);
+        ps_add(&g_frames, ms - last);
+        last = ms;
+    }
     if (kind < 0)
         return 1;
     ms = ms_exact(&a);
@@ -1090,11 +1183,30 @@ present_n(struct Ctx *c, int frames, int kind)
     if (g_presents)
         lg(c, "BENCH present kind=%d w=%u h=%u presents=%d ms_present=%.3f", kind,
            c->sc.extent.width, c->sc.extent.height, g_presents, g_present_ms / g_presents);
+    ps_sort(&g_frames);
+    g_low1_ms = ps_low1_ms(&g_frames);
     if (kind == 0)
         lg(c, "PHASE present_main ms=%ld frames=%d", (long)(ms + 0.5), frames);
     else
         lg(c, "PHASE present_resized ms=%ld", (long)(ms + 0.5));
     return 1;
+}
+
+/* After the swapchain of present_n() is destroyed: that is when the driver logs
+ * its present thread. lock = wait for a window buffer, copy = CPU copy of the
+ * frame, queue = hand the buffer to the compositor. */
+static void
+present_split(struct Ctx *c, int kind)
+{
+    const char *why = "no_present_log_from_this_driver";
+    double ms[3] = {-1, -1, -1};
+    char b[5][64];
+    post_since(c->icd, ms);
+    lg(c, "SPLIT swapchain_lifecycle kind=%d post_lock_ms=%s post_copy_ms=%s "
+          "post_queue_ms=%s gpu_ms=unavailable:not_measured low1_ms=%s fps_1low=%s",
+       kind, ps_fmt(b[0], ms[0], why), ps_fmt(b[1], ms[1], why), ps_fmt(b[2], ms[2], why),
+       ps_fmt(b[3], g_low1_ms, "under_100_frames"),
+       ps_fmt(b[4], g_low1_ms > 0 ? 1000.0 / g_low1_ms : -1, "under_100_frames"));
 }
 
 static int
@@ -1133,12 +1245,12 @@ do_resize(struct Ctx *c)
 }
 
 static int
-phase_cycle(struct Ctx *c)
+phase_cycle(struct Ctx *c, int cycles)
 {
     struct timespec a;
     int n;
     clock_gettime(CLOCK_MONOTONIC, &a);
-    for (n = 0; n < 10; n++) {
+    for (n = 0; n < cycles; n++) {
         char name[32];
         snprintf(name, sizeof name, "cycle_%d_create", n);
         set_phase(name);
@@ -1158,29 +1270,34 @@ phase_cycle(struct Ctx *c)
 }
 
 static int
-run(struct Ctx *c, const char *driver)
+run(struct Ctx *c, const char *driver, int quick)
 {
     struct timespec a;
     if (!init_all(c, driver))
         return 0;
+    if (quick)
+        lg(c, "QUICK swapchain_lifecycle skipped: 200 of 300 frames, 80 of 120 "
+              "resized frames, 6 of 10 cycles");
     set_phase("create_swapchain");
     if (!sc_fill(c, VK_NULL_HANDLE, &c->sc, 1))
         return 0;
     set_phase("present_main");
-    if (!present_n(c, 300, 0))
+    if (!present_n(c, quick ? 100 : 300, 0))
         return 0;
     set_phase("resize");
     if (!do_resize(c))
         return 0;
+    present_split(c, 0);
     set_phase("present_resized");
-    if (!present_n(c, 120, 1))
+    if (!present_n(c, quick ? 40 : 120, 1))
         return 0;
     set_phase("destroy");
     clock_gettime(CLOCK_MONOTONIC, &a);
     if (!idle_destroy_swap(c))
         return 0;
     lg(c, "PHASE destroy ms=%ld", ms_since(&a));
-    if (!phase_cycle(c))
+    present_split(c, 1);
+    if (!phase_cycle(c, quick ? 4 : 10))
         return 0;
     set_phase("teardown");
     clock_gettime(CLOCK_MONOTONIC, &a);
@@ -1220,7 +1337,7 @@ Java_dev_zenithblue_panvktest_Native_swapchainPhase(JNIEnv *env, jclass cls)
 JNIEXPORT jstring JNICALL
 Java_dev_zenithblue_panvktest_Native_swapchainTest(JNIEnv *env, jclass cls,
                                                    jstring j_driver, jobject surface,
-                                                   jstring j_log)
+                                                   jstring j_log, jboolean quick)
 {
     struct Ctx c;
     const char *driver = NULL, *log_path = NULL;
@@ -1248,10 +1365,15 @@ Java_dev_zenithblue_panvktest_Native_swapchainTest(JNIEnv *env, jclass cls,
         fail(&c, "ANativeWindow_fromSurface", -1);
         goto out;
     }
-    passed = run(&c, driver);
+    post_log_start(log_path);
+    passed = run(&c, driver, quick);
 out:
     if (!passed)
         shutdown(&c);
+    if (c.icd) {
+        double rest[3];
+        post_since(c.icd, rest); /* the next run starts after these frames */
+    }
     if (c.log) {
         fclose(c.log);
         c.log = NULL;
