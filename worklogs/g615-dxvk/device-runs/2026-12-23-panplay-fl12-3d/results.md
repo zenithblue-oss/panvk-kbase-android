@@ -144,6 +144,25 @@ Exe `2fb19140` reads twice, calls `Map` and reads a third time, waits 100 ms, ca
 not decide the question either: the first two reads come right after each other, so a GPU write that lands between the second and
 the third read also counts as `cache`. The 64 printed words fill four whole, aligned 64-byte blocks, all with the old value 0.
 
+## v11: driver with patches up to 0015
+
+2026-12-24, 00:07 to 00:16, Mali-G615 MC6, driver sha256 `85a9d4f4`, vkd3d-proton 3.0.1-452 from the APK (`d3d12core.dll`
+`f797ee7d`). One run of 25 s each. No GPU reset, hang or lost device.
+
+Direct tests: `fl12_0_exec` 60 of 60, now with `no_attachments.empty_scissor`, and `fl12_1_exec` 46 of 46. With
+`PANVK_CSF_DRAW_AREA=0`, `fl12_0_exec` has 59 of 60; only `empty_scissor` fails, at draw 9, as expected.
+
+| Scene | Result | Voxelize | GPU time | fps | First frame |
+|---|---|---|---|---|---|
+| `fl12_1` | **FAIL**, `rov` 272 of 65536 pixels wrong, `voxels` 6 of 6 pass | 2.254 ms | 9.24 ms | 97.5 | 4 s |
+| `fl12_1`, `PANVK_CSF_DRAW_AREA=0` | **FAIL**, `voxels` 1 of 6 wrong (538 missing, 12835 extra), `rov` passes | 2620.545 ms | 2628.85 ms | 1.0 | 9 s |
+| `fl12_0` | **FAIL**, `typed_uav_load` 6 of 6 wrong (2576, 2448, 656, 1680, 16, 192), `tiles` passes | - | 5.82 ms | 121.2 | 1 s |
+
+- The `rov` check failed for the first time on v11, in the run with the draw area patch on. The count is a multiple of 16, as in the
+  other wrong readbacks, so it can be the same open readback problem. An ordering fault from the patch is not ruled out.
+- Not run: `12_0 stale`, 12_0 with the patched vkd3d-proton, and vkd3d-proton 3.2. They need files inside the test app, and `run-as`
+  does not work on this phone: `couldn't set SELinux security context 'default:targetSdkVersion=28:fromRunAs': Permission denied`.
+
 ## v9: Bindless Sponza
 
 Downloaded, run and deleted with the buttons in PanPlay, with driver `7552a352`. The download took 103 s with unpacking, and the
@@ -181,5 +200,5 @@ The highest created level is 12_1. The same list is on the screen (`v9-fl12_2-1.
 ## Open points
 
 - `fl12_0` on v9 and v11 and `fl12_1` on v11: stale CPU cache or late GPU write, see above.
-- `no_attachments.empty_scissor` on v9.
-- The driver with patches 0011, 0012 and 0014 has not run on v11, where voxelizing takes 2.7 s without them.
+- `no_attachments.empty_scissor` on v9 (passes on v11 with 0015).
+- `rov` in `fl12_1` on v11 with the draw area patch: 272 wrong pixels in the only run. Readback or ordering.
