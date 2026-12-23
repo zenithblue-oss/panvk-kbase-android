@@ -158,10 +158,9 @@ class ContainerCheckTest {
     @Test fun runExeMakesTheContainerFirst() {
         val src = File("src/main/java/dev/zenithblue/panvklauncher/Containers.kt").readText()
         val body = src.substringAfter("fun runExe(").substringBefore("\n    }\n")
-        val setup = body.indexOf("setup(ctx, onLine = onLine).onFailure")
-        assertTrue(setup >= 0)
-        for (later in listOf("\"container", "applyGamePrefs(", "swapDdraw(", "needsHlslFix(", "ensureFo4Registry(", "run(ctx,"))
-            assertTrue(later, body.indexOf(later) > setup)
+        val setup = body.indexOf("val why = preparePrefix(ctx, onLine)")
+        assertTrue(setup >= 0 && body.indexOf("runExeHere(") > setup)
+        for (later in listOf("\"container", "applyGamePrefs(", "swapDdraw(", "needsHlslFix(", "ensureFo4Registry(")) assertFalse(later, later in body)
     }
 
     /** An older version of PanPlay left no mark when its first setup was interrupted. */

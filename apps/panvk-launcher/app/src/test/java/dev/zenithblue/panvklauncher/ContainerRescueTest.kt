@@ -252,6 +252,23 @@ class ContainerRescueTest {
         assertEquals(msg, 1, Files.walk(files.toPath()).use { s -> s.filter { it.fileName.toString() == "save.dat" }.count() }.toInt())
     }
 
+    /** ProtonPrefix.moveOwnUsers() can put such a folder into a container whose setup was interrupted. */
+    @Test fun movedUsersFoldersAreNeverDeletedAndComeAlong() {
+        val own = "${ProtonPrefix.USERS_FROM}10.0-4/xuser/own.dat"
+        setup(wineWorks = false)
+        assertEquals(State.UNUSED, state().state)
+        put("containers/10.0-4/$drive/users/xuser/own.dat", "own")
+        ProtonPrefix.moveOwnUsers(files, File(files, "containers/10.0-4"))
+        assertThrows(IllegalStateException::class.java) { setup() } // never made again without the user
+        assertEquals("own", text(own))
+
+        usedContainer(reg)
+        put("container/$own", "own")
+        setup(Fix.RENEW)
+        checkRenewed("with a moved users folder")
+        assertEquals("own", text(own))
+    }
+
     @Test fun aKillAfterAnyRenameLosesNothingAndGoesOn() {
         for (step in 1..4) for (again in 1..4) {
             usedContainer(reg)

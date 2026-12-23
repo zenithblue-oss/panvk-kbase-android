@@ -43,6 +43,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ComponentChoice.migrate(this) // before any component update, also one by the game loop
         // Firebase Test Lab game loop: the harness screen instead of the launcher (GameLoop.kt).
         if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
         handleUploadEndpointIntent(intent)
@@ -124,8 +125,11 @@ object StorageAccess {
     }
 }
 
-/** Asked before a start. [canSkip]: also offers "Start anyway". [retry] repeats the start, true = without the update. */
-private class StartQuestion(val title: String, val text: String, val yes: String, val canSkip: Boolean, val retry: (Boolean) -> Unit)
+/** Asked before a start. [onSkip]: also offers "Start anyway". */
+private class StartQuestion(val title: String, val text: String, val yes: String, val onYes: () -> Unit, val onSkip: (() -> Unit)? = null)
+
+/** A start that needs a version which is not installed. [retry] gets the game as it is saved after the user's answer. */
+private class BlockedStart(val sc: Shortcut?, val problems: List<ComponentChoice.Problem>, val retry: (Shortcut?) -> Unit)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,6 +164,13 @@ fun LauncherApp(
     var lastComputedSha256 by remember { mutableStateOf<String?>(null) }
     var busyEntryType by remember { mutableStateOf<String?>(null) }
     var componentError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(ComponentInstall.task.revision) {
+        installedComponents = withContext(Dispatchers.IO) { ContentManager.list(context) }
+        drivers = DriverManager.getDrivers(context)
+    }
+    /** A start that was refused because a chosen version is missing. */
+    var blocked by remember { mutableStateOf<BlockedStart?>(null) }
+    var startError by remember { mutableStateOf<String?>(null) }
     val logs = remember { mutableStateListOf<String>() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
@@ -263,12 +274,12 @@ fun LauncherApp(
      * Lets the container follow its Proton, then calls [retry]: with true to start, with false when the update failed, so
      * that [canStart] asks at once. Any other reason not to start is shown.
      */
-    fun updateThen(confirmed: Boolean, retry: (Boolean) -> Unit) {
+    fun updateThen(confirmed: Boolean, game: Map<String, String>, retry: (Boolean) -> Unit) {
         if (!wineIdle()) return
         isWineRunning = true
         scope.launch(Dispatchers.IO) {
-            val why = ContainerManager.followProton(context, confirmed) { postLog(it) }
-            val failed = ContainerManager.updateFailed(context)
+            val why = ContainerManager.followProton(context, game, confirmed) { postLog(it) }
+            val failed = ContainerManager.updateFailed(context, game)
             mainHandler.post {
                 isWineRunning = ContainerManager.isRunning()
                 if (why == null) retry(!failed) else {
@@ -280,29 +291,60 @@ fun LauncherApp(
     }
 
     /**
-     * [wineIdle], and the container's Proton is usable. Else a dialog offers to install one, or asks before another one
-     * replaces the user's own, or what to do after a failed update. [retry] repeats the start; it gets the new [anyway],
+     * [wineIdle], and the Proton of this start is ready. Else a dialog offers to install PanPlay's one, or asks what to do after
+     * a failed update. [game]: the game's component versions. [retry] repeats the start; it gets the new [anyway],
      * true = start without the update and do not ask.
      */
-    fun canStart(anyway: Boolean, retry: (Boolean) -> Unit): Boolean {
+    fun canStart(anyway: Boolean, game: Map<String, String>, retry: (Boolean) -> Unit): Boolean {
         if (!wineIdle()) return false
-        noProton = ContainerManager.needsProton(context)
+        noProton = ContainerManager.needsProton(context, game)
         if (noProton) return false
-        val own = ContainerManager.replacesOwn(context)
-        question = when {
-            own != null -> StartQuestion("Your Proton cannot be used", own, "Continue", false, retry)
-            !anyway && ContainerManager.updateFailed(context) ->
-                StartQuestion("Windows files are not up to date", ContainerManager.UPDATE_FAILED, "Try again", true, retry)
-            else -> null
+        if (anyway) return true
+        if (ContainerManager.updateFailed(context, game)) {
+            question = StartQuestion("Windows files are not up to date", ContainerManager.UPDATE_FAILED, "Try again",
+                onYes = { updateThen(true, game, retry) }, onSkip = { retry(true) })
+            return false
         }
-        if (question != null) return false
-        if (anyway || !ContainerManager.updatePending(context)) return true
-        updateThen(false, retry)
+        if (!ContainerManager.updatePending(context, game)) return true
+        updateThen(false, game, retry)
         return false
     }
 
-    fun runWineArgs(args: List<String>, anyway: Boolean = false) {
-        if (!canStart(anyway) { runWineArgs(args, it) }) return
+    /**
+     * Runs [start] when everything is installed that a start of [exe] uses, else asks; [retry] is the start with what the user
+     * chose. Also asks before the first start with another Proton, because not everything comes along.
+     */
+    fun whenUsable(sc: Shortcut?, exe: String?, retry: (Shortcut?) -> Unit, start: () -> Unit) {
+        scope.launch {
+            val opts = sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()
+            if (withContext(Dispatchers.IO) { ContainerManager.hasOwnUsers(context, opts.components) }) {
+                question = StartQuestion("This Proton has its own user files",
+                    "Its Windows files have a users folder of their own, maybe also with saves, so PanPlay cannot use the shared one.\n\n" +
+                        "PanPlay can move that folder into the Wine container, as \"${ProtonPrefix.USERS_FROM}\" and the Proton version, and then use the " +
+                        "shared folder C:\\users. Nothing is deleted. In Settings you can open the Wine container in the file manager.",
+                    "Move and continue", onYes = {
+                        scope.launch {
+                            val why = withContext(Dispatchers.IO) { runCatching { ContainerManager.moveOwnUsers(context, opts.components) }.exceptionOrNull() }
+                            if (why == null) whenUsable(sc, exe, retry, start) else {
+                                addLog("The folder was not moved: ${why.message}")
+                                android.widget.Toast.makeText(context, "The folder was not moved: ${why.message}", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    })
+                return@launch
+            }
+            val (problems, notice) = withContext(Dispatchers.IO) {
+                ComponentChoice.problems(context, opts, exe?.let { ShortcutStore.findExeIn(it) ?: it }) to ContainerManager.newPrefixNotice(context, opts.components)
+            }
+            if (problems.isNotEmpty()) {
+                problems.forEach { addLog(it.text) }
+                blocked = BlockedStart(sc, problems, retry)
+            } else if (notice != null) question = StartQuestion("First start with another Proton", notice, "Continue", onYes = { if (wineIdle()) start() })
+            else if (wineIdle()) start() // asked again: something else may have started meanwhile
+        }
+    }
+
+    fun startWineArgs(args: List<String>) {
         isWineRunning = true
         runningName = "wine " + args.joinToString(" ")
         scope.launch(Dispatchers.IO) {
@@ -321,8 +363,12 @@ fun LauncherApp(
         }
     }
 
-    fun importReg(uri: android.net.Uri, anyway: Boolean = false) {
-        if (!canStart(anyway) { importReg(uri, it) }) return
+    fun runWineArgs(args: List<String>, anyway: Boolean = false) {
+        if (!canStart(anyway, emptyMap()) { runWineArgs(args, it) }) return
+        whenUsable(null, null, { runWineArgs(args, anyway) }) { startWineArgs(args) }
+    }
+
+    fun startImportReg(uri: android.net.Uri) {
         isWineRunning = true
         runningName = "wine reg import"
         scope.launch(Dispatchers.IO) {
@@ -336,8 +382,16 @@ fun LauncherApp(
         }
     }
 
-    fun runWineExe(exePath: String, sc: Shortcut? = null, anyway: Boolean = false) {
-        if (!canStart(anyway) { runWineExe(exePath, sc, it) }) return
+    fun importReg(uri: android.net.Uri, anyway: Boolean = false) {
+        if (!canStart(anyway, emptyMap()) { importReg(uri, it) }) return
+        whenUsable(null, null, { importReg(uri, anyway) }) { startImportReg(uri) }
+    }
+
+    fun startWineExe(exePath: String, sc: Shortcut?) {
+        sc?.let { BuiltinTests.driverWarning(it, DriverManager.chosen(context, drivers, it.driver) ?: selectedDriver) }?.let {
+            addLog(it)
+            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+        }
         isWineRunning = true
         runningName = sc?.name ?: File(exePath).nameWithoutExtension
         scope.launch(Dispatchers.IO) {
@@ -398,8 +452,12 @@ fun LauncherApp(
         }
     }
 
-    fun runExplorer(anyway: Boolean = false) {
-        if (!canStart(anyway) { runExplorer(it) }) return
+    fun runWineExe(exePath: String, sc: Shortcut? = null, anyway: Boolean = false) {
+        if (!canStart(anyway, sc?.components ?: emptyMap()) { runWineExe(exePath, sc, it) }) return
+        whenUsable(sc, exePath, { runWineExe(exePath, it, anyway) }) { startWineExe(exePath, sc) }
+    }
+
+    fun startExplorer() {
         isWineRunning = true
         runningName = "Wine Explorer"
         scope.launch(Dispatchers.IO) {
@@ -416,6 +474,11 @@ fun LauncherApp(
                 }
             }
         }
+    }
+
+    fun runExplorer(anyway: Boolean = false) {
+        if (!canStart(anyway, emptyMap()) { runExplorer(it) }) return
+        whenUsable(null, null, { runExplorer(anyway) }) { startExplorer() }
     }
 
     fun stopWine() {
@@ -505,7 +568,7 @@ fun LauncherApp(
                 exePickerLauncher.launch(arrayOf("*/*"))
             } else if (path.startsWith("__SC__:")) {
                 ShortcutStore.find(context, path.removePrefix("__SC__:"))?.let {
-                    runWineExe(ShortcutStore.resolveExe(context, it.exe), it)
+                    runWineExe(ShortcutStore.resolveExe(context, it.exe, it.components), it)
                 }
             } else {
                 runWineExe(path)
@@ -612,7 +675,7 @@ fun LauncherApp(
         }
     }
 
-    fun runShortcut(sc: Shortcut, anyway: Boolean = false) = runExeWithPermission(ShortcutStore.resolveExe(context, sc.exe), sc, anyway)
+    fun runShortcut(sc: Shortcut, anyway: Boolean = false) = runExeWithPermission(ShortcutStore.resolveExe(context, sc.exe, sc.components), sc, anyway)
 
     // adb / script: LAUNCH_SHORTCUT intent extra (debug builds). Waits for container setup + idle Wine.
     val shortcutReq = ShortcutRequests.pending.value
@@ -631,6 +694,14 @@ fun LauncherApp(
         if (uri != null) importReg(uri)
     }
 
+    /** Makes [id] the driver for all games, unless a game runs. */
+    fun selectDriver(id: String): Boolean {
+        val ok = ContainerManager.whenIdle(context.filesDir) { DriverManager.setSelectedDriverId(context, id) } != null
+        if (ok) selectedDriverId = DriverManager.getSelectedDriverId(context)
+        else android.widget.Toast.makeText(context, BUSY_TEXT, android.widget.Toast.LENGTH_LONG).show()
+        return ok
+    }
+
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -642,8 +713,7 @@ fun LauncherApp(
                     val result = DriverManager.importDriver(context, uri)
                     result.onSuccess { imported ->
                         drivers = DriverManager.getDrivers(context)
-                        selectedDriverId = imported.id
-                        DriverManager.setSelectedDriverId(context, imported.id)
+                        selectDriver(imported.id)
                         addLog("Imported driver: ${imported.name} (${imported.version})")
                     }.onFailure { err ->
                         addLog("Import failed: ${err.message}")
@@ -716,16 +786,15 @@ fun LauncherApp(
             }
             addLog("Downloading ${entry.name}...")
             componentProgressText = "Downloading 0.0 MB..."
+            var total = -1L
             val (file, sha256) = ContentManager.download(
                 context = context,
                 url = entry.url,
                 expectedSha256 = entry.sha256,
-                onProgress = { bytes ->
-                    val mb = bytes.toDouble() / (1024.0 * 1024.0)
-                    componentProgressText = "Downloading %.1f MB...".format(Locale.US, mb)
-                }
+                onProgress = { bytes -> componentProgressText = "Downloading ${mib(bytes)}" + if (total > 0) " of ${mib(total)}" else "" },
+                onSize = { total = it }
             ).getOrElse { err ->
-                componentError = "Download failed: ${err.message}"
+                componentError = downloadError(err)
                 addLog("Download failed: ${err.message}")
                 return
             }
@@ -741,18 +810,14 @@ fun LauncherApp(
         }
         installResult.onSuccess { installed ->
             val updatedList = withContext(Dispatchers.IO) {
-                // Update: new version is in place, drop the superseded one(s).
-                if (st.status == ComponentStatus.UpdateAvailable && installed.type != "Proton") {
-                    ContentManager.superseded(st.installed, installed, "").forEach { ContentManager.delete(context, it) }
-                }
+                // Update: new version is in place, drop PanPlay's older builds that no game and no setting names.
+                if (installed.type != "Proton")
+                    ContentManager.superseded(st.installed, installed, "", ComponentChoice.usedVersions(context, installed.type)).forEach { ContentManager.delete(context, it) }
                 if (installed.type == "Proton") ContainerManager.updateProton(context) { postLog(it) }
                 ContentManager.list(context)
             }
             installedComponents = updatedList
             addLog("Installed component: ${installed.type}/${installed.versionName}")
-            if (installed.type == "VKD3D" && ContainerManager.isVkd3dEnabled(context)) withContext(Dispatchers.IO) {
-                ContainerManager.setVkd3dEnabled(context, true)?.let { addLog("vkd3d-proton: $it") }
-            }
         }.onFailure { err ->
             componentError = "Install failed: ${err.message}"
             addLog("Installation failed: ${err.message}")
@@ -779,6 +844,7 @@ fun LauncherApp(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             ContentManager.staging(context.filesDir) // deletes what a killed app left there
+            HttpLoad.cleanUp(context.cacheDir)
             ContentManager.list(context).forEach { ContentManager.ours(it) } // hashes files once, so that canStart need not
         }
         val prefs = context.getSharedPreferences("components", Context.MODE_PRIVATE)
@@ -838,12 +904,12 @@ fun LauncherApp(
             confirmButton = {
                 TextButton(onClick = {
                     question = null
-                    updateThen(true, q.retry)
+                    q.onYes()
                 }) { Text(q.yes) }
             },
             dismissButton = {
                 Row {
-                    if (q.canSkip) TextButton(onClick = { question = null; q.retry(true) }) { Text("Start anyway") }
+                    q.onSkip?.let { skip -> TextButton(onClick = { question = null; skip() }) { Text("Start anyway") } }
                     TextButton(onClick = { question = null }) { Text("Cancel") }
                 }
             }
@@ -853,7 +919,7 @@ fun LauncherApp(
     if (noProton) AlertDialog(
         onDismissRequest = { noProton = false },
         title = { Text("Wine is missing or damaged") },
-        text = { Text("Games need Wine (Proton). PanPlay can install it again. Your games, saves and settings stay.") },
+        text = { Text("Games need Wine (Proton). PanPlay can install it again. Your games, saves and settings stay. If you have another Proton, you can choose it on the Components page instead.") },
         confirmButton = {
             TextButton(onClick = {
                 noProton = false
@@ -863,6 +929,45 @@ fun LauncherApp(
         },
         dismissButton = { TextButton(onClick = { noProton = false }) { Text("Not now") } }
     )
+
+    blocked?.let { b ->
+        ComponentProblemDialog(b.problems, onDismiss = { blocked = null }, onUse = { picks ->
+            blocked = null
+            if (wineIdle()) scope.launch {
+                isComponentBusy = true
+                componentError = null
+                val game = try {
+                    // The user may have removed PanPlay's build: put it back first, from the APK or from its download.
+                    for (type in b.problems.map { it.type }.distinct().filter { (picks[it] ?: ComponentChoice.OWN) == ComponentChoice.OWN }) {
+                        val entry = ContentManager.CATALOG.firstOrNull { it.type == type } ?: continue
+                        val st = ContentManager.stateFor(entry, withContext(Dispatchers.IO) { ContentManager.list(context) })
+                        if (st.status == ComponentStatus.NotInstalled || st.status == ComponentStatus.Incomplete) installEntry(st)
+                    }
+                    withContext(Dispatchers.IO) { ComponentChoice.replace(context, b.sc, b.problems, picks) }
+                } catch (e: UserMessage) {
+                    // No start without our build: the DLLs of the missing version may still be in the prefix.
+                    startError = listOfNotNull(e.text, componentError).joinToString("\n\n")
+                    return@launch
+                } finally {
+                    isComponentBusy = false
+                    busyEntryType = null
+                    componentProgressText = null
+                }
+                selectedDriverId = DriverManager.getSelectedDriverId(context)
+                componentChoiceRev.intValue++
+                b.retry(game)
+            }
+        })
+    }
+
+    startError?.let {
+        AlertDialog(
+            onDismissRequest = { startError = null },
+            title = { Text("Not started") },
+            text = { Text(it) },
+            confirmButton = { TextButton(onClick = { startError = null }) { Text("OK") } }
+        )
+    }
 
     val wineBusy = isWineRunning || isSettingUp
     AppShell(
@@ -894,6 +999,7 @@ fun LauncherApp(
                 busyEntryType = busyEntryType,
                 progressText = updateText ?: componentProgressText,
                 errorText = componentError,
+                running = wineBusy,
                 onDismissError = { componentError = null },
                 onInstallLocalClick = { componentImportLauncher.launch(arrayOf("*/*")) },
                 onDownload = { st -> downloadComponent(st) },
@@ -905,15 +1011,16 @@ fun LauncherApp(
                 probeResult = probeResult,
                 isProbing = isProbing,
                 importing = importing,
-                onSelectDriver = { driver ->
-                    selectedDriverId = driver.id
-                    DriverManager.setSelectedDriverId(context, driver.id)
-                },
+                onSelectDriver = { driver -> selectDriver(driver.id) },
+                running = wineBusy,
+                missingDriver = selectedDriverId.takeIf { DriverManager.find(drivers, it) == null },
                 onImportClick = { importLauncher.launch(arrayOf("application/zip", "*/*")) },
                 onProbeClick = { runProbe(selectedDriver) },
                 onDeleteDriver = { driver ->
                     val driverName = driver.name
-                    if (DriverManager.deleteDriver(context, driver)) {
+                    val deleted = ContainerManager.whenIdle(context.filesDir) { DriverManager.deleteDriver(context, driver) }
+                    if (deleted == null) android.widget.Toast.makeText(context, BUSY_TEXT, android.widget.Toast.LENGTH_LONG).show()
+                    if (deleted == true) {
                         drivers = DriverManager.getDrivers(context)
                         if (selectedDriverId == driver.id) {
                             selectedDriverId = DriverManager.bundledId(context)
@@ -927,8 +1034,7 @@ fun LauncherApp(
                     val relId = rel?.let { DriverManager.releaseId(it) }
                     fun select() {
                         if (relId == null) return
-                        selectedDriverId = relId
-                        DriverManager.setSelectedDriverId(context, relId)
+                        selectDriver(relId)
                     }
                     DriverUpdateCard(
                         upd = driverUpdate,

@@ -110,7 +110,8 @@ fun GamesScreen(
 
     // Read-only own test programs bundled in the APK, extracted to files/games/builtin on first run.
     var builtin by remember { mutableStateOf(emptyList<Shortcut>()) }
-    LaunchedEffect(BindlessTest.revision) { builtin = withContext(Dispatchers.IO) { BuiltinTests.extract(ctx); BuiltinTests.list(ctx) } }
+    var builtinRev by remember { mutableStateOf(0) }
+    LaunchedEffect(BindlessTest.revision, builtinRev) { builtin = withContext(Dispatchers.IO) { BuiltinTests.extract(ctx); BuiltinTests.list(ctx) } }
 
     // Shortcuts written over adb have arch/icon = auto: resolve them here.
     LaunchedEffect(games) {
@@ -127,7 +128,7 @@ fun GamesScreen(
     LaunchedEffect(games) {
         missing = withContext(Dispatchers.IO) {
             if (!StorageAccess.granted(ctx)) emptySet()
-            else games.filter { !java.io.File(ShortcutStore.resolveExe(ctx, it.exe)).isFile }.map { it.id }.toSet()
+            else games.filter { !java.io.File(ShortcutStore.resolveExe(ctx, it.exe, it.components)).isFile }.map { it.id }.toSet()
         }
     }
     // Missing ones go last (stable sort), so "Show missing" reveals them in view instead of above the scroll anchor.
@@ -135,7 +136,7 @@ fun GamesScreen(
 
     // Games whose exe matches a controller preset (e.g. MiSide.exe) get that preset as their own editable file.
     LaunchedEffect(games) {
-        withContext(Dispatchers.IO) { games.forEach { ControllerConfig.attachPreset(ctx, it.id, ShortcutStore.resolveExe(ctx, it.exe)) } }
+        withContext(Dispatchers.IO) { games.forEach { ControllerConfig.attachPreset(ctx, it.id, ShortcutStore.resolveExe(ctx, it.exe, it.components)) } }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -190,7 +191,7 @@ fun GamesScreen(
                             GameCard(
                                 g = g, busy = busy, defaultResolution = defaultResolution,
                                 menuOpen = false, onOpenMenu = {}, onCloseMenu = {},
-                                onPlay = { onLaunch(g) }, onOptions = { launching = g }, onEdit = {}, onDuplicate = {}, onDelete = {},
+                                onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { launching = ShortcutStore.find(ctx, g.id) ?: g }, onEdit = {}, onDuplicate = {}, onDelete = {},
                                 readOnly = true
                             )
                         }
@@ -227,8 +228,8 @@ fun GamesScreen(
                 launching = null
                 // Resolution / driver picked on the card are saved on the game, then it starts.
                 scope.launch(Dispatchers.IO) {
-                    if (!BuiltinTests.isBuiltin(updated)) ShortcutStore.save(ctx, updated)
-                    withContext(Dispatchers.Main) { refresh(); onLaunch(updated) }
+                    ShortcutStore.save(ctx, updated)
+                    withContext(Dispatchers.Main) { refresh(); builtinRev++; onLaunch(updated) }
                 }
             }
         )
@@ -396,7 +397,8 @@ private fun ShortcutEditorSheet(
     var arch by remember { mutableStateOf(initial.arch) }
     var res by remember { mutableStateOf(initial.resolution) }
     var fps by remember { mutableStateOf(initial.fpsLimit) }
-    var driver by remember { mutableStateOf(DriverManager.find(ctx, drivers, initial.driver)?.id ?: "") }
+    var driver by remember { mutableStateOf(DriverManager.find(ctx, drivers, initial.driver)?.id ?: initial.driver) }
+    var components by remember { mutableStateOf(initial.components) }
     var importing by remember { mutableStateOf(false) }
     var detected by remember { mutableStateOf<String?>(null) }
     var editCtl by remember { mutableStateOf(false) }
@@ -413,7 +415,7 @@ private fun ShortcutEditorSheet(
     var layoutRef by remember { mutableStateOf(TouchLayouts.assignment(ctx, initial.id)) }
     val layoutOptions = remember(ctlRef) { TouchLayouts.options(ctx, initial.id, ctlRef) }
     if (editCtl) {
-        GameControllerEditor(initial.id, name.ifBlank { "this game" }, ShortcutStore.resolveExe(ctx, exe)) {
+        GameControllerEditor(initial.id, name.ifBlank { "this game" }, ShortcutStore.resolveExe(ctx, exe, components)) {
             editCtl = false; ctlRef = ControllerLibrary.assignment(ctx, initial.id); ctlRev++
         }
     }
@@ -421,7 +423,7 @@ private fun ShortcutEditorSheet(
     LaunchedEffect(exe) {
         // New executable: the previous one's architecture no longer applies.
         if (exe.trim() != initial.exe) arch = "auto"
-        detected = withContext(Dispatchers.IO) { PeInfo.arch(ShortcutStore.resolveExe(ctx, exe)) }
+        detected = withContext(Dispatchers.IO) { PeInfo.arch(ShortcutStore.resolveExe(ctx, exe, components)) }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -518,8 +520,9 @@ private fun ShortcutEditorSheet(
             FpsLimitField(fps) { fps = it }
             DropdownField(
                 "Driver",
-                listOf("" to "Launcher default") + drivers.map { it.id to it.label }, driver, { driver = it }
+                ComponentChoice.driverOptions("Launcher default", drivers, driver), driver, { driver = it }
             )
+            ComponentChoiceFields(components) { components = it }
             DropdownField("Controller config", ctlOptions, ctlRef, { ctlRef = it })
             OutlinedButton(
                 // Editor works on the saved assignment: apply the picked one first.
@@ -539,7 +542,7 @@ private fun ShortcutEditorSheet(
                         onSave(
                             initial.copy(
                                 name = n, exe = exe.trim(), args = args.trim(), env = ShortcutStore.parseEnv(env),
-                                arch = arch, resolution = res, driver = driver, fpsLimit = fps,
+                                arch = arch, resolution = res, driver = driver, fpsLimit = fps, components = components,
                                 // exe changed: re-extract icon
                                 icon = if (exe.trim() != initial.exe) "auto" else initial.icon
                             )

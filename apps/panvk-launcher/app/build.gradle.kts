@@ -121,6 +121,13 @@ val syncMainAssets = tasks.register<Sync>("syncMainAssets") {
         val m = LinkedHashMap(bundledDriver)
         m["id"] = "mesa-panvk-${bundledDriver["packageVersion"]}-git-$git"
         m["displayVersion"] = info.removePrefix("Mesa ")
+        // The update check (DriverUpdate) takes this as the installed version.
+        if (sha != pinnedSha) {
+            m["packageVersion"] = info.removePrefix("Mesa ").substringBefore(" (")
+            // These two describe the pinned build only.
+            m.remove("build")
+            m.remove("sourceCommit")
+        }
         m["driverVersion"] = info
         m["buildId"] = git
         m["description"] = (bundledDriver["description"] as String).replace(oldGit, git)

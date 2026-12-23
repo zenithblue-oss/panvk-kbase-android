@@ -1,5 +1,5 @@
 diff --git a/src/dxvk/hud/dxvk_hud.cpp b/src/dxvk/hud/dxvk_hud.cpp
-index 0ef6e85..30fc634 100644
+index 8ffe2d5..7292431 100644
 --- a/src/dxvk/hud/dxvk_hud.cpp
 +++ b/src/dxvk/hud/dxvk_hud.cpp
 @@ -9,7 +9,8 @@ namespace dxvk::hud {
@@ -12,10 +12,10 @@ index 0ef6e85..30fc634 100644
      // Retrieve and sanitize options
      m_options.scale = std::clamp(m_hudItems.getOption<float>("scale", 1.0f), 0.25f, 4.0f);
      m_options.opacity = std::clamp(m_hudItems.getOption<float>("opacity", 1.0f), 0.1f, 1.0f);
-@@ -37,6 +38,83 @@ namespace dxvk::hud {
+@@ -38,6 +39,83 @@ namespace dxvk::hud {
  
-   void Hud::update() {
-     m_hudItems.update();
+   void Hud::update(Presenter& presenter) {
+     m_hudItems.update(presenter);
 +    m_stats.update();
 +  }
 +
@@ -97,7 +97,7 @@ index 0ef6e85..30fc634 100644
  
  
 diff --git a/src/dxvk/hud/dxvk_hud.h b/src/dxvk/hud/dxvk_hud.h
-index 1b8f947..edc8bc4 100644
+index 307223b..003128a 100644
 --- a/src/dxvk/hud/dxvk_hud.h
 +++ b/src/dxvk/hud/dxvk_hud.h
 @@ -1,5 +1,8 @@

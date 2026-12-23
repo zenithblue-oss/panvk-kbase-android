@@ -30,6 +30,8 @@ data class Shortcut(
     val renderApi: String = RenderApi.AUTO, // RenderApi.AUTO | DXVK | VKD3D | WINED3D | OPENGL | VULKAN | CNC
     val present: String = "", // "" = global present path, else DisplayServer.PRESENT_DEFAULT | PRESENT_EGL
     val lastApi: String = "", // API the last run actually used (RenderApi.used), shown on the launch card
+    val components: Map<String, String> = emptyMap(), // component type -> version or ComponentChoice.OWN; absent = the global choice
+    val needsMesa: Int = 0, // built-in tests only, never stored: first Mesa version whose driver can pass
     val icon: String = "auto",
     val created: Long = System.currentTimeMillis(),
     val lastPlayed: Long = 0
@@ -45,7 +47,8 @@ data class LaunchOptions(
     val audio: String = "",
     val renderApi: String = RenderApi.AUTO,
     val present: String = "",
-    val gameId: String = "" // shortcut id: per-game MangoHud settings
+    val gameId: String = "", // shortcut id: per-game MangoHud settings
+    val components: Map<String, String> = emptyMap() // see Shortcut.components
 )
 
 /** FEX emulation presets, applied as FEX_* env on the Wine process (FEX also reads them in libwow64fex.dll). */
@@ -138,17 +141,20 @@ object ShortcutStore {
 
     fun newId() = "g" + UUID.randomUUID().toString().replace("-", "").take(8)
 
-    private fun toJson(s: Shortcut) = JSONObject().apply {
+    /** Writes [s] into [into], the stored file: fields that this app version does not know stay as they are. */
+    fun toJson(s: Shortcut, into: JSONObject = JSONObject()) = into.apply {
         put("id", s.id); put("name", s.name); put("exe", s.exe); put("args", s.args)
         put("env", JSONObject(s.env)); put("arch", s.arch); put("resolution", s.resolution)
         put("driver", s.driver); put("fex", s.fex); put("fpsLimit", s.fpsLimit); put("audio", s.audio); put("renderApi", s.renderApi); put("present", s.present);put("lastApi", s.lastApi); put("icon", s.icon); put("created", s.created)
         put("lastPlayed", s.lastPlayed); put("hudV", 1)
+        if (s.components.isEmpty()) remove("components") else put("components", JSONObject(s.components))
     }
 
-    private fun fromJson(j: JSONObject): Shortcut {
-        val e = j.optJSONObject("env")
-        val env = mutableMapOf<String, String>()
-        e?.keys()?.forEach { env[it] = e.optString(it) }
+    private fun strings(o: JSONObject?): MutableMap<String, String> =
+        mutableMapOf<String, String>().apply { o?.keys()?.forEach { put(it, o.optString(it)) } }
+
+    fun fromJson(j: JSONObject): Shortcut {
+        val env = strings(j.optJSONObject("env"))
         // Before hudV 1 every game was saved with DXVK_HUD=full (ignored at launch): drop it so the global HUD setting applies.
         if (!j.has("hudV") && env["DXVK_HUD"] == "full") env.remove("DXVK_HUD")
         return Shortcut(
@@ -157,6 +163,7 @@ object ShortcutStore {
             arch = j.optString("arch", "auto"), resolution = j.optString("resolution", ""),
             driver = j.optString("driver", ""), fex = j.optString("fex", ""), fpsLimit = j.optInt("fpsLimit", 0).takeIf { it in 1..1000 } ?: 0,
             audio = j.optString("audio", "").takeIf { a -> GameAudio.drivers.any { it.first == a } } ?: "", renderApi = RenderApi.norm(j.optString("renderApi", RenderApi.AUTO)), present = j.optString("present", ""), lastApi = j.optString("lastApi", ""),
+            components = strings(j.optJSONObject("components")).filterValues { it.isNotEmpty() },
             icon = j.optString("icon", "auto"),
             created = j.optLong("created", 0), lastPlayed = j.optLong("lastPlayed", 0)
         )
@@ -176,9 +183,11 @@ object ShortcutStore {
     }
 
     fun save(ctx: Context, s: Shortcut) {
+        if (BuiltinTests.isBuiltin(s)) return BuiltinTests.saveChoices(ctx, s)
         val f = File(dir(ctx), "${s.id}.json")
         val tmp = File(dir(ctx), "${s.id}.json.tmp")
-        tmp.writeText(toJson(s).toString(2))
+        val old = try { JSONObject(f.readText()) } catch (_: Exception) { JSONObject() }
+        tmp.writeText(toJson(s, old).toString(2))
         tmp.renameTo(f)
     }
 
@@ -199,6 +208,7 @@ object ShortcutStore {
         }
         ControllerConfig.file(ctx, s.id).takeIf { it.isFile }?.copyTo(ControllerConfig.file(ctx, id), overwrite = true)
         TouchLayouts.assign(ctx, id, TouchLayouts.assignment(ctx, s.id))
+        File(dir(ctx), "${s.id}.json").takeIf { it.isFile }?.copyTo(File(dir(ctx), "$id.json")) // save() keeps the unknown fields
         val copy = s.copy(id = id, name = s.name + " (copy)", icon = icon, created = System.currentTimeMillis(), lastPlayed = 0)
         save(ctx, copy)
         return copy
@@ -207,7 +217,7 @@ object ShortcutStore {
     /** Fill in arch / icon for shortcuts created without them (CLI). Returns updated shortcut. */
     fun ensureMeta(ctx: Context, s: Shortcut): Shortcut {
         var n = s
-        val exe = resolveExe(ctx, s.exe)
+        val exe = resolveExe(ctx, s.exe, s.components)
         if (n.arch == "auto") PeInfo.arch(exe)?.let { n = n.copy(arch = it) }
         if (n.icon == "auto") {
             val png = PeInfo.iconPng(exe)
@@ -220,11 +230,12 @@ object ShortcutStore {
         return n
     }
 
-    /** exe may be an Android path or a Wine path under the container C: drive. */
-    fun resolveExe(ctx: Context, exe: String): String {
+    /** exe may be an Android path or a path on C:. Then the prefix of the Proton that [game] chooses comes first, and the original one second. */
+    fun resolveExe(ctx: Context, exe: String, game: Map<String, String> = emptyMap()): String {
         val m = Regex("^([A-Za-z]):[\\\\/](.*)$").matchEntire(exe)
         val p = if (m == null || !m.groupValues[1].equals("c", true)) exe
-        else File(ctx.filesDir, "container/.wine/drive_c/" + m.groupValues[2].replace('\\', '/')).path
+        else ContainerManager.prefixesOf(ctx, game).map { File(it, ".wine/drive_c/" + m.groupValues[2].replace('\\', '/')) }
+            .let { l -> (l.firstOrNull { it.exists() } ?: l.last()).path }
         return findExeIn(p) ?: p
     }
 
@@ -256,7 +267,7 @@ object ShortcutStore {
 
     fun launchOptions(ctx: Context, s: Shortcut) = LaunchOptions(
         args = splitArgs(s.args), env = s.env, driverId = s.driver, fexMode = Box64Presets.modeFor(s), fpsLimit = s.fpsLimit,
-        audio = s.audio, renderApi = RenderApi.norm(s.renderApi), present = s.present, gameId = s.id
+        audio = s.audio, renderApi = RenderApi.norm(s.renderApi), present = s.present, gameId = s.id, components = s.components
     )
 
     /** Whitespace split honouring "double quotes". */
@@ -485,5 +496,32 @@ object BuiltinTests {
                 arch = arch, icon = "res:ic_directx_cube", created = 0
             )
         }
-    } + listOfNotNull(BindlessTest.shortcut(ctx))
+    }.plus(listOfNotNull(BindlessTest.shortcut(ctx))).map { withChoices(ctx, it) }
+
+    /** These use what PanVK has since Mesa 27 (feature levels 12_0 and 12_1). */
+    private val NEEDS_MESA_27 = setOf("d3d12tiled", "vkd3dtiled", "vkd3drov", "vkd3dcons", "fl12_0", "fl12_1", "bindless")
+
+    private fun choices(ctx: Context) = ctx.getSharedPreferences("builtin_choices", Context.MODE_PRIVATE)
+
+    /** Only the driver and the component versions of a built-in test are kept. */
+    fun saveChoices(ctx: Context, s: Shortcut) {
+        val e = choices(ctx).edit()
+        if (s.driver.isEmpty() && s.components.isEmpty()) e.remove(s.id)
+        else e.putString(s.id, JSONObject().put("driver", s.driver).put("components", JSONObject(s.components)).toString())
+        e.apply()
+    }
+
+    private fun withChoices(ctx: Context, s: Shortcut): Shortcut {
+        val saved = try { choices(ctx).getString(s.id, null)?.let { ShortcutStore.fromJson(JSONObject(it).put("id", s.id).put("exe", s.exe)) } } catch (_: Exception) { null }
+        return s.copy(driver = saved?.driver ?: "", components = saved?.components ?: emptyMap(),
+            needsMesa = if (s.id.split('-')[1] in NEEDS_MESA_27) 27 else 0)
+    }
+
+    /** Text when [driver] is too old for the built-in test [s], else null. */
+    fun driverWarning(s: Shortcut, driver: Driver): String? {
+        val mesa = Regex("(\\d+)\\.\\d+").find(driver.driverVersion.ifEmpty { driver.version }) ?: return null
+        // Below 20 it is not a Mesa version but a package's own number.
+        return if (mesa.groupValues[1].toInt() !in 20 until s.needsMesa) null
+        else "This test needs a driver with Mesa ${s.needsMesa} or newer. The chosen driver has Mesa ${mesa.value}, so the test will fail."
+    }
 }

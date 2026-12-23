@@ -14,7 +14,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -25,7 +24,9 @@ data class InstalledContent(
     val type: String,
     val versionName: String,
     val description: String,
-    val dir: File
+    val dir: File,
+    /** Set for a version from the download page. */
+    val source: ContentSource? = null
 )
 
 data class CatalogEntry(
@@ -78,23 +79,23 @@ object ContentManager {
         // FEX and DXVK are built from upstream source (scripts/build-*.sh) and only ship inside the APK.
         CatalogEntry(
             type = "FEXCore",
-            name = "FEX-2609.1 ARM64EC + WOW64 (built from FEX-Emu source)",
+            name = "FEX-2611.1 ARM64EC + WOW64 (built from FEX-Emu source)",
             url = "",
             sha256 = null,
             title = "FEX",
-            versionName = "2609.1",
+            versionName = "2611.1",
             note = "x86/x86_64 emulation",
-            asset = "components/fexcore-2609.1.wcp"
+            asset = "components/fexcore-2611.1.wcp"
         ),
         CatalogEntry(
             type = "DXVK",
-            name = "DXVK v3.1.1 + clear fix, ARM64EC + i686 (built from doitsujin/dxvk source)",
+            name = "DXVK v3.2.1 + clear fix, ARM64EC + i686 (built from doitsujin/dxvk source)",
             url = "",
             sha256 = null,
             title = "DXVK",
-            versionName = "3.1.1-5-arm64ec",
+            versionName = "3.2.1-1-arm64ec",
             note = "Direct3D 8/9/10/11 to Vulkan",
-            asset = "components/dxvk-3.1.1-5-arm64ec.wcp"
+            asset = "components/dxvk-3.2.1-1-arm64ec.wcp"
         ),
         CatalogEntry(
             type = "VKD3D",
@@ -108,13 +109,13 @@ object ContentManager {
         ),
         CatalogEntry(
             type = "Box64",
-            name = "Box64 v0.4.5 wowbox64.dll, ARM64 PE (built from ptitSeb/box64 source)",
+            name = "Box64 v0.4.5-2 wowbox64.dll, ARM64 PE (built from ptitSeb/box64 source)",
             url = "",
             sha256 = null,
             title = "WoW64 emulator (32-bit)",
-            versionName = "0.4.5-2f47bdf",
-            note = "Box64 (commit 2f47bdf), optional per-game alternative to FEX",
-            asset = "components/box64-0.4.5-2f47bdf.wcp"
+            versionName = "0.4.5-2-76a690c",
+            note = "Box64 (tag v0.4.5-2), optional per-game alternative to FEX",
+            asset = "components/box64-0.4.5-2-76a690c.wcp"
         ),
         // Game audio (scripts/build-audio.sh); the driver is picked per game / on this page (GameAudio).
         CatalogEntry(
@@ -190,7 +191,7 @@ object ContentManager {
             "imagefs" -> File(c.dir, "usr").isDirectory
             else -> true
         }
-        if (!base) return false
+        if (!base || (c.type in ComponentPrefix.DLLS && ComponentPrefix.files(c.type, c.dir).isEmpty())) return false
         // Every file the profile maps (DXVK dlls, FEX dlls ...) must be present in the package.
         return try {
             val files = JSONObject(File(c.dir, "profile.json").readText()).optJSONArray("files")
@@ -204,7 +205,8 @@ object ContentManager {
     }
 
     fun stateFor(entry: CatalogEntry, installedAll: List<InstalledContent>): ComponentState {
-        val ofType = installedAll.filter { it.type == entry.type }
+        // Imported and downloaded versions are extra: PanPlay's own build is installed and updated next to them.
+        val ofType = installedAll.filter { it.type == entry.type && (it.type !in ComponentChoice.TYPES || ours(it)) }
         val usable = ofType.filter { isComplete(it) }
         // Exact catalog version if present, else the newest usable one.
         val best = usable.firstOrNull { it.versionName == entry.versionName }
@@ -244,13 +246,57 @@ object ContentManager {
         }
     } catch (_: IOException) { "" } // there, but matches nothing
 
-    /** Ours to replace. Any other Proton is the user's: only the user deletes it. */
-    fun ours(c: InstalledContent): Boolean = c.type != "Proton" ||
-        SHIPPED_PROTON[c.versionName]?.let { known ->
-            PROTON_ID_FILES.mapNotNull { sha256(File(c.dir, it)) }.let { it.isNotEmpty() && known.containsAll(it) }
-        } == true
+    /**
+     * Files that tell a build of ours from another one with the same version, like [PROTON_ID_FILES].
+     * PanPlay never changes them after the install.
+     */
+    private val ID_FILES = mapOf(
+        "Proton" to PROTON_ID_FILES,
+        "FEXCore" to listOf("wine/aarch64-windows/libarm64ecfex.dll", "wine/aarch64-windows/libwow64fex.dll"),
+        "DXVK" to listOf("system32/d3d11.dll", "syswow64/d3d11.dll"),
+        "Box64" to listOf("system32/wowbox64.dll"),
+        "PulseAudio" to listOf("bin/pulseaudio"), "ALSA" to listOf("lib/libasound.so")
+    )
+
+    /**
+     * Every other version that PanPlay has shipped or is about to: version to the sha256 of its [ID_FILES]. Add the new one with
+     * each update; hashes are a must when others use the same version name (FEX "2611.1"). An empty set means by name only:
+     * names that only PanPlay uses, of builds that are gone, not final, or were made more than once. var: tests use small files.
+     */
+    internal var SHIPPED: Map<String, Map<String, Set<String>>> = mapOf(
+        "FEXCore" to mapOf("2609.1" to setOf("1a1aae6203f1349391170bc3d264c4f34a2938bead0ff354b7088ca4b641ccb9",
+            "58b4253a8600a0271c301893ee40b2cbdd7a2272fef83d04178b5740fda09027"),
+            "2611.1" to setOf("dab2c1444376e65392eb31fa7a03f00b98a739e898d53f9a8681819f67105806",
+                "921d47e01d408b4bc1911c3afe90b0a2c27baca63fe2858da431d9f8f14d6d1a")),
+        "DXVK" to listOf("3.1.1-1-arm64ec", "3.1.1-2-arm64ec", "3.1.1-3-arm64ec", "3.1.1-4-arm64ec").associateWith { emptySet<String>() } +
+            ("3.1.1-5-arm64ec" to setOf("db5925f4dd97cb65a6d5078e1a82568552dbd7daa6e42f5457b802da02acf137",
+                "66ff7541a6fd943a4ebb36d1fa4f038e3df11eb2c4b56071f2216ed901b93131")) +
+            ("3.2.1-1-arm64ec" to setOf("3fb90efb4c6866b30b90188f7051336d7608d52239518c715c7313ca2a4d2f49",
+                "1d683f1e4bac4a7780e46a5ec0a33dac31fa3308757e2e19c064454ee31fd745")),
+        "VKD3D" to mapOf("3.0.1-452-g22307558" to emptySet<String>()),
+        "Box64" to mapOf("0.4.5-2f47bdf" to setOf("6ed76e135b1cc403731e88961f65c42652d557bac2a170563e45a1493389d225"),
+            "0.4.5-2-76a690c" to setOf("ec9df3dfb27fda1ca70bf8e9475f368b79ca12a10c7b81308e9154a8add494b7")),
+        "PulseAudio" to mapOf("17.0-2" to setOf("26e5498bd4f3d4cb445709ebd6be4a2d79295ec9d8029ced5e98c484bde2949e")),
+        "ALSA" to mapOf("1.2.16.1-2" to setOf("6639590b9c3128796cb0a34ae57cf753dc1e300dff08437497af5a28582999be")),
+        RenderApi.MESA_TYPE to mapOf("26.2.4-1" to emptySet<String>()), MangoHudSettings.TYPE to mapOf("0.8.4-1" to emptySet<String>())
+    )
+
+    fun catalogVersion(type: String): String? = CATALOG.firstOrNull { it.type == type }?.versionName
+
+    /** PanPlay's own build, ours to replace. Any other version is the user's: only the user deletes it. */
+    fun ours(c: InstalledContent): Boolean {
+        if (c.source != null) return false
+        val versions = if (c.type == "Proton") SHIPPED_PROTON else SHIPPED[c.type] ?: return true
+        val known = versions[c.versionName] ?: return false
+        return known.isEmpty() ||
+            ID_FILES.getValue(c.type).mapNotNull { sha256(File(c.dir, it)) }.let { it.isNotEmpty() && known.containsAll(it) }
+    }
 
     fun protonUse(c: InstalledContent): String = if (ours(c)) PANPLAY else c.versionName
+
+    /** The complete Proton for the choice [use], or null: for a start, which never takes another one instead. */
+    fun protonExact(use: String, installed: List<InstalledContent>): InstalledContent? =
+        protonFor(use, installed)?.takeIf { if (use == PANPLAY) ours(it) else it.versionName == use }
 
     /** The complete Proton for the choice [use]. Without it our newest, and the user's newest when we have none. */
     fun protonFor(use: String, installed: List<InstalledContent>): InstalledContent? {
@@ -259,9 +305,12 @@ object ContentManager {
             .reduceOrNull { a, b -> if (isNewer(b.versionName, a.versionName)) b else a }
     }
 
-    /** What an update to [new] replaces, except the Proton in the folder [stored], which the container still uses. */
-    fun superseded(installed: List<InstalledContent>, new: InstalledContent, stored: String): List<InstalledContent> =
-        installed.filter { it.type == new.type && it.dir != new.dir && ours(it) && it.dir.path != stored }
+    /**
+     * What an update to [new] replaces, except the Proton in the folder [stored], which the container still uses, and the
+     * versions [used] that a game or the global setting names.
+     */
+    fun superseded(installed: List<InstalledContent>, new: InstalledContent, stored: String, used: Set<String> = emptySet()): List<InstalledContent> =
+        installed.filter { it.type == new.type && it.dir != new.dir && ours(it) && it.dir.path != stored && it.versionName !in used }
 
     /** Damaged folders an install may delete first. The user's own Proton stays; the Components page shows it as incomplete. */
     fun broken(installed: List<InstalledContent>): List<InstalledContent> = installed.filter { ours(it) && !isComplete(it) }
@@ -281,9 +330,17 @@ object ContentManager {
         return dir
     }
 
-    /** Installed content of [type] (first complete one), or null. Used by launch card / settings. */
-    fun current(context: Context, type: String): InstalledContent? =
-        list(context).firstOrNull { it.type == type && isComplete(it) }
+    /** The version of [type] that a start uses. [game]: the choices of the game, by default those of the running launch. */
+    fun current(
+        context: Context, type: String, game: Map<String, String> = ContainerManager.launchComponents,
+        installed: List<InstalledContent> = list(context)
+    ): InstalledContent? {
+        if (type in ComponentChoice.TYPES) return ComponentChoice.pick(type, game, ComponentChoice.global(context), installed).content
+        return installed.firstOrNull { it.type == type && isComplete(it) }
+    }
+
+    /** Other projects write Box64 for Wine as WOWBox64, Wowbox64 or WOWBOX64. */
+    fun typeName(raw: String): String = if (raw.equals("WOWBox64", ignoreCase = true)) "Box64" else raw
 
     fun list(context: Context): List<InstalledContent> = list(context.filesDir)
 
@@ -299,7 +356,7 @@ object ContentManager {
                     if (!profileFile.isFile || profileFile.length() > 64 * 1024L) continue
                     try {
                         val json = JSONObject(profileFile.readText())
-                        val type = json.optString("type", typeDir.name)
+                        val type = typeName(json.optString("type", typeDir.name))
                         val versionName = json.optString("versionName", verDir.name)
                         val description = json.optString("description", "")
                         list.add(
@@ -307,7 +364,8 @@ object ContentManager {
                                 type = type,
                                 versionName = versionName,
                                 description = description,
-                                dir = verDir
+                                dir = verDir,
+                                source = ContentSource.read(verDir)
                             )
                         )
                     } catch (_: Exception) {
@@ -346,104 +404,22 @@ object ContentManager {
         return moved
     }
 
+    /**
+     * Downloads [url] and returns the file, which the caller deletes, and its SHA-256. Continues what an earlier failed
+     * try has loaded, see [HttpLoad].
+     */
     suspend fun download(
         context: Context,
         url: String,
         expectedSha256: String?,
+        onSize: (Long) -> Unit = {},
         onProgress: (Long) -> Unit = {}
     ): Result<Pair<File, String>> = withContext(Dispatchers.IO) {
-        var currentUrl = try {
-            URL(url)
-        } catch (e: Exception) {
-            return@withContext Result.failure(e)
-        }
-
-        if (currentUrl.protocol != "https") {
-            return@withContext Result.failure(IllegalArgumentException("Only https URLs are allowed: $url"))
-        }
-
-        val outputFile = File(context.cacheDir, "dl_${System.nanoTime()}.wcp")
-        var conn: HttpURLConnection? = null
-
+        val part = HttpLoad.fileFor(context.cacheDir, url)
         try {
-            var redirectCount = 0
-            while (redirectCount < 5) {
-                val c = currentUrl.openConnection() as HttpURLConnection
-                c.instanceFollowRedirects = true
-                c.connectTimeout = 15000
-                c.readTimeout = 30000
-                c.connect()
-
-                if (c.url.protocol != "https") {
-                    c.disconnect()
-                    throw SecurityException("Connection protocol is not https: ${c.url}")
-                }
-
-                val code = c.responseCode
-                if (code in 301..308 && code != 304 && code != 305 && code != 306) {
-                    val location = c.getHeaderField("Location")
-                    c.disconnect()
-                    if (location == null) {
-                        throw IOException("HTTP redirect $code without Location header")
-                    }
-                    val nextUrl = URL(currentUrl, location)
-                    if (nextUrl.protocol != "https") {
-                        throw SecurityException("Redirect to non-https URL: $nextUrl")
-                    }
-                    currentUrl = nextUrl
-                    redirectCount++
-                    continue
-                }
-                conn = c
-                break
-            }
-
-            val activeConn = conn ?: throw IOException("Failed to establish HTTP connection")
-            if (activeConn.url.protocol != "https") {
-                throw SecurityException("Active connection protocol is not https: ${activeConn.url}")
-            }
-            if (activeConn.responseCode !in 200..299) {
-                throw IOException("HTTP error ${activeConn.responseCode}: ${activeConn.responseMessage}")
-            }
-
-            val digest = MessageDigest.getInstance("SHA-256")
-            var totalBytes = 0L
-            val maxBytes = 2L * 1024L * 1024L * 1024L // 2 GiB
-
-            activeConn.inputStream.use { input ->
-                FileOutputStream(outputFile).use { fos ->
-                    val buffer = ByteArray(32768)
-                    var bytesRead: Int
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        if (bytesRead > 0) {
-                            totalBytes += bytesRead
-                            if (totalBytes > maxBytes) {
-                                throw SecurityException("Download size exceeded 2 GiB limit")
-                            }
-                            digest.update(buffer, 0, bytesRead)
-                            fos.write(buffer, 0, bytesRead)
-                            onProgress(totalBytes)
-                        }
-                    }
-                }
-            }
-
-            val hexSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-            if (expectedSha256 != null && !hexSha256.equals(expectedSha256, ignoreCase = true)) {
-                outputFile.delete()
-                return@withContext Result.failure(
-                    SecurityException("SHA-256 mismatch! Expected: $expectedSha256, got: $hexSha256")
-                )
-            }
-
-            Result.success(Pair(outputFile, hexSha256))
+            Result.success(part to HttpLoad.load(URL(url), part, expectedSha256, onSize = onSize, onProgress = onProgress))
         } catch (t: Throwable) {
-            if (outputFile.exists()) {
-                outputFile.delete()
-            }
             Result.failure(t)
-        } finally {
-            conn?.disconnect()
         }
     }
 
@@ -484,8 +460,11 @@ object ContentManager {
     fun extractTar(archive: File, destDir: File, lenient: Boolean = false) =
         extractTar(FileInputStream(archive), destDir, lenient)
 
-    /** Extracts a tar.xz / tar.zst stream into [destDir]; closes [input]. */
-    fun extractTar(input: InputStream, destDir: File, lenient: Boolean = false) {
+    /** Extracts a tar.xz / tar.zst / tar.gz stream into [destDir]; closes [input]. [onEntry] may throw to stop. */
+    fun extractTar(
+        input: InputStream, destDir: File, lenient: Boolean = false,
+        maxBytes: Long = 3L * 1024L * 1024L * 1024L, onEntry: () -> Unit = {}
+    ) {
         val destCanonical = destDir.canonicalPath
         val destPrefix = destCanonical + File.separator
 
@@ -516,17 +495,18 @@ object ContentManager {
             val decompressor: InputStream = when {
                 isZstd -> ZstdInputStream(bis)
                 isXz -> XZInputStream(bis, 256 * 1024)
+                magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte() -> java.util.zip.GZIPInputStream(bis)
                 else -> throw IllegalArgumentException("Unsupported archive compression format: unknown magic bytes")
             }
 
             var entryCount = 0
             var totalBytes = 0L
-            val maxBytes = 3L * 1024L * 1024L * 1024L // 3 GiB
             val maxEntries = 50000
 
             TarArchiveInputStream(decompressor).use { tarIn ->
                 var entry = tarIn.nextTarEntry
                 while (entry != null) {
+                    onEntry()
                     entryCount++
                     if (entryCount > maxEntries) {
                         throw SecurityException("Archive contains too many entries (limit $maxEntries)")
@@ -601,7 +581,7 @@ object ContentManager {
                                     if (count > 0) {
                                         totalBytes += count
                                         if (totalBytes > maxBytes) {
-                                            throw SecurityException("Archive extracted size exceeds 3 GiB limit")
+                                            throw SecurityException("Archive extracted size exceeds ${mib(maxBytes)} limit")
                                         }
                                         fos.write(buffer, 0, count)
                                     }
@@ -716,12 +696,13 @@ object ContentManager {
             val rawVersion = json.optString("versionName", "")
             val description = json.optString("description", "")
 
-            val type = rawType.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val type = typeName(rawType).replace(Regex("[^A-Za-z0-9._-]"), "_")
             val versionName = rawVersion.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
             if (type.isEmpty() || type == "." || type == "..") {
                 throw IllegalArgumentException("Invalid type in profile.json: '$rawType'")
             }
+            if (type.equals("Box64EC", ignoreCase = true)) throw UserMessage("Box64EC is not supported yet. 64-bit games always use FEX.")
             if (versionName.isEmpty() || versionName == "." || versionName == "..") {
                 throw IllegalArgumentException("Invalid versionName in profile.json: '$rawVersion'")
             }
@@ -729,6 +710,8 @@ object ContentManager {
             val contentsDir = File(context.filesDir, "contents")
             val typeDir = File(contentsDir, type)
             val dest = File(typeDir, versionName)
+            // Only the download page may say where a version comes from.
+            File(stageDir, ContentSource.FILE).delete()
 
             // Without a readable profile.json it is what a cut-off deletion left. It is not listed, so the user cannot remove it.
             if (dest.exists() && (list(context).any { it.dir == dest } || !delete(context, InstalledContent(type, versionName, "", dest)))) {

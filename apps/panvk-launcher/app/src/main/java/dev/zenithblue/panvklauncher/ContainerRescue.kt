@@ -144,6 +144,9 @@ object ContainerRescue {
                 rename(users(old), users(c))
             }
             folders(old, OLD).forEach { rename(it, unused(c, OLD)) } // from an earlier time
+            // Users folders that were moved out of other prefixes, users-from-<Proton version>.
+            old.listFiles().orEmpty().filter { it.name.startsWith(ProtonPrefix.USERS_FROM) }
+                .forEach { f -> rename(f, File(c, f.name).takeUnless { exists(it) } ?: unused(c, f.name + "-")) }
             val to = unused(c, OLD)
             note(text(to.name, folders(drive, NEW_USERS).isNotEmpty(), hasOwnUserFiles(old)))
             rename(old, to)

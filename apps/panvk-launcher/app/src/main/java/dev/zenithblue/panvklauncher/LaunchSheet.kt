@@ -64,13 +64,14 @@ fun LaunchSheet(
     val ctx = LocalContext.current
     var ctlRev by remember { mutableStateOf(0) }
     var editCtl by remember { mutableStateOf(false) }
-    val info = remember(game.id, game.exe, game.arch, ctlRev) { LaunchInfoResolver.resolve(ctx, game) }
+    var components by remember(game.id) { mutableStateOf(game.components) }
+    val info = remember(game.id, game.exe, game.arch, ctlRev, components) { LaunchInfoResolver.resolve(ctx, game.copy(components = components)) }
     if (editCtl) GameControllerEditor(game.id, game.name, info.exePath) { editCtl = false; ctlRev++ }
     var resolution by remember(game.id) { mutableStateOf(game.resolution) }
     var fps by remember(game.id) { mutableStateOf(game.fpsLimit) }
-    // Driver ids can be legacy ("bundled") or point at a deleted driver: show those as "default".
+    // Old ids of the bundled driver become the current one; a driver that is gone stays chosen and is shown as missing.
     var driverId by remember(game.id) {
-        mutableStateOf(DriverManager.find(ctx, drivers, game.driver)?.id ?: "")
+        mutableStateOf(DriverManager.find(ctx, drivers, game.driver)?.id ?: game.driver)
     }
     var fexMode by remember(game.id) { mutableStateOf(Box64Presets.resolve(Box64Presets.modeFor(game))) }
     var audio by remember(game.id) { mutableStateOf(game.audio) }
@@ -81,22 +82,23 @@ fun LaunchSheet(
     val detected by produceState<RenderApi.Detected?>(null, info.exePath) {
         value = withContext(Dispatchers.IO) { RenderApi.detect(info.exePath) }
     }
-    val mesaOk = remember { ContentManager.current(ctx, RenderApi.MESA_TYPE) != null }
-    val vkd3dOk = remember { ContentManager.current(ctx, "VKD3D") != null }
+    val mesaOk = remember(components) { ContentManager.current(ctx, RenderApi.MESA_TYPE, components) != null }
+    val vkd3dOk = remember(components) { ContentManager.current(ctx, "VKD3D", components) != null }
     val apiWarn = detected?.let { RenderApi.warning(renderApi, it, mesaOk, vkd3dOk) }
     val audioDefault = remember { GameAudio.defaultDriver(ctx) }
-    val audioInfo = remember(audio) { GameAudio.describe(ctx, GameAudio.resolve(ctx, audio)) }
+    val audioInfo = remember(audio, components) { GameAudio.describe(ctx, GameAudio.resolve(ctx, audio), components) }
     // Box64 (WowBox64) only emulates 32-bit WoW64 processes; 64-bit games always use FEX.
     val is32 = info.arch == "i386"
     val box = is32 && Box64Presets.isBox(fexMode)
     val emuMode = if (!is32 && Box64Presets.isBox(fexMode)) FexPresets.DEFAULT else fexMode
-    val chosenDriver = if (driverId.isEmpty()) activeDriver else drivers.firstOrNull { it.id == driverId } ?: activeDriver
+    val globalDriver = DriverManager.chosen(ctx, drivers, "")
+    val chosenDriver = DriverManager.chosen(ctx, drivers, driverId) // null: not installed, the start will say so
 
     val problems = buildList {
         info.missing.forEach { add("${it.label} is not installed. Install it in Components.") }
         if (!info.exeExists) add("Executable not found on this device.")
         if (busy) add("Wine is already running. Stop it first.")
-        if (info.arch == "i386") ContainerManager.wow64Problem(ctx)?.let { add(it) }
+        if (info.arch == "i386") ContainerManager.wow64Problem(ctx, components)?.let { add(it) }
     }
 
     // Default M3 sheet caps at 640dp; landscape gets a wider two-column sheet so Launch stays on screen.
@@ -129,7 +131,8 @@ fun LaunchSheet(
                         listOf(info.rootfs, info.wine, info.fex, dxvk, info.controller).forEach { r ->
                             InfoRow(r.label, r.name, r.version, subIsError = r.missing)
                         }
-                        InfoRow("PanVK driver", chosenDriver.label, chosenDriver.buildId.ifEmpty { chosenDriver.driverVersion })
+                        if (chosenDriver != null) InfoRow("PanVK driver", chosenDriver.label, chosenDriver.buildId.ifEmpty { chosenDriver.driverVersion })
+                        else InfoRow("PanVK driver", driverId.ifEmpty { DriverManager.getSelectedDriverId(ctx) }, "not installed", subIsError = true)
                         InfoRow(if (box) "Box64 mode" else "FEX mode", emuMode)
                         InfoRow(audioInfo.label, audioInfo.name, audioInfo.version, subIsError = audioInfo.missing)
                         InfoRow("Executable", info.exePath, info.arch)
@@ -147,10 +150,13 @@ fun LaunchSheet(
                     FpsLimitField(fps) { fps = it }
                     DropdownField(
                         label = "PanVK driver",
-                        options = listOf("" to "Default (${activeDriver.label})") + drivers.map { it.id to it.label },
+                        options = ComponentChoice.driverOptions("Default (${globalDriver?.label ?: "not installed"})", drivers, driverId),
                         selected = driverId,
                         onSelect = { driverId = it }
                     )
+                    chosenDriver?.let { BuiltinTests.driverWarning(game, it) }?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
                     DropdownField(
                         label = "Render API",
                         options = RenderApi.options,
@@ -169,13 +175,13 @@ fun LaunchSheet(
                         onSelect = { present = it }
                     )
                     DropdownField(
-                        label = "32-bit emulator",
+                        label = "32-bit translator",
                         options = listOf("FEX" to "FEX (default)", "Box64" to "Box64"),
                         selected = if (box) "Box64" else "FEX",
                         onSelect = { fexMode = if (it == "Box64") Box64Presets.modes[0] else FexPresets.DEFAULT },
                         enabled = is32
                     )
-                    if (!is32) Text("Box64 is 32-bit only (WoW64).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!is32) Text("64-bit games always use FEX.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     DropdownField(
                         label = if (box) "Box64 mode" else "FEX mode",
                         options = (if (box) Box64Presets.modes else FexPresets.modes).map { it to it },
@@ -190,6 +196,7 @@ fun LaunchSheet(
                         onSelect = { audio = it }
                     )
                     if (audioInfo.missing) Text("${audioInfo.name} is not installed: the game runs without sound.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    ComponentChoiceFields(components) { components = it }
                     if (problems.isNotEmpty()) {
                         Column(
                             modifier = Modifier.semantics(mergeDescendants = true) {},
@@ -201,7 +208,7 @@ fun LaunchSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 52.dp)) { Text("Cancel") }
                         Button(
-                            onClick = { onLaunch(game.copy(resolution = resolution, driver = driverId, fex = emuMode, fpsLimit = fps, audio = audio, renderApi = renderApi, present = present)) },
+                            onClick = { onLaunch(game.copy(resolution = resolution, driver = driverId, fex = emuMode, fpsLimit = fps, audio = audio, renderApi = renderApi, present = present, components = components)) },
                             enabled = problems.isEmpty(),
                             modifier = Modifier.weight(1f).heightIn(min = 52.dp)
                         ) {

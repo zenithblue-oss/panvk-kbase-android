@@ -14,7 +14,7 @@ Line references below are `libs/vkd3d/<file>:<line>` in the named tree.
 
 ## 1. Which vkd3d PanPlay uses
 
-PanPlay (`apps/panvk-launcher`) bundles three components (`Contents.kt:71-97`): Proton 11.0-2 arm64ec (GameNative proton-wine, tag `proton-11.0-2-20260928`), FEXCore 2609.1 and DXVK 3.1.1.
+PanPlay (`apps/panvk-launcher`) bundles three components (`Contents.kt:71-97`): Proton 11.0-2 arm64ec (GameNative proton-wine, tag `proton-11.0-2-20260928`), FEXCore 2609.1 and DXVK 3.2.1.
 
 - The DXVK `.wcp` only has `d3d8/9/10core/11/dxgi.dll`. No D3D12.
 - The Proton `.wcp` (`/var/tmp/panvk/components/proton-11.0-2-arm64ec.wcp`, 2246 entries) has **no vkd3d-proton** (`d3d12.dll`/`d3d12core.dll` are Wine builtins, no `libvkd3d-proton*`).

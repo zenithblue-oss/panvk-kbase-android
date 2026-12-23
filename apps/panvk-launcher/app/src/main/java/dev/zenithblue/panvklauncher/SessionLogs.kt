@@ -189,7 +189,7 @@ object SessionLogs {
         appendLine("Driver: ${d.name} (${d.id}) version ${d.version} bundled=${d.bundled}")
         appendLine("ICD library: ${d.libPath} size=${lib.length()} modified=${Date(lib.lastModified())}")
         appendLine("ICD ELF build id: ${elfBuildId(lib) ?: "n/a"}")
-        appendLine("ICD json: ${File(ctx.filesDir, "container/panvk_icd.json").takeIf { it.isFile }?.readText()?.replace("\n", " ")}")
+        appendLine("ICD json: ${File(container(ctx), "panvk_icd.json").takeIf { it.isFile }?.readText()?.replace("\n", " ")}")
         appendLine("Launcher: pid ${android.os.Process.myPid()}, DXVK enabled=${ContainerManager.isDxvkEnabled(ctx)}")
         appendLine("Tombstone: ${tomb ?: "none"}")
         if (Build.VERSION.SDK_INT >= 30) try {
@@ -243,9 +243,12 @@ object SessionLogs {
         }
     }
 
+    /** Windows files of the last start; another Proton has its own. */
+    private fun container(ctx: Context) = ContainerManager.lastPrefix ?: File(ctx.filesDir, "container")
+
     fun getWineVersion(ctx: Context): JSONObject {
         try {
-            val containerJson = File(ctx.filesDir, "container/container.json")
+            val containerJson = File(container(ctx), "container.json")
             if (containerJson.isFile) {
                 val winePath = JSONObject(containerJson.readText()).optString("wine", "")
                 if (winePath.isNotEmpty()) {
@@ -276,7 +279,7 @@ object SessionLogs {
         if (installedVer != null) {
             return JSONObject().apply {
                 put("version", installedVer)
-                put("source", "installed")
+                put("source", "a guess from the installed ones, the container does not name its Proton")
             }
         }
 
@@ -295,8 +298,9 @@ object SessionLogs {
     }
 
     fun getDxvkVersion(ctx: Context): JSONObject {
+        ContainerManager.lastComponents["DXVK"]?.let { return JSONObject().put("version", it).put("source", "last run") }
         try {
-            val containerJson = File(ctx.filesDir, "container/container.json")
+            val containerJson = File(container(ctx), "container.json")
             if (containerJson.isFile) {
                 val dxvkPath = JSONObject(containerJson.readText()).optString("dxvk", "")
                 if (dxvkPath.isNotEmpty()) {
@@ -321,7 +325,7 @@ object SessionLogs {
             }
         } catch (_: Exception) {}
 
-        if (File(ctx.filesDir, "container/.wine/drive_c/windows/system32/dxgi.dll").isFile) {
+        if (File(container(ctx), ".wine/drive_c/windows/system32/dxgi.dll").isFile) {
             val ver = ContentManager.current(ctx, "DXVK")?.versionName
                 ?: ContentManager.list(ctx).firstOrNull { it.type == "DXVK" && ContentManager.isComplete(it) }?.versionName
                 ?: ContentManager.list(ctx).firstOrNull { it.type == "DXVK" }?.versionName
@@ -401,6 +405,7 @@ object SessionLogs {
                 put("version", dxvkVer.opt("version"))
                 put("source", dxvkVer.opt("source"))
             })
+            put("components", JSONObject(ContainerManager.lastComponents)) // what the start really used
             put("resolution", res)
             put("controller", ControllerInput.config.toJson())
             put("exitCode", actualExitCode)
@@ -670,7 +675,7 @@ object SessionLogs {
             val allShortcuts = ShortcutStore.list(ctx) + BuiltinTests.list(ctx)
             val matchedShortcut = (if (gameFromSession != null) ShortcutStore.find(ctx, gameFromSession) else null)
                 ?: if (exeFromSession.isNotEmpty()) allShortcuts.firstOrNull {
-                    it.exe.equals(exeFromSession, true) || ShortcutStore.resolveExe(ctx, it.exe).equals(exeFromSession, true)
+                    it.exe.equals(exeFromSession, true) || ShortcutStore.resolveExe(ctx, it.exe, it.components).equals(exeFromSession, true)
                 } else null
 
             val manifestInfo: JSONObject

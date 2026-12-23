@@ -86,7 +86,7 @@ object PerfRecorder {
             m.put("driverId", d.id).put("driver", d.name).put("driverVersion", d.version)
                 .put("driverInfo", d.driverVersion).put("driverBuildId", d.buildId)
         } catch (_: Throwable) {}
-        m.put("dxvk", if (ContainerManager.isDxvkEnabled(ctx)) ContentManager.current(ctx, "DXVK")?.versionName ?: "?" else "off")
+        m.put("dxvk", if (ContainerManager.isDxvkEnabled(ctx)) ContentManager.current(ctx, "DXVK", sc?.components ?: emptyMap())?.versionName ?: "?" else "off")
         val fex = sc?.let { Box64Presets.modeFor(it) } ?: ""
         m.put("emulator", if (Box64Presets.isBox(fex)) fex else "FEX " + FexPresets.resolve(fex))
         m.put("resolution", DisplayServer.launchOverride?.takeIf { Resolution.parse(it) != null } ?: DisplayServer.resolution(ctx))

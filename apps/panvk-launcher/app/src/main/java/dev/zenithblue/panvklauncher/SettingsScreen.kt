@@ -104,7 +104,8 @@ fun SettingsScreen(
 ) {
     var manualPath by remember { mutableStateOf("") }
     val actionEnabled = !isRunning && !isSettingUp && isSetup
-    fun ver(type: String) = installedComponents.firstOrNull { it.type == type && ContentManager.isComplete(it) }?.versionName
+    val verCtx = androidx.compose.ui.platform.LocalContext.current
+    fun ver(type: String) = ContentManager.current(verCtx, type, emptyMap(), installedComponents)?.versionName
         ?.let { versionLabel(it) } ?: "not installed"
 
     PageList {
@@ -299,6 +300,8 @@ fun SettingsScreen(
                         Text("Import registry file (.reg)")
                     }
                 }
+                Text("A registry file goes into the Windows files of the Proton for all games. Other Protons have their own registry.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(
                     value = manualPath,
                     onValueChange = { manualPath = it },

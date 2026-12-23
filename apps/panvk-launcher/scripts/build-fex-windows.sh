@@ -21,6 +21,10 @@ if [ ! -d "$SRC/.git" ]; then
     git clone --depth 1 --branch "$FEX_TAG" https://github.com/FEX-Emu/FEX.git "$SRC"
 fi
 test "$(git -C "$SRC" rev-parse HEAD)" = "$FEX_COMMIT" || { echo "FEX commit mismatch" >&2; exit 1; }
+# Proton 11.0-2 and 11.0-3 read AVX registers under this flag (ntdll/unwind.h). FEX 2612 dropped it: games with AVX would break.
+grep -q 'ContextFlags |= CONTEXT_ARM64_FEX_YMMSTATE' "$SRC/Source/Windows/ARM64EC/Module.cpp" &&
+    grep -Eq 'define CONTEXT_ARM64_FEX_YMMSTATE +\(CONTEXT_ARM64 \| 0x00000040\)' "$SRC/Source/Windows/include/winnt.h" ||
+    { echo "FEX $FEX_TAG has no CONTEXT_ARM64_FEX_YMMSTATE like Proton's" >&2; exit 1; }
 # Test-binary and Catch2 submodules are not needed for the DLLs.
 subs=$(git -C "$SRC" config -f .gitmodules --get-regexp 'submodule\..*\.path' | awk '{print $2}' |
     grep -v -e '^External/fex-.*-bins$' -e '^External/Catch2$')

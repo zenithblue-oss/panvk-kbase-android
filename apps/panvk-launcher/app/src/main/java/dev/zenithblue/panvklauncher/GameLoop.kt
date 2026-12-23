@@ -187,7 +187,7 @@ object GameLoop {
 
             prepare(ctx)
             installDrivers(ctx, cfg, ext)
-            val drv = driver(ctx, cfg)
+            val drv = driver(ctx, cfg.driver) ?: throw IllegalStateException("driver ${cfg.driver} is not installed")
             res.put("driver", JSONObject().put("id", drv.id).put("name", drv.name).put("version", drv.version)
                 .put("bundled", drv.bundled).put("libPath", drv.libPath).put("size", File(drv.libPath).length())
                 .put("sha256", sha256(File(drv.libPath)) ?: JSONObject.NULL))
@@ -240,9 +240,8 @@ object GameLoop {
                 }
             }
             r.onSuccess { inst ->
-                if (st.status == ComponentStatus.UpdateAvailable && inst.type != "Proton") // Proton: updateProton below
-                    ContentManager.superseded(st.installed, inst, "").forEach { ContentManager.delete(ctx, it) }
-                if (inst.type == "VKD3D" && ContainerManager.isVkd3dEnabled(ctx)) ContainerManager.setVkd3dEnabled(ctx, true)
+                if (inst.type != "Proton") // Proton: updateProton below
+                    ContentManager.superseded(st.installed, inst, "", ComponentChoice.usedVersions(ctx, inst.type)).forEach { ContentManager.delete(ctx, it) }
                 log("installed ${inst.type}/${inst.versionName}")
             }.onFailure { failed = true; log("install of ${e.name} failed: ${it.message}") }
         }
@@ -267,14 +266,13 @@ object GameLoop {
         throw IllegalStateException(msg)
     }
 
-    /** "bundled" (default: the driver this APK carries), "selected", or a driver id. */
-    private fun driver(ctx: Context, cfg: GameLoopMath.Config): Driver {
+    /** "bundled" (default: the driver this APK carries), "selected", or a driver id. Null when it is not installed. */
+    private fun driver(ctx: Context, want: String): Driver? {
         val all = DriverManager.getDrivers(ctx)
-        val bundled = all.firstOrNull { it.bundled } ?: DriverManager.bundledDriver(ctx)
-        return when (cfg.driver) {
-            "bundled" -> bundled
-            "selected" -> DriverManager.getSelectedDriver(ctx, all)
-            else -> DriverManager.find(ctx, all, cfg.driver) ?: bundled.also { log("driver ${cfg.driver} not found, using the bundled one") }
+        return when (want) {
+            "bundled" -> all.firstOrNull { it.bundled } ?: DriverManager.bundledDriver(ctx)
+            "selected" -> DriverManager.chosen(ctx, all, "")
+            else -> DriverManager.find(ctx, all, want)
         }
     }
 
@@ -285,7 +283,13 @@ object GameLoop {
             val src = if (path.startsWith("lib:")) File(ctx.applicationInfo.nativeLibraryDir, path.removePrefix("lib:"))
                 else File(path).let { if (it.isAbsolute) it else File(ext, path) }
             if (!src.isFile) { log("installDrivers $id: ${src.path} not found"); continue }
-            val dir = File(ctx.filesDir, "drivers/$id").apply { mkdirs() }
+            val dir = File(ctx.filesDir, "drivers/$id")
+            val meta = File(dir, "meta.json")
+            // Without a readable meta.json it is what a killed run left.
+            val author = try { JSONObject(meta.readText()).optString("author") } catch (_: Exception) { null }
+            if (author != null && author != "game loop")
+                throw IllegalStateException("installDrivers $id: a driver that the user installed has this id")
+            dir.mkdirs()
             src.copyTo(File(dir, "libvulkan_panfrost.so"), overwrite = true)
             val sum = sha256(File(dir, "libvulkan_panfrost.so"))
             File(dir, "meta.json").writeText(JSONObject().put("name", "Mesa PanVK ($id)").put("packageVersion", id)
@@ -317,9 +321,13 @@ object GameLoop {
             .put("envSet", p.envSet.id).put("dir", p.label)
         val dir = File(out, p.label).apply { mkdirs() }
         val wdir = File(work, p.label).apply { mkdirs() }
-        val sc = ShortcutStore.find(ctx, p.task.shortcut)
+        val stored = ShortcutStore.find(ctx, p.task.shortcut)
             ?: return r.put("status", "fail").put("reason", "shortcut ${p.task.shortcut} not found")
-        val exePath = ShortcutStore.resolveExe(ctx, sc.exe)
+        val wantDriver = GameLoopMath.passDriver(cfg, p)
+        val pdrv = driver(ctx, wantDriver) ?: return r.put("status", "fail").put("reason", "driver $wantDriver is not installed")
+        // The pass fixes the driver and every component version. Only for this run and its reports, never saved.
+        val sc = stored.copy(driver = pdrv.id, components = GameLoopMath.passComponents(cfg, p))
+        val exePath = ShortcutStore.resolveExe(ctx, sc.exe, sc.components)
         r.put("shortcut", sc.id).put("exe", exePath)
 
         val recording = PerfRecorder.recording(ctx)
@@ -328,11 +336,12 @@ object GameLoop {
         if (!recording) env["DXVK_STATS_FILE"] = "Z:" + ownStats.absolutePath
         r.put("env", JSONObject(env as Map<*, *>))
         val base = ShortcutStore.launchOptions(ctx, sc)
-        val pdrv = p.envSet.driver.takeIf { it.isNotEmpty() }?.let { id ->
-            DriverManager.find(ctx, DriverManager.getDrivers(ctx), id) ?: drv.also { log("env set ${p.envSet.id}: driver $id not found, using ${drv.id}") }
-        } ?: drv
-        if (pdrv !== drv) r.put("driver", JSONObject().put("id", pdrv.id).put("libPath", pdrv.libPath).put("sha256", sha256(File(pdrv.libPath)) ?: JSONObject.NULL))
+        if (pdrv.id != drv.id) r.put("driver", JSONObject().put("id", pdrv.id).put("libPath", pdrv.libPath).put("sha256", sha256(File(pdrv.libPath)) ?: JSONObject.NULL))
         val opts = base.copy(env = base.env + env, driverId = pdrv.id)
+        val problems = ComponentChoice.problems(ctx, opts, exePath)
+        if (problems.isNotEmpty()) return r.put("status", "fail").put("reason", problems.joinToString(" ") { it.text })
+        // Here, not in the time of the pass: the first start with another Proton creates its Windows files.
+        ContainerManager.makeReady(ctx, sc.components) { line -> Log.i(TAG, "setup: $line") }?.let { return r.put("status", "fail").put("reason", it) }
 
         val lines = Collections.synchronizedList(ArrayList<String>())
         val launcherLog = StringBuffer()
@@ -414,6 +423,8 @@ object GameLoop {
             DisplayServer.launchOverride = null
         }
         val wallMs = SystemClock.elapsedRealtime() - t0
+        r.put("components", JSONObject(ContainerManager.lastComponents))
+        log("pass ${p.index} used: ${ContainerManager.lastComponents.entries.joinToString { "${it.key} ${it.value}" }}")
         r.put("exit", if (code == Int.MIN_VALUE) JSONObject.NULL else code).put("wallSec", wallMs / 1000.0)
         firstFrame.get().takeIf { it > 0 }?.let { r.put("firstFrameSec", (it - t0) / 1000.0) }
 

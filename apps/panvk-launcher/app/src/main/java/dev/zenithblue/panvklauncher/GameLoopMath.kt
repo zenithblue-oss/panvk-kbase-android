@@ -11,19 +11,24 @@ import org.json.JSONObject
  * Config shape (see assets/gameloop.json):
  *   warmupSec / measureSec / tailSec / startTimeoutSec / gapSec / fpsLogMs / screenshotAtSec / driver,
  *   env {..}                      every pass,
- *   envSets {id: {note, env, driver}} one env set per pass (A/B: "old" = perf knobs at their old behaviour, "default");
- *                                 driver = a driver id for this pass only (else the run's driver),
+ *   components {type: version}    fixed component versions for the run, for example {"DXVK": "3.1.1-5-arm64ec"}; also in a
+ *                                 task and in an env set. Later wins: run, task, env set. What is not fixed uses PanPlay's
+ *                                 own build ("panplay"), never the user's choice, and a run changes no choice of the user.
+ *                                 A fixed version or driver that is not installed fails the pass,
+ *   envSets {id: {note, env, driver, components}} one env set per pass (A/B: "old" = perf knobs at their old behaviour, "default");
+ *                                 driver = a driver id for this pass only (else the task's, else the run's driver),
  *   installDrivers {id: path}     .so files (absolute, or relative to the app's external files dir) installed as
  *                                 drivers/<id> before the passes, for env sets that name them,
  *   mapsSnapshotSec               every N s, /proc/<pid>/maps of the game processes that mapped a Vulkan driver
  *                                 into the pass dir (maps-<pid>.txt; 0 = off), for symbolizing crash addresses,
- *   tasks {id: {title, shortcut, env, secsEnv, firstFramePattern, okPattern, failPattern, noFps}},
+ *   tasks {id: {title, shortcut, env, driver, components, secsEnv, firstFramePattern, okPattern, failPattern, noFps}},
  *   scenarios {"1".."N": {name, tasks [..], envSets [..] (default ["default"])}}.
  * A scenario runs, for each task in order, one pass per env set in order. Scenario numbers are 1..N without gaps
  * (Firebase runs --scenario-numbers out of com.google.test.loops = N, which the build takes from this file).
  */
 object GameLoopMath {
-    data class EnvSet(val id: String, val note: String, val env: Map<String, String>, val driver: String = "")
+    data class EnvSet(val id: String, val note: String, val env: Map<String, String>, val driver: String = "",
+        val components: Map<String, String> = emptyMap())
 
     data class Task(
         val id: String, val title: String, val shortcut: String, val env: Map<String, String>,
@@ -33,7 +38,8 @@ object GameLoopMath {
         val firstFramePattern: Regex?,
         val okPattern: Regex?, val failPattern: Regex?,
         /** Test without a window: missing fps data is not a failure. */
-        val noFps: Boolean = false
+        val noFps: Boolean = false,
+        val driver: String = "", val components: Map<String, String> = emptyMap()
     )
 
     data class Scenario(val number: Int, val name: String, val tasks: List<String>, val envSets: List<String>)
@@ -45,7 +51,8 @@ object GameLoopMath {
         val driver: String,
         val env: Map<String, String>, val envSets: Map<String, EnvSet>, val tasks: Map<String, Task>,
         val scenarios: Map<Int, Scenario>,
-        val installDrivers: Map<String, String> = emptyMap(), val mapsSnapshotSec: Int = 0
+        val installDrivers: Map<String, String> = emptyMap(), val mapsSnapshotSec: Int = 0,
+        val components: Map<String, String> = emptyMap()
     ) {
         /** What a self-timed test is told to run: warm-up + measured window + tail, from its first frame. */
         val testSecs get() = warmupSec + measureSec + tailSec
@@ -76,6 +83,16 @@ object GameLoopMath {
         return m
     }
 
+    private fun versions(o: JSONObject?, where: String): Map<String, String> = strMap(o).onEach { (type, v) ->
+        require(type in ComponentChoice.TYPES && v.isNotEmpty()) { "$where: bad component '$type' (know ${ComponentChoice.TYPES.joinToString()})" }
+    }
+
+    /** Component versions of one pass: every type is set, so nothing comes from the user's choices. */
+    fun passComponents(cfg: Config, p: Pass): Map<String, String> =
+        ComponentChoice.TYPES.associateWith { ComponentChoice.OWN } + cfg.components + p.task.components + p.envSet.components
+
+    fun passDriver(cfg: Config, p: Pass): String = p.envSet.driver.ifEmpty { p.task.driver }.ifEmpty { cfg.driver }
+
     private fun strList(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
 
     private fun regex(s: String): Regex? = s.takeIf { it.isNotEmpty() }?.let { Regex(it) }
@@ -87,7 +104,8 @@ object GameLoopMath {
             for (k in o.keys()) {
                 if (k.startsWith("#")) continue
                 val e = o.getJSONObject(k)
-                envSets[k] = EnvSet(k, e.optString("note", ""), strMap(e.optJSONObject("env")), e.optString("driver", ""))
+                envSets[k] = EnvSet(k, e.optString("note", ""), strMap(e.optJSONObject("env")), e.optString("driver", ""),
+                    versions(e.optJSONObject("components"), "env set $k"))
             }
         }
         if ("default" !in envSets) envSets["default"] = EnvSet("default", "driver defaults", emptyMap())
@@ -103,7 +121,8 @@ object GameLoopMath {
                 tasks[k] = Task(
                     k, t.optString("title", k), sc, strMap(t.optJSONObject("env")), t.optString("secsEnv", ""),
                     regex(t.optString("firstFramePattern", "")), regex(t.optString("okPattern", "")),
-                    regex(t.optString("failPattern", "")), t.optBoolean("noFps")
+                    regex(t.optString("failPattern", "")), t.optBoolean("noFps"),
+                    t.optString("driver", ""), versions(t.optJSONObject("components"), "task $k")
                 )
             }
         }
@@ -130,7 +149,8 @@ object GameLoopMath {
             fpsLogMs = int("fpsLogMs", 1000, 100), screenshotAtSec = j.optInt("screenshotAtSec", -1),
             driver = j.optString("driver", "bundled").ifEmpty { "bundled" },
             env = strMap(j.optJSONObject("env")), envSets = envSets, tasks = tasks, scenarios = scenarios,
-            installDrivers = installs, mapsSnapshotSec = int("mapsSnapshotSec", 0, 0)
+            installDrivers = installs, mapsSnapshotSec = int("mapsSnapshotSec", 0, 0),
+            components = versions(j.optJSONObject("components"), "config")
         )
     }
 

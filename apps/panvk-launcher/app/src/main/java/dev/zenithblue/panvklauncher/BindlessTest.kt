@@ -1,7 +1,6 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
-import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,19 +26,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.zip.ZipFile
 
 /** Hash check and unpacking of the downloaded zip. No Android imports: unit-tested on the JVM (BindlessTestTest). */
 object BindlessZip {
@@ -60,18 +51,7 @@ object BindlessZip {
         }
         val got = md.digest().joinToString("") { "%02x".format(it) }
         if (got != sha256) throw SecurityException("SHA-256 mismatch: expected $sha256, got $got")
-        val root = dest.canonicalPath + File.separator
-        ZipFile(zip).use { z ->
-            for (e in z.entries()) {
-                onEntry()
-                val name = e.name.replace('\\', '/') // this zip was made on Windows
-                val out = File(dest, name)
-                if (name.startsWith("/") || !out.canonicalPath.startsWith(root)) throw SecurityException("Path outside the target folder: ${e.name}")
-                if (name.endsWith("/")) { out.mkdirs(); continue }
-                out.parentFile?.mkdirs()
-                z.getInputStream(e).use { i -> out.outputStream().use { i.copyTo(it) } }
-            }
-        }
+        SafeZip.unpack(zip, dest, onEntry = onEntry)
     }
 }
 
@@ -85,16 +65,8 @@ object BindlessTest {
     const val SOURCE = "https://github.com/TheRealMJP/DeferredTexturing/tree/v1.0"
     private const val HELPER = "d3dcompiler_47.dll"
 
-    // Outlives the Games screen, so switching tabs or rotating does not stop a download.
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var job: Job? = null // main thread only, like every state change except the progress text
-
-    /** Text and fraction (null = unknown) while busy, else null. */
-    var progress by mutableStateOf<Pair<String, Float?>?>(null); private set
-    var error by mutableStateOf<String?>(null)
-
-    /** Changes after an install or a delete: list the tests again. */
-    var revision by mutableIntStateOf(0); private set
+    val task = DownloadTask()
+    val revision get() = task.revision
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "games/bindless-v1.0")
 
@@ -103,78 +75,55 @@ object BindlessTest {
         Shortcut(id = "builtin-bindless-x86_64", name = "$NAME · x64", exe = it.path, arch = "x86_64", icon = "res:ic_directx_cube", created = 0)
     }
 
-    fun mib(bytes: Long) = "${(bytes + (1 shl 19)) shr 20} MiB"
-
     fun install(context: Context) {
-        if (job != null) return
         val ctx = context.applicationContext
-        val need = BindlessZip.ZIP_BYTES + BindlessZip.UNPACKED_BYTES + (50L shl 20)
+        val need = BindlessZip.ZIP_BYTES + BindlessZip.UNPACKED_BYTES + (50L shl 20) - HttpLoad.loaded(ctx.cacheDir, BindlessZip.URL)
         val free = ctx.filesDir.usableSpace
         if (free < need) {
-            error = "Not enough free space: ${mib(need)} needed while installing, ${mib(free)} free."
+            task.error = "Not enough free space: ${mib(need)} needed while installing, ${mib(free)} free."
             return
         }
-        error = null
-        progress = "Connecting to GitHub…" to null
-        job = scope.launch {
-            try { withContext(Dispatchers.IO) { downloadAndUnpack(ctx) } }
-            catch (_: CancellationException) {}
-            catch (t: Throwable) { Log.w("PanPlayBindless", "install failed", t); error = message(t) }
-            finally { finished() }
-        }
+        task.start("Connecting to GitHub…") { downloadAndUnpack(ctx) }
     }
 
     private suspend fun downloadAndUnpack(ctx: Context) = coroutineScope {
         // Unpacked under another name and renamed at the end, so a half-unpacked test never shows up.
-        val tmp = File(ctx.filesDir, "games/bindless.tmp")
+        val stage = File(ContentManager.staging(ctx.filesDir), "bindless_${System.nanoTime()}")
+        val tmp = File(stage, "ready")
         var shown = -1L
-        val zip = ContentManager.download(ctx, BindlessZip.URL, null) { got ->
+        val loaded = ContentManager.download(ctx, BindlessZip.URL, null) { got ->
             ensureActive()
             if (got > BindlessZip.ZIP_BYTES) throw SecurityException("Download is larger than expected")
             if (got shr 20 != shown) {
                 shown = got shr 20
-                progress = "Downloading: $shown of ${mib(BindlessZip.ZIP_BYTES)}" to got.toFloat() / BindlessZip.ZIP_BYTES
+                task.progress = "Downloading: $shown of ${mib(BindlessZip.ZIP_BYTES)}" to got.toFloat() / BindlessZip.ZIP_BYTES
             }
         }.getOrThrow().first
         try {
-            progress = "Checking and unpacking…" to null
-            ContentManager.deleteTree(tmp)
+            stage.mkdirs()
+            val zip = File(stage, "download") // from here on it goes with the stage folder, also after a kill
+            if (!loaded.renameTo(zip)) {
+                loaded.copyTo(zip)
+                loaded.delete()
+            }
+            task.progress = "Checking and unpacking…" to null
+            ContentManager.deleteTree(File(ctx.filesDir, "games/bindless.tmp")) // a killed older version may have left it
             BindlessZip.unpack(zip, tmp) { ensureActive() }
             ctx.assets.open("bindless/$HELPER").use { i -> File(tmp, "BindlessDeferred/$HELPER").outputStream().use { i.copyTo(it) } }
             ContentManager.deleteTree(dir(ctx))
+            dir(ctx).parentFile?.mkdirs()
             if (!tmp.renameTo(dir(ctx))) throw IOException("rename failed")
         } finally {
-            zip.delete()
-            try { ContentManager.deleteTree(tmp) } catch (_: IOException) {}
+            loaded.delete()
+            try { ContentManager.deleteTree(stage) } catch (_: IOException) {}
         }
-    }
-
-    private fun finished() { revision++; progress = null; job = null }
-
-    fun cancel() {
-        progress = "Cancelling…" to null
-        job?.cancel()
     }
 
     fun delete(context: Context) {
-        if (job != null) return
         val ctx = context.applicationContext
-        error = null
-        progress = "Deleting…" to null
-        job = scope.launch {
-            try { withContext(Dispatchers.IO) { ContentManager.deleteTree(dir(ctx)) } }
-            catch (_: IOException) { error = "Some files could not be deleted. Try again." }
-            finally { finished() }
+        task.start("Deleting…") {
+            try { ContentManager.deleteTree(dir(ctx)) } catch (_: IOException) { throw UserMessage("Some files could not be deleted. Try again.") }
         }
-    }
-
-    private fun message(t: Throwable) = when {
-        t is SecurityException -> "The downloaded file is not the expected one, so it was deleted. Try again later."
-        t.message?.contains("ENOSPC") == true -> "The device ran out of free space. Nothing was installed."
-        t.message?.startsWith("HTTP error") == true -> "GitHub did not send the file. Try again later. (${t.message})"
-        t is java.net.UnknownHostException || t is java.net.SocketException || t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException ->
-            "The connection to GitHub failed. Check your internet connection and try again."
-        else -> "The test could not be installed. Try again. (${t.message ?: t.javaClass.simpleName})"
     }
 }
 
@@ -184,8 +133,10 @@ fun BindlessTestCard(running: Boolean) {
     val ctx = LocalContext.current
     val uri = LocalUriHandler.current
     val installed = remember(BindlessTest.revision) { BindlessTest.shortcut(ctx) != null }
-    val progress = BindlessTest.progress
+    val progress = BindlessTest.task.progress
     var confirm by remember { mutableStateOf(false) }
+    var deleted by remember { mutableIntStateOf(0) }
+    val part = remember(BindlessTest.revision, progress == null, deleted) { HttpLoad.parts(ctx.cacheDir).firstOrNull { it.url == BindlessZip.URL } }
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -193,18 +144,19 @@ fun BindlessTestCard(running: Boolean) {
             Text(
                 if (installed) "Installed. Play it from the list above. It runs until you stop it."
                 else "Optional 3D test, not part of the app. Shows the Sponza scene. Needs Direct3D feature level 12_0; without it, " +
-                    "the test only shows an error box. Uses ${BindlessTest.mib(BindlessZip.UNPACKED_BYTES)} when installed.",
+                    "the test only shows an error box. Uses ${mib(BindlessZip.UNPACKED_BYTES)} when installed.",
                 style = MaterialTheme.typography.bodyMedium, color = dim
             )
             Text("By Matt Pettineo (TheRealMJP), v1.0, MIT license.", style = MaterialTheme.typography.bodySmall, color = dim)
-            BindlessTest.error?.let { ErrorBanner(it, onDismiss = { BindlessTest.error = null }) }
+            BindlessTest.task.error?.let { ErrorBanner(it, onDismiss = { BindlessTest.task.error = null }) }
             progress?.let { (text, fraction) -> BusyCard(text, fraction) }
+            if (progress == null) part?.let { PartRow(it) { HttpLoad.forget(it.file); deleted++ } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val size = Modifier.heightIn(min = 48.dp)
                 when {
-                    progress != null -> OutlinedButton(onClick = { BindlessTest.cancel() }, modifier = size) { Text("Cancel") }
+                    progress != null -> OutlinedButton(onClick = { BindlessTest.task.cancel() }, modifier = size) { Text("Cancel") }
                     installed -> OutlinedButton(onClick = { confirm = true }, enabled = !running, modifier = size) { Text("Delete") }
-                    else -> Button(onClick = { BindlessTest.install(ctx) }, modifier = size) { Text("Download (${BindlessTest.mib(BindlessZip.ZIP_BYTES)})") }
+                    else -> Button(onClick = { BindlessTest.install(ctx) }, modifier = size) { Text(if (part != null) "Continue" else "Download (${mib(BindlessZip.ZIP_BYTES)})") }
                 }
                 TextButton(onClick = { runCatching { uri.openUri(BindlessTest.SOURCE) } }, modifier = size) { Text("Source and license") }
             }
@@ -213,7 +165,7 @@ fun BindlessTestCard(running: Boolean) {
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Delete this test?") },
-        text = { Text("This frees ${BindlessTest.mib(BindlessZip.UNPACKED_BYTES)}. To use the test again, you download it again.") },
+        text = { Text("This frees ${mib(BindlessZip.UNPACKED_BYTES)}. To use the test again, you download it again.") },
         confirmButton = { TextButton(onClick = { confirm = false; BindlessTest.delete(ctx) }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
     )

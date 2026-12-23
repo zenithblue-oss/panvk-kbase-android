@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -59,9 +60,14 @@ fun DriversScreen(
     onImportClick: () -> Unit,
     onProbeClick: () -> Unit,
     onDeleteDriver: (Driver) -> Unit,
+    running: Boolean,
+    /** Id of the chosen global driver when it is not installed. */
+    missingDriver: String?,
     updateCard: @Composable () -> Unit = {}
 ) {
     var confirmDelete by remember { mutableStateOf<Driver?>(null) }
+    var showVersions by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     PageList {
         item {
@@ -70,6 +76,9 @@ fun DriversScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+        if (missingDriver != null) item {
+            ErrorBanner("The driver for all games, $missingDriver, is not installed. Choose one of the drivers below.")
         }
         item { updateCard() }
         item {
@@ -88,6 +97,7 @@ fun DriversScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(if (isProbing) "Probing..." else "Probe active driver")
                 }
+                OutlinedButton(onClick = { showVersions = true }) { Text("Other versions…") }
             }
         }
         if (importing) item { BusyCard("Importing driver package...") }
@@ -141,7 +151,7 @@ fun DriversScreen(
         items(drivers, key = { it.id }) { driver ->
             DriverCard(
                 driver = driver,
-                selected = driver.id == selectedDriver.id,
+                selected = missingDriver == null && driver.id == selectedDriver.id,
                 onSelect = { onSelectDriver(driver) },
                 onDelete = { confirmDelete = driver }
             )
@@ -152,13 +162,17 @@ fun DriversScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Delete driver?") },
-            text = { Text("${d.name} (${d.version}) will be removed from this device. Games using it fall back to the active driver.") },
+            text = {
+                val users = remember(d) { ComponentChoice.usedBy(context, ComponentChoice.DRIVER, d.id) }
+                Text("${d.name} (${d.version}): " + deleteText(users) + if (d.id == selectedDriver.id) " PanPlay's driver becomes the driver for all games." else "")
+            },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = null; onDeleteDriver(d) }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
         )
     }
+    if (showVersions) ComponentVersionsPage(ComponentChoice.DRIVER, running) { showVersions = false }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -186,10 +200,21 @@ private fun DriverCard(driver: Driver, selected: Boolean, onSelect: () -> Unit, 
                     if (driver.buildId.isNotEmpty()) {
                         Text("Build ${driver.buildId}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant)
                     }
+                    if (driver.bundled && driver.sha256.isNotEmpty()) {
+                        Text("SHA-256 ${driver.sha256.take(12)}…", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant)
+                    }
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (selected) StatusPill("Default for games", Tone.Accent)
-                        StatusPill(if (driver.bundled) "Bundled with app" else "Imported", if (driver.bundled) Tone.Ok else Tone.Neutral)
+                        StatusPill(
+                            when {
+                                driver.bundled -> "Bundled with app"
+                                driver.source == null -> "Imported"
+                                driver.source.repo == DriverUpdate.REPO -> "PanPlay release"
+                                else -> "Third party, ${driver.source.repo}"
+                            },
+                            if (driver.bundled) Tone.Ok else Tone.Neutral
+                        )
                     }
                 }
             }
@@ -218,6 +243,9 @@ private fun DriverCard(driver: Driver, selected: Boolean, onSelect: () -> Unit, 
                     if (driver.driverVersion.isNotEmpty()) LabeledValue("Mesa", driver.driverVersion)
                     if (driver.description.isNotEmpty()) LabeledValue("Description", driver.description, maxLines = 4)
                     LabeledValue("Author", driver.author)
+                    driver.source?.let {
+                        LabeledValue("Source", "github.com/${it.repo}, ${it.tag}" + if (it.verified) "" else " (not verified)", maxLines = 3)
+                    }
                     if (driver.sha256.isNotEmpty()) LabeledValue("SHA-256", driver.sha256, mono = true, maxLines = 3)
                     LabeledValue("Library", driver.libPath, mono = true, maxLines = 3)
                 }

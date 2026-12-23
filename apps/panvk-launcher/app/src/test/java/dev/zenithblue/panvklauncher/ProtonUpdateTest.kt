@@ -68,7 +68,12 @@ class ProtonUpdateTest {
     }
 
     private fun switch(confirmed: Boolean = false, free: Long = Long.MAX_VALUE, update: () -> Boolean) =
-        ContainerManager.switchProton(cj, list(), confirmed, free) { update().also { if (it) stamp() } }
+        ContainerManager.switchProton(cj, list(), use(), confirmed, free) { update().also { if (it) stamp() } }
+
+    /** What a start without a choice uses: the Proton that the prefix belongs to. */
+    private fun use() = ContainerManager.originalUse(try { json() } catch (_: Exception) { JSONObject() }, list())
+    private fun pending() = ContainerManager.updatePending(json(), list(), use(), File(files, "container/.wine"))
+    private fun failed() = ContainerManager.updateFailed(json(), list(), use())
 
     @Test fun halfDeletedProtonIsNeverChosen() {
         val new = proton(newV)
@@ -166,6 +171,52 @@ class ProtonUpdateTest {
         assertEquals(listOf(oldV), ContainerManager.obsoleteProtons(json(), list()).map { it.versionName })
     }
 
+    /** Setup and update use the same test: Wine's exit code is 0 in both of these cases. */
+    @Test fun winesOutputTellsAHalfMadePrefix() {
+        fun log(vararg lines: String) = BootLog().apply { lines.forEach { add(it) } }
+        assertFalse(log("wine: created the configuration directory").let { it.late || it.writeError })
+        assertTrue(log("0024:err:environ:init_peb boot event wait timed out", "exit=0").late)
+        val full = log("err:setupapi:install_fake_dll failed to write to C:\\windows\\system32\\a.dll", "exit=0")
+        assertFalse(ContainerManager.updateDone(0, true, full.writeError, false, false))
+    }
+
+    /** The exact version of ours that the original prefix runs needs no second prefix, until a newer one is there. */
+    @Test fun exactVersionOfOursUsesTheOriginalPrefix() {
+        val old = proton(oldV)
+        val own = proton("10.0-custom", "me")
+        container(old.dir, panplay)
+        fun separate(use: String) = ContainerManager.isSeparate(use, use(), json().getString("wine"), list(), exists = false)
+        fun withFiles(use: String) = ContainerManager.isSeparate(use, use(), json().getString("wine"), list(), exists = true)
+        assertFalse(separate(panplay) || separate(oldV))
+        assertTrue(separate(own.versionName))
+        assertTrue(withFiles(oldV)) // it has Windows files already: a game never goes from them to others by itself
+        assertFalse(withFiles(panplay))
+        proton(newV)
+        assertTrue(separate(oldV)) // the original prefix goes on to the new one
+        container(own.dir)
+        assertFalse(separate(own.versionName))
+        assertTrue(separate(panplay) && separate(newV))
+        val texts = ComponentChoice.options("Proton", true, "", emptyMap(), list(), ::separate).toMap()
+        assertTrue("separate Windows files" in texts.getValue(newV) && "separate Windows files" !in texts.getValue(own.versionName))
+    }
+
+    @Test fun theNoticeTellsWhereTheEarlierWindowsFilesAre() {
+        assertTrue("\"PanPlay build\"" in ContainerManager.noticeText(oldV, panplay))
+        for ((use, original) in listOf("10.0-custom" to panplay, panplay to "10.0-custom", oldV to "10.0-custom"))
+            assertFalse(use, "PanPlay build" in ContainerManager.noticeText(use, original))
+    }
+
+    /** An extra prefix of PanPlay's Proton is updated only at its next start. Until then it needs the old one. */
+    @Test fun theProtonOfAnExtraPrefixIsKept() {
+        val old = proton(oldV)
+        container(proton(newV).dir, panplay)
+        val extra = JSONObject().put("use_Proton", panplay).put("wine", old.dir.path)
+        assertEquals(listOf(oldV), ContainerManager.versionsOf(extra))
+        assertEquals(listOf(oldV), ContainerManager.obsoleteProtons(json(), list()).map { it.versionName })
+        assertTrue(ContainerManager.obsoleteProtons(json(), list(), ContainerManager.versionsOf(extra).toSet()).isEmpty())
+        assertTrue(ContainerManager.versionsOf(JSONObject()).isEmpty())
+    }
+
     /** What the next start does after an update that was killed, failed or hung. */
     @Test fun onlyAKilledUpdateRunsAgainWithoutAsking() {
         fun done(code: Int = 0, writeError: Boolean = false, hung: Boolean = false, stale: Boolean = false) =
@@ -182,9 +233,9 @@ class ProtonUpdateTest {
             container(proton(oldV).dir)
             val new = proton(newV)
             File(new.dir, "share/wine/wine.inf").setLastModified(1_000_000_000_000)
-            assertTrue(name, ContainerManager.updatePending(json(), list(), File(files, "container/.wine")))
+            assertTrue(name, pending())
             try { switch(update = end) } catch (_: InterruptedException) {}
-            assertEquals(name, name != "killed", ContainerManager.updateFailed(json(), list()))
+            assertEquals(name, name != "killed", failed())
 
             var updates = 0
             if (name != "killed") {
@@ -200,7 +251,7 @@ class ProtonUpdateTest {
             assertNull(name, switch(confirmed = name != "killed") { updates++; true })
             assertEquals(name, 1, updates)
             assertFalse(name, json().has("updating") || json().has("update_failed"))
-            assertFalse(name, ContainerManager.updatePending(json(), list(), File(files, "container/.wine")))
+            assertFalse(name, pending())
         }
     }
 
@@ -210,7 +261,7 @@ class ProtonUpdateTest {
         container(new.dir, panplay)
         File(files, "container/.wine/.update-timestamp").delete()
         ContainerManager.markUnfinished(cj, new.dir)
-        assertTrue(ContainerManager.updateFailed(json(), list()))
+        assertTrue(failed())
         var updates = 0
         assertNull(switch { updates++; true }) // start anyway
         assertEquals(0, updates)
@@ -243,35 +294,41 @@ class ProtonUpdateTest {
         assertEquals(1, updates)
     }
 
-    @Test fun ownProtonThatTookOverIsNotReplacedLater() {
-        val old = proton(oldV)
-        val own = proton("10.0-custom", by = "user")
-        container(old.dir, panplay)
-        ContentManager.deleteTree(old.dir) // removed by the user
-        assertNull(switch { true })
-        assertEquals(own.dir.path, json().getString("wine"))
-        assertEquals("10.0-custom", json().getString("use_Proton"))
-        proton(newV) // the next app update
-        assertNull(switch { throw AssertionError("no update expected") })
-        assertEquals(own.dir.path, json().getString("wine"))
-    }
-
-    @Test fun damagedProtonOfOursIsInstalledAgainNotReplacedByTheUsers() {
+    @Test fun missingOrDamagedProtonOfOursIsInstalledAgainNotReplacedByTheUsers() {
         val ours = proton(newV)
         val own = proton("99.0-custom", by = "user")
-        container(ours.dir, panplay)
-        breakIt(ours)
-        assertTrue(ContainerManager.needsProton(json(), list()))
-        assertEquals(ContainerManager.NO_PROTON, switch { throw AssertionError("no update expected") })
-        assertEquals(ours.dir.path, json().getString("wine"))
-        assertEquals(panplay, json().getString("use_Proton"))
-        assertTrue(ContainerManager.obsoleteProtons(JSONObject(), list()).isEmpty())
-
+        for (gone in listOf(false, true)) {
+            proton(newV)
+            container(ours.dir, panplay)
+            if (gone) ContentManager.deleteTree(ours.dir) else breakIt(ours)
+            assertNull(ContentManager.protonExact(panplay, list()))
+            assertEquals(ContainerManager.NO_PROTON, switch { throw AssertionError("no update expected") })
+            assertEquals(ours.dir.path, json().getString("wine"))
+            assertEquals(panplay, json().getString("use_Proton"))
+            assertTrue(ContainerManager.obsoleteProtons(JSONObject(), list()).isEmpty())
+            // The first prefix ever: with a damaged one of ours install it again; the user's own only when ours was never there.
+            assertEquals(if (gone) own.dir else null, ContainerManager.firstProton(list())?.dir)
+        }
         proton(newV) // installed again
-        assertFalse(ContainerManager.needsProton(json(), list()))
-        container(own.dir, "99.0-custom")
-        breakIt(ours)
-        assertFalse(ContainerManager.needsProton(json(), list())) // the user's own choice does not need ours
+        assertNull(switch { throw AssertionError("no update expected") })
+        assertEquals(ours.dir, ContainerManager.firstProton(list())?.dir)
+    }
+
+    @Test fun prefixStaysWithTheProtonItBelongsTo() {
+        val ours = proton(newV)
+        val own = proton("99.0-custom", by = "user")
+        fun use(wine: File?, use: String? = null) = ContainerManager.originalUse(
+            JSONObject().apply { if (wine != null) put("wine", wine.path); if (use != null) put("use_Proton", use) }, list())
+        assertEquals(panplay, use(null))
+        assertEquals(panplay, use(ours.dir))
+        assertEquals("99.0-custom", use(own.dir))
+        assertEquals(panplay, use(ours.dir, "99.0-custom")) // PanPlay's Proton has updated this prefix after a yes
+        assertEquals("99.0-custom", use(File(files, "contents/Proton/gone"), "99.0-custom"))
+        // A newer version of ours is an update of the same prefix; an exact old version is another prefix.
+        val old = proton(oldV)
+        assertEquals(ours.dir, ContentManager.protonExact(panplay, list())?.dir)
+        assertEquals(old.dir, ContentManager.protonExact(oldV, list())?.dir)
+        assertNull(ContentManager.protonExact("1.0", list()))
     }
 
     /** One section of 512 bytes behind 512 bytes of headers. */
@@ -359,18 +416,16 @@ class ProtonUpdateTest {
         assertEquals("10.0-custom", json().getString("use_Proton"))
     }
 
-    @Test fun ownProtonIsReplacedOnlyAfterAYes() {
-        val own = proton("10.0-custom")
+    @Test fun ownProtonIsNeverReplacedInItsPrefix() {
+        val own = proton("10.0-custom", by = "user")
         proton(newV)
         container(own.dir, "10.0-custom")
         breakIt(own)
-        assertTrue(switch { throw AssertionError("asks first") }!!.contains("10.0-custom"))
-        assertNull(switch(confirmed = true) { true })
-        assertTrue(json().getString("wine").endsWith(newV))
-        assertEquals("10.0-custom", json().getString("use_Proton"))
-        assertNull(switch { throw AssertionError("asks and updates only once") })
+        for (confirmed in listOf(false, true))
+            assertTrue(switch(confirmed) { throw AssertionError("no update expected") }!!.contains("10.0-custom"))
+        assertEquals(own.dir.path, json().getString("wine"))
 
-        proton("10.0-custom") // imported again (the link is made anew)
+        proton("10.0-custom", by = "user") // imported again
         assertNull(switch { true })
         assertEquals(own.dir.path, json().getString("wine"))
     }
@@ -437,18 +492,17 @@ class ProtonUpdateTest {
         val fex = """[{"source":"a/libarm64ecfex.dll","target":"${'$'}{system32}/libarm64ecfex.dll"}]"""
         val all = listOf(pkg("DXVK", listOf("system32/d3d9.dll", "syswow64/d3d9.dll")), pkg("VKD3D", listOf("system32/d3d12.dll")),
             pkg("FEXCore", listOf("a/libarm64ecfex.dll"), fex), pkg("Box64", listOf("system32/wowbox64.dll")))
-        val prefix = File(files, "container/.wine")
-        val win = File(prefix, "drive_c/windows")
-        fun restore(dxvk: Boolean = true) = ContainerManager.restoreDlls(ContainerManager.ownedDlls(all, prefix, dxvk, true)).toSet()
+        val win = File(files, "container/.wine/drive_c/windows")
+        val wine = proton(newV).dir
+        // The same function as at every start (ContainerManager.syncComponents).
+        fun restore() = all.sumOf { ComponentPrefix.apply(it.type, it.dir, win, wine) }
 
-        assertEquals(setOf("system32/d3d9.dll", "syswow64/d3d9.dll", "system32/d3d12.dll", "system32/libarm64ecfex.dll"), restore())
-        assertEquals(emptySet<String>(), restore())
-        for (n in listOf("d3d9.dll", "libarm64ecfex.dll")) File(win, "system32/$n").apply { writeText("x".repeat(length().toInt())) } // same size
-        assertEquals(setOf("system32/libarm64ecfex.dll"), restore(dxvk = false))
-        assertEquals(setOf("system32/d3d9.dll"), restore())
+        assertEquals(5, restore())
+        assertEquals(0, restore())
+        for (n in listOf("d3d9.dll", "d3d12.dll", "libarm64ecfex.dll", "wowbox64.dll")) File(win, "system32/$n").apply { writeText("x".repeat(length().toInt())) } // same size
+        assertEquals(4, restore())
         assertEquals("DXVK system32/d3d9.dll", File(win, "system32/d3d9.dll").readText())
-        File(win, "system32/wowbox64.dll").writeText("x".repeat("Box64 system32/wowbox64.dll".length)) // another build of the same size
-        assertEquals(setOf("system32/wowbox64.dll"), restore())
+        assertEquals("Box64 system32/wowbox64.dll", File(win, "system32/wowbox64.dll").readText())
     }
 
     @Test fun stagingIsCleanedOncePerProcess() {

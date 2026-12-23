@@ -27,6 +27,12 @@ Games tab in PanPlay (the launcher, `apps/panvk-launcher`) = library of Windows 
 `icon`: `auto` = app extracts on next Games-tab open, `none` = no icon, else file name.
 `resolution`: `""` = leave the launcher display resolution alone, else sets the display
 resolution pref before launch (global pref, persists). `driver`: `""` = selected driver, else `Driver.id`. `fex`: FEX preset (`""` = Intermediate; Stability, Compatibility, Intermediate, Performance, Extreme, Denuvo), applied as `FEX_*` env before the per-game `env`.
+`components`: optional, `{"<type>": "<version>"}` for this game only. Types: `Proton`, `DXVK`, `VKD3D`, `FEXCore`, `Box64`,
+`PulseAudio`, `ALSA`, `Mesa-Zink`, `MangoHud`. The version is the folder name in `files/contents/<type>/`, or `panplay` for
+PanPlay's own current build. A type that is not listed uses the version set for all games. If a version is not
+installed, the game does not start and the app offers PanPlay's build or another installed version. Another `Proton` than
+the one of `files/container` gets its own Windows files in `files/containers/<version>`; only `drive_c/users` is shared,
+so saves are found when both Protons use the same Windows user name. An `exe` on `C:` is searched there first, then in `files/container`. Fields that the app does not know are kept.
 `audio`: `""` = launcher default (Components > Game audio, ALSA unless changed), else `alsa`, `pulse` or `off`
 (see `runtimes/audio/README.md`).
 Per-game `env` is applied last (wins over launcher defaults, except `DISPLAY`).
