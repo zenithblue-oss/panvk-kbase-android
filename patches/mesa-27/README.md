@@ -59,7 +59,7 @@ the last commit of this repository that changed the patches above, not a
 Mesa commit. Set it for the build, or Mesa puts its own commit there:
 
 ```sh
-export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --abbrev=10 --format=%h -- 'patches/mesa-27/00[01][0-9]-*.patch')
+export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[01][0-9]-*.patch' | cut -c1-8)
 ```
 
 ## State per arch
