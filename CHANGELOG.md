@@ -32,6 +32,10 @@
   that a program does not read old data from the CPU cache.
 - **Running game:** a notification shows the game, its running time, the container, the graphics driver and the DirectX or OpenGL versions, with
   "Return to game" and "Stop game". It also keeps the game alive in the background. Swiping PanPlay away stops the game.
+- **Start and end of a game:** a page shows what the start is doing until the game has its first picture, and one shows how it ends. The session
+  logs follow without the Games page in between. With Gaming mode on, a crash is explained there, with a button for the logs.
+- **Session logs:** a list of the runs per game. Each run has a summary in plain words, its errors and warnings (repeated ones once), its files
+  and its settings. The log viewer has a search, filters and line numbers, and reads large files in parts. A run can be deleted.
 - **Backup:** logs and session reports are no longer part of Android's backup.
 - Fixed: with Render API "Auto", Ren'Py games and games that use OpenGL through their own DLLs did not start. They now get OpenGL.
 - Fixed: games with the Xbox pad layout sometimes hung at the start and never appeared.

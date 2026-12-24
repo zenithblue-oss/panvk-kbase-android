@@ -307,7 +307,7 @@ fun GamePages(
                     item { InUse { InfoRow(audio.label, audio.name, audio.version, subIsError = audio.missing) } }
                 }
                 GamePage.FILES -> PageList {
-                    item { FolderCard("Session logs", listOf("The logs of the last runs, to read and share"), Icons.Rounded.History) { SessionLogsActivity.open(ctx) } }
+                    item { FolderCard("Session logs", listOf("The logs of the last runs, to read and share"), Icons.Rounded.History) { SessionLogsActivity.open(ctx, game = g.name) } }
                     item {
                         FolderCard("Last session performance", listOf("FPS, frame times, load and temperatures"), Icons.Rounded.Speed) { PerfReportActivity.open(ctx, game = g.name) }
                     }

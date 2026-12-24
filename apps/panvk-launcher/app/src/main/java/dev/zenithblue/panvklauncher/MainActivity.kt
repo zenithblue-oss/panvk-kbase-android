@@ -7,10 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.clickable
@@ -27,10 +25,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -65,12 +63,7 @@ class MainActivity : ComponentActivity() {
             var themeMode by remember { mutableStateOf(UiPrefs.theme(this@MainActivity)) }
             var dynamicColor by remember { mutableStateOf(UiPrefs.dynamic(this@MainActivity)) }
             PanvkTheme(mode = themeMode, dynamic = dynamicColor) {
-                val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-                DisposableEffect(dark) {
-                    val bars = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x66000000)
-                    enableEdgeToEdge(bars, bars)
-                    onDispose {}
-                }
+                EdgeToEdge()
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -104,6 +97,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startGameLoop(i: Intent) {
+        SessionFlow.view.value = null // no page over the tests
         GameLoop.start(this, i)
         setContent { PanvkTheme(mode = "dark", dynamic = false) { GameLoopScreen() } }
     }
@@ -295,17 +289,20 @@ fun LauncherApp(
 
     /**
      * Lets the container follow its Proton, then calls [retry]: with true to start, with false when the update failed, so
-     * that [canStart] asks at once. Any other reason not to start is shown.
+     * that [canStart] asks at once. Any other reason not to start is shown. [page]: see [canStart].
      */
-    fun updateThen(confirmed: Boolean, game: Map<String, String>, retry: (Boolean) -> Unit) {
+    fun updateThen(confirmed: Boolean, game: Map<String, String>, page: (() -> Int)?, retry: (Boolean) -> Unit) {
         if (!wineIdle()) return
+        val id = page?.invoke()
         isWineRunning = true
         scope.launch(Dispatchers.IO) {
             val why = ContainerManager.followProton(context, game, confirmed) { postLog(it) }
             val failed = ContainerManager.updateFailed(context, game)
             mainHandler.post {
                 isWineRunning = ContainerManager.isRunning()
+                if (id != null && !SessionFlow.holds(id)) return@post // cancelled
                 if (why == null) retry(!failed) else {
+                    SessionFlow.drop()
                     addLog(why)
                     android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -316,31 +313,35 @@ fun LauncherApp(
     /**
      * [wineIdle], and the Proton of this start is ready. Else a dialog offers to install PanPlay's one, or asks what to do after
      * a failed update. [game]: the game's component versions. [retry] repeats the start; it gets the new [anyway],
-     * true = start without the update and do not ask.
+     * true = start without the update and do not ask. [page]: opens the loading page of a game, and gives its [SessionView.id].
      */
-    fun canStart(anyway: Boolean, game: Map<String, String>, retry: (Boolean) -> Unit): Boolean {
-        if (!wineIdle()) return false
+    fun canStart(anyway: Boolean, game: Map<String, String>, page: (() -> Int)? = null, retry: (Boolean) -> Unit): Boolean {
+        if (!wineIdle()) { SessionFlow.drop(); return false }
         noProton = ContainerManager.needsProton(context, game)
-        if (noProton) return false
+        if (noProton) { SessionFlow.drop(); return false }
         if (anyway) return true
         if (ContainerManager.updateFailed(context, game)) {
+            SessionFlow.drop()
             question = StartQuestion("Windows files are not up to date", ContainerManager.UPDATE_FAILED, "Try again",
-                onYes = { updateThen(true, game, retry) }, onSkip = { retry(true) })
+                onYes = { updateThen(true, game, page, retry) }, onSkip = { retry(true) })
             return false
         }
         if (!ContainerManager.updatePending(context, game)) return true
-        updateThen(false, game, retry)
+        updateThen(false, game, page, retry)
         return false
     }
 
     /**
      * Runs [start] when everything is installed that a start of [exe] uses, else asks; [retry] is the start with what the user
-     * chose. Also asks before the first start with another Proton, because not everything comes along.
+     * chose. Also asks before the first start with another Proton, because not everything comes along. [page]: see [canStart].
      */
-    fun whenUsable(sc: Shortcut?, exe: String?, retry: (Shortcut?) -> Unit, start: () -> Unit) {
+    fun whenUsable(sc: Shortcut?, exe: String?, retry: (Shortcut?) -> Unit, page: (() -> Int)? = null, start: () -> Unit) {
+        val id = page?.invoke()
         scope.launch {
             val opts = sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()
             if (withContext(Dispatchers.IO) { ContainerManager.hasOwnUsers(context, opts.components) }) {
+                if (id != null && !SessionFlow.holds(id)) return@launch // cancelled
+                SessionFlow.drop()
                 question = StartQuestion("This Proton has its own user files",
                     "Its Windows files have a users folder of their own, maybe also with saves, so PanPlay cannot use the shared one.\n\n" +
                         "PanPlay can move that folder into the Wine container, as \"${ProtonPrefix.USERS_FROM}\" and the Proton version, and then use the " +
@@ -348,7 +349,7 @@ fun LauncherApp(
                     "Move and continue", onYes = {
                         scope.launch {
                             val why = withContext(Dispatchers.IO) { runCatching { ContainerManager.moveOwnUsers(context, opts.components) }.exceptionOrNull() }
-                            if (why == null) whenUsable(sc, exe, retry, start) else {
+                            if (why == null) whenUsable(sc, exe, retry, page, start) else {
                                 addLog("The folder was not moved: ${why.message}")
                                 android.widget.Toast.makeText(context, "The folder was not moved: ${why.message}", android.widget.Toast.LENGTH_LONG).show()
                             }
@@ -359,11 +360,13 @@ fun LauncherApp(
             val (problems, notice) = withContext(Dispatchers.IO) {
                 ComponentChoice.problems(context, opts, exe?.let { ShortcutStore.findExeIn(it) ?: it }) to ContainerManager.newPrefixNotice(context, opts.components)
             }
+            if (id != null && !SessionFlow.holds(id)) return@launch // cancelled
+            if (problems.isNotEmpty() || notice != null) SessionFlow.drop()
             if (problems.isNotEmpty()) {
                 problems.forEach { addLog(it.text) }
                 blocked = BlockedStart(sc, problems, retry)
             } else if (notice != null) question = StartQuestion("First start with another Proton", notice, "Continue", onYes = { if (wineIdle()) start() })
-            else if (wineIdle()) start() // asked again: something else may have started meanwhile
+            else if (wineIdle()) start() else SessionFlow.drop() // asked again: something else may have started meanwhile
         }
     }
 
@@ -416,14 +419,19 @@ fun LauncherApp(
             android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
         }
         isWineRunning = true
-        runningName = sc?.name ?: File(exePath).nameWithoutExtension
+        val name = sc?.name ?: File(exePath).nameWithoutExtension
+        runningName = name
+        val session = SessionFlow.begin(name, sc)
+        SessionFlow.started(session)
         scope.launch(Dispatchers.IO) {
             GameSession.starts.incrementAndGet()
             val startMs = System.currentTimeMillis()
             val launcherLog = StringBuffer()
             var launched = false
             var refused = false
-            val gaming = PerfRecorder.gamingMode(context) || SteamClient.isSteam(exePath) || SteamStart.needsSteam(context, exePath) // skips session report; wine run log still written
+            var lastLine = "" // why a start that never got to Wine has failed
+            val noReport = SteamClient.isSteam(exePath) || SteamStart.needsSteam(context, exePath) // the logs can name the account: never a session report
+            val gaming = PerfRecorder.gamingMode(context) || noReport // skips session report; wine run log still written
             try {
                 // PanVK drives Mali kbase only; warn (not block, an imported driver may differ) when no Mali node exists.
                 if (!File("/dev/mali0").exists() && !File("/dev/mali").exists()) {
@@ -448,12 +456,15 @@ fun LauncherApp(
                 }
                 val options = sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()
                 val steam = if (signIn) SteamStart.prepare(context, exePath, options) { postLog(it) } else null
-                launched = true
-                PerfRecorder.start(context, sc, exePath)
-                ContainerManager.runExe(context, steam?.first ?: exePath, { line ->
-                    if (!gaming) launcherLog.append(line).append('\n')
-                    postLog(line)
-                }, (steam?.second ?: options).copy(signIn = signIn))
+                if (!SessionFlow.stopped) {
+                    launched = true
+                    PerfRecorder.start(context, sc, exePath)
+                    ContainerManager.runExe(context, steam?.first ?: exePath, { line ->
+                        if (!gaming) launcherLog.append(line).append('\n')
+                        lastLine = line
+                        postLog(line)
+                    }, (steam?.second ?: options).copy(signIn = signIn))
+                }
             } catch (e: SignInNeeded) {
                 refused = true
                 mainHandler.post {
@@ -483,6 +494,7 @@ fun LauncherApp(
                 }
             } catch (t: Throwable) {
                 launcherLog.append("Run error: ${t.message}\n")
+                lastLine = t.message ?: "$t"
                 mainHandler.post { addLog("Run error: ${t.message}") }
             } finally {
                 val endMs = System.currentTimeMillis() // the next line can take some seconds
@@ -499,24 +511,41 @@ fun LauncherApp(
                     isContainerSetup = ContainerManager.isSetup(context)
                 }
                 UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show() } }
-                // Game returned (exit, crash or driver failure): collect every log and show the Session logs screen.
-                if (!gaming && !refused && !ContainerProblem.open && !GameService.swiped) try { // not over the dialog
-                    val dir = SessionLogs.collect(context, sc, exePath, startMs, launcherLog.toString(), launched, endMs)
-                    mainHandler.post {
-                        val session = GameSession.count.value // read first: a start from here on closes the page
-                        if (logsMayOpen(GameSession.starts.get(), ContainerManager.isRunning() && !ContainerManager.isSettingUp())) SessionLogsActivity.open(context, dir.name, session)
-                        else addLog("Saved the session logs ${dir.name}. They do not open over the running game.")
+                // Game returned (exit, crash or driver failure): what the exit page does now.
+                val app = context.applicationContext
+                val collect = { SessionLogs.collect(app, sc, exePath, startMs, launcherLog.toString(), launched, endMs) }
+                val run = ContainerManager.lastRun?.takeIf { it.startMs >= startMs - 1000 && "wineboot" !in it.command } // that one only updates the Windows files
+                val checks = if (sc != null && BuiltinTests.isBuiltin(sc)) run?.let { r -> runCatching { BuiltinTests.checks(r.logFile.readText()) }.getOrNull() } else null
+                val result = plainResult(run != null, false, SessionFlow.stopped, run?.exit?.takeIf { it != Int.MIN_VALUE }, checks.orEmpty(), lastLine)
+                val silent = refused || ContainerProblem.open || GameService.swiped // not over the dialog
+                when (afterSession(!gaming, silent, SessionFlow.stopped, run != null, result.bad)) {
+                    AfterSession.BACK -> SessionFlow.clear(session)
+                    AfterSession.RESULT -> SessionFlow.result(
+                        session, if (noReport) result.copy(detail = result.detail + "\nThere are no logs of a start with Steam, because they can name your account.") else result,
+                        collect.takeIf { !noReport }
+                    )
+                    AfterSession.LOGS -> try {
+                        SessionFlow.saving(session)
+                        val dir = collect()
+                        mainHandler.post {
+                            val count = GameSession.count.value // read first: a start from here on closes the page
+                            if (SessionFlow.holds(session) && logsMayOpen(GameSession.starts.get(), ContainerManager.isRunning() && !ContainerManager.isSettingUp()))
+                                SessionFlow.openLogs(session, dir.name, count)
+                            else { SessionFlow.clear(session); addLog("Saved the session logs ${dir.name}.") }
+                        }
+                    } catch (t: Throwable) {
+                        if (result.bad) SessionFlow.result(session, result, null) else SessionFlow.clear(session)
+                        mainHandler.post { addLog("Session logs failed: $t") }
                     }
-                } catch (t: Throwable) {
-                    mainHandler.post { addLog("Session logs failed: $t") }
                 }
             }
         }
     }
 
     fun runWineExe(exePath: String, sc: Shortcut? = null, anyway: Boolean = false) {
-        if (!canStart(anyway, sc?.components ?: emptyMap()) { runWineExe(exePath, sc, it) }) return
-        whenUsable(sc, exePath, { runWineExe(exePath, it, anyway) }) { startWineExe(exePath, sc) }
+        val page = { SessionFlow.begin(sc?.name ?: File(exePath).nameWithoutExtension, sc) }
+        if (!canStart(anyway, sc?.components ?: emptyMap(), page) { runWineExe(exePath, sc, it) }) return
+        whenUsable(sc, exePath, { runWineExe(exePath, it, anyway) }, page) { startWineExe(exePath, sc) }
     }
 
     fun startExplorer() {
@@ -1069,7 +1098,8 @@ fun LauncherApp(
     }
 
     val pages = rememberSaveableStateHolder() // the games keep their scroll position
-    Crossfade(SettingsView.open, label = "page") { settings ->
+    val covered = SessionFlow.view.collectAsState().value?.let { it.phase != SessionPhase.PLAYING } == true
+    Crossfade(SettingsView.open, if (covered) Modifier.clearAndSetSemantics {} else Modifier, label = "page") { settings ->
         if (!settings) pages.SaveableStateProvider("games") {
             GamesScreen(
                 drivers = drivers,
@@ -1210,4 +1240,5 @@ fun LauncherApp(
         }
     }
     if (mango) MangoHudPage(null, null) { mango = false }
+    SessionPages()
 }

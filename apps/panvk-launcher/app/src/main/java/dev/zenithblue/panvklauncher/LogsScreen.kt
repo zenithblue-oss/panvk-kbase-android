@@ -57,11 +57,7 @@ fun LogsScreen(logs: List<String>) {
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
-                    color = when {
-                        SessionLogs.isError(line) -> MaterialTheme.colorScheme.error
-                        SessionLogs.isWarn(line) -> MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
+                    color = logColor(line),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 2.dp)
@@ -72,12 +68,19 @@ fun LogsScreen(logs: List<String>) {
 }
 
 @Composable
+internal fun logColor(line: String) = when {
+    SessionLogs.isError(line) -> MaterialTheme.colorScheme.error
+    SessionLogs.isWarn(line) -> MaterialTheme.colorScheme.tertiary
+    else -> MaterialTheme.colorScheme.onSurface
+}
+
+@Composable
 fun LogActions(logs: List<String>, onClear: () -> Unit) {
     val ctx = LocalContext.current
     Row(horizontalArrangement = Arrangement.End) {
         IconButton(onClick = {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("PanPlay log", logs.joinToString("\n")))
+            cm.setPrimaryClip(ClipData.newPlainText("PanPlay log", Redact.text(logs.joinToString("\n"), StoreTokens.secrets(ctx))))
         }, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy log") }
         IconButton(onClick = onClear, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear log") }
     }
