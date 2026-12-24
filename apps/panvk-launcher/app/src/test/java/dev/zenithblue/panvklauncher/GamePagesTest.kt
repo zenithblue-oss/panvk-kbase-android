@@ -26,6 +26,13 @@ class GamePagesTest {
         )
     }
 
+    @Test fun shownGpu() {
+        fun line(gpu: String, memory: String) = graphicsLine(g.copy(gpu = gpu, gpuMemory = memory), null, "1280x720").substringAfter("1280x720")
+        assertEquals("  ·  shows NVIDIA GeForce GTX 1650", line("gtx1650", ""))
+        assertEquals("  ·  shows own GPU, 4 GB", line("own", "4"))
+        assertEquals("", line("", ShownGpu.AS_CARD))
+    }
+
     @Test fun compatibility() {
         val wine = LaunchItem("Wine", "Proton Wine", "v11.0-2")
         assertEquals("FEX Intermediate  ·  Proton Wine v11.0-2", compatibilityLine(g, wine, "Intermediate"))

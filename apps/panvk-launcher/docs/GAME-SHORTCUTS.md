@@ -38,6 +38,9 @@ the one of `files/container` gets its own Windows files in `files/containers/<ve
 so saves are found when both Protons use the same Windows user name. An `exe` on `C:` is searched there first, then in `files/container`. Fields that the app does not know are kept.
 `audio`: `""` = launcher default (Components > Game audio, ALSA unless changed), else `alsa`, `pulse` or `off`
 (see `runtimes/audio/README.md`).
+`gpu`, `gpuMemory`: what the game is told about the graphics card (`ShownGpu.kt`). `""` = Settings > Graphics > GPU shown to games. `gpu`: `gt1030`,
+`gtx1050ti`, `gtx1650`, `vega10`, `rx460`, `uhd630`, or `own` for the device's own GPU. `gpuMemory`: `card` = as the card has, or `1`, `2`, `3`, `4`, `6` (GB).
+What a `dxvk.conf` in the game's folder, or `DXVK_CONFIG` and `WINE_D3D_CONFIG` in `env`, set wins. Built-in tests and the test loop see the own GPU.
 Per-game `env` is applied last (wins over launcher defaults, except `DISPLAY`).
 
 ## Intent (debug builds only)

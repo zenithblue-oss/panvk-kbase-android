@@ -24,6 +24,7 @@ class SettingsPagesTest {
         assertTrue("overlay" in ids("vibration"))
         for (s in listOf("multiplayer", "player 2", "four controllers")) assertEquals(s, listOf("players"), ids(s))
         assertEquals(ids("haptic"), ids("  H\u00c1PTIC "))
+        for (s in listOf("spoof", "gt 1030", "vram", "graphics card")) assertTrue(s, "gpu" in ids(s))
         assertTrue(COMPONENT + "VKD3D" in ids("directx 12"))
         assertEquals(listOf("appearance"), ids("dark"))
         assertTrue("license" in ids("licence"))

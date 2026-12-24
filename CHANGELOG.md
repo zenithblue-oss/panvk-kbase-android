@@ -27,6 +27,9 @@
 - **FPS limit:** it can be changed while the game runs, and it also works for OpenGL games.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,
   your setting stays. Switch them on in Settings > Graphics, or for one game on its page under Graphics. Performance reports work without them.
+- **GPU shown to games:** Direct3D and OpenGL games are now told that the graphics card is an NVIDIA GeForce GT 1030 with 2 GB, so that they
+  do not choose settings that are too high. Settings > Graphics and the page of a game offer other cards, the memory, and the device's own GPU.
+  It does not change the speed, and a game that has already saved its settings keeps them. Vulkan games still see the device's own GPU.
 - **Bundled driver:** Mesa PanVK 27.0.0-devel (git-fd636af89c), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - **Tests:** a 3D scene each for Direct3D 8, 9, 10 and 11 that checks 36 to 50 features (ARM64EC only), more D3D12 tests for 12_0, 12_1 and 12_2, and the Bindless Sponza test as a download.
 - **Test folders:** the built-in tests are grouped by DirectX version, with one folder per test. A folder shows all variants of the test

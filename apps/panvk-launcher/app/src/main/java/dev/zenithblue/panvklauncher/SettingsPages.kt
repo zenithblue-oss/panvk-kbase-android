@@ -82,6 +82,8 @@ val SETTINGS: List<SettingsEntry> = listOf(
 
     SettingsEntry(SettingsTab.GRAPHICS, "display", "Display", Icons.Rounded.Monitor, "X server, present path and default resolution",
         "screen termux x11 shm egl framebuffer size"),
+    SettingsEntry(SettingsTab.GRAPHICS, "gpu", "GPU shown to games", Icons.Rounded.Memory, "The graphics card and the memory that games are told",
+        "spoof fake vram video gpu nvidia geforce gt 1030 gtx 1050 ti 1650 amd radeon rx 460 vega intel uhd low settings"),
     SettingsEntry(SettingsTab.GRAPHICS, "direct3d", "Direct3D", Icons.Rounded.ViewInAr, "DXVK and vkd3d-proton on or off", "directx dx vulkan"),
     SettingsEntry(SettingsTab.GRAPHICS, "hud", "DXVK HUD", Icons.Rounded.Speed, "Overlay drawn by DXVK", "fps counter frame time performance"),
     SettingsEntry(SettingsTab.GRAPHICS, "mangohud", "MangoHud", Icons.Rounded.Speed, "Overlay with FPS, frame time, CPU and memory", "counter performance hud temperature"),

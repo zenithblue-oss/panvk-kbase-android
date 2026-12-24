@@ -101,7 +101,8 @@ internal fun graphicsLine(g: Shortcut, detected: RenderApi.Detected?, defaultRes
     else if (detected?.api == null) "Auto"
     else "Auto, ${short(detected.suggested)} (${detected.engine?.let { "$it game" } ?: detected.apiLabel})"
     return listOfNotNull(
-        api, g.resolution.ifEmpty { defaultResolution }, "limit ${g.fpsLimit} FPS".takeIf { g.fpsLimit > 0 }, "own driver".takeIf { g.driver.isNotEmpty() }
+        api, g.resolution.ifEmpty { defaultResolution }, "limit ${g.fpsLimit} FPS".takeIf { g.fpsLimit > 0 }, "own driver".takeIf { g.driver.isNotEmpty() },
+        ShownGpu.line(g.gpu, g.gpuMemory)
     ).joinToString("  ·  ")
 }
 
@@ -251,6 +252,7 @@ fun GamePages(
                             DropdownField("Present path", listOf("" to "Global ($global)") + DisplayServer.presentOptions, g.present, { v -> edit { it.copy(present = v) } })
                         }
                     }
+                    if (!builtin) item { SettingsCard { ShownGpuFields(g) { change -> edit(change) } } }
                     if (!builtin) item { SettingsCard { Overlays(g) { key, v -> edit { it.copy(env = if (v.isEmpty()) it.env - key else it.env + (key to v)) } } } }
                     item {
                         SettingsCard { ComponentChoiceFields(listOf("DXVK", "VKD3D", RenderApi.MESA_TYPE, MangoHudSettings.TYPE), g.components) { v -> edit { it.copy(components = v) } } }
