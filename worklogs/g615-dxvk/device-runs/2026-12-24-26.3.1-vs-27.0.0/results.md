@@ -28,7 +28,7 @@ PanPlay used Proton 11.0-2, DXVK 3.2.1-1, vkd3d-proton 3.0.1-452-2-g22307558 and
 - Local devices: 3 measured passes per driver and value in alternating order, after a warm-up pass. Exception: 12_1 on the X6 Pro has 6 passes. Tests with only PASS or FAIL ran once.
 - Firebase: 1 or 2 passes per driver, no spread. Small differences there prove nothing.
 - "Spread" is the larger (max - min) of the two drivers. A difference inside the spread counts as equal.
-- v13 and v14 (Samsung Remote Test Lab): tested separately, results to be added here.
+- v13 and v14 (Samsung Remote Test Lab): tested separately, see [the worklog](../2026-12-24-rtl-v13-v14/results.md). PanProbe passes 49 of 49 with 27.0.0 on both. 27.0.0 is 11 to 60 % faster than 26.3.1 on v13 and 27 to 199 % on v14, 2 passes per driver.
 
 ## PanPlay, local devices
 
