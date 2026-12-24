@@ -307,7 +307,9 @@ private fun SessionPage(game: Shortcut?) {
         InfoRow("Running for", time)
         InfoRow("Program", GameSession.exePath.substringAfterLast('/'))
         sessionLines(game).filter { it.startsWith("Graphics driver") }.forEach { SessionRow(it) }
-        remember { ContainerManager.lastComponents }.forEach { (type, version) -> if (version != "none") InfoRow(type, versionLabel(version)) }
+        remember { ContainerManager.lastComponents - ComponentChoice.DRIVER }.forEach { (type, version) ->
+            if (version != "none") InfoRow(ComponentChoice.title(type), versionLabel(version))
+        }
     }
     Box(Modifier.focusOutline(RoundedCornerShape(24.dp))) {
         FolderCard("Session logs", listOf("Of the runs before. The logs of this one come when the game ends."), Icons.Rounded.History) { SessionLogsActivity.open(ctx) }
@@ -351,9 +353,9 @@ private fun FpsLimit(fps: Int, stored: Boolean, slider: Boolean, onFps: (Int, Bo
     }
     if (slider) {
         val max = maxOf(rate, 60).toFloat()
-        val now by rememberUpdatedState(fps)
         Slider(
-            if (fps == 0) max else fps.toFloat().coerceIn(10f, max), { onFps(it.roundToInt(), false) }, valueRange = 10f..max, onValueChangeFinished = { onFps(now, true) },
+            if (fps == 0) max else fps.toFloat().coerceIn(10f, max), { onFps(it.roundToInt(), false) }, valueRange = 10f..max,
+            onValueChangeFinished = { onFps(FramePacer.limit, true) }, // not [fps]: after a tap it is still the old one here
             modifier = Modifier.focusOutline().semantics { contentDescription = "FPS limit, any value" }
         )
     }
