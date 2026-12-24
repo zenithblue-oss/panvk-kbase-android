@@ -39,6 +39,13 @@
 - `tests/panprobe/verify_zip.py` checks a result zip against the app's own test list and the SHA-256 values in its manifest, and
   can check for one driver (`--driver`).
 
+### Known issues (1.4.0, both apps)
+
+- **BC7 textures load slower:** on Mali v6, v7 and v9 GPUs, and on newer ones without AFRC, driver 27.0.0 stores them in a smaller
+  format (ASTC 4x4). They need only about a quarter of the memory (calculated), but the upload takes longer: on a Mali-G57 about 134 ms
+  of GPU time for a 2048x2048 texture with mips, instead of 13 ms with 26.3.1. D3D11 and D3D12 games may therefore load longer or stutter
+  when new textures appear; we have not measured this in a game. A faster encoder is planned for a later driver.
+
 ## Unreleased (115)
 
 ### Changed
