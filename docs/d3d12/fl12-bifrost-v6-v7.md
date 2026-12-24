@@ -14,6 +14,13 @@ With `0001` to `0031` on a Galaxy A05 (v7), one run each, see `worklogs/g615-dxv
 - Cost in `d3d12fl_all`: 17 % fewer frames than `git-f8db14390b` with all repairs, and 21 % for the wait of `0020` alone in an earlier test driver. The faster runs gave wrong results.
 - **Open:** v6 has not run with the repairs.
 
+With `0001` to `0039` on the same phone, one run each; the numbers are in the same results file:
+
+- The final driver `git-fd636af89c` has the same 84 passes, 5 skipped cases and no failure in `fl12_1_exec`. The D3D12 runs are from a test driver with the same code and data.
+- The vkd3d-proton tests `rov` and `tiled` pass, and so do our 12_1 scene (7.9 fps), our 12_0 scene (2.3 fps) and `d3d12fl_all` (194.9 fps).
+- `0037` to `0039` do not change the feature levels. They repair Direct3D 10 `DrawAuto` and LOD queries on v6 and v7, and the memory of 32-bit programs on this phone.
+- **Open:** the 12_0 scene is slow, and so is Microsoft's `d3d12` multithreading sample (1.7 fps with `git-7ed9327b9b`). The cause was not looked for.
+
 On v9 and v11 one Microsoft sample and three vkd3d-proton test groups have run, see `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`.
 
 ## What vkd3d-proton asks for
