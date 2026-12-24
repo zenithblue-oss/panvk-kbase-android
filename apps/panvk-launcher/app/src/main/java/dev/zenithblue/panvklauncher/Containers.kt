@@ -1331,6 +1331,7 @@ object ContainerManager {
             }
             if (graphics) {
                 FramePacer.start(opts.startLimit)
+                MangoHudSettings.live = null // env() sets it when this session loads MangoHud
                 session = DisplayServer.prepare(ctx, onLine, launchOpts.get()?.let { it.env["PANPLAY_PRESENT"] ?: it.present } ?: "")
                 if (session == null || synchronized(lifecycleLock) {
                         LaunchGate.cancelled(stopRequested, state == State.STOPPING)

@@ -34,6 +34,26 @@ class HudDefaultsTest {
         assertFalse(MangoHudSettings.effective(on, off).enabled)
     }
 
+    /** The switch in the game menu writes the file that MangoHud watches, and leaves the setting alone. */
+    @Test fun mangoHudOfTheRunningSession() {
+        val conf = java.io.File.createTempFile("mangohud", ".conf")
+        try {
+            val cfg = MangoHudSettings.Cfg(true, mapOf("position" to "top-left"))
+            val live = MangoHudSettings.Live(conf, cfg)
+            assertTrue(live.shown); assertFalse(live.fpsOnly)
+            fun lines() = conf.readLines().filter { it.isNotEmpty() && it[0] != '#' }
+            live.set(shown = false)
+            assertTrue("no_display" in lines()); assertTrue("position=top-left" in lines())
+            live.set(shown = true)
+            assertEquals(MangoHudSettings.confText(cfg), conf.readText())
+            live.set(fpsOnly = true)
+            assertTrue(lines().containsAll(listOf("fps_only", "full=0"))); assertFalse("no_display" in lines())
+            live.set(fpsOnly = false)
+            assertEquals(MangoHudSettings.confText(cfg), conf.readText())
+            assertFalse(MangoHudSettings.Live(conf, MangoHudSettings.Cfg(true, mapOf("no_display" to "1"))).shown)
+        } finally { conf.delete() }
+    }
+
     /** Old versions wrote DXVK_HUD=full into every game, so it is a choice only in files with hudV. */
     @Test fun theOldStandardValueInAGameFileIsNoChoice() {
         fun hud(more: String) = ShortcutStore.fromJson(JSONObject("""{"id":"g1","exe":"/s.exe","env":{"DXVK_HUD":"full"}$more}""")).env["DXVK_HUD"]

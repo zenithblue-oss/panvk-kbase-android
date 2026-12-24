@@ -222,6 +222,26 @@ object MangoHudSettings {
         }
     }
 
+    /**
+     * MangoHud of the running session. It watches its config file (inotify) and takes a change over at once, for Vulkan and for
+     * OpenGL, which Zink draws with Vulkan. The game gets no key for it, and what is stored stays.
+     */
+    class Live(private val conf: File, private val cfg: Cfg) {
+        var shown by mutableStateOf(cfg.values["no_display"] != "1"); private set
+        var fpsOnly by mutableStateOf(cfg.values["fps_only"] == "1"); private set
+
+        fun set(shown: Boolean = this.shown, fpsOnly: Boolean = this.fpsOnly) {
+            this.shown = shown; this.fpsOnly = fpsOnly
+            fun s(on: Boolean) = if (on) "1" else "0"
+            val more = if (fpsOnly) mapOf("full" to "0", "fps_only" to "1", "preset" to "") else emptyMap()
+            // In place: a new file under the old name would end the watch.
+            try { conf.writeText(confText(cfg.copy(values = cfg.values + more + ("no_display" to s(!shown))))) } catch (_: java.io.IOException) {}
+        }
+    }
+
+    /** Null: the session started without MangoHud, which can only be loaded at the start. */
+    @Volatile var live: Live? = null
+
     /** Env for the Wine process; empty when MangoHud is off for this game or the component is missing. */
     fun env(c: Context, gameId: String?, containerDir: File): Map<String, String> {
         val cfg = effective(c, gameId)
@@ -239,6 +259,7 @@ object MangoHudSettings {
                 .put("enable_environment", JSONObject().put("MANGOHUD", "1"))
                 .put("disable_environment", JSONObject().put("DISABLE_MANGOHUD", "1"))).toString(2))
             startBatteryMirror(c, File(dir, "power_supply"))
+            live = Live(conf, cfg)
             mapOf(
                 "MANGOHUD" to "1",
                 "MANGOHUD_POWER_SUPPLY" to File(dir, "power_supply").absolutePath,
