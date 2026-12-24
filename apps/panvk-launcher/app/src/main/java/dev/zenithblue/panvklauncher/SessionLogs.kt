@@ -172,6 +172,7 @@ object SessionLogs {
             appendLine("Duration: ${dur}s"); appendLine("Tombstone: ${tomb ?: "none seen in logcat (apps cannot read /data/tombstones)"}")
             appendLine("Errors found: ${uniq.size}"); uniq.take(60).forEach { appendLine("  $it") }
         })
+        Redact.folder(dir)
         prune(ctx)
         try { zip(ctx, dir) } catch (_: Throwable) {}
         return dir
@@ -695,6 +696,9 @@ object SessionLogs {
                 )
             }
 
+            // Again here: old sessions, and sessions where the app died in collect(). Before the list, which has size and hash.
+            Redact.folder(stageDir)
+
             // 3. Staged files array (excluding manifest.json)
             val filesArray = JSONArray()
             val stagedFiles = stageDir.walkTopDown().filter { it.isFile && it.name != "manifest.json" }
@@ -797,7 +801,7 @@ object SessionLogs {
                 put("files", filesArray)
             }
 
-            File(stageDir, "manifest.json").writeText(manifestObj.toString(2))
+            File(stageDir, "manifest.json").writeText(Redact.text(manifestObj.toString(2))) // has texts from the session.json read above
 
             // 5. Zip staged files
             zipFiles(zipFile, listOf(Pair("", stageDir)))
