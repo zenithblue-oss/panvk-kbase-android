@@ -48,7 +48,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Firebase Test Lab game loop: `com.google.intent.action.TEST_LOOP`, `--ei scenario N`, results file in intent.data.
  * Runs the passes of assets/gameloop.json's scenario N (see [GameLoopMath]) unattended on a fresh install: bundled
  * components, container setup, built-in cube exes, then each pass through the same ContainerManager.runExe path as
- * the Games screen (built-in X server, DXVK HUD on). Per pass: the driver fps log (PANVK_FPS_LOG, csf-v11 233; not
+ * the Games screen (built-in X server; the DXVK HUD only if a pass sets DXVK_HUD or the setting is on). Per pass: the driver fps log (PANVK_FPS_LOG, csf-v11 233; not
  * written by drivers without it), the DXVK stats file, compositor counters, a screenshot, all session logs.
  * Results: files/gameloop/<run>/ in the external files dir (Firebase --directories-to-pull) and intent.data.
  * Then the activity finishes. The interactive launcher is not shown and not changed.

@@ -102,7 +102,7 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 ## Usage
 
 - **PanPlay:** add a Windows game or `.exe`, pick a Render API (Auto is fine) and launch.
-- **HUD:** the Controls page and Settings > Graphics hold the HUD and MangoHud options.
+- **HUD:** the DXVK HUD and MangoHud are off by default. Switch them on in Settings > Graphics, or for one game in its menu under Edit.
 - **Logs:** after a run, share them from the session logs screen.
 - **PanProbe:** open it and run all tests. The results show `driverInfo`, so you can confirm which build ran. For automation, see [Development](docs/DEVELOPMENT.md).
 

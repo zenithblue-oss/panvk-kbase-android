@@ -12,6 +12,8 @@
 - **Bundled components:** DXVK 3.2.1-1 (was 3.1.1-5), FEX 2611.1 (was 2609.1), Box64 0.4.5-2 (was 0.4.5).
 - **Touch controls:** layouts can be edited, imported and exported, for all games and per game. Keyboard and mouse is the default.
   The in-game menu is a panel beside the game, and game rumble can vibrate the phone.
+- **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,
+  your setting stays. Switch them on in Settings > Graphics, or for one game in its menu under Edit. Performance reports work without them.
 - **Bundled driver:** Mesa PanVK 27.0.0-devel (was 26.3.0-devel). It offers `VK_KHR_maintenance10` only on Mali v10 and later: with it,
   a D3D9 game on DXVK 3.2.1 had small black blocks in the picture on a Mali-G57 (v9).
 - **Mali-G715:** games should now start on Pixel phones with this GPU and kernel interface (kbase uAPI) 1.38, where driver 26.3.1

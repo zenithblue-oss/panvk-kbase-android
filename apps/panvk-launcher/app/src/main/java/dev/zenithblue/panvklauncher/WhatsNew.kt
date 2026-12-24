@@ -28,6 +28,7 @@ object WhatsNew {
         "Changed how the picture reaches the screen, to prevent shifted lines on some phones",
         "A new menu beside the game, and vibration of the phone for game rumble",
         "Newer Mesa PanVK 27.0.0-devel driver",
+        "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
         "More built-in tests for Direct3D 12 feature levels 12_0, 12_1 and 12_2",
     )
     val fixed = listOf(

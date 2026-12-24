@@ -165,8 +165,8 @@ object GameLoopMath {
 
     /**
      * Env of one pass, later wins: common env, task env, env set, then what the harness itself needs (fps log path,
-     * interval, the test's run time unless the env set sets it: a short diagnostic pass). DXVK_HUD and DISPLAY are
-     * owned by ContainerManager (HUD stays "full").
+     * interval, the test's run time unless the env set sets it: a short diagnostic pass). DISPLAY is
+     * owned by ContainerManager. DXVK_HUD=full here shows the HUD in that pass; no measurement needs it.
      */
     fun passEnv(cfg: Config, p: Pass, fpsLogPath: String?): Map<String, String> {
         val m = LinkedHashMap<String, String>()
