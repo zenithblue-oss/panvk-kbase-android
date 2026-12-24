@@ -72,6 +72,7 @@ Fixed in git-b3879d113f:
 Tests of git-7ed9327b9b:
 
 - **Mali v9:** the final driver ran PanPlay's tests and all 49 PanProbe tests on a Mali-G57; only known failures.
+- **Mali v11 (Mali-G615, Poco X6 Pro):** the final driver ran PanPlay's tests and all 49 PanProbe tests; only known failures.
 - **Mali v12 (Mali-G720, Galaxy Tab S10 Ultra):** the final driver ran all direct tests, all PanPlay tests and all 49 PanProbe tests;
   only known failures.
 - **Mali v13:** all direct tests and all PanPlay tests are clean with a test driver that has the same code for v13. The final file
@@ -96,7 +97,7 @@ Other changes since driver 26.3.1:
 - **Mali v6 and v7:** Programs that use rasterizer ordered views run somewhat slower with the repair.
 - **Stutter on Mali v12 and v13:** the 12_0 test scene stutters: the slowest frames fall to about 23 to 26 fps at an average of 168 to
   186. This is not new in this driver.
-- **Mali v6 and v10:** not tested with this driver. v7, v11 and v14 have not run with the fixes since git-b3879d113f.
+- **Mali v6 and v10:** not tested with this driver. v7 and v14 have not run with the fixes since git-b3879d113f.
 
 ## Unreleased (115)
 

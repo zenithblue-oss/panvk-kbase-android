@@ -29,6 +29,7 @@ object WhatsNew {
         "A new menu beside the game, and vibration of the phone for game rumble",
         "Comes with the driver Mesa PanVK 27.0.0-devel (git-7ed9327b9b)",
         "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
+        "Render API Auto now picks OpenGL for Ren'Py games",
         "Search and a list view on the Games page",
         "New 3D tests for Direct3D 8, 9, 10 and 11, and folders for the built-in tests",
         "More built-in tests for Direct3D 12 feature levels 12_0, 12_1 and 12_2",
