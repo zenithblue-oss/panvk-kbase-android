@@ -105,7 +105,7 @@ fun ComponentsScreen(
                         onSelect = { audio = it; GameAudio.setDefaultDriver(context, it) }
                     )
                     Text(
-                        "Used by games set to Default; each game can override it on its Launch card. ALSA plays straight to " +
+                        "Used by games set to Default; each game can override it on its page Audio. ALSA plays straight to " +
                             "Android AAudio from the game. PulseAudio runs a sound server for the game session.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

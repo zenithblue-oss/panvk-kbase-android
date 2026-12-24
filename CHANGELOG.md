@@ -13,11 +13,13 @@
 - **Touch controls:** layouts can be edited, imported and exported, for all games and per game. Keyboard and mouse is the default.
   The in-game menu is a panel beside the game, and game rumble can vibrate the phone.
 - **Games page:** a search field, and a switch between grid and list. The app remembers the choice.
+- **Game page:** a tap on a game opens a page with Play and its statistics, such as the play time (counted from this version on). The
+  settings of the game are on pages of their own and are saved at once.
 - **Settings:** the bar at the bottom is gone. The app opens with the games, and its top bar has buttons for downloads and settings.
   The settings have tabs for drivers, components, controller, graphics, Wine, logs and general, a search over all of them, and new tabs
   About and License.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,
-  your setting stays. Switch them on in Settings > Graphics, or for one game in its menu under Edit. Performance reports work without them.
+  your setting stays. Switch them on in Settings > Graphics, or for one game on its page under Graphics. Performance reports work without them.
 - **Bundled driver:** Mesa PanVK 27.0.0-devel (git-7ed9327b9b), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - **Tests:** a 3D scene each for Direct3D 8, 9, 10 and 11 that checks 36 to 50 features (ARM64EC only), more D3D12 tests for 12_0, 12_1 and 12_2, and the Bindless Sponza test as a download.
 - **Test folders:** the built-in tests are grouped by DirectX version, with one folder per test. A folder shows all variants of the test

@@ -104,6 +104,6 @@ object SteamGames {
     /** With the settings that the user has made for Steam. */
     internal fun shortcut(steam: Shortcut, game: SteamGame, id: String) = steam.copy(
         id = id, name = game.name, args = "${steam.args} -applaunch ${game.id}".trim(), store = StoreBrand.STEAM.id, storeId = game.id,
-        created = System.currentTimeMillis(), lastPlayed = 0, lastApi = "", icon = "auto"
+        created = System.currentTimeMillis(), lastPlayed = 0, playSec = 0, lastApi = "", icon = "auto"
     )
 }

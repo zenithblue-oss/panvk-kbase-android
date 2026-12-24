@@ -18,7 +18,7 @@ FEX/Box64 on the PE side only), so the client libraries are NDK aarch64 builds (
 
 Runtime (`GameAudio.kt`, called from `ContainerManager.run` for graphical sessions):
 
-- Driver: global default in Components > Game audio, per-game override in the Launch sheet (shortcut JSON key
+- Driver: global default in Components > Game audio, per-game override on the page Audio of the game (shortcut JSON key
   `"audio"`: `pulse` / `alsa` / `off`, empty = default). `WINEDLLOVERRIDES` disables the other `wine*.drv`
   (Off disables both: the game sees no audio device). A missing component falls back to Off.
 - ALSA: no server. Wine gets `ALSA_CONFIG_PATH` = generated `files/audio/asound.conf`

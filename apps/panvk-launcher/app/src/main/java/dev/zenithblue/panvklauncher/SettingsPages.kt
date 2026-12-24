@@ -195,7 +195,7 @@ fun SettingsPages(
 }
 
 @Composable
-private fun BackButton(onBack: () -> Unit) = IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+internal fun BackButton(onBack: () -> Unit) = IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
 
 @Composable
 private fun SettingsSearch(modifier: Modifier) = SearchField(SettingsView.search, { SettingsView.search = it }, "Search the settings", modifier.fillMaxWidth())

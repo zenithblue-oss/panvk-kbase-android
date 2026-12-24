@@ -32,6 +32,7 @@ object WhatsNew {
         "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
         "Render API Auto now picks OpenGL for Ren'Py games",
         "Search and a list view on the Games page",
+        "A clean page for each game with Play and its statistics. The settings of the game are on pages of their own",
         "The bar at the bottom is gone: everything but the games is in Settings, in tabs with a search. New there: About and License",
         "New 3D tests for Direct3D 8, 9, 10 and 11, and folders for the built-in tests",
         "More built-in tests for Direct3D 12 feature levels 12_0, 12_1 and 12_2",

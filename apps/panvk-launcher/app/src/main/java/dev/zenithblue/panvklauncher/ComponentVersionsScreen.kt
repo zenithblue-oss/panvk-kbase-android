@@ -75,7 +75,7 @@ private fun about(type: String): String = when (type) {
     "DXVK" -> "Direct3D 8 to 11. PanPlay's build has fixes that other builds lack: with other builds, pictures may be black and performance data may be missing."
     "VKD3D" -> "Direct3D 12."
     "FEXCore" -> "Translates games for the Arm processor. 64-bit games always use FEX. 32-bit games use FEX or Box64."
-    "Box64" -> "Translates 32-bit games only, and only when Box64 is chosen as the 32-bit translator on the Launch card of the game. 64-bit games always use FEX."
+    "Box64" -> "Translates 32-bit games only, and only when Box64 is chosen as the 32-bit translator on the page Compatibility of the game. 64-bit games always use FEX."
     ComponentChoice.DRIVER -> "The Vulkan driver for Mali GPUs. A downloaded driver appears on the Drivers tab and in the driver list of each game."
     else -> ""
 }
@@ -110,9 +110,9 @@ fun GlobalVersionField(type: String, installed: List<InstalledContent>, enabled:
     VersionNotes(type, installed.firstOrNull { it.type == type && it.versionName == selected })
 }
 
-/** "Component versions" of one game: closed by default, the first entry of every list is the global setting. */
+/** "Component versions" of one game, for the components [types]: closed by default, the first entry of every list is the global setting. */
 @Composable
-fun ComponentChoiceFields(selected: Map<String, String>, onChange: (Map<String, String>) -> Unit) {
+fun ComponentChoiceFields(types: List<String>, selected: Map<String, String>, onChange: (Map<String, String>) -> Unit) {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val rev = componentChoiceRev.intValue + ComponentInstall.task.revision
@@ -124,7 +124,7 @@ fun ComponentChoiceFields(selected: Map<String, String>, onChange: (Map<String, 
         value = list
     }
     TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Component versions" + if (selected.isEmpty()) "" else " (${selected.size} changed)", Modifier.weight(1f, fill = false))
+        Text("Component versions" + selected.keys.count { it in types }.let { if (it == 0) "" else " ($it changed)" }, Modifier.weight(1f, fill = false))
         Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = if (open) "Close" else "Open")
     }
     val list = installed
@@ -133,7 +133,7 @@ fun ComponentChoiceFields(selected: Map<String, String>, onChange: (Map<String, 
             "Only for this game. More versions: Components, then \"Other versions\".",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        for (type in ComponentChoice.TYPES) {
+        for (type in types) {
             val sel = selected[type].orEmpty()
             DropdownField(
                 label = ComponentChoice.title(type),

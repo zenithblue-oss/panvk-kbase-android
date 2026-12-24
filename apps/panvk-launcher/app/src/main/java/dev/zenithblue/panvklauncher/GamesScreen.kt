@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -95,7 +94,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,14 +103,11 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 
-private val ARCHES = listOf("auto", "i386", "x86_64", "arm64ec")
-
-/** Game library. Tap a game (or Play) launches it with its saved settings; the card menu has Launch options. */
+/** Game library. Play launches a game with its saved settings, a tap on its card opens its page. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GamesScreen(
     drivers: List<Driver>,
-    activeDriver: Driver,
     defaultResolution: String,
     busy: Boolean,
     runningName: String?,
@@ -129,7 +124,7 @@ fun GamesScreen(
     var editingIsNew by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<Shortcut?>(null) }
-    var launching by remember { mutableStateOf<Shortcut?>(null) }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) } // id of the game or test whose page is open
 
     fun refresh() { games = ShortcutStore.list(ctx) + StoreDemo.shortcuts() }
     var showStores by remember { mutableStateOf(false) }
@@ -140,7 +135,7 @@ fun GamesScreen(
     // Read-only own test programs bundled in the APK, extracted to files/games/builtin on first run.
     var builtin by remember { mutableStateOf(emptyList<Shortcut>()) }
     var builtinRev by remember { mutableStateOf(0) }
-    LaunchedEffect(BindlessTest.revision, builtinRev) { builtin = withContext(Dispatchers.IO) { BuiltinTests.extract(ctx); BuiltinTests.list(ctx) } }
+    LaunchedEffect(BindlessTest.revision, builtinRev, busy) { builtin = withContext(Dispatchers.IO) { BuiltinTests.extract(ctx); BuiltinTests.list(ctx) } }
     val versions = remember(builtin) { BuiltinTests.versions(builtin) }
     var openDx by rememberSaveable { mutableStateOf<Int?>(null) }
     var openTest by rememberSaveable { mutableStateOf<String?>(null) }
@@ -193,11 +188,12 @@ fun GamesScreen(
     @Composable
     fun Variant(g: Shortcut, name: String) = TestCard(
         g = g.copy(name = name), busy = busy, defaultResolution = defaultResolution,
-        onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { launching = ShortcutStore.find(ctx, g.id) ?: g },
+        onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { opened = g.id },
         status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${BuiltinTests.result(it)}" } ?: "No result stored"
     )
 
-    Scaffold(
+    val page = opened?.let { id -> (games + builtin).firstOrNull { it.id == id } }
+    if (page == null) Scaffold(
         topBar = { GamesBar(search, { search = it }, canSearch = tests == null && (games.isNotEmpty() || search.isNotEmpty()), stores, onSettings) },
         containerColor = MaterialTheme.colorScheme.surface
     ) { inner -> Box(Modifier.fillMaxSize().padding(inner)) {
@@ -249,7 +245,7 @@ fun GamesScreen(
                             onCloseMenu = { menuFor = null },
                             // Re-read: the list is loaded once, a finished run saves lastApi / lastPlayed behind it.
                             onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) },
-                            onOptions = { menuFor = null; launching = ShortcutStore.find(ctx, g.id) ?: g },
+                            onOptions = { menuFor = null; opened = g.id },
                             onEdit = { menuFor = null; editingIsNew = false; editing = g },
                             onDuplicate = {
                                 menuFor = null
@@ -297,22 +293,19 @@ fun GamesScreen(
         }
     } }
 
-    launching?.let { g ->
-        LaunchSheet(
-            game = g,
-            drivers = drivers,
-            activeDriver = activeDriver,
-            defaultResolution = defaultResolution,
-            busy = busy,
-            onDismiss = { launching = null },
-            onLaunch = { updated ->
-                launching = null
-                // Resolution / driver picked on the card are saved on the game, then it starts.
+    page?.let { game ->
+        GamePages(
+            game, drivers, defaultResolution, busy, runningName, sessions[game.name], onStop,
+            onPlay = { g ->
                 scope.launch(Dispatchers.IO) {
-                    ShortcutStore.save(ctx, updated)
-                    withContext(Dispatchers.Main) { refresh(); builtinRev++; onLaunch(updated) }
+                    ShortcutStore.save(ctx, g)
+                    withContext(Dispatchers.Main) { refresh(); builtinRev++; onLaunch(g) }
                 }
-            }
+            },
+            onEdit = { editingIsNew = false; editing = it },
+            onDuplicate = { g -> scope.launch(Dispatchers.IO) { val copy = ShortcutStore.duplicate(ctx, g); withContext(Dispatchers.Main) { refresh(); opened = copy.id } } },
+            onDelete = { deleting = it },
+            onClose = { opened = null; refresh(); builtinRev++ }
         )
     }
 
@@ -340,12 +333,12 @@ fun GamesScreen(
 
     editing?.let { e ->
         ShortcutEditorSheet(
-            initial = e, isNew = editingIsNew, drivers = drivers,
+            initial = e, isNew = editingIsNew,
             onDismiss = { editing = null },
             onSave = { s ->
                 scope.launch(Dispatchers.IO) {
                     ShortcutStore.save(ctx, ShortcutStore.ensureMeta(ctx, s))
-                    withContext(Dispatchers.Main) { editing = null; if (editingIsNew) search = ""; refresh() } // the new game shows
+                    withContext(Dispatchers.Main) { editing = null; refresh(); if (editingIsNew) { search = ""; opened = s.id } } // its other settings are on its page
                 }
             }
         )
@@ -414,7 +407,7 @@ private fun RunningBanner(name: String?, onStop: () -> Unit) {
     }
 }
 
-private fun ago(ms: Long) = DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
+internal fun ago(ms: Long) = DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
 
 /** A folder of the built-in tests (a DirectX version or one test), or a page of the settings. */
 @Composable
@@ -490,10 +483,10 @@ private fun GameCard(
     onDelete: () -> Unit
 ) = GameTile(
     title = g.name, lines = listOf(if (gamesAsList()) StoreBrand.of(g.store)?.title ?: "Own game" else "${g.arch}  ·  ${g.resolution.ifEmpty { defaultResolution }}", played(g)),
-    onOpen = onOptions, openLabel = "Open launcher for ${g.name}", enabled = !busy, brand = StoreBrand.of(g.store),
+    onOpen = onOptions, openLabel = "Open the page of ${g.name}", brand = StoreBrand.of(g.store),
     cover = { if (g.store.isEmpty()) IconCover(g) else Cover(g.name, g.store, g.storeId, blank = { IconCover(g) }) }
 ) {
-    // Quick launch with the game's saved settings; tapping the card opens the launch sheet instead.
+    // Quick launch with the game's saved settings; tapping the card opens the page of the game instead.
     val label = if (busy) "Wine is running" else "Launch ${g.name}"
     if (gamesAsList()) FilledTonalIconButton(onClick = onPlay, enabled = !busy, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.PlayArrow, contentDescription = label) }
     else FilledTonalButton(
@@ -526,7 +519,7 @@ private fun TestCard(g: Shortcut, busy: Boolean, defaultResolution: String, onPl
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !busy, onClickLabel = "Open launcher for ${g.name}", onClick = onOptions),
+            .clickable(onClickLabel = "Open the page of ${g.name}", onClick = onOptions),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         shape = MaterialTheme.shapes.large
     ) {
@@ -543,7 +536,7 @@ private fun TestCard(g: Shortcut, busy: Boolean, defaultResolution: String, onPl
                 )
                 Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            // Quick launch with the game's saved settings; tapping the card opens the launch sheet instead.
+            // Quick launch with the game's saved settings; tapping the card opens the page of the game instead.
             FilledIconButton(onClick = onPlay, enabled = !busy, modifier = Modifier.size(52.dp)) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = if (busy) "Wine is running" else "Launch ${g.name}", modifier = Modifier.size(28.dp))
             }
@@ -562,7 +555,7 @@ private fun iconOf(g: Shortcut): ImageBitmap? {
 
 /** The icon of the program on a plain card, or the initial letter. */
 @Composable
-private fun IconCover(g: Shortcut) {
+internal fun IconCover(g: Shortcut) {
     val icon = iconOf(g) ?: return LetterCover(g.name)
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
         // Exe icons are 32-48 px: keep them crisp instead of blowing them up.
@@ -593,12 +586,12 @@ fun GameIcon(g: Shortcut, size: Int = 56) {
     }
 }
 
+/** Name and program of a game. Its other settings are on its page, see [GamePages]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ShortcutEditorSheet(
     initial: Shortcut,
     isNew: Boolean,
-    drivers: List<Driver>,
     onDismiss: () -> Unit,
     onSave: (Shortcut) -> Unit
 ) {
@@ -606,38 +599,11 @@ private fun ShortcutEditorSheet(
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(initial.name) }
     var exe by remember { mutableStateOf(initial.exe) }
-    var args by remember { mutableStateOf(initial.args) }
-    var env by remember { mutableStateOf(ShortcutStore.envText(initial.env)) }
-    var arch by remember { mutableStateOf(initial.arch) }
-    var res by remember { mutableStateOf(initial.resolution) }
-    var fps by remember { mutableStateOf(initial.fpsLimit) }
-    var driver by remember { mutableStateOf(DriverManager.find(ctx, drivers, initial.driver)?.id ?: initial.driver) }
-    var components by remember { mutableStateOf(initial.components) }
     var importing by remember { mutableStateOf(false) }
     var detected by remember { mutableStateOf<String?>(null) }
-    var editCtl by remember { mutableStateOf(false) }
-    var ctlRev by remember { mutableStateOf(0) }
-    var ctlRef by remember { mutableStateOf(ControllerLibrary.assignment(ctx, initial.id)) }
-    val ctlOptions = remember(ctlRev) {
-        buildList {
-            add("" to "Automatic (exe template or Default)")
-            if (ControllerLibrary.assignment(ctx, initial.id) == "own") add("own" to "This game's own config")
-            ControllerLibrary.templates(ctx).forEach { add(it.ref to "${it.config.name} (template)") }
-            ControllerLibrary.user(ctx).forEach { add(it.ref to it.config.name) }
-        }
-    }
-    var layoutRef by remember { mutableStateOf(TouchLayouts.assignment(ctx, initial.id)) }
-    val layoutOptions = remember(ctlRef) { TouchLayouts.options(ctx, initial.id, ctlRef) }
-    if (editCtl) {
-        GameControllerEditor(initial.id, name.ifBlank { "this game" }, ShortcutStore.resolveExe(ctx, exe, components)) {
-            editCtl = false; ctlRef = ControllerLibrary.assignment(ctx, initial.id); ctlRev++
-        }
-    }
 
     LaunchedEffect(exe) {
-        // New executable: the previous one's architecture no longer applies.
-        if (exe.trim() != initial.exe) arch = "auto"
-        detected = withContext(Dispatchers.IO) { PeInfo.arch(ShortcutStore.resolveExe(ctx, exe, components)) }
+        detected = withContext(Dispatchers.IO) { PeInfo.arch(ShortcutStore.resolveExe(ctx, exe, initial.components)) }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -695,72 +661,19 @@ private fun ShortcutEditorSheet(
             OutlinedButton(onClick = { folderPicker.launch(null) }, enabled = !importing, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Pick game folder")
             }
-            OutlinedTextField(args, { args = it }, label = { Text("Arguments") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(
-                env, { env = it }, label = { Text("Environment (KEY=VALUE per line)") },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                minLines = 2, modifier = Modifier.fillMaxWidth()
+            Text(
+                "All other settings are on the page of the game" + if (isNew) ", which opens next." else ". Tap its card to open it.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            // D3D12 feature level cap (vkd3d-proton VKD3D_FEATURE_LEVEL): edits that line of the env text above.
-            DropdownField(
-                "D3D12 feature level",
-                listOf("" to "Default (auto)") + listOf("11_0", "11_1", "12_0", "12_1").map { it to it },
-                ShortcutStore.parseEnv(env)["VKD3D_FEATURE_LEVEL"] ?: "",
-                { fl ->
-                    val m = ShortcutStore.parseEnv(env).toMutableMap()
-                    if (fl.isEmpty()) m.remove("VKD3D_FEATURE_LEVEL") else m["VKD3D_FEATURE_LEVEL"] = fl
-                    env = ShortcutStore.envText(m)
-                }
-            )
-            // DXVK HUD for this game: edits the DXVK_HUD line of the env text (any custom value typed there also works).
-            DropdownField(
-                "DXVK HUD",
-                listOf("" to "Default (Settings: ${if (DxvkHud.enabled(ctx)) DxvkHud.params(ctx) else "off"})", "0" to "Off", "full" to "full",
-                    "fps" to "fps", "fps,frametimes" to "fps,frametimes", "devinfo,fps,frametimes,gpuload,memory" to "devinfo,fps,frametimes,gpuload,memory"),
-                ShortcutStore.parseEnv(env)["DXVK_HUD"] ?: "",
-                { h ->
-                    val m = ShortcutStore.parseEnv(env).toMutableMap()
-                    if (h.isEmpty()) m.remove("DXVK_HUD") else m["DXVK_HUD"] = h
-                    env = ShortcutStore.envText(m)
-                }
-            )
-            var mango by remember { mutableStateOf(false) }
-            OutlinedButton(onClick = { mango = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("MangoHud for this game…")
-            }
-            if (mango) MangoHudPage(initial.id, name.ifBlank { null }) { mango = false }
-            DropdownField("Architecture", ARCHES.map { it to it }, arch, { arch = it })
-            ResolutionField("Resolution", res, { res = it }, defaultLabel = "Launcher default")
-            FpsLimitField(fps) { fps = it }
-            DropdownField(
-                "Driver",
-                ComponentChoice.driverOptions("Launcher default", drivers, driver), driver, { driver = it }
-            )
-            ComponentChoiceFields(components) { components = it }
-            DropdownField("Controller config", ctlOptions, ctlRef, { ctlRef = it })
-            OutlinedButton(
-                // Editor works on the saved assignment: apply the picked one first.
-                onClick = { ControllerLibrary.assign(ctx, initial.id, ctlRef); editCtl = true },
-                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Edit controller config" }
-            ) { Text("Edit controls…") }
-            DropdownField("Touch layout", layoutOptions, layoutRef, { layoutRef = it })
-
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                 Button(
                     enabled = exe.isNotBlank() && !importing,
                     onClick = {
                         val n = name.ifBlank { File(exe.replace('\\', '/')).nameWithoutExtension }
-                        if (ctlRef != ControllerLibrary.assignment(ctx, initial.id)) ControllerLibrary.assign(ctx, initial.id, ctlRef)
-                        TouchLayouts.assign(ctx, initial.id, layoutRef)
-                        onSave(
-                            initial.copy(
-                                name = n, exe = exe.trim(), args = args.trim(), env = ShortcutStore.parseEnv(env),
-                                arch = arch, resolution = res, driver = driver, fpsLimit = fps, components = components,
-                                // exe changed: re-extract icon
-                                icon = if (exe.trim() != initial.exe) "auto" else initial.icon
-                            )
-                        )
+                        // New executable: the architecture and the icon of the previous one no longer apply.
+                        val same = exe.trim() == initial.exe
+                        onSave(initial.copy(name = n, exe = exe.trim(), arch = if (same) initial.arch else "auto", icon = if (same) initial.icon else "auto"))
                     },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) { Text("Save") }

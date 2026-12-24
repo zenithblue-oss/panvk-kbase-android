@@ -480,9 +480,10 @@ fun LauncherApp(
                 DisplayServer.launchOverride = null
                 GameSession.starts.decrementAndGet() // after what the next start sets again
                 if (exePath == SteamClient.setup(context).path) SteamClient.entry(context)
-                // Render API the run really used (DXVK/vkd3d logs, GL loads), shown on the next launch card.
-                if (sc != null && launched && !BuiltinTests.isBuiltin(sc) && ContainerManager.lastUsedApi.isNotEmpty())
-                    ShortcutStore.find(context, sc.id)?.let { ShortcutStore.save(context, it.copy(lastApi = ContainerManager.lastUsedApi)) }
+                // The time, and the render API the run really used (DXVK/vkd3d logs, GL loads), shown on the page of the game.
+                if (sc != null && launched && !refused && !BuiltinTests.isBuiltin(sc)) ShortcutStore.find(context, sc.id)?.let {
+                    ShortcutStore.save(context, it.copy(lastApi = ContainerManager.lastUsedApi.ifEmpty { it.lastApi }, playSec = it.playSec + (endMs - startMs) / 1000))
+                }
                 mainHandler.post {
                     isWineRunning = ContainerManager.isRunning()
                     isContainerSetup = ContainerManager.isSetup(context)
@@ -1062,7 +1063,6 @@ fun LauncherApp(
         if (!settings) pages.SaveableStateProvider("games") {
             GamesScreen(
                 drivers = drivers,
-                activeDriver = selectedDriver,
                 defaultResolution = displayRes,
                 busy = wineBusy,
                 runningName = running,

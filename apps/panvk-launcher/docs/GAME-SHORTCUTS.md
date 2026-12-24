@@ -10,7 +10,8 @@ Games tab in PanPlay (the launcher, `apps/panvk-launcher`) = library of Windows 
   env (`KEY=VALUE` per line, default none; `DXVK_HUD=full` shows the DXVK HUD for this game), arch (Auto = detected from PE header;
   i386 / x86_64 / arm64ec), resolution (default or 800x600..1920x1080), driver (default or
   any installed driver).
-- Tap card = launch through the normal Wine launch path (`runWineExe` -> `ContainerManager.runExe`).
+- Tap card = page of the game: Play, statistics and the pages with its settings.
+- Play = launch through the normal Wine launch path (`runWineExe` -> `ContainerManager.runExe`).
 - Long-press (or the ⋮ button) = Edit / Duplicate / Delete (delete removes the shortcut only).
 - Icon = first icon resource of the exe (PNG or 1/4/8/24/32-bit DIB). Fallback = letter tile.
 
@@ -19,7 +20,7 @@ Games tab in PanPlay (the launcher, `apps/panvk-launcher`) = library of Windows 
 ```json
 {"id":"g1a2b3c4d","name":"dxcube","exe":"/data/user/0/dev.zenithblue.panvklauncher/files/games/dxcube.exe",
  "args":"","env":{"DXVK_HUD":"full"},"hudV":1,"arch":"x86_64","resolution":"","driver":"","fex":"",
- "icon":"auto","created":0,"lastPlayed":0}
+ "icon":"auto","created":0,"lastPlayed":0,"playSec":0}
 ```
 
 `exe`: Android path or `C:\path` (mapped to the container `drive_c`). `arch`: `auto|i386|x86_64|arm64ec`
@@ -27,6 +28,7 @@ Games tab in PanPlay (the launcher, `apps/panvk-launcher`) = library of Windows 
 `icon`: `auto` = app extracts on next Games-tab open, `none` = no icon, else file name.
 `resolution`: `""` = leave the launcher display resolution alone, else sets the display
 resolution pref before launch (global pref, persists). `driver`: `""` = selected driver, else `Driver.id`. `fex`: FEX preset (`""` = Intermediate; Stability, Compatibility, Intermediate, Performance, Extreme, Denuvo), applied as `FEX_*` env before the per-game `env`.
+`playSec`: seconds of all runs, added at the end of each run.
 `hudV`: 1. Without it, `DXVK_HUD=full` in `env` is dropped, because old versions wrote it into every game.
 `components`: optional, `{"<type>": "<version>"}` for this game only. Types: `Proton`, `DXVK`, `VKD3D`, `FEXCore`, `Box64`,
 `PulseAudio`, `ALSA`, `Mesa-Zink`, `MangoHud`. The version is the folder name in `files/contents/<type>/`, or `panplay` for
