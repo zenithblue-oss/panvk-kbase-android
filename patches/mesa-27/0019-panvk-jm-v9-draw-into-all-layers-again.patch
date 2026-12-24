@@ -1,0 +1,44 @@
+Subject: [PATCH] panvk/jm: draw into all layers again when a VS or TES writes gl_Layer on v9
+
+v9 repeats a draw per layer only when the shader writes gl_Layer. The flag
+came from a search for the output variable, but lower_layer_writes() turns it
+into a temporary before that. So the flag was never set for a vertex or
+tessellation evaluation shader, and layered draws, clears, blits and resolves
+reached layer 0 only.
+
+Take it from the compiled shader: the lowering compares gl_Layer with the
+layer_id sysval. A geometry shader keeps the variable. Other archs are
+unchanged.
+
+Seen on a Mali-G57 (v9) with layered clears, which 26.3.1 draws correctly.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index bad3011..d81b89d 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -5848,7 +5848,7 @@ panvk_compile_shader(struct panvk_device *dev,
+ #endif
+ 
+ #if PAN_ARCH == 9
+-   /* lower_layer_writes() removed the gl_Layer store, the variable stays. */
++   /* Only a GS still has the variable, see below for a VS or TES. */
+    shader->writes_layer =
+       nir_find_variable_with_location(info->nir, nir_var_shader_out,
+                                       VARYING_SLOT_LAYER) != NULL;
+@@ -6114,6 +6114,12 @@ panvk_compile_shader(struct panvk_device *dev,
+          if (v == PANVK_VS_VARIANT_SW)
+             assert(variant->info.cs.allow_merging_workgroups);
+       }
++#if PAN_ARCH == 9
++      /* lower_layer_writes() turned gl_Layer into a temporary, which it
++       * compares with this sysval. */
++      shader->writes_layer = shader_uses_sysval(
++         &shader->variants[PANVK_VS_VARIANT_HW], graphics, layer_id);
++#endif
+ #if PAN_ARCH >= 9
+       if (shader->gpu_prerast.lowered_vs_compiled)
+          panvk_gpu_prerast_gather_xfb(&shader->gpu_prerast.xfb,
