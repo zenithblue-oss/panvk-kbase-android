@@ -214,6 +214,7 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        resources.excludes += "**/*.proto" // sources in the jars of JavaSteam and protobuf
     }
 }
 
@@ -228,6 +229,11 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.tukaani:xz:1.10")
     implementation("com.github.luben:zstd-jni:1.5.7-4@aar")
+    // Steam's network protocol (SteamLink.kt). Without ktor, which only its own WebSocket uses.
+    implementation("in.dragonbra:javasteam:1.8.0") { exclude(group = "io.ktor") }
+    // The versions that it brings itself, but does not show to the compiler.
+    implementation("com.google.protobuf:protobuf-java:4.31.1")
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20180813") // real org.json for JVM tests (android.jar's is a stub); not in the APK
 }

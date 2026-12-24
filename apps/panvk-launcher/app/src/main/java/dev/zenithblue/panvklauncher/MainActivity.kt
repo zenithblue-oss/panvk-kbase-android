@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -399,7 +400,7 @@ fun LauncherApp(
             val launcherLog = StringBuffer()
             var launched = false
             var refused = false
-            val gaming = PerfRecorder.gamingMode(context) || SteamClient.isSteam(exePath) // skips session report; wine run log still written
+            val gaming = PerfRecorder.gamingMode(context) || SteamClient.isSteam(exePath) || SteamStart.needsSteam(context, exePath) // skips session report; wine run log still written
             try {
                 // PanVK drives Mali kbase only; warn (not block, an imported driver may differ) when no Mali node exists.
                 if (!File("/dev/mali0").exists() && !File("/dev/mali").exists()) {
@@ -422,12 +423,14 @@ fun LauncherApp(
                     if (!BuiltinTests.isBuiltin(sc)) ShortcutStore.save(context, sc.copy(lastPlayed = System.currentTimeMillis()))
                     mainHandler.post { addLog("Launch shortcut '${sc.name}' (${sc.id})") }
                 }
+                val options = sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()
+                val steam = if (signIn) SteamStart.prepare(context, exePath, options) { postLog(it) } else null
                 launched = true
                 PerfRecorder.start(context, sc, exePath)
-                ContainerManager.runExe(context, exePath, { line ->
+                ContainerManager.runExe(context, steam?.first ?: exePath, { line ->
                     if (!gaming) launcherLog.append(line).append('\n')
                     postLog(line)
-                }, (sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()).copy(signIn = signIn))
+                }, (steam?.second ?: options).copy(signIn = signIn))
             } catch (e: SignInNeeded) {
                 refused = true
                 mainHandler.post {
@@ -436,6 +439,24 @@ fun LauncherApp(
                         if (e.signedOut) "Sign in" else "Try again",
                         onYes = { if (e.signedOut) context.startActivity(Intent(context, EpicApi.signInPage)) else if (wineIdle()) startWineExe(exePath, sc) },
                         onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
+                }
+            } catch (e: SteamNeeded) {
+                refused = true
+                mainHandler.post {
+                    question = StartQuestion("This game needs Steam", e.message.orEmpty(), if (e.install) "Install Steam" else "Start Steam",
+                        onYes = {
+                            scope.launch {
+                                val entry = if (e.install) null else withContext(Dispatchers.IO) { SteamClient.entry(context) }
+                                if (e.install) {
+                                    android.widget.Toast.makeText(context, "Downloading Valve's installer…", android.widget.Toast.LENGTH_LONG).show()
+                                    SteamClient.download(context)
+                                    snapshotFlow { SteamClient.task.progress }.first { it == null }
+                                }
+                                val exe = entry?.exe ?: SteamClient.setup(context).takeIf { e.install && it.isFile }?.path
+                                if (exe != null) { if (wineIdle()) startWineExe(exe, entry) }
+                                else android.widget.Toast.makeText(context, SteamClient.task.error ?: "Steam did not start.", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }, onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
                 }
             } catch (t: Throwable) {
                 launcherLog.append("Run error: ${t.message}\n")

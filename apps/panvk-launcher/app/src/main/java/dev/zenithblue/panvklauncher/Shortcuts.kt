@@ -51,7 +51,7 @@ data class LaunchOptions(
     val present: String = "",
     val gameId: String = "", // shortcut id: per-game MangoHud settings
     val components: Map<String, String> = emptyMap(), // see Shortcut.components
-    val signIn: Boolean = true // false: start a game of Epic without its sign-in
+    val signIn: Boolean = true // false: start a game of Epic without its sign-in, or one of Steam without Steam
 )
 
 /** FEX emulation presets, applied as FEX_* env on the Wine process (FEX also reads them in libwow64fex.dll). */
@@ -332,6 +332,11 @@ object PeInfo {
             }
         }
     } catch (_: Throwable) { null }
+
+    /** Names of the sections (empty when unreadable). */
+    fun sections(path: String): List<String> = try {
+        RandomAccessFile(path, "r").use { f -> Pe(f).run { List(nSec) { String(bytes(secOff + it * 40L, 8)).trimEnd('\u0000') } } }
+    } catch (_: Throwable) { emptyList() }
 
     /** Lower-case DLL names the PE statically imports (empty when unreadable). */
     fun imports(path: String): Set<String> = try {

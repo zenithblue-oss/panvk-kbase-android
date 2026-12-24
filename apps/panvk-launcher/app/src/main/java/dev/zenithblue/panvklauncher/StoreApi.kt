@@ -8,15 +8,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * A game that the account owns. [item]: what the store needs besides the [id] to find the game. [note]: a limit that the user
  * should know before the installation. [blocked]: PanPlay cannot install it, for the reason in [note]. [offline]: it can start
  * without the store's sign-in. [ownership]: it wants a file from the store that proves the purchase at every start.
+ * [image]: address of the cover, unchecked, or "". [size]: unpacked bytes, 0 if the store does not say it in the list.
  */
 class StoreTitle(
     val id: String, val title: String, val item: String = "", val note: String = "", val blocked: Boolean = false,
-    val offline: Boolean = true, val ownership: Boolean = false
+    val offline: Boolean = true, val ownership: Boolean = false, val image: String = "", val size: Long = 0
 )
 
 /** [list]: the store's own file list, if it must stay in the game folder because the store does not keep old ones. */
@@ -41,10 +43,12 @@ interface StoreApi {
     fun parts(ctx: Context, game: StoreGame): suspend (StoreChunk) -> ByteArray
     /** The start entry of the game in [dir], or null. */
     fun playTask(dir: File, id: String): PlayTask?
+    /** Called before PanPlay changes or deletes files of the game [id]. */
+    fun filesChanged(ctx: Context, id: String) {}
 
     companion object {
         /** Not a stored value: the objects need this interface while they are created. */
-        val ALL get() = listOf(GogApi, EpicApi)
+        val ALL get() = listOf(GogApi, EpicApi, SteamApi)
         fun of(id: String): StoreApi = ALL.first { it.id == id }
     }
 }
@@ -82,5 +86,22 @@ internal class StoreSession(private val store: StoreApi, private val renew: susp
             if (e.code != 401) throw e
             request(token(ctx, refused = t))
         }
+    }
+}
+
+/** The servers of one game, in turn. [ask] gets their addresses, each with its query. */
+internal class StoreServers(private val label: String, private val ask: suspend () -> List<Pair<String, String>>) {
+    private val lock = Mutex()
+    private var servers = emptyList<Pair<String, String>>()
+    private var at = 0
+
+    suspend fun next() = lock.withLock {
+        if (servers.isEmpty()) { servers = ask().ifEmpty { throw IOException("$label sent no download address") }; at = 0 }
+        servers[at]
+    }
+
+    /** The next server gets its turn, after the last one with new addresses: a query is only valid for some time. */
+    suspend fun failed(s: Pair<String, String>) = lock.withLock {
+        if (servers.getOrNull(at) === s && ++at == servers.size) servers = emptyList()
     }
 }

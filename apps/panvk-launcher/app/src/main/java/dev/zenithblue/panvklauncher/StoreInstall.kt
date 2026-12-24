@@ -126,6 +126,7 @@ object StoreInstall {
         val dir = root(ctx, game.store, game.id)
         if (dir.canonicalFile.parentFile != File(ctx.filesDir, "games/${game.store}").canonicalFile) return "This folder does not belong to the store."
         if (loading == game.id) return "Pause the download first."
+        StoreApi.of(game.store).filesChanged(ctx, game.id)
         // Renamed first, like ContentManager.delete: the game is there or gone, also when the app dies while it deletes.
         val trash = File(ContentManager.staging(ctx.filesDir), "del_${System.nanoTime()}")
         val moved = ContainerManager.whenIdle(ctx.filesDir) { trash.parentFile?.mkdirs(); dir.renameTo(trash) }
@@ -210,6 +211,7 @@ object StoreInstall {
         val free = ctx.filesDir.usableSpace
         if (free < left + RESERVE) throw UserMessage("Not enough free space: ${mib(left + RESERVE)} needed, ${mib(free)} free.")
 
+        store.filesChanged(ctx, game.id)
         content.list?.let { root.mkdirs(); File(root, LIST).writeBytes(it) }
         save(root, game.with(installed = false, content.dependencies))
         for (f in bad) target(root, f.path).delete() // write() takes a file with the right size as finished
