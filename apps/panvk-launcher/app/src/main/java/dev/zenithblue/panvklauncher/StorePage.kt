@@ -241,7 +241,7 @@ fun StorePage(
 
 @Composable
 private fun SearchField(text: String, onText: (String) -> Unit) = OutlinedTextField(
-    text, onText, Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(end = 8.dp), placeholder = { Text("Search your games") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+    text, onText, Modifier.widthIn(max = 480.dp).fillMaxWidth(), placeholder = { Text("Search your games") }, singleLine = true, shape = MaterialTheme.shapes.medium,
     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
     trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear the search") } })
 )
@@ -278,7 +278,7 @@ private fun StoreTile(
     val progress = if (StoreInstall.loading == e.id) StoreInstall.task.progress else null
     val wide = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     GameTile(
-        e.title, listOf(progress?.let(::shortProgress) ?: (stateOf(e) + if (e.size > 0) ", ${sizeText(e.size)}" else "")), onOpen, "Details of ${e.title}",
+        e.title, listOf(progress?.let(::shortProgress) ?: stateOf(e).let { if (e.size > 0 && '%' !in it) "$it, ${sizeText(e.size)}" else it }), onOpen, "Details of ${e.title}",
         cover = {
             Cover(e.title, brand.id, e.id, e.owned?.image.orEmpty())
             if (progress != null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
