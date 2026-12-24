@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -87,6 +88,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -95,12 +97,25 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+
+/** The search of the Games page. Outside of the page, so that opening the settings can end it. */
+object GamesSearch {
+    var text by mutableStateOf("")
+    /** On a phone in portrait: the field shows. */
+    var open by mutableStateOf(false)
+
+    fun close() { text = ""; open = false }
+}
+
+/** How many of [count] folders stand side by side in [width]: as many as tiles of the games, see [gameColumns], but in the whole width. */
+internal fun foldersInRow(width: Dp, count: Int, list: Boolean) = ((width + 12.dp) / (if (list) 412.dp else 212.dp)).toInt().coerceAtMost(count).coerceAtLeast(1)
 
 /** Game library. Play launches a game with its saved settings, a tap on its card opens its page. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,6 +144,7 @@ fun GamesScreen(
     var showStores by remember { mutableStateOf(false) }
     val downloads = remember { if (stores) StoreInstall.queue(ctx) else null } // also continues what was loading when the app ended
     LaunchedEffect(DownloadsView.open) { if (stores && DownloadsView.open) showStores = true } // from the notification
+    LaunchedEffect(showStores) { if (showStores) GamesSearch.close() } // also for the downloads
     LaunchedEffect(downloads?.revision, busy) { refresh() } // an installed game, or the end of the Steam installer, has made a shortcut
 
     // Read-only own test programs bundled in the APK, extracted to files/games/builtin on first run.
@@ -172,7 +188,7 @@ fun GamesScreen(
         }
     }
     // Missing ones go last (stable sort), so "Show missing" reveals them in view instead of above the scroll anchor.
-    var search by rememberSaveable { mutableStateOf("") }
+    var search by GamesSearch::text
     val shown = remember(games, missing, showMissing, search) {
         (if (showMissing) games.sortedBy { it.id in missing } else games.filter { it.id !in missing }).filter { found(search, it.name) }
     }
@@ -280,9 +296,21 @@ fun GamesScreen(
                     Text("Built-in tests", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
                 }
-                items(versions.keys.toList(), key = { "dx-$it" }, span = { GridItemSpan(if (list) 1 else minOf(2, maxLineSpan)) }) { dx ->
-                    val n = versions.getValue(dx).size
-                    FolderCard("DirectX $dx", listOf(if (n == 1) "1 test" else "$n tests")) { openDx = dx }
+                wide("dx") {
+                    BoxWithConstraints {
+                        val columns = foldersInRow(maxWidth / LocalDensity.current.fontScale, versions.size, list)
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            versions.keys.chunked(columns).forEach { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    row.forEach { dx ->
+                                        val n = versions.getValue(dx).size
+                                        Box(Modifier.weight(1f)) { FolderCard("DirectX $dx", listOf(if (n == 1) "1 test" else "$n tests")) { openDx = dx } }
+                                    }
+                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -345,8 +373,8 @@ fun GamesScreen(
 @Composable
 private fun GamesBar(search: String, onSearch: (String) -> Unit, canSearch: Boolean, stores: Boolean, onSettings: () -> Unit) {
     val wide = LocalConfiguration.current.screenWidthDp >= 600
-    var open by rememberSaveable { mutableStateOf(false) }
-    val close = { onSearch(""); open = false }
+    var open by GamesSearch::open
+    val close = GamesSearch::close
     BackHandler(enabled = canSearch && (open || search.isNotEmpty())) { close() }
     val field = canSearch && (wide || open || search.isNotEmpty())
     val onlyField = field && !wide

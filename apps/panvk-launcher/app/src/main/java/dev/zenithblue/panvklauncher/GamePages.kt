@@ -4,6 +4,8 @@ package dev.zenithblue.panvklauncher
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -124,6 +127,17 @@ internal fun gameStats(played: String, playSec: Long, report: JSONObject?, bytes
         fps("low1Fps")?.let { "1% low FPS" to it },
         bytes?.takeIf { it > 0 }?.let { "On this device" to sizeText(it) }
     )
+}
+
+/** Whether a tap on "Play" starts the game: not for [wait] ms after the button was "Return to game", and not while a finger is still on it from then. */
+internal class PlayTap(private val wait: Long = 1000) {
+    var starts = true
+        private set
+
+    /** Again for each change of [here], the button is "Return to game", and of [pressed]. */
+    suspend fun follow(here: Boolean, pressed: Boolean) {
+        if (here) starts = false else if (!starts && !pressed) { delay(wait); starts = true }
+    }
 }
 
 /** The report of the last run of [g]. Null if that run was not recorded. */
@@ -311,6 +325,10 @@ private fun LaunchPage(
     val ctx = LocalContext.current
     val start by GameSession.count.collectAsState() // the session gets its game after busy is set
     val here = remember(start, busy, runningName, g.id) { busy && GameSession.shortcutId == g.id && GameSession.name == runningName }
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val tap = remember { PlayTap() } // the game can end by itself at the moment of a tap on "Return to game"
+    LaunchedEffect(here, pressed) { tap.follow(here, pressed) }
     val report by produceState<JSONObject?>(null, g.name, g.lastPlayed, busy, session) { value = withContext(Dispatchers.IO) { lastReport(ctx, g) } }
     val bytes by produceState<Long?>(null, g.id, busy) {
         if (g.store.isNotEmpty()) value = withContext(Dispatchers.IO) { StoreInstall.list(ctx, g.store).firstOrNull { it.id == g.storeId }?.let { StoreInstall.used(ctx, it) } }
@@ -335,8 +353,8 @@ private fun LaunchPage(
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { focus.requestFocus() } // for a gamepad and a keyboard; does nothing while the screen is used by touch
         Button(
-            onClick = { if (here) DisplayServer.open(ctx)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() } else onPlay() },
-            enabled = here || !busy && problems.isEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).focusRequester(focus)
+            onClick = { if (here) DisplayServer.open(ctx)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() } else if (tap.starts) onPlay() },
+            enabled = here || !busy && problems.isEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).focusRequester(focus), interactionSource = touch
         ) {
             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
             Spacer(Modifier.width(8.dp))

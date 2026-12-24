@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -170,11 +171,17 @@ fun SettingsPages(
         )
         BoxWithConstraints {
             val side = pageSide(maxWidth)
+            val wide = side > 16.dp // narrower tabs: all of them fit into the content column, so that the row does not scroll
             Column {
                 if (!short) SettingsSearch(Modifier.padding(horizontal = side).padding(bottom = 4.dp))
-                PrimaryScrollableTabRow(view.tab.ordinal, scrollState = tabScroll, edgePadding = side, containerColor = Color.Transparent, divider = {}) {
+                PrimaryScrollableTabRow(
+                    view.tab.ordinal, scrollState = tabScroll, edgePadding = side, containerColor = Color.Transparent, divider = {},
+                    minTabWidth = if (wide) 0.dp else TabRowDefaults.ScrollableTabRowMinTabWidth
+                ) {
                     SettingsTab.entries.forEach { t ->
-                        Tab(view.tab == t, { focus.clearFocus(); view.show(t) }, text = { Text(t.title, maxLines = 1) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Tab(view.tab == t, { focus.clearFocus(); view.show(t) }, Modifier.heightIn(min = 48.dp), unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant) {
+                            Text(t.title, Modifier.padding(horizontal = if (wide) 12.dp else 16.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                        }
                     }
                 }
             }

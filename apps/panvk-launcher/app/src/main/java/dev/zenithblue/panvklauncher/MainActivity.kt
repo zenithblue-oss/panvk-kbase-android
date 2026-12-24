@@ -168,6 +168,7 @@ fun LauncherApp(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(DownloadsView.open) { if (DownloadsView.open) SettingsView.close() } // the page is with the games
+    LaunchedEffect(SettingsView.open) { if (SettingsView.open) GamesSearch.close() }
     var drivers by remember { mutableStateOf(DriverManager.getDrivers(context)) }
     var selectedDriverId by remember { mutableStateOf(DriverManager.getSelectedDriverId(context)) }
 
@@ -1067,7 +1068,7 @@ fun LauncherApp(
         }
     }
 
-    val pages = rememberSaveableStateHolder() // the games keep their search and scroll position
+    val pages = rememberSaveableStateHolder() // the games keep their scroll position
     Crossfade(SettingsView.open, label = "page") { settings ->
         if (!settings) pages.SaveableStateProvider("games") {
             GamesScreen(

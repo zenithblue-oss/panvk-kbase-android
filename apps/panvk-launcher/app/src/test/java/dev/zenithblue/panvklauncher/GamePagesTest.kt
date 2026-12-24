@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GamePagesTest {
@@ -31,6 +37,35 @@ class GamePagesTest {
     )
 
     @Test fun lessThanAMinuteAgo() = assertEquals(listOf("just now", "just now"), listOf(100_000L, 40_001).map { ago(it, now = 100_000) })
+
+    @Test fun aTapOnReturnToGameStartsNoGame() = runBlocking {
+        val tap = PlayTap(wait = 50)
+        tap.follow(here = false, pressed = true)
+        assertTrue(tap.starts) // no game was running
+        tap.follow(here = true, pressed = false)
+        tap.follow(here = false, pressed = true) // the game ends under the finger
+        assertFalse(tap.starts)
+        val end = launch { tap.follow(here = false, pressed = false) }
+        yield()
+        assertFalse(tap.starts) // the finger is up, or lands late
+        end.cancel() // the game is there again
+        tap.follow(here = true, pressed = false)
+        assertFalse(tap.starts)
+        tap.follow(here = false, pressed = false)
+        assertTrue(tap.starts)
+    }
+
+    @Test fun foldersFillTheRow() {
+        assertEquals(listOf(1, 2, 3, 5, 5), listOf(328, 568, 768, 1248, 1888).map { foldersInRow(it.dp, 5, list = false) })
+        assertEquals(listOf(1, 1, 3, 4), listOf(328, 768, 1248, 1888).map { foldersInRow(it.dp, 5, list = true) })
+        assertEquals(1, foldersInRow(1248.dp, 0, list = false))
+    }
+
+    @Test fun searchOfTheGamesEnds() {
+        GamesSearch.text = "cat"; GamesSearch.open = true
+        GamesSearch.close()
+        assertEquals("" to false, GamesSearch.text to GamesSearch.open)
+    }
 
     @Test fun audio() {
         val alsa = LaunchItem("Audio", "ALSA", "v1")
