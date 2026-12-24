@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
-import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -202,10 +201,10 @@ fun GameMenu(
                             key(page) { // each page starts at its top
                                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     when (page) {
-                                        MenuPage.QUICK -> QuickPage(id, hidden, onHide, onEditLayout, onKeyboard) { FpsLimit(fps, stored, false, ::setFps) }
+                                        MenuPage.QUICK -> QuickPage(hidden, onHide, onEditLayout, onKeyboard) { FpsLimit(fps, stored, false, ::setFps) }
                                         MenuPage.DISPLAY -> DisplayPage(onStretch) { FpsLimit(fps, stored, true, ::setFps) }
                                         MenuPage.CONTROLS -> ControlsPage(id, rev, hidden, onHide, onEditLayout, onControlsChanged, ::reload) { editing = true }
-                                        MenuPage.PERFORMANCE -> PerformancePage(id, game, perf)
+                                        MenuPage.PERFORMANCE -> PerformancePage(game, perf)
                                         MenuPage.SESSION -> SessionPage(game)
                                     }
                                 }
@@ -222,14 +221,14 @@ fun GameMenu(
 // ---- pages ---------------------------------------------------------------------------------------------------------
 
 @Composable
-private fun QuickPage(id: String?, hidden: Boolean, onHide: (Boolean) -> Unit, onEditLayout: () -> Unit, onKeyboard: () -> Unit, fpsLimit: @Composable () -> Unit) {
+private fun QuickPage(hidden: Boolean, onHide: (Boolean) -> Unit, onEditLayout: () -> Unit, onKeyboard: () -> Unit, fpsLimit: @Composable () -> Unit) {
     fpsLimit()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Tile(Icons.Rounded.TouchApp, "Touch", if (hidden) "off" else "on", !hidden, if (hidden) "Show touch controls" else "Hide touch controls") { onHide(!hidden) }
         Tile(Icons.Rounded.Keyboard, "Keyboard", "show", false, "Show keyboard", onKeyboard)
         Tile(Icons.Rounded.Edit, "Layout", "edit", false, "Edit touch layout", onEditLayout)
     }
-    SettingsCard { MangoHudSwitch(id, level = false) }
+    SettingsCard { MangoHudSwitch(level = false) }
 }
 
 @Composable
@@ -280,7 +279,7 @@ private fun ControlsPage(
 }
 
 @Composable
-private fun PerformancePage(id: String?, game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMath.Frames>?) {
+private fun PerformancePage(game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMath.Frames>?) {
     val ctx = LocalContext.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Stat("FPS", perf?.first?.avgFps?.roundToInt()?.toString())
@@ -288,7 +287,7 @@ private fun PerformancePage(id: String?, game: Shortcut?, perf: Pair<PerfMath.Fr
         Stat("Frame, ms", perf?.first?.p50Ms?.let { "%.1f".format(it) })
     }
     SettingsCard {
-        MangoHudSwitch(id, level = true)
+        MangoHudSwitch(level = true)
         InfoRow(
             "DXVK HUD", remember { DxvkHud.resolve(ctx, game?.env?.get("DXVK_HUD")) } ?: "off",
             "DXVK reads it when the game starts. Change it " + if (game != null && !BuiltinTests.isBuiltin(game)) "on the page of the game." else "in Settings, Graphics."
@@ -362,10 +361,9 @@ private fun FpsLimit(fps: Int, stored: Boolean, slider: Boolean, onFps: (Int, Bo
     Hint("Works at once. " + if (stored) "Saved for this game." else "For this session only.")
 }
 
-/** On and off are for the running session; the button for the next start changes the setting itself. */
+/** For the running session only. */
 @Composable
-private fun MangoHudSwitch(id: String?, level: Boolean) {
-    val ctx = LocalContext.current
+private fun MangoHudSwitch(level: Boolean) {
     val live = MangoHudSettings.live
     if (live != null) {
         SwitchRow("MangoHud", "For this session. The setting of the game stays.", live.shown, { live.set(shown = it) })
@@ -375,17 +373,9 @@ private fun MangoHudSwitch(id: String?, level: Boolean) {
         }
         return
     }
-    var next by remember { mutableStateOf(mangoHudOn(ctx, id)) }
     MenuTitle("MangoHud")
-    if (remember { ContentManager.current(ctx, MangoHudSettings.TYPE) } == null) return Hint("Not installed. Install it in Settings, Components.")
-    Hint(if (next) "On from the next start of the game." else "Was off when the game started, and can only be loaded then.")
-    if (!next) MenuButton(if (id != null) "Turn on for this game, from the next start" else "Turn on for all games, from the next start") {
-        MangoHudSettings.save(ctx, id, MangoHudSettings.effective(ctx, id).copy(enabled = true))
-        next = true
-    }
+    Hint("Not installed. Install it in Settings, Components.")
 }
-
-private fun mangoHudOn(ctx: Context, id: String?) = MangoHudSettings.effective(ctx, id).enabled
 
 @Composable
 private fun MenuTitle(text: String) = Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)

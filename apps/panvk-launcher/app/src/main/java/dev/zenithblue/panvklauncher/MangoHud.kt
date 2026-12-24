@@ -150,6 +150,13 @@ object MangoHudSettings {
     )
     private val ALL = GROUPS.flatMap { it.second }
 
+    /** What does more than show something: it changes the game, or writes files. */
+    private val ACTS = GROUPS.filter { it.first in setOf("Texture filtering (Vulkan)", "Logging and FCAT") }.flatMap { it.second }.map { it.key } +
+        listOf("fps_limit", "fps_limit_method", "vsync", "vulkan_present_mode")
+
+    /** Off means loaded but hidden, so that the game menu can show it. This costs no FPS (0.3 % measured with 224 FPS on a Mali-G57). */
+    fun atStart(cfg: Cfg) = if (cfg.enabled) cfg else cfg.copy(values = cfg.values - ACTS.toSet() + ("no_display" to "1"))
+
     /** What draws a line of its own. MangoHud's fps_only makes the box as narrow as the number but still draws all of them into it. */
     private val LINES = GROUPS.filter { it.first in setOf("FPS", "Frame time graph", "GPU", "CPU", "Memory and I/O", "Info", "Battery, network, media") }
         .flatMap { it.second }.filter { it.kind == 'b' }.map { it.key } - "fps_color_change" +
@@ -248,13 +255,12 @@ object MangoHudSettings {
         }
     }
 
-    /** Null: the session started without MangoHud, which can only be loaded at the start. */
+    /** Null: the session runs without MangoHud. It can only be loaded at the start. */
     @Volatile var live: Live? = null
 
-    /** Env for the Wine process; empty when MangoHud is off for this game or the component is missing. */
+    /** Env for the Wine process; empty when the component is missing. DISABLE_MANGOHUD=1 in the variables of a game keeps it out. */
     fun env(c: Context, gameId: String?, containerDir: File): Map<String, String> {
-        val cfg = effective(c, gameId)
-        if (!cfg.enabled) return emptyMap()
+        val cfg = atStart(effective(c, gameId))
         val lib = ContentManager.current(c, TYPE)?.let { File(it.dir, "lib/libMangoHud.so") }?.takeIf { it.isFile } ?: return emptyMap()
         val dir = File(containerDir, "mangohud").apply { mkdirs() }
         val layerDir = File(dir, "layer").apply { mkdirs() }

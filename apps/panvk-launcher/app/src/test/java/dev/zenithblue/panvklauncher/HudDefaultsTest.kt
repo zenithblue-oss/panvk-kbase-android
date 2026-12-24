@@ -46,6 +46,13 @@ class HudDefaultsTest {
         assertTrue(conf("ram" to "1", "preset" to "3", "full" to "0").containsAll(setOf("ram", "preset=3", "full=0")))
     }
 
+    /** Off: loaded and hidden, and nothing of it changes the game. */
+    @Test fun mangoHudOffIsHidden() {
+        val v = mapOf("vsync" to "3", "fps_limit" to "30", "af" to "16", "autostart_log" to "1", "ram" to "1")
+        assertEquals(mapOf("ram" to "1", "no_display" to "1"), MangoHudSettings.atStart(MangoHudSettings.Cfg(false, v)).values)
+        assertEquals(v, MangoHudSettings.atStart(MangoHudSettings.Cfg(true, v)).values)
+    }
+
     /** The switch in the game menu writes the file that MangoHud watches, and leaves the setting alone. */
     @Test fun mangoHudOfTheRunningSession() {
         val conf = java.io.File.createTempFile("mangohud", ".conf")
