@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
         // adb: am start -n dev.zenithblue.panvklauncher/.MainActivity --es run_exe /path/to/game.exe
         val autoRunExe = intent?.getStringExtra("run_exe")
         ShortcutRequests.fromIntent(this, intent) // --es dev.zenithblue.panvklauncher.LAUNCH_SHORTCUT <id|name>
+        DownloadsView.fromIntent(intent)
         setContent {
             var themeMode by remember { mutableStateOf(UiPrefs.theme(this@MainActivity)) }
             var dynamicColor by remember { mutableStateOf(UiPrefs.dynamic(this@MainActivity)) }
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity() {
         if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
         handleUploadEndpointIntent(intent)
         ShortcutRequests.fromIntent(this, intent)
+        DownloadsView.fromIntent(intent)
     }
 
     private fun startGameLoop(i: Intent) {
@@ -145,6 +147,7 @@ fun LauncherApp(
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableStateOf(AppTab.Games) }
+    LaunchedEffect(DownloadsView.open) { if (DownloadsView.open) selectedTab = AppTab.Games } // the page is there
     var showLogs by remember { mutableStateOf(false) }
     var drivers by remember { mutableStateOf(DriverManager.getDrivers(context)) }
     var selectedDriverId by remember { mutableStateOf(DriverManager.getSelectedDriverId(context)) }

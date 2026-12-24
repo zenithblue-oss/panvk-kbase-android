@@ -4,11 +4,14 @@ package dev.zenithblue.panvklauncher
 import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.provider.Settings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -26,14 +29,15 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 
 /**
  * One part of a file. [id]: MD5 of the packed bytes, [md5]: of the unpacked ones. Without [md5], the store's own code has already
- * checked and unpacked the part (see [EpicPart]).
+ * checked and unpacked the part (see [EpicPart]); [sha1] of the unpacked bytes then finds a damaged part on the device.
  */
-open class StoreChunk(val id: String, val packedSize: Long, val md5: String?, val size: Long)
+open class StoreChunk(val id: String, val packedSize: Long, val md5: String?, val size: Long, val sha1: String? = null)
 
 /** [path] as the store sent it, until [StoreInstall.clean] has checked it. [sha1]: of the whole file, for parts without a checksum. */
 class StoreFile(val path: String, val chunks: List<StoreChunk>, val sha1: String? = null) {
@@ -68,12 +72,15 @@ class StoreGame(
 
 /** A part that does not have the size or the checksum of the file list. */
 internal class DamagedPart : IOException("damaged part")
+/** A finished file is wrong, and at least one part of it that was there before has no checksum of its own. */
+private class WrongFile : IOException("wrong file")
 /** A part that could not be loaded after all tries. */
 internal class PartFailed(e: IOException) : IOException(e.message, e)
 
 /**
- * Loads a game into filesDir/games/<store>/<id>. A second start continues it: finished files stay, and a file in progress
- * ("<name>.panplay-part") goes on after its last good part. What differs between the stores is in [StoreApi].
+ * Loads a game into filesDir/games/<store>/<id>. A second start continues it: finished files stay, and of a file in progress
+ * ("<name>.panplay-part") only the parts load that are missing or damaged. What differs between the stores is in [StoreApi], the
+ * order of the games and what the user does with them in [DownloadQueue].
  */
 object StoreInstall {
     internal const val STATE = ".panplay-store.json"
@@ -81,6 +88,8 @@ object StoreInstall {
     internal const val LIST = ".panplay-files"
     private const val PART = ".panplay-part"
     private const val RESERVE = 500L shl 20
+    /** Loading stops here: Android and the running game need some storage too. */
+    private const val MIN_FREE = 200L shl 20
     private const val MAX_PACKED = 64L shl 20
     private const val MAX_SIZE = 1L shl 32
     private const val TRIES = 5
@@ -91,9 +100,31 @@ object StoreInstall {
     /** Preferences "launcher": the switch "Only on Wi-Fi", on by default. */
     const val WIFI_ONLY = "stores_wifi_only"
 
-    val task = DownloadTask() // one game at a time
-    /** The ID of the game that [task] works on. */
-    var loading by mutableStateOf<String?>(null); internal set
+    private var queue: DownloadQueue? = null
+
+    /**
+     * The downloads of all stores. The first call reads them from the device and continues what ran or waited when the app ended.
+     * That is on a page of the app and never in the background, so Android allows the service. Main thread.
+     */
+    fun queue(ctx: Context): DownloadQueue = queue ?: ctx.applicationContext.let { app ->
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val start = { StoreDownloadService.start(app) }
+        if (StoreDemo.on) return@let StoreDemo.queue(scope, start).also { queue = it }
+        val q = DownloadQueue(
+            File(app.filesDir, "store-downloads.json"), scope, Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0),
+            delete = { discard(app, it) }, onStart = start
+        ) { d, q -> work(app, d, q) }
+        queue = q
+        // Started before there was a queue, or the queue was lost. Nobody knows what is in the files, so they are compared.
+        q.restore(StoreApi.ALL.flatMap { s -> list(app, s.id) }.filter { !it.installed }.map { Download(it.store, title(it), LoadState.PAUSED, check = true) })
+        app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, now: NetworkCapabilities) { scope.launch { if (noNetwork(app) == null) q.resumeAuto() } }
+        })
+        q
+    }
+
+    /** What [StoreApi.newest] needs, from a game on the device. */
+    private fun title(g: StoreGame) = StoreTitle(g.id, g.title, g.link, g.note, offline = g.offline, ownership = g.ownership)
 
     /** The ID becomes a folder name. */
     fun root(ctx: Context, store: String, id: String): File {
@@ -111,34 +142,60 @@ object StoreInstall {
 
     private fun language() = Locale.getDefault().toLanguageTag()
 
-    /** Installs [game], or continues it with the version that it was started with. */
-    fun start(ctx: Context, store: StoreApi, game: StoreTitle) = work(ctx, store, game.id, game.title) { app ->
-        val old = read(root(app, store.id, game.id))
-        if (old?.installed == true) return@work
-        load(app, old ?: store.newest(app, game, language()), check = false)
-    }
+    /** Installs [game], or continues it. */
+    fun start(ctx: Context, store: String, game: StoreTitle) =
+        queue(ctx).run { add(Download(store, game, check = find("$store/${game.id}") == null && read(root(ctx, store, game.id)) != null)) }
 
     /** Compares every file with the file list, then loads what is missing or different. */
-    fun check(ctx: Context, game: StoreGame) = work(ctx, StoreApi.of(game.store), game.id, game.title) { app -> load(app, game, check = true) }
+    fun check(ctx: Context, game: StoreGame) = queue(ctx).add(Download(game.store, title(game), check = true))
 
     /** Deletes the game and its shortcut, not the ones that the user made. Null, or the reason why not. Blocking: not on the main thread. */
     fun uninstall(ctx: Context, game: StoreGame): String? {
         val dir = root(ctx, game.store, game.id)
         if (dir.canonicalFile.parentFile != File(ctx.filesDir, "games/${game.store}").canonicalFile) return "This folder does not belong to the store."
-        if (loading == game.id) return "Pause the download first."
-        // Renamed first, like ContentManager.delete: the game is there or gone, also when the app dies while it deletes.
-        val trash = File(ContentManager.staging(ctx.filesDir), "del_${System.nanoTime()}")
-        val moved = ContainerManager.whenIdle(ctx.filesDir) { trash.parentFile?.mkdirs(); dir.renameTo(trash) }
-            ?: return "Close the running game first."
+        if (queue?.find("${game.store}/${game.id}")?.active == true) return "Pause the download first."
+        val trash = trash(ctx)
+        val moved = ContainerManager.whenIdle(ctx.filesDir) { dir.renameTo(trash) } ?: return "Close the running game first."
         if (!moved) return "The game could not be deleted. Try again."
+        queue?.forget("${game.store}/${game.id}")
         ShortcutStore.list(ctx).filter { ours(it, game, dir) }.forEach { ShortcutStore.delete(ctx, it) }
         try { ContentManager.deleteTree(trash) } catch (_: Exception) {} // the next start deletes the rest
         return null
     }
 
+    /** Folders are renamed to this first, like in ContentManager.delete: they are there or gone, also when the app dies while it deletes. */
+    private fun trash(ctx: Context) = File(ContentManager.staging(ctx.filesDir).apply { mkdirs() }, "del_${System.nanoTime()}")
+
+    private fun partFiles(dir: File): List<File> = if (!dir.isDirectory) emptyList() else Files.walk(dir.toPath()).use { all ->
+        all.filter { it.toString().endsWith(PART) && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.map { it.toFile() }.toList()
+    }
+
+    /**
+     * What Stop deletes: a game that was never finished as a whole. An installed one, where only a check was running, stays with
+     * everything in its folder, and so does a folder that PanPlay does not know.
+     */
+    internal fun discard(ctx: Context, d: Download) {
+        val dir = root(ctx, d.store, d.game.id)
+        if (read(dir)?.installed != false) return partFiles(dir).forEach { it.delete() }
+        val trash = trash(ctx)
+        if (!dir.renameTo(trash)) throw IOException(dir.name)
+        try { ContentManager.deleteTree(trash) } catch (_: Exception) {} // the next start deletes the rest
+    }
+
+    /** Bytes that [discard] frees. */
+    internal fun partial(ctx: Context, d: Download): Long = root(ctx, d.store, d.game.id).let { dir ->
+        read(dir)?.takeIf { !it.installed }?.let { used(ctx, it) } ?: partFiles(dir).sumOf { it.length() }
+    }
+
     /** Made by [addShortcut] and still for a program in the folder [dir] of [game]: the user may have changed it to another one. */
     internal fun ours(s: Shortcut, game: StoreGame, dir: File) =
         s.store == game.store && s.storeId == game.id && s.exe.startsWith(dir.path + File.separator)
+
+    /** The entry of the Games tab that starts [game], made again if the user has removed it, or null and the reason why not. */
+    fun entry(ctx: Context, game: StoreGame): Pair<Shortcut?, String?> {
+        fun find() = ShortcutStore.list(ctx).firstOrNull { ours(it, game, root(ctx, game.store, game.id)) }
+        return find()?.let { it to null } ?: addShortcut(ctx, game).let { find() to it }
+    }
 
     /** Bytes on the device, with everything that the game itself has written. */
     fun used(ctx: Context, game: StoreGame): Long = try {
@@ -177,63 +234,107 @@ object StoreInstall {
         return f.takeIf { it.isFile && it.canonicalPath.startsWith(dir.canonicalPath + File.separator) }
     }
 
-    private fun work(ctx: Context, store: StoreApi, id: String, title: String, block: suspend (Context) -> Unit) {
-        val app = ctx.applicationContext
-        task.start("Preparing $title…") {
-            loading = id
-            try { block(app) }
-            catch (e: CancellationException) { throw e }
-            catch (t: Throwable) { throw UserMessage(errorText(t, store)) }
-            finally { loading = null }
+    private suspend fun work(ctx: Context, d: Download, q: DownloadQueue) {
+        val store = StoreApi.of(d.store)
+        fun gate() { noNetwork(ctx)?.let { throw it } }
+        try { load(ctx, store, d, q, ::gate) { ctx.filesDir.usableSpace } }
+        catch (e: CancellationException) { throw e }
+        catch (e: LoadPaused) { throw e }
+        catch (t: Throwable) {
+            gate() // without a network this is no failure of the store
+            Log.w("PanPlayDownload", "failed", t)
+            throw if (fullStorage(t) || needsSignIn(t, store)) LoadPaused(errorText(t, store), auto = false) else UserMessage(errorText(t, store))
         }
-        StoreDownloadService.start(app)
     }
 
     /** Asked again before every part, so that a download does not go on over mobile data. No network counts as metered. */
-    private fun needWifi(ctx: Context) {
-        if (ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).getBoolean(WIFI_ONLY, true) &&
-            ctx.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered)
-            throw UserMessage("Paused: no Wi-Fi. Tap Continue when you are connected, or allow other networks.")
+    private fun noNetwork(ctx: Context): LoadPaused? {
+        val net = ctx.getSystemService(ConnectivityManager::class.java)
+        val wifiOnly = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).getBoolean(WIFI_ONLY, true)
+        return if (net.activeNetwork == null) LoadPaused("No internet connection. The download goes on when it is back.", auto = true)
+        else if (wifiOnly && net.isActiveNetworkMetered) LoadPaused("No Wi-Fi. The download goes on when it is back, or allow other networks.", auto = true)
+        else null
     }
 
-    private suspend fun load(ctx: Context, game: StoreGame, check: Boolean) {
-        val root = root(ctx, game.store, game.id)
-        needWifi(ctx)
-        val store = StoreApi.of(game.store)
-        val content = store.content(ctx, game)
-        val files = clean(content.files)
-        val bad = if (check) { task.progress = "Checking ${game.title}…" to null; verify(root, files) } else emptyList()
-        if (check && bad.isEmpty() && game.installed) return
+    /** One run of the queue. [gate] throws [LoadPaused] when nothing may be loaded now; [free]: bytes of free storage. */
+    internal suspend fun load(ctx: Context, store: StoreApi, d: Download, q: DownloadQueue, gate: () -> Unit, free: () -> Long) {
+        val root = root(ctx, d.store, d.game.id)
+        val old = read(root)
+        val repair = old?.installed == true
+        if (repair && !d.check) return // the app ended between the last file and the note in the queue
+        gate()
+        val newest = if (repair) null else store.newest(ctx, d.game, old?.language ?: language())
+        val renewed = old != null && newest != null && newest.buildId != old.buildId
+        val game = if (old == null || renewed) newest!! else old
+        val files: StoreFiles
+        val content: StoreContent
+        if (renewed) {
+            // On the device before anything of the new version is: finished files of the old one can have the right size.
+            q.change(d.key) { copy(check = true, info = "${store.label} has a newer version of this game${game.version.let { if (it.isEmpty()) "" else " ($it)" }}. PanPlay loads that one and keeps the files that did not change.") }
+            q.save()
+            val before = try { clean(store.content(ctx, old!!).files) } catch (_: IOException) { null } // the store may not have it any more
+            content = store.content(ctx, game)
+            files = clean(content.files)
+            if (before != null) removeOld(root, before, files)
+        } else {
+            content = store.content(ctx, game)
+            files = clean(content.files)
+        }
+        val total = files.files.sumOf { it.size }
+        val check = d.check || renewed
+        if (check) q.report(LoadProgress(d.key, LoadProgress.CHECKING, 0, total))
+        val bad = if (check) verify(root, files).mapTo(HashSet()) { it.path } else emptySet()
+        if (repair && bad.isEmpty()) return
 
-        val total = files.files.sumOf { it.size }.coerceAtLeast(1)
-        var left = missing(root, files) + bad.filter { finished(target(root, it.path), it.size) }.sumOf { it.size }
-        val free = ctx.filesDir.usableSpace
-        if (free < left + RESERVE) throw UserMessage("Not enough free space: ${mib(left + RESERVE)} needed, ${mib(free)} free.")
+        val left = missing(root, files, bad)
+        if (free() < left + RESERVE) throw LoadPaused("Not enough free space: ${sizeText(left + RESERVE)} needed, ${sizeText(free())} free. Free some space, then tap Continue.", auto = false)
 
         content.list?.let { root.mkdirs(); File(root, LIST).writeBytes(it) }
-        save(root, game.with(installed = false, content.dependencies))
-        for (f in bad) target(root, f.path).delete() // write() takes a file with the right size as finished
-        var shown = -1L
+        // A check leaves an installed game installed: each wrong file is there until the right one takes its place.
+        save(root, game.with(installed = repair, content.dependencies))
+        var done = total - left
+        var loaded = 0L
+        q.report(LoadProgress(d.key, LoadProgress.LOADING, done, total))
         val parts = store.parts(ctx, game)
-        write(root, files, { needWifi(ctx); parts(it) }, onBytes = { n ->
-            left -= n
-            val done = (total - left).coerceIn(0, total)
-            if (done shr 20 != shown) {
-                shown = done shr 20
-                task.progress = "Downloading ${game.title}: ${mib(done)} of ${mib(total)}" to done.toFloat() / total
+        write(root, files, {
+            gate()
+            if (free() < MIN_FREE) throw LoadPaused("The device is almost full: ${sizeText(free())} free. $KEPT Free some space, then tap Continue.", auto = false)
+            parts(it)
+        }, onBytes = { n ->
+            synchronized(files) {
+                done += n
+                if (n > 0) loaded += n
+                q.report(LoadProgress(d.key, LoadProgress.LOADING, done.coerceIn(0, total), total, loaded))
             }
-        }, ahead = store.ahead)
+        }, ahead = store.ahead, bad = bad)
         save(root, game.with(installed = true, content.dependencies))
-        if (!game.installed) addShortcut(ctx, game)?.let { throw UserMessage(it) } // not after a check: the user may have removed it
+        val info = if (repair) null else addShortcut(ctx, game) // not after a check: the user may have removed it
+        q.change(d.key) { copy(info = info.orEmpty()) }
     }
 
+    /** Files of the version [before] that the new one does not have. Nothing else in the folder is touched. */
+    private fun removeOld(root: File, before: StoreFiles, now: StoreFiles) {
+        val stay = now.files.mapTo(HashSet()) { it.path }
+        for (f in before.files) if (f.path !in stay) {
+            val t = target(root, f.path)
+            t.delete()
+            File(t.path + PART).delete()
+            var dir = t.parentFile
+            while (dir != null && dir != root && dir.delete()) dir = dir.parentFile // only empty ones
+        }
+    }
+
+    private fun needsSignIn(t: Throwable, store: StoreApi) = t is UserMessage && t.text == store.signInAgain
+
+    private fun fullStorage(t: Throwable) = generateSequence(t) { it.cause }.take(5).any { it.message?.contains("ENOSPC") == true }
+
     internal fun errorText(t: Throwable, store: StoreApi): String = when {
-        t is UserMessage -> if (t.text == store.signInAgain) "${t.text} $KEPT" else t.text
-        t.message?.contains("ENOSPC") == true -> "The device ran out of free space. $KEPT Free some space, then tap Continue."
+        t is UserMessage -> if (needsSignIn(t, store)) "${t.text} $KEPT" else t.text
+        fullStorage(t) -> "The device ran out of free space. $KEPT Free some space, then tap Continue."
         t is DamagedPart -> "${store.label} sent a damaged file. Try again later."
         t is PartFailed || t is HttpFail || t is java.net.UnknownHostException || t is java.net.SocketException ||
             t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException ->
-            "The connection to ${store.label} failed. $KEPT Tap Continue to try again." + if (t is HttpFail || t.cause is HttpFail) " (${t.message})" else ""
+            "The connection to ${store.label} failed. $KEPT" + if (t is HttpFail || t.cause is HttpFail) " (${t.message})" else ""
         else -> "The installation stopped. $KEPT (${t.message ?: t.javaClass.simpleName})"
     }
 
@@ -244,9 +345,7 @@ object StoreInstall {
 
     internal fun save(root: File, game: StoreGame) {
         root.mkdirs()
-        val tmp = File(root, "$STATE.tmp")
-        tmp.writeText(game.toJson().toString(2))
-        if (!tmp.renameTo(File(root, STATE))) throw IOException("Could not write $STATE")
+        ContainerManager.replaceText(File(root, STATE), game.toJson().toString(2))
     }
 
     // ---- files, without a store --------------------------------------------------------------------------------
@@ -293,10 +392,10 @@ object StoreInstall {
 
     private fun finished(f: File, size: Long) = f.isFile && f.length() == size
 
-    /** Bytes that are still to write. Goes by the sizes: what [write] finds damaged comes on top. */
-    internal fun missing(root: File, files: StoreFiles): Long = files.files.sumOf { f ->
+    /** Bytes that are still to write. Goes by the sizes: what [write] finds damaged comes on top. [bad]: files that do not count as finished. */
+    internal fun missing(root: File, files: StoreFiles, bad: Set<String> = emptySet()): Long = files.files.sumOf { f ->
         val t = target(root, f.path)
-        if (finished(t, f.size)) return@sumOf 0L
+        if (f.path !in bad && finished(t, f.size)) return@sumOf 0L
         val have = File(t.path + PART).length()
         var at = 0L
         for (c in f.chunks) { if (at + c.size > have) break; at += c.size }
@@ -307,49 +406,72 @@ object StoreInstall {
     internal suspend fun verify(root: File, files: StoreFiles): List<StoreFile> = files.files.filter { f ->
         val t = target(root, f.path)
         val sha1 = f.sha1?.let { MessageDigest.getInstance("SHA-1") }
-        !finished(t, f.size) || good(t, f.chunks, sha1).first != f.chunks.size || sha1 != null && !same(sha1, f.sha1.orEmpty())
+        !finished(t, f.size) || false in good(t, f.chunks, whole = sha1) || sha1 != null && !same(sha1, f.sha1.orEmpty())
     }
 
+    private fun sum(c: StoreChunk) = c.md5?.let { MessageDigest.getInstance("MD5") to it } ?: c.sha1?.let { MessageDigest.getInstance("SHA-1") to it }
+
     /**
-     * How many parts at the start of [file] are right, and their length together. A part without a checksum counts when it is
-     * there as a whole. [sha1] gets the bytes of all these parts.
+     * Which parts of [file] are right. One without a checksum counts when it is there as a whole and [trust] is true. [whole] gets
+     * all bytes of the parts that are there.
      */
-    private suspend fun good(file: File, chunks: List<StoreChunk>, sha1: MessageDigest?): Pair<Int, Long> {
-        if (!file.isFile) return 0 to 0L
-        var at = 0L
+    private suspend fun good(file: File, chunks: List<StoreChunk>, trust: Boolean = true, whole: MessageDigest? = null): BooleanArray {
+        val ok = BooleanArray(chunks.size)
+        if (!file.isFile) return ok
         file.inputStream().use { s ->
             val buf = ByteArray(BUFFER)
             chunks.forEachIndexed { i, c ->
-                if (at + c.size > file.length()) return i to at
-                val md5 = MessageDigest.getInstance("MD5")
+                val sum = sum(c)
                 var left = c.size
                 while (left > 0) {
                     currentCoroutineContext().ensureActive()
                     val n = s.read(buf, 0, minOf(left, BUFFER.toLong()).toInt())
-                    if (n < 0) return i to at
-                    if (c.md5 != null) md5.update(buf, 0, n)
-                    sha1?.update(buf, 0, n)
+                    if (n < 0) return ok
+                    sum?.first?.update(buf, 0, n)
+                    whole?.update(buf, 0, n)
                     left -= n
                 }
-                if (c.md5 != null && !same(md5, c.md5)) return i to at
-                at += c.size
+                ok[i] = if (sum != null) same(sum.first, sum.second) else trust
             }
         }
-        return chunks.size to at
+        return ok
     }
 
     private fun same(hash: MessageDigest, hex: String) = hash.digest().joinToString("") { "%02x".format(it) }.equals(hex, true)
 
-    /** One step of the writer: opens [file] at [at] if it is not open, adds [data], and gives the file its name after the [last] one. [sha1] runs over the whole file. */
-    private class Item(val file: StoreFile, val at: Long, val chunk: StoreChunk?, val data: Deferred<ByteArray>?, val last: Boolean, val sha1: MessageDigest?)
+    /** The part [c] at [at] of a file that is there but wrong as a whole, or null if this part is not right either. */
+    private fun reuse(old: File, at: Long, c: StoreChunk): ByteArray? {
+        val sum = sum(c) ?: return null
+        if (c.size > MAX_PACKED || at + c.size > old.length()) return null
+        val data = ByteArray(c.size.toInt())
+        RandomAccessFile(old, "r").use { it.seek(at); it.readFully(data) }
+        return data.takeIf { same(sum.first.apply { update(data) }, sum.second) }
+    }
+
+    private class Loaded(val bytes: ByteArray, val packed: Boolean)
+
+    /**
+     * One step of the writer: puts [data] at [at] of [file], and gives the file its name after the [last] one. Without [data] the part
+     * is already there. [sha1] runs over the whole file.
+     */
+    private class Item(val file: StoreFile, val at: Long, val chunk: StoreChunk?, val data: Deferred<Loaded>?, val last: Boolean, val sha1: MessageDigest?)
 
     /**
      * Writes everything that is missing. Up to [ahead] + 2 parts load at the same time, across file borders, and stay packed until one
-     * writer has written them in order. A cancel is a pause: everything stays. [onBytes]: unpacked bytes that were added.
-     * [pause]: milliseconds before the second try, twice as long before each further one.
+     * writer has written them in order. A cancel is a pause: everything stays. [onBytes]: unpacked bytes that were added, below zero for
+     * a part that [missing] had counted and that is damaged. [pause]: milliseconds before the second try, twice as long before each
+     * further one. [bad]: files that are there with the right size but the wrong content.
      */
     internal suspend fun write(
-        root: File, files: StoreFiles, fetch: suspend (StoreChunk) -> ByteArray, onBytes: (Long) -> Unit, pause: Long = 1000, ahead: Int = 2
+        root: File, files: StoreFiles, fetch: suspend (StoreChunk) -> ByteArray, onBytes: (Long) -> Unit, pause: Long = 1000, ahead: Int = 2, bad: Set<String> = emptySet()
+    ) {
+        val wrong: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply { addAll(bad) }
+        try { write(root, files, fetch, onBytes, pause, ahead, wrong, trust = true) }
+        catch (_: WrongFile) { write(root, files, fetch, onBytes, pause, ahead, wrong, trust = false) } // loads the parts again that nobody can check
+    }
+
+    private suspend fun write(
+        root: File, files: StoreFiles, fetch: suspend (StoreChunk) -> ByteArray, onBytes: (Long) -> Unit, pause: Long, ahead: Int, wrong: MutableSet<String>, trust: Boolean
     ) = coroutineScope {
         root.mkdirs()
         for (d in files.folders) target(root, d).let { if (!it.isDirectory && !it.mkdirs()) throw IOException("Could not create the folder $d") }
@@ -358,15 +480,22 @@ object StoreInstall {
         launch {
             for (f in files.files) {
                 val t = target(root, f.path)
-                if (finished(t, f.size)) continue
-                // Read again and not only counted: the device may have lost the last bytes when it went off.
-                val sha1 = f.sha1?.let { MessageDigest.getInstance("SHA-1") }
-                val (n, start) = good(File(t.path + PART), f.chunks, sha1)
-                var at = start
-                if (n == f.chunks.size) items.send(Item(f, at, null, null, last = true, sha1))
-                for (i in n until f.chunks.size) {
-                    val c = f.chunks[i]
-                    items.send(Item(f, at, c, async { loadPart(c, fetch, pause) }, last = i == f.chunks.size - 1, sha1))
+                if (finished(t, f.size) && f.path !in wrong) continue
+                val part = File(t.path + PART)
+                val have = part.length()
+                // Read again and not only counted: the device may have lost bytes when it went off.
+                val ok = good(part, f.chunks, trust)
+                // Parts with their own checksums make the one of the file needless.
+                val sha1 = if (needsWhole(f)) MessageDigest.getInstance("SHA-1") else null
+                if (f.chunks.isEmpty()) items.send(Item(f, 0, null, null, last = true, sha1))
+                var at = 0L
+                f.chunks.forEachIndexed { i, c ->
+                    val here = at
+                    if (!ok[i] && at + c.size <= have) onBytes(-c.size)
+                    val data = if (ok[i]) null else async {
+                        (if (t.isFile) reuse(t, here, c) else null)?.let { Loaded(it, false) } ?: Loaded(loadPart(c, fetch, pause), c.md5 != null)
+                    }
+                    items.send(Item(f, at, c, data, last = i == f.chunks.size - 1, sha1))
                     at += c.size
                 }
             }
@@ -379,21 +508,43 @@ object StoreInstall {
                 val part = File(t.path + PART)
                 val o = out ?: run {
                     t.parentFile?.mkdirs()
-                    RandomAccessFile(part, "rw").also { out = it; it.setLength(i.at); it.seek(i.at) }
+                    RandomAccessFile(part, "rw").also { out = it }
                 }
-                if (i.chunk != null && i.data != null) {
-                    unpack(i.data.await(), i.chunk, o, i.sha1)
-                    onBytes(i.chunk.size)
+                if (i.chunk != null) {
+                    o.seek(i.at)
+                    if (i.data != null) {
+                        unpack(i.data.await(), i.chunk, o, i.sha1)
+                        onBytes(i.chunk.size)
+                    } else if (i.sha1 != null) read(o, i.chunk.size, i.sha1)
                 }
                 if (i.last) {
+                    o.setLength(i.file.size)
                     o.close()
                     out = null
-                    // Deleted: nobody knows which part is wrong, so the next start loads the whole file again.
-                    if (i.sha1 != null && !same(i.sha1, i.file.sha1.orEmpty())) { part.delete(); throw DamagedPart() }
+                    if (i.sha1 != null && !same(i.sha1, i.file.sha1.orEmpty())) {
+                        if (trust) throw WrongFile()
+                        part.delete()
+                        throw DamagedPart()
+                    }
                     if (!part.renameTo(t)) throw IOException("Could not write ${i.file.path}")
+                    wrong.remove(i.file.path)
                 }
             }
         } finally { out?.close() }
+    }
+
+    private fun needsWhole(f: StoreFile) = f.sha1 != null && f.chunks.any { it.md5 == null && it.sha1 == null }
+
+    private suspend fun read(from: RandomAccessFile, size: Long, sha1: MessageDigest) {
+        val buf = ByteArray(BUFFER)
+        var left = size
+        while (left > 0) {
+            currentCoroutineContext().ensureActive()
+            val n = from.read(buf, 0, minOf(left, BUFFER.toLong()).toInt())
+            if (n < 0) throw IOException("The loaded part is gone")
+            sha1.update(buf, 0, n)
+            left -= n
+        }
     }
 
     private suspend fun loadPart(c: StoreChunk, fetch: suspend (StoreChunk) -> ByteArray, pause: Long): ByteArray {
@@ -413,8 +564,9 @@ object StoreInstall {
         }
     }
 
-    private suspend fun unpack(data: ByteArray, c: StoreChunk, out: RandomAccessFile, sha1: MessageDigest?) {
-        if (c.md5 == null) {
+    private suspend fun unpack(loaded: Loaded, c: StoreChunk, out: RandomAccessFile, sha1: MessageDigest?) {
+        val data = loaded.bytes
+        if (!loaded.packed) {
             if (data.size.toLong() != c.size) throw DamagedPart()
             sha1?.update(data)
             out.write(data)
@@ -436,6 +588,6 @@ object StoreInstall {
                 out.write(buf, 0, n)
             }
         } catch (_: DataFormatException) { throw DamagedPart() } finally { inf.end() }
-        if (size != c.size || !same(md5, c.md5)) throw DamagedPart()
+        if (size != c.size || !same(md5, c.md5.orEmpty())) throw DamagedPart()
     }
 }

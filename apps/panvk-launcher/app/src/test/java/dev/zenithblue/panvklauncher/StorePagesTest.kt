@@ -89,9 +89,6 @@ class StorePagesTest {
         assertEquals("whatever was counted before", "Not signed in", storeState(false, 3, null))
         assertEquals(listOf("Steam not installed", "Steam installed, 2 games", "Steam installed, 0 games", "Signed in, 5 games"),
             listOf(storeState(null, -1, null), storeState(null, -1, 2), storeState(false, -1, 0), storeState(true, 5, 2)))
-        assertEquals("Downloading, 38 %", shortProgress("Downloading X: 38 MiB of 100 MiB" to 0.385f))
-        assertEquals("Checking…", shortProgress("Checking Some Game…" to null))
-        assertEquals("Cancelling…", shortProgress("Cancelling…" to null))
         assertTrue("no connection" in listError(UnknownHostException("host"), "GOG").lowercase())
         assertFalse("nothing about a download", "Continue" in listError(IOException("x"), "GOG"))
         assertEquals(listOf("900 MiB", "${"%.1f".format(1.5)} GiB"), listOf(900L shl 20, 1536L shl 20).map(::sizeText))

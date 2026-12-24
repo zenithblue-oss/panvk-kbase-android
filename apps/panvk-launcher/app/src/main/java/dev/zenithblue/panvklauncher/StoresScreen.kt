@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,14 +57,18 @@ internal fun storeState(signedIn: Boolean?, games: Int, client: Int?): String {
 @Composable
 fun StoresPage(busy: Boolean, onRunExe: (String) -> Unit, onLaunch: (Shortcut) -> Unit, onDismiss: () -> Unit) {
     var open by rememberSaveable { mutableStateOf<StoreBrand?>(null) }
-    val back = { if (open == null) onDismiss() else open = null }
+    val pages = rememberSaveableStateHolder() // the page below the downloads keeps its search and its filter
+    val back = { if (DownloadsView.open) DownloadsView.open = false else if (open == null) onDismiss() else open = null }
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             val brand = open
-            when (brand) {
-                null -> StoreList(back) { open = it }
-                StoreBrand.STEAM -> StorePage(brand, busy, onLaunch, back, clientGames = SteamGames::list) { SteamSection(busy, onRunExe, onLaunch) }
-                else -> StorePage(brand, busy, onLaunch, back)
+            if (DownloadsView.open) DownloadsPage(busy, onLaunch, back)
+            else pages.SaveableStateProvider(brand?.id ?: "") {
+                when (brand) {
+                    null -> StoreList(back) { open = it }
+                    StoreBrand.STEAM -> StorePage(brand, busy, onLaunch, back, clientGames = SteamGames::list) { SteamSection(busy, onRunExe, onLaunch) }
+                    else -> StorePage(brand, busy, onLaunch, back)
+                }
             }
         }
     }
@@ -72,17 +77,19 @@ fun StoresPage(busy: Boolean, onRunExe: (String) -> Unit, onLaunch: (Shortcut) -
 /** Icon and name of the store, the way back and [actions]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StoreScaffold(brand: StoreBrand?, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, content: @Composable (Modifier) -> Unit) = Scaffold(
+fun StoreScaffold(
+    brand: StoreBrand?, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, title: String = brand?.title ?: "Stores", content: @Composable (Modifier) -> Unit
+) = Scaffold(
     topBar = {
         TopAppBar(
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (brand != null) Icon(painterResource(brand.icon), contentDescription = null, modifier = Modifier.size(28.dp))
-                    Text(brand?.title ?: "Stores")
+                    Text(title)
                 }
             },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
-            actions = actions
+            actions = { if (!DownloadsView.open) DownloadsIcon(); actions() }
         )
     }
 ) { pad -> content(Modifier.padding(pad)) }
@@ -90,7 +97,7 @@ fun StoreScaffold(brand: StoreBrand?, onBack: () -> Unit, actions: @Composable R
 @Composable
 private fun StoreList(onBack: () -> Unit, onOpen: (StoreBrand) -> Unit) {
     val ctx = LocalContext.current
-    val states by produceState(emptyMap<StoreBrand, String>(), StoreInstall.task.revision) {
+    val states by produceState(emptyMap<StoreBrand, String>(), StoreInstall.queue(ctx).revision) {
         value = withContext(Dispatchers.IO) {
             val prefs = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
             StoreBrand.entries.associateWith { b ->

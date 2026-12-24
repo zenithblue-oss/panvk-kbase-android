@@ -108,7 +108,7 @@ class StoreInstallTest {
         File(root, "x.panplay-part").writeBytes(a + ByteArray(b.size) + c) // the right length, but the middle was never stored
         write(files)
         assertArrayEquals(a + b + c, content("x"))
-        assertEquals("from the first bad part on", files.files[0].chunks.drop(1).map { it.id }.toSet(), asked.toSet())
+        assertEquals("only the bad part", listOf(files.files[0].chunks[1].id), asked)
     }
 
     @Test fun completePartFileOnlyGetsItsName() {
@@ -168,7 +168,7 @@ class StoreInstallTest {
     @Test fun errorTexts() {
         val kept = "The loaded files are kept."
         for (t in listOf(PartFailed(IOException("x")), java.net.UnknownHostException("host"), HttpFail(503, "part")))
-            StoreInstall.errorText(t, GogApi).let { assertTrue(it, it.startsWith("The connection to GOG failed. $kept Tap Continue")) }
+            StoreInstall.errorText(t, GogApi).let { assertTrue(it, it.startsWith("The connection to GOG failed. $kept")) }
         assertTrue(StoreInstall.errorText(PartFailed(HttpFail(404, "part")), GogApi).endsWith("(HTTP 404: part)"))
         assertTrue(StoreInstall.errorText(IOException("write failed: ENOSPC (No space left on device)"), GogApi).startsWith("The device ran out of free space. $kept"))
         assertEquals("GOG sent a damaged file. Try again later.", StoreInstall.errorText(DamagedPart(), GogApi))

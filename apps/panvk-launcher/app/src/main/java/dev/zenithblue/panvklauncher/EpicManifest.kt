@@ -16,8 +16,13 @@ import java.util.zip.Inflater
  */
 class EpicChunk(val path: String, val sha1: ByteArray?, val window: Int, val packed: Long)
 
-/** [size] bytes of [chunk] from [offset]. No checksum of its own: [EpicParts] checks the block, [StoreInstall] the finished file. */
-class EpicPart(val chunk: EpicChunk, val offset: Int, size: Long) : StoreChunk(chunk.path, chunk.packed, null, size)
+/**
+ * [size] bytes of [chunk] from [offset]. Only a part that is the whole block has a checksum: [EpicParts] checks the block,
+ * [StoreInstall] the finished file.
+ */
+class EpicPart(val chunk: EpicChunk, val offset: Int, size: Long) : StoreChunk(
+    chunk.path, chunk.packed, null, size, chunk.sha1?.takeIf { size == chunk.window.toLong() }?.joinToString("") { "%02x".format(it) }
+)
 
 /** Epic's list of the files of one build. Everything in it comes from the internet: sizes are checked before memory is taken. */
 class EpicManifest(val files: List<StoreFile>, val exe: String, val arguments: String, val prerequisite: String) {

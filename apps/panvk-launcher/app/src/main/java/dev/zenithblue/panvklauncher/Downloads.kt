@@ -65,7 +65,7 @@ class DownloadTask {
 }
 
 /** A failure that already has a text for the user. */
-class UserMessage(val text: String) : IOException(text)
+open class UserMessage(val text: String) : IOException(text)
 
 fun downloadError(t: Throwable): String = when {
     t is UserMessage -> t.text

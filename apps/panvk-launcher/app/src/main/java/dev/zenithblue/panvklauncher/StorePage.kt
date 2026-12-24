@@ -82,8 +82,7 @@ fun StorePage(
     val store = remember { brand.api }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val task = StoreInstall.task
-    val busy by remember { derivedStateOf { task.progress != null } } // the page does not draw again for every MiB
+    val queue = StoreInstall.queue(ctx)
     val prefs = remember { ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
     var reload by remember { mutableIntStateOf(0) }
     var changed by remember { mutableIntStateOf(0) }
@@ -97,13 +96,13 @@ fun StorePage(
     val owned = ownedGames[brand.id]
 
     // Installed and paused games come from the device: they are there without a network and without a sign-in.
-    val local by produceState<List<StoreGame>?>(null, task.revision, StoreInstall.loading, changed) {
+    val local by produceState<List<StoreGame>?>(null, queue.revision, queue.running?.key, changed) {
         value = withContext(Dispatchers.IO) { gamesHere(ctx, brand.id) }
     }
     val client by produceState<List<SteamGame>?>(if (clientGames == null) emptyList() else null, wineBusy, reload) {
         if (clientGames != null) value = withContext(Dispatchers.IO) { clientGames(ctx) }
     }
-    val onTab by produceState(emptySet<String>(), task.revision, changed) {
+    val onTab by produceState(emptySet<String>(), queue.revision, changed) {
         value = withContext(Dispatchers.IO) { ShortcutStore.list(ctx).filter { it.store == brand.id }.map { it.storeId }.toSet() }
     }
     suspend fun checkSignIn() { signedIn = withContext(Dispatchers.IO) { signedIn(ctx, brand.id) } }
@@ -143,15 +142,12 @@ fun StorePage(
     fun install(e: StoreEntry) {
         if (store == null) return
         val game = e.owned ?: e.local!!.let { StoreTitle(it.id, it.title, it.link, it.note, offline = it.offline, ownership = it.ownership) }
-        if (StoreDemo.on) StoreDemo.load(e.id, e.title) else StoreInstall.start(ctx, store, game)
+        StoreInstall.start(ctx, store.id, game)
     }
     fun play(g: StoreGame) {
         if (StoreDemo.on) return
         scope.launch {
-            val (entry, why) = withContext(Dispatchers.IO) {
-                fun find() = ShortcutStore.list(ctx).firstOrNull { StoreInstall.ours(it, g, StoreInstall.root(ctx, g.store, g.id)) }
-                find()?.let { it to null } ?: StoreInstall.addShortcut(ctx, g).let { find() to it }
-            }
+            val (entry, why) = withContext(Dispatchers.IO) { StoreInstall.entry(ctx, g) }
             if (entry != null) onLaunch(entry) else refuse(why)
         }
     }
@@ -180,7 +176,6 @@ fun StorePage(
         Column(m) {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             GameGrid {
-                task.error?.let { wide("task-error") { ErrorBanner(it, onDismiss = { task.error = null }) } }
                 error?.takeIf { any || signedIn != true }?.let { wide("error") { ErrorBanner(it, onDismiss = { error = null }) } }
                 if (header != null) wide("header") { header() }
                 if (signedIn == false && store != null) wide("sign-in") {
@@ -196,11 +191,8 @@ fun StorePage(
                         }
                     }
                 }
-                // A game of the other store, or one that the filter hides.
-                val loadingId = StoreInstall.loading
-                if (loadingId != null && entries.none { it.id == loadingId }) wide("busy") { OtherDownload() }
                 items(entries, key = { "g-" + it.id }, contentType = { "game" }) { e ->
-                    StoreTile(brand, e, busy, wineBusy, onOpen = { open = e.id }, onContinue = { install(e) }, onPlay = ::play, onPlayClient = ::playClient)
+                    StoreTile(brand, e, wineBusy, onOpen = { open = e.id }, onContinue = { install(e) }, onPlay = ::play, onPlayClient = ::playClient)
                 }
                 when {
                     entries.isNotEmpty() -> {}
@@ -225,7 +217,7 @@ fun StorePage(
 
     val shown = open?.let { id -> everything.firstOrNull { it.id == id } }
     if (shown != null) StoreSheet(
-        brand, store, shown, busy, wineBusy, onTab = shown.id in onTab, onClose = { open = null },
+        brand, store, shown, wineBusy, onTab = shown.id in onTab, onClose = { open = null },
         onInstall = { install(shown) }, onPlay = ::play, onPlayClient = ::playClient, onRemove = { removing = it },
         onAddToTab = { g -> scope.launch { refuse(withContext(Dispatchers.IO) { StoreInstall.addShortcut(ctx, g) }); changed++ } }
     )
@@ -239,15 +231,11 @@ private fun SearchField(text: String, onText: (String) -> Unit) = OutlinedTextFi
     trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear the search") } })
 )
 
-/** Reads the progress itself: only this part draws again while a game loads. */
 @Composable
-private fun OtherDownload() = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    StoreInstall.task.progress?.let { BusyCard(it.first, it.second) }
-    PauseButton(Modifier)
+private fun PauseButton(d: Download, modifier: Modifier) {
+    val queue = StoreInstall.queue(LocalContext.current)
+    OutlinedButton(onClick = { queue.pause(d.key) }, modifier = modifier) { Text("Pause") }
 }
-
-@Composable
-private fun PauseButton(modifier: Modifier) = OutlinedButton(onClick = { StoreInstall.task.cancel() }, modifier = modifier) { Text("Pause") }
 
 internal fun stateOf(e: StoreEntry) = when {
     e.installed -> "Installed"
@@ -259,23 +247,21 @@ internal fun stateOf(e: StoreEntry) = when {
 /** Large games in GiB: "71 526 MiB" says little. */
 internal fun sizeText(bytes: Long) = if (bytes < 1L shl 30) mib(bytes) else "%.1f GiB".format(bytes / (1L shl 30).toDouble())
 
-/** "Downloading X: 1 MiB of 9 MiB" is too long for a card. */
-internal fun shortProgress(p: Pair<String, Float?>): String =
-    p.second?.let { "Downloading, ${(it * 100).toInt()} %" } ?: (p.first.substringBefore(' ').trimEnd('…') + "…")
-
 @Composable
 private fun StoreTile(
-    brand: StoreBrand, e: StoreEntry, busy: Boolean, wineBusy: Boolean, onOpen: () -> Unit, onContinue: () -> Unit,
+    brand: StoreBrand, e: StoreEntry, wineBusy: Boolean, onOpen: () -> Unit, onContinue: () -> Unit,
     onPlay: (StoreGame) -> Unit, onPlayClient: (SteamGame) -> Unit
 ) {
-    val progress = if (StoreInstall.loading == e.id) StoreInstall.task.progress else null
+    val queue = StoreInstall.queue(LocalContext.current)
+    val load = queue.find("${brand.id}/${e.id}")?.takeIf { it.state != LoadState.DONE }
+    val progress = if (load?.state == LoadState.RUNNING) queue.progress else null // only this card draws again every second
     val wide = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     GameTile(
-        e.title, listOf(progress?.let(::shortProgress) ?: (stateOf(e) + if (e.size > 0) ", ${sizeText(e.size)}" else "")), onOpen, "Details of ${e.title}",
+        e.title, listOf(load?.let { loadText(it, progress) } ?: (stateOf(e) + if (e.size > 0) ", ${sizeText(e.size)}" else "")), onOpen, "Details of ${e.title}",
         cover = {
             Cover(e.title, brand.id, e.id, e.owned?.image.orEmpty())
-            if (progress != null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                val p = progress.second
+            if (load?.state == LoadState.RUNNING) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                val p = progress?.part
                 if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
@@ -283,38 +269,41 @@ private fun StoreTile(
         val local = e.local
         val client = e.client
         when {
-            progress != null -> PauseButton(wide)
+            load?.active == true -> PauseButton(load, wide)
             local?.installed == true -> Button(onClick = { onPlay(local) }, enabled = !wineBusy, modifier = wide) { Text("Play") }
-            local != null -> Button(onClick = onContinue, enabled = !busy, modifier = wide) { Text("Continue") }
+            local != null -> Button(onClick = onContinue, modifier = wide) { Text(goOnText(load)) }
             client != null -> Button(onClick = { onPlayClient(client) }, enabled = !wineBusy, modifier = wide) { Text(if (client.ready) "Play" else "Continue") }
             // The sheet has the size and the free space, and asks there.
             e.owned?.blocked == true -> OutlinedButton(onClick = onOpen, modifier = wide) { Text("Why?") }
-            else -> FilledTonalButton(onClick = onOpen, enabled = !busy, modifier = wide) { Text("Install") }
+            else -> FilledTonalButton(onClick = onOpen, modifier = wide) { Text("Install") }
         }
     }
 }
 
 @Composable
 private fun StoreSheet(
-    brand: StoreBrand, store: StoreApi?, e: StoreEntry, busy: Boolean, wineBusy: Boolean, onTab: Boolean, onClose: () -> Unit,
+    brand: StoreBrand, store: StoreApi?, e: StoreEntry, wineBusy: Boolean, onTab: Boolean, onClose: () -> Unit,
     onInstall: () -> Unit, onPlay: (StoreGame) -> Unit, onPlayClient: (SteamGame) -> Unit, onRemove: (StoreGame) -> Unit, onAddToTab: (StoreGame) -> Unit
 ) {
     val ctx = LocalContext.current
     val local = e.local
     val client = e.client
     val owned = e.owned
-    val working = StoreInstall.loading == e.id
+    val queue = StoreInstall.queue(ctx)
+    val load = queue.find("${brand.id}/${e.id}")?.takeIf { it.state != LoadState.DONE }
     val tone = if (e.installed) Tone.Ok else if (e.here) Tone.Warn else Tone.Neutral
-    GameSheet(e.title, stateOf(e), tone, onClose, cover = { Cover(e.title, brand.id, e.id, owned?.image.orEmpty()) }) {
+    GameSheet(e.title, load?.let { loadText(it, queue.progress) } ?: stateOf(e), tone, onClose, cover = { Cover(e.title, brand.id, e.id, owned?.image.orEmpty()) }) {
         val note = owned?.note?.ifEmpty { null } ?: local?.note.orEmpty()
         val dim = MaterialTheme.colorScheme.onSurfaceVariant
-        val free = remember(busy) { sizeText(ctx.filesDir.usableSpace) }
-        StoreInstall.task.error?.let { ErrorBanner(it, onDismiss = { StoreInstall.task.error = null }) }
+        val free = remember(queue.revision) { sizeText(ctx.filesDir.usableSpace) }
+        load?.reason?.ifEmpty { null }?.let { if (load.state == LoadState.FAILED) ErrorBanner(it) else Text(it) }
+        load?.info?.ifEmpty { null }?.let { Text(it, color = dim) }
         if (note.isNotEmpty()) Text(note, color = dim)
         when {
-            working -> {
-                StoreInstall.task.progress?.let { BusyCard(it.first, it.second) }
-                PauseButton(Modifier.fillMaxWidth().heightIn(min = 48.dp))
+            load?.active == true -> {
+                val p = if (load.state == LoadState.RUNNING) queue.progress else null
+                BusyCard(listOf(loadText(load, p), loadFacts(load, p)).filter { it.isNotEmpty() }.joinToString(", "), p?.part ?: if (load.total > 0) load.done.toFloat() / load.total else 0f)
+                PauseButton(load, Modifier.fillMaxWidth().heightIn(min = 48.dp))
             }
             local != null -> {
                 val used by produceState<Long?>(null, local) { value = withContext(Dispatchers.IO) { StoreInstall.used(ctx, local) } }
@@ -326,11 +315,11 @@ private fun StoreSheet(
                 } else {
                     Text("The loaded files are kept.", color = dim)
                     WifiSwitch()
-                    BigButton("Continue", !busy, onInstall)
+                    BigButton(goOnText(load), true, onInstall)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (local.installed && !onTab) OutlinedButton(onClick = { onAddToTab(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add to Games") }
-                    if (local.installed) OutlinedButton(onClick = { StoreInstall.check(ctx, local) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Check files") }
+                    if (local.installed) OutlinedButton(onClick = { StoreInstall.check(ctx, local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Check files") }
                     OutlinedButton(onClick = { onRemove(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (local.installed) "Uninstall" else "Delete") }
                 }
             }
@@ -355,7 +344,7 @@ private fun StoreSheet(
                 else Facts("Size" to (s?.let { sizeText(it.getOrThrow()) } ?: "Reading the file list…"), "Free space" to free)
                 WifiSwitch()
                 Text("Removing PanPlay also removes this game.", style = MaterialTheme.typography.bodySmall, color = dim)
-                BigButton("Install", s?.isSuccess == true && !busy) { onInstall(); onClose() }
+                BigButton("Install", s?.isSuccess == true) { onInstall(); onClose() }
             }
         }
     }
@@ -373,12 +362,16 @@ fun BigButton(text: String, enabled: Boolean, onClick: () -> Unit) =
 
 /** [StoreInstall.WIFI_ONLY], one switch for all games. */
 @Composable
-private fun WifiSwitch() {
+fun WifiSwitch() {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
     var on by remember { mutableStateOf(prefs.getBoolean(StoreInstall.WIFI_ONLY, true)) }
     Row(
-        Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) { on = it; prefs.edit().putBoolean(StoreInstall.WIFI_ONLY, it).apply() }.heightIn(min = 48.dp),
+        Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) {
+            on = it
+            prefs.edit().putBoolean(StoreInstall.WIFI_ONLY, it).apply()
+            if (!it) StoreInstall.queue(ctx).resumeAuto() // what still has no network pauses again
+        }.heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text("Load games only on Wi-Fi", Modifier.weight(1f))

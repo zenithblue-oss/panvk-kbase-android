@@ -219,9 +219,6 @@ class EpicApiTest {
         val files = StoreInstall.clean(StoreFiles(EpicManifest.parse(list(plain(listOf(exe)))).files, emptyList()))
         val part = File(root, "Bin/Game.exe.panplay-part").apply { parentFile!!.mkdirs() }
         part.writeBytes(exe.content.copyOf(1000).also { it[5]++ })
-        assertThrows("the checksum of the file finds it", DamagedPart::class.java) { write(files, parts()) }
-        assertFalse(File(root, "Bin/Game.exe").exists())
-        assertFalse("the next try starts again", part.exists())
         write(files, parts())
         assertArrayEquals(exe.content, File(root, "Bin/Game.exe").readBytes())
         root.deleteRecursively()

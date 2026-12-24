@@ -2,6 +2,7 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import java.net.UnknownHostException
 
@@ -47,12 +48,27 @@ object StoreDemo {
         local(s).filter { it.installed }.map { Shortcut("demo-$s-${it.id}", it.title, "C:\\made-up.exe", arch = "x86_64", icon = "none", created = 0, store = s, storeId = it.id) }
     }
 
-    fun load(id: String, title: String) = StoreInstall.task.start("Preparing $title…") {
-        StoreInstall.loading = id
-        try {
-            delay(3000)
-            for (i in 0..100) { StoreInstall.task.progress = "Downloading $title: ${i * 90} MiB of 9000 MiB" to i / 100f; delay(500) }
-        } finally { StoreInstall.loading = null }
+    /** Downloads in every state. The running one needs about a minute and makes room for the next. */
+    fun queue(scope: CoroutineScope, onStart: () -> Unit) = DownloadQueue(null, scope, onStart = onStart) { d, q ->
+        val total = if (d.total > 0) d.total else 9L shl 30
+        delay(3000)
+        for (i in (d.done * 100 / total)..100) {
+            q.report(LoadProgress(d.key, LoadProgress.LOADING, total * i / 100, total, total * i / 100))
+            delay(700)
+        }
+    }.apply {
+        fun made(store: String, i: Int, state: LoadState, percent: Int, reason: String = "", info: String = "") =
+            Download(store, owned(store)[i], state, reason, info = info, done = percent * (92L shl 20), total = 100 * (92L shl 20))
+        val more = listOf(
+            made(GogApi.STORE, 11, LoadState.WAITING, 12),
+            made(EpicApi.STORE, 12, LoadState.WAITING, 0, info = "Epic Games has a newer version of this game (1.2). PanPlay loads that one and keeps the files that did not change."),
+            made(EpicApi.STORE, 14, LoadState.WAITING, 0),
+            made(GogApi.STORE, 2, LoadState.PAUSED, 41),
+            made(EpicApi.STORE, 2, LoadState.PAUSED, 70, "The device is almost full: 180 MiB free. The loaded files are kept. Free some space, then tap Continue."),
+            made(EpicApi.STORE, 17, LoadState.FAILED, 5, "The connection to Epic Games failed. The loaded files are kept. (HTTP 503: part of the game)"),
+            made(GogApi.STORE, 0, LoadState.DONE, 100), made(EpicApi.STORE, 1, LoadState.DONE, 100)
+        )
+        restore(more)
     }
 
     /** [real] with a made-up account. */
