@@ -273,7 +273,7 @@ fun LauncherApp(
             // Also when the app was opened again meanwhile, and while components unpack for the first setup.
             isSettingUp || ContainerManager.isSettingUp() || (isComponentBusy && !isContainerSetup) -> ContainerManager.WAIT
             isComponentBusy -> "PanPlay is installing components. Try again when it is done."
-            isWineRunning || ContainerManager.isRunning() -> "Stop the running game first"
+            isWineRunning || GameSession.starts.get() > 0 || ContainerManager.isRunning() -> "Stop the running game first"
             else -> return true
         }
         addLog(why)
@@ -406,6 +406,7 @@ fun LauncherApp(
         isWineRunning = true
         runningName = sc?.name ?: File(exePath).nameWithoutExtension
         scope.launch(Dispatchers.IO) {
+            GameSession.starts.incrementAndGet()
             val startMs = System.currentTimeMillis()
             val launcherLog = StringBuffer()
             var launched = false
@@ -474,6 +475,7 @@ fun LauncherApp(
             } finally {
                 PerfRecorder.finish(context)
                 DisplayServer.launchOverride = null
+                GameSession.starts.decrementAndGet() // after what the next start sets again
                 if (exePath == SteamClient.setup(context).path) SteamClient.entry(context)
                 // Render API the run really used (DXVK/vkd3d logs, GL loads), shown on the next launch card.
                 if (sc != null && launched && !BuiltinTests.isBuiltin(sc) && ContainerManager.lastUsedApi.isNotEmpty())
@@ -486,7 +488,10 @@ fun LauncherApp(
                 // Game returned (exit, crash or driver failure): collect every log and show the Session logs screen.
                 if (!gaming && !refused && !ContainerProblem.open && !GameService.swiped) try { // not over the dialog
                     val dir = SessionLogs.collect(context, sc, exePath, startMs, launcherLog.toString(), launched)
-                    mainHandler.post { SessionLogsActivity.open(context, dir.name) }
+                    mainHandler.post {
+                        if (logsMayOpen(GameSession.starts.get(), ContainerManager.isRunning() && !ContainerManager.isSettingUp())) SessionLogsActivity.open(context, dir.name)
+                        else addLog("Saved the session logs ${dir.name}. They do not open over the running game.")
+                    }
                 } catch (t: Throwable) {
                     mainHandler.post { addLog("Session logs failed: $t") }
                 }

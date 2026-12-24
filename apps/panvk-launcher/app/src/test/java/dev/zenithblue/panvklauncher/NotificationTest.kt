@@ -26,6 +26,13 @@ class NotificationTest {
         assertFalse("Android 12 does not ask", wouldAsk(32, enabled = false, channels = 0))
     }
 
+    @Test fun logsPageNeverCoversTheNextGame() {
+        assertTrue("nothing new was started", logsMayOpen(starts = 0, running = false))
+        assertFalse("the next game is being prepared", logsMayOpen(starts = 1, running = false))
+        assertFalse("the next game runs", logsMayOpen(starts = 1, running = true))
+        assertFalse("Wine Explorer or a test loop runs", logsMayOpen(starts = 0, running = true))
+    }
+
     @Test fun blockedNotifications() {
         assertTrue("for the app", notificationsBlocked(false, NotificationManager.IMPORTANCE_LOW))
         assertTrue("for the downloads", notificationsBlocked(true, NotificationManager.IMPORTANCE_NONE))

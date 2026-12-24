@@ -14,6 +14,8 @@ import com.winlator.xserver.XClientRequestHandler
 import com.winlator.xserver.XServer
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** "WxH" X screen sizes: presets plus validated custom sizes. */
 object Resolution {
@@ -64,6 +66,8 @@ object BuiltinXServer {
     private var shmConnector: XConnectorEpoll? = null
     private var shm: SysVSharedMemory? = null
     private var activity: WeakReference<Activity>? = null
+    /** Open once the running server has a screen, and when it stops. */
+    @Volatile private var screen = CountDownLatch(1)
 
     fun isRunning(): Boolean = xServer != null
 
@@ -72,6 +76,7 @@ object BuiltinXServer {
     fun start(ctx: Context, resolution: String, useShm: Boolean, egl: Boolean, onLine: (String) -> Unit): DisplayServer.Session? =
         synchronized(lock) {
             stopLocked()
+            screen = CountDownLatch(1)
             com.winlator.xserver.Drawable.eglPresent = egl
             killStaleTermuxX11(onLine)
             val usr = usrDir(ctx)
@@ -143,6 +148,7 @@ object BuiltinXServer {
     private fun stopLocked() {
         val a = activity?.get()
         activity = null
+        screen.countDown()
         xConnector?.stop()
         xConnector = null
         shmConnector?.stop()
@@ -197,7 +203,16 @@ object BuiltinXServer {
         }, "xdump").apply { isDaemon = true }.start()
     }
 
-    fun attach(a: Activity) = synchronized(lock) { activity = WeakReference(a) }
+    /** [xs]: the server that [a] shows. It may have ended while the activity was created. */
+    fun attach(a: Activity, xs: XServer) = synchronized(lock) {
+        if (xServer !== xs) a.finish() else { activity = WeakReference(a); screen.countDown() }
+    }
+
+    /**
+     * X clients need the renderer, which comes with the activity. Android creates that late or never when another page covers it
+     * or the app is in the background. False: not within [seconds]. True also when the server was stopped meanwhile.
+     */
+    fun awaitScreen(seconds: Long): Boolean = screen.await(seconds, TimeUnit.SECONDS)
 
     fun detach(a: Activity) = synchronized(lock) {
         if (activity?.get() === a) activity = null
