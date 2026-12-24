@@ -127,6 +127,8 @@ fun StorePage(
     }
     val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == Activity.RESULT_OK) reload++ }
 
+    /** Closes the details, which would cover the text. */
+    fun refuse(why: String?) { error = why; if (why != null) open = null }
     fun signOut() {
         scope.launch {
             withContext(Dispatchers.IO) {
@@ -148,11 +150,11 @@ fun StorePage(
                 fun find() = ShortcutStore.list(ctx).firstOrNull { StoreInstall.ours(it, g, StoreInstall.root(ctx, g.store, g.id)) }
                 find()?.let { it to null } ?: StoreInstall.addShortcut(ctx, g).let { find() to it }
             }
-            if (entry != null) onLaunch(entry) else error = why
+            if (entry != null) onLaunch(entry) else refuse(why)
         }
     }
     fun playClient(g: SteamGame) {
-        if (!prefs.getBoolean(SteamClient.ACCEPTED, false)) { error = "Start ${brand.title} once with the button on this page. It shows what you should know first."; return }
+        if (!prefs.getBoolean(SteamClient.ACCEPTED, false)) return refuse("Start ${brand.title} once with the button on this page. It shows what you should know first.")
         scope.launch { withContext(Dispatchers.IO) { SteamGames.entry(ctx, g) }?.let(onLaunch) }
     }
 
@@ -222,7 +224,7 @@ fun StorePage(
     if (shown != null) StoreSheet(
         brand, store, shown, busy, wineBusy, onTab = shown.id in onTab, onClose = { open = null },
         onInstall = { install(shown) }, onPlay = ::play, onPlayClient = ::playClient, onRemove = { removing = it },
-        onAddToTab = { g -> scope.launch { error = withContext(Dispatchers.IO) { StoreInstall.addShortcut(ctx, g) }; changed++ } }
+        onAddToTab = { g -> scope.launch { refuse(withContext(Dispatchers.IO) { StoreInstall.addShortcut(ctx, g) }); changed++ } }
     )
     removing?.let { UninstallDialog(it, onShortcutOnly = null) { removing = null; changed++ } }
 }
@@ -304,6 +306,7 @@ private fun StoreSheet(
         val note = owned?.note?.ifEmpty { null } ?: local?.note.orEmpty()
         val dim = MaterialTheme.colorScheme.onSurfaceVariant
         val free = remember(busy) { sizeText(ctx.filesDir.usableSpace) }
+        StoreInstall.task.error?.let { ErrorBanner(it, onDismiss = { StoreInstall.task.error = null }) }
         if (note.isNotEmpty()) Text(note, color = dim)
         when {
             working -> {
