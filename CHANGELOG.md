@@ -14,6 +14,7 @@
   The in-game menu is a panel beside the game, and game rumble can vibrate the phone.
 - **Games page:** a search field, and a switch between grid and list. The app remembers the choice.
 - **Settings:** the bar at the bottom is gone. The app opens with the games, and its top bar has buttons for downloads and settings.
+  The top bar is frosted glass: the page scrolls below it.
   The settings have tabs for drivers, components, controller, graphics, Wine, logs and general, a search over all of them, and new tabs
   About and License.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,

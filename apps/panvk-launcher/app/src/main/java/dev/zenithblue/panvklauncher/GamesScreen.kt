@@ -66,7 +66,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -197,105 +196,101 @@ fun GamesScreen(
         status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${BuiltinTests.result(it)}" } ?: "No result stored"
     )
 
-    Scaffold(
-        topBar = { GamesBar(search, { search = it }, canSearch = tests == null && (games.isNotEmpty() || search.isNotEmpty()), stores, onSettings) },
-        containerColor = MaterialTheme.colorScheme.surface
-    ) { inner -> Box(Modifier.fillMaxSize().padding(inner)) {
-        Column(Modifier.fillMaxSize()) {
+    GlassPage(
+        bar = {
+            GamesBar(search, { search = it }, canSearch = tests == null && (games.isNotEmpty() || search.isNotEmpty()), stores, onSettings)
             AnimatedVisibility(visible = busy) { RunningBanner(runningName, onStop) }
-            run {
-                LazyVerticalGrid(
-                    columns = if (tests != null) GridCells.Adaptive(minSize = 400.dp) else gameColumns(),
-                    modifier = Modifier.fillMaxSize(),
-                    state = if (folder != null) testState else if (tests != null) dxState else listState,
-                    // Bottom padding keeps the last row clear of the FAB.
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (folder != null) {
-                        val (test, variants) = folder
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            FolderHeader(listOf("Built-in tests", "DirectX $openDx"), test.title, test.about, goUp)
-                        }
-                        items(variants, key = { it.id }) { g -> Variant(g, BuiltinTests.variantName(g)) }
-                        if (test.api == BuiltinTests.BINDLESS) item(span = { GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
-                        return@LazyVerticalGrid
-                    }
-                    if (tests != null) {
-                        item(span = { GridItemSpan(maxLineSpan) }) { FolderHeader(listOf("Built-in tests"), "DirectX $openDx", null, goUp) }
-                        items(tests, key = { "test-${it.first.api}" }) { (test, variants) ->
-                            FolderCard(test.title, listOf(test.about, variants.joinToString { BuiltinTests.variantName(it) }.ifEmpty { "Not installed" })) { openTest = test.api }
-                        }
-                        return@LazyVerticalGrid
-                    }
-                    if (stores) item(span = { GridItemSpan(maxLineSpan) }) {
-                        StoresCard { showStores = true }
-                    }
-                    if (games.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            "No games yet. Tap Add game to pick a Windows .exe, or run a built-in test below.",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    }
-                    items(shown, key = { it.id }) { g ->
-                        GameCard(
-                            g = g,
-                            busy = busy,
-                            defaultResolution = defaultResolution,
-                            menuOpen = menuFor == g.id,
-                            onOpenMenu = { menuFor = g.id },
-                            onCloseMenu = { menuFor = null },
-                            // Re-read: the list is loaded once, a finished run saves lastApi / lastPlayed behind it.
-                            onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) },
-                            onOptions = { menuFor = null; launching = ShortcutStore.find(ctx, g.id) ?: g },
-                            onEdit = { menuFor = null; editingIsNew = false; editing = g },
-                            onDuplicate = {
-                                menuFor = null
-                                scope.launch(Dispatchers.IO) { ShortcutStore.duplicate(ctx, g); withContext(Dispatchers.Main) { refresh() } }
-                            },
-                            onDelete = { menuFor = null; deleting = g }
-                        )
-                    }
-                    if (search.isNotBlank()) {
-                        items(foundTests, key = { "found-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { g -> Variant(g, g.name) }
-                        if (shown.isEmpty() && foundTests.isEmpty()) wide("nothing") { NothingFound(search) { search = "" } }
-                    }
-                    if (missing.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                        TextButton(onClick = { showMissing = !showMissing }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(if (showMissing) "Hide missing (${missing.size})" else "Show missing (${missing.size})")
-                        }
-                    }
-                    if (builtin.isNotEmpty() && search.isBlank()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text("Built-in tests", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
-                        }
-                        items(versions.keys.toList(), key = { "dx-$it" }, span = { GridItemSpan(if (list) 1 else minOf(2, maxLineSpan)) }) { dx ->
-                            val n = versions.getValue(dx).size
-                            FolderCard("DirectX $dx", listOf(if (n == 1) "1 test" else "$n tests")) { openDx = dx }
-                        }
-                    }
+        },
+        fab = {
+            if (tests == null) {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        editingIsNew = true
+                        editing = Shortcut(id = ShortcutStore.newId(), name = "", exe = "")
+                    },
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    text = { Text("Add game") },
+                    expanded = LocalConfiguration.current.screenWidthDp >= 600, // on a phone the text would lie on Play buttons
+                    modifier = Modifier.semantics { contentDescription = "Add game" }
+                )
+            }
+        }
+    ) {
+        LazyVerticalGrid(
+            columns = if (tests != null) GridCells.Adaptive(minSize = 400.dp) else gameColumns(),
+            modifier = Modifier.fillMaxSize(),
+            state = if (folder != null) testState else if (tests != null) dxState else listState,
+            // Bottom padding keeps the last row clear of the FAB.
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = LocalBarHeight.current + 8.dp, bottom = 96.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (folder != null) {
+                val (test, variants) = folder
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    FolderHeader(listOf("Built-in tests", "DirectX $openDx"), test.title, test.about, goUp)
+                }
+                items(variants, key = { it.id }) { g -> Variant(g, BuiltinTests.variantName(g)) }
+                if (test.api == BuiltinTests.BINDLESS) item(span = { GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
+                return@LazyVerticalGrid
+            }
+            if (tests != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) { FolderHeader(listOf("Built-in tests"), "DirectX $openDx", null, goUp) }
+                items(tests, key = { "test-${it.first.api}" }) { (test, variants) ->
+                    FolderCard(test.title, listOf(test.about, variants.joinToString { BuiltinTests.variantName(it) }.ifEmpty { "Not installed" })) { openTest = test.api }
+                }
+                return@LazyVerticalGrid
+            }
+            if (stores) item(span = { GridItemSpan(maxLineSpan) }) {
+                StoresCard { showStores = true }
+            }
+            if (games.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    "No games yet. Tap Add game to pick a Windows .exe, or run a built-in test below.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            }
+            items(shown, key = { it.id }) { g ->
+                GameCard(
+                    g = g,
+                    busy = busy,
+                    defaultResolution = defaultResolution,
+                    menuOpen = menuFor == g.id,
+                    onOpenMenu = { menuFor = g.id },
+                    onCloseMenu = { menuFor = null },
+                    // Re-read: the list is loaded once, a finished run saves lastApi / lastPlayed behind it.
+                    onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) },
+                    onOptions = { menuFor = null; launching = ShortcutStore.find(ctx, g.id) ?: g },
+                    onEdit = { menuFor = null; editingIsNew = false; editing = g },
+                    onDuplicate = {
+                        menuFor = null
+                        scope.launch(Dispatchers.IO) { ShortcutStore.duplicate(ctx, g); withContext(Dispatchers.Main) { refresh() } }
+                    },
+                    onDelete = { menuFor = null; deleting = g }
+                )
+            }
+            if (search.isNotBlank()) {
+                items(foundTests, key = { "found-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { g -> Variant(g, g.name) }
+                if (shown.isEmpty() && foundTests.isEmpty()) wide("nothing") { NothingFound(search) { search = "" } }
+            }
+            if (missing.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                TextButton(onClick = { showMissing = !showMissing }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (showMissing) "Hide missing (${missing.size})" else "Show missing (${missing.size})")
+                }
+            }
+            if (builtin.isNotEmpty() && search.isBlank()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("Built-in tests", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
+                }
+                items(versions.keys.toList(), key = { "dx-$it" }, span = { GridItemSpan(if (list) 1 else minOf(2, maxLineSpan)) }) { dx ->
+                    val n = versions.getValue(dx).size
+                    FolderCard("DirectX $dx", listOf(if (n == 1) "1 test" else "$n tests")) { openDx = dx }
                 }
             }
         }
-        if (tests == null) {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    editingIsNew = true
-                    editing = Shortcut(id = ShortcutStore.newId(), name = "", exe = "")
-                },
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Add game") },
-                expanded = LocalConfiguration.current.screenWidthDp >= 600, // on a phone the text would lie on Play buttons
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp)
-                    .semantics { contentDescription = "Add game" }
-            )
-        }
-    } }
+    }
 
     launching?.let { g ->
         LaunchSheet(
@@ -379,7 +374,8 @@ private fun GamesBar(search: String, onSearch: (String) -> Unit, canSearch: Bool
             if (stores) DownloadsIcon()
             IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, contentDescription = "Settings") }
         },
-        expandedHeight = searchBarHeight()
+        expandedHeight = searchBarHeight(),
+        colors = glassBarColors()
     )
 }
 
@@ -395,7 +391,7 @@ private fun RunningBanner(name: String?, onStop: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val stop = askToStop(name, onStop)
     Card(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
         colors = CardDefaults.cardColors(containerColor = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer)
     ) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {

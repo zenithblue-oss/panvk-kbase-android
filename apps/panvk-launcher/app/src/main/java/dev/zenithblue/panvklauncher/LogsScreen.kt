@@ -36,7 +36,7 @@ fun LogsScreen(logs: List<String>) {
     val state = rememberLazyListState()
     LaunchedEffect(logs.size) { if (logs.isNotEmpty()) state.scrollToItem(logs.size - 1) }
     if (logs.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().padding(top = LocalBarHeight.current), contentAlignment = Alignment.Center) {
             EmptyState(
                 icon = Icons.Rounded.Receipt,
                 title = "No log entries yet",
@@ -49,7 +49,7 @@ fun LogsScreen(logs: List<String>) {
         LazyColumn(
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = LocalBarHeight.current + 8.dp, bottom = 8.dp)
         ) {
             itemsIndexed(logs) { _, line ->
                 Text(

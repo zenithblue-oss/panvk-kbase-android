@@ -19,8 +19,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -34,8 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import org.json.JSONObject
 import java.io.File
 
@@ -309,40 +305,39 @@ fun MangoHudPage(gameId: String?, gameName: String?, onDismiss: () -> Unit) {
     val installed = remember { ContentManager.current(ctx, MangoHudSettings.TYPE) != null }
     fun update(n: MangoHudSettings.Cfg) { cfg = n; MangoHudSettings.save(ctx, gameId, n) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Scaffold(topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("MangoHud")
-                            Text(if (perGame) "For ${gameName ?: gameId}" else "Global (games without their own settings)",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    },
-                    navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } }
-                )
-            }) { pad ->
-                PageList(Modifier.padding(pad)) {
-                    item {
-                        MhCard {
-                            if (perGame) MhSwitch("Own settings for this game", "Off uses the global MangoHud settings", own) {
-                                own = it
-                                if (it) update(cfg) else { MangoHudSettings.clear(ctx, gameId!!); cfg = MangoHudSettings.effective(ctx, null) }
-                            }
-                            MhSwitch("MangoHud", "Vulkan overlay: FPS, frame time, CPU, RAM, battery. Shown at top-right by default so it does not cover the DXVK HUD. CPU load is the game's share of all cores.", cfg.enabled, own) {
-                                update(cfg.copy(enabled = it))
-                            }
-                            if (!installed) Text("MangoHud is not installed. Install it in Settings, Components.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                            OutlinedButton(onClick = { update(MangoHudSettings.Cfg(cfg.enabled)) }, enabled = own, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset options to defaults") }
-                        }
+    FullScreenDialog(onDismiss) {
+        GlassPage(bar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("MangoHud")
+                        Text(if (perGame) "For ${gameName ?: gameId}" else "Global (games without their own settings)",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    MangoHudSettings.GROUPS.forEach { (title, opts) ->
-                        item(key = title) { SectionTitle(title) }
-                        item(key = "$title-card") {
-                            MhCard {
-                                opts.forEach { o -> MhOption(o, cfg.get(o), own) { v -> update(cfg.copy(values = cfg.values + (o.key to v))) } }
-                            }
+                },
+                navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
+                colors = glassBarColors()
+            )
+        }) {
+            PageList {
+                item {
+                    MhCard {
+                        if (perGame) MhSwitch("Own settings for this game", "Off uses the global MangoHud settings", own) {
+                            own = it
+                            if (it) update(cfg) else { MangoHudSettings.clear(ctx, gameId!!); cfg = MangoHudSettings.effective(ctx, null) }
+                        }
+                        MhSwitch("MangoHud", "Vulkan overlay: FPS, frame time, CPU, RAM, battery. Shown at top-right by default so it does not cover the DXVK HUD. CPU load is the game's share of all cores.", cfg.enabled, own) {
+                            update(cfg.copy(enabled = it))
+                        }
+                        if (!installed) Text("MangoHud is not installed. Install it in Settings, Components.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = { update(MangoHudSettings.Cfg(cfg.enabled)) }, enabled = own, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset options to defaults") }
+                    }
+                }
+                MangoHudSettings.GROUPS.forEach { (title, opts) ->
+                    item(key = title) { SectionTitle(title) }
+                    item(key = "$title-card") {
+                        MhCard {
+                            opts.forEach { o -> MhOption(o, cfg.get(o), own) { v -> update(cfg.copy(values = cfg.values + (o.key to v))) } }
                         }
                     }
                 }
