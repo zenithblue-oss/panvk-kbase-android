@@ -318,6 +318,7 @@ private fun StoreSheet(
         load?.reason?.ifEmpty { null }?.let { if (load.state == LoadState.FAILED) ErrorBanner(it) else Text(it) }
         load?.info?.ifEmpty { null }?.let { Text(it, color = dim) }
         if (note.isNotEmpty()) Text(note, color = dim)
+        if (queue.all.isEmpty()) NotificationNotice()
         when {
             load?.active == true -> {
                 val p = if (load.state == LoadState.RUNNING) queue.progress else null

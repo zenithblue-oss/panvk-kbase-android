@@ -121,6 +121,7 @@ private fun Head(queue: DownloadQueue) {
     val free = remember(queue.progress?.done, queue.revision) { sizeText(ctx.filesDir.usableSpace) }
     val all = queue.all
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        NotificationNotice()
         LabeledValue("Free space", free)
         WifiSwitch()
         if (all.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
