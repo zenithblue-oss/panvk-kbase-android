@@ -4,7 +4,7 @@ package dev.zenithblue.panvklauncher
 import java.io.File
 
 /**
- * Removes tokens, one-time codes, authorization headers and account data from logs.
+ * Removes tokens, one-time codes, authorization headers, account data and pressed keys from logs.
  * Android's JSONObject writes "/" as "\/", and a log line inside JSON has escaped quotes: every rule must match those forms
  * too, and must never remove half of an escape, so that a JSON file stays valid.
  * The patterns run on ICU (Android) and java.util.regex (tests): escape [ ] { } and - inside a character class.
@@ -34,9 +34,13 @@ object Redact {
     // The host must start with a letter: "android.hardware.graphics.mapper@4.0-impl.so" is no address.
     private val EMAIL = Regex("""(\\(?:u[0-9a-fA-F]{4}|[a-z]|(?=[A-Z0-9]))|(?<![\w.+\-\\]))[\w.+\-]++@[A-Za-z][\w\-]*+(?:\.[A-Za-z][\w\-]*+)++""")
 
+    // Android itself can write a dropped key event into the app's logcat.
+    private val KEY = Regex("""KeyEvent ?\{[^\}\n]*\}|KEYCODE_\w+|\b(?:key|scan)Code=\d+""")
+    fun keys(s: String) = KEY.replace(s, GONE)
+
     /** [secrets]: exact values to remove, besides everything that looks like a secret. */
     fun text(s: String, secrets: Collection<String> = emptyList()): String {
-        var t = s
+        var t = keys(s)
         for (x in secrets.filter { it.length >= MIN_SECRET }.sortedByDescending { it.length })
             t = t.replace(x, GONE).replace(x.replace("/", "\\/"), GONE)
         t = HEADER.replace(t) { m -> if (m.groupValues[3].length < MIN_SECRET) m.value else m.groupValues[1] + m.groupValues[2] + GONE }
