@@ -162,6 +162,8 @@ android {
         versionName = "1.4.0"
         // Firebase game loop (GameLoop.kt): com.google.test.loops = number of scenarios in assets/gameloop.json.
         manifestPlaceholders["gameLoopScenarios"] = gameLoopScenarios.toString()
+        // -Pstores=true shows the Stores page (StoresScreen.kt). Off until a real sign-in and a real download have worked.
+        manifestPlaceholders["stores"] = (providers.gradleProperty("stores").orNull == "true").toString()
 
         ndk {
             abiFilters.add("arm64-v8a")

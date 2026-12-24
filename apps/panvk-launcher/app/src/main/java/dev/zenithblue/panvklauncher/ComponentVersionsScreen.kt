@@ -181,7 +181,7 @@ fun deleteText(usedBy: List<String>): String = "Its files are deleted from this 
     if (usedBy.isEmpty()) "" else " It is in use by: ${usedBy.joinToString()}. These will ask for another version at their next start."
 
 @Composable
-private fun PlainCard(content: @Composable ColumnScope.() -> Unit) {
+fun PlainCard(content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }

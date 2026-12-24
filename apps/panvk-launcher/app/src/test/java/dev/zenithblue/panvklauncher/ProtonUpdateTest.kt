@@ -46,6 +46,7 @@ class ProtonUpdateTest {
         for (f in listOf("bin/wineserver", "lib/wine/aarch64-unix/wine", "lib/wine/aarch64-unix/ntdll.so",
             "lib/wine/i386-windows/ntdll.dll", "share/wine/wine.inf", "prefixPack.txz"))
             File(dir, f).apply { parentFile!!.mkdirs(); writeText("$by $version") }
+        File(dir, "share/wine/wine.inf").setLastModified(1_100_000_000_000) // stamp() has whole seconds: a second install could be one later
         Files.deleteIfExists(File(dir, "bin/wine").toPath())
         Files.createSymbolicLink(File(dir, "bin/wine").toPath(), File("../lib/wine/aarch64-unix/wine").toPath())
         File(dir, "profile.json").writeText("""{"type":"Proton","versionName":"$version","files":[]}""")

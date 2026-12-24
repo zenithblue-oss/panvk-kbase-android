@@ -115,6 +115,9 @@ fun GamesScreen(
     var launching by remember { mutableStateOf<Shortcut?>(null) }
 
     fun refresh() { games = ShortcutStore.list(ctx) }
+    val stores = remember { storesEnabled(ctx) }
+    var showStores by remember { mutableStateOf(false) }
+    LaunchedEffect(StoreInstall.task.revision) { refresh() } // an installed game has made its shortcut
 
     // Read-only own test programs bundled in the APK, extracted to files/games/builtin on first run.
     var builtin by remember { mutableStateOf(emptyList<Shortcut>()) }
@@ -200,6 +203,9 @@ fun GamesScreen(
                         }
                         return@LazyVerticalGrid
                     }
+                    if (stores) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        OutlinedButton(onClick = { showStores = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stores") }
+                    }
                     if (games.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                         Text(
                             "No games yet. Tap Add game to pick a Windows .exe, or run a built-in test below.",
@@ -279,7 +285,15 @@ fun GamesScreen(
         )
     }
 
-    deleting?.let { g ->
+    if (showStores) StoresPage { showStores = false; refresh() }
+
+    val storeGame = remember(deleting) { deleting?.takeIf { it.store.isNotEmpty() }?.let { g -> StoreInstall.list(ctx, g.store).firstOrNull { it.id == g.storeId } } }
+    if (storeGame != null) UninstallDialog(
+        storeGame,
+        onShortcutOnly = { deleting?.let { ShortcutStore.delete(ctx, it) }; deleting = null; refresh() },
+        onClose = { deleting = null; refresh() }
+    )
+    else deleting?.let { g ->
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete ${g.name}?") },

@@ -161,7 +161,7 @@ class GameLoopMathTest {
         bad("""{"tasks":{"a":{"shortcut":"x"}},"scenarios":{"1":{"tasks":["a"],"envSets":["nope"]}}}""")
         bad("""{"tasks":{"a":{}},"scenarios":{"1":{"tasks":["a"]}}}""")
         bad("""{"tasks":{"a":{"shortcut":"x"}},"scenarios":{}}""")
-        try { GameLoopMath.passes(cfg(), 12); fail() } catch (_: IllegalArgumentException) {}
+        try { GameLoopMath.passes(cfg(), 13); fail() } catch (_: IllegalArgumentException) {}
     }
 
     // Lines written by the csf-v11 233 counter in its host test (60, 30 and 45 fps, a 100 ms stall, two swapchains).

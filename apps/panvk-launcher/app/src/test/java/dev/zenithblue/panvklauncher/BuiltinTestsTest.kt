@@ -45,7 +45,7 @@ class BuiltinTestsTest {
     }
 
     @Test fun everyGameLoopTaskHasItsTest() {
-        val ids = (shortcuts() + bindless).map { it.id }
+        val ids = (shortcuts("d3d8scene-arm64ec.exe", "d3d9scene-arm64ec.exe", "d3d10scene-arm64ec.exe", "d3d11scene-arm64ec.exe") + bindless).map { it.id }
         val tasks = GameLoopMath.parseConfig(JSONObject(File("src/main/assets/gameloop.json").readText())).tasks
         for (t in tasks.values) assertTrue(t.shortcut, t.shortcut in ids)
     }
