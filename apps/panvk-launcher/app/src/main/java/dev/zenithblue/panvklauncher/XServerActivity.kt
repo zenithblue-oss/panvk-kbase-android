@@ -140,7 +140,7 @@ class XServerActivity : ComponentActivity() {
         overlay.touchpad = pad
         // Only the menu icon shows when a hardware pad is attached; four-finger tap toggles.
         // Game loop (Firebase): collapsed too, so screenshots and the video show the game and the HUD only.
-        overlay.hidden = GamepadBridge.physicalConnected() || GameLoop.active
+        overlay.hidden = GamepadBridge.physicalConnected() && !ControllerSlots.touchFixed || GameLoop.active
         pad.setFourFingersTapCallback { overlay.hidden = !overlay.hidden }
         overlay.onMenu = { openMenu() }
         if (android.os.Build.VERSION.SDK_INT >= 28) {

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT
 /*
  * padshim: LD_PRELOAD shim for Wine processes. Exposes the Android app's
- * gamepad state (shared-memory file) to Wine's winebus.sys as an SDL virtual
- * Xbox 360 controller. winebus has only an SDL backend here (no udev/evdev),
+ * gamepad state (shared-memory file) to Wine's winebus.sys as up to four SDL
+ * virtual Xbox 360 controllers. winebus has only an SDL backend here (no udev/evdev),
  * and Android apps cannot read /dev/input, so this is the bridge.
  *
- * Env: PANVK_PAD_SHM = path of the 64-byte shared file (unset: shim is inert),
+ * Env: PANVK_PAD_SHM = path of the shared file (unset: shim is inert),
  *      PANVK_PAD_DEBUG = also log to stderr.
  *
- * Shared memory layout (64 bytes, little endian, writer = Android app):
+ * Shared memory: four blocks of 64 bytes, block n = player n + 1. XInput gives a new
+ * controller the first free number, so they are attached in this order, and the app sets
+ * "connected" of a block only after that of the blocks before it, and clears all at once.
+ *
+ * Layout of a block (little endian, writer = Android app):
  *   off  0 u32 seq          writer increments after each state write (informational)
  *   off  4 u32 connected    0: no joystick present, 1: joystick attached
  *   off  8 i16 lx, ly, rx, ry   SDL convention -32768..32767, up is negative
@@ -63,6 +67,7 @@ struct pad_shm {
 _Static_assert(sizeof(struct pad_shm) == 64, "shm layout");
 _Static_assert(__builtin_offsetof(struct pad_shm, buttons) == 20, "shm layout");
 _Static_assert(__builtin_offsetof(struct pad_shm, rumble_seq) == 28, "shm layout");
+#define NPADS 4
 
 /* ---- minimal SDL2 declarations ---- */
 typedef struct SDL_Joystick SDL_Joystick;
@@ -106,8 +111,15 @@ static struct {
     int (*IsGameController)(int);
 } sdl;
 
-static struct pad_shm *g_shm;
+static struct pad_shm *g_shm; /* [NPADS] */
 static int g_debug;
+
+static struct pad {
+    SDL_Joystick *js;
+    int32_t inst;
+    struct pad_shm last;
+    int have_last, failed;
+} g_pads[NPADS];
 
 #define LOG(prio, ...) do { \
     __android_log_print(prio, "padshim", __VA_ARGS__); \
@@ -118,10 +130,10 @@ static int g_debug;
 
 static int rumble_cb(void *ud, uint16_t low, uint16_t high)
 {
-    (void)ud;
-    g_shm->rumble_low = low;
-    g_shm->rumble_high = high;
-    __atomic_add_fetch(&g_shm->rumble_seq, 1, __ATOMIC_RELEASE);
+    struct pad_shm *shm = ud;
+    shm->rumble_low = low;
+    shm->rumble_high = high;
+    __atomic_add_fetch(&shm->rumble_seq, 1, __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -162,7 +174,7 @@ static int load_sdl(void)
     return 0;
 }
 
-static int attach_once(void)
+static int attach_once(int n)
 {
     SDL_VirtualJoystickDesc d;
     memset(&d, 0, sizeof(d));
@@ -177,15 +189,14 @@ static int attach_once(void)
     d.axis_mask = 0x3f;                   /* SDL_CONTROLLER_AXIS_LEFTX..TRIGGERRIGHT */
     d.name = "Xbox 360 Controller";
     d.Rumble = rumble_cb;
+    d.userdata = &g_shm[n];
     return sdl.AttachVirtualEx(&d);
 }
 
-static SDL_Joystick *g_js;
-static int32_t g_inst = -1;
-
-static int attach(void)
+static int attach(int n)
 {
-    int idx = attach_once();
+    struct pad *p = &g_pads[n];
+    int idx = attach_once(n);
     if (idx < 0) { LOGE("attach failed: %s", sdl.GetError()); return -1; }
     if (!sdl.IsGameController(idx)) {
         /* Wine decides gamepad-vs-joystick when it sees the add event, so the
@@ -201,45 +212,45 @@ static int attach(void)
                  "platform:Android", guid);
         LOGI("adding mapping, rc=%d guid=%s", sdl.AddMapping(map), guid);
         sdl.DetachVirtual(idx);
-        idx = attach_once();
+        idx = attach_once(n);
         if (idx < 0) { LOGE("re-attach failed: %s", sdl.GetError()); return -1; }
     }
-    g_js = sdl.JoystickOpen(idx);
-    if (!g_js) { LOGE("JoystickOpen failed: %s", sdl.GetError()); sdl.DetachVirtual(idx); return -1; }
-    g_inst = sdl.InstanceID(g_js);
-    LOGI("virtual joystick attached idx=%d inst=%d gamecontroller=%d", idx, g_inst, sdl.IsGameController(idx));
+    p->js = sdl.JoystickOpen(idx);
+    if (!p->js) { LOGE("JoystickOpen failed: %s", sdl.GetError()); sdl.DetachVirtual(idx); return -1; }
+    p->inst = sdl.InstanceID(p->js);
+    LOGI("virtual joystick attached player=%d idx=%d inst=%d gamecontroller=%d", n + 1, idx, p->inst, sdl.IsGameController(idx));
     return 0;
 }
 
-static void detach(void)
+static void detach(int n)
 {
-    sdl.JoystickClose(g_js);
-    g_js = NULL;
+    struct pad *p = &g_pads[n];
+    sdl.JoystickClose(p->js);
+    p->js = NULL;
     for (int i = 0, n = sdl.NumJoysticks(); i < n; i++) { /* indexes shift, resolve by instance id */
-        if (sdl.DeviceInstanceID(i) == g_inst) { sdl.DetachVirtual(i); break; }
+        if (sdl.DeviceInstanceID(i) == p->inst) { sdl.DetachVirtual(i); break; }
     }
-    LOGI("virtual joystick detached");
-    g_inst = -1;
+    LOGI("virtual joystick detached player=%d", n + 1);
 }
 
-static void apply(const struct pad_shm *s)
+static void apply(SDL_Joystick *js, const struct pad_shm *s)
 {
     uint8_t hat = s->hat;
-    sdl.SetAxis(g_js, 0, s->lx);
-    sdl.SetAxis(g_js, 1, s->ly);
-    sdl.SetAxis(g_js, 2, s->rx);
-    sdl.SetAxis(g_js, 3, s->ry);
+    sdl.SetAxis(js, 0, s->lx);
+    sdl.SetAxis(js, 1, s->ly);
+    sdl.SetAxis(js, 2, s->rx);
+    sdl.SetAxis(js, 3, s->ry);
     for (int i = 0; i < 2; i++) { /* triggers: 0..32767 -> SDL -32768..32767 */
         int v = i ? s->rt : s->lt;
         v = v < 0 ? 0 : v > 32767 ? 32767 : v;
-        sdl.SetAxis(g_js, 4 + i, (int16_t)(v * 65535 / 32767 - 32768));
+        sdl.SetAxis(js, 4 + i, (int16_t)(v * 65535 / 32767 - 32768));
     }
-    for (int i = 0; i < 11; i++) sdl.SetButton(g_js, i, (s->buttons >> i) & 1);
-    sdl.SetButton(g_js, 11, !!(hat & 1)); /* dpad up */
-    sdl.SetButton(g_js, 12, !!(hat & 4)); /* down */
-    sdl.SetButton(g_js, 13, !!(hat & 8)); /* left */
-    sdl.SetButton(g_js, 14, !!(hat & 2)); /* right */
-    sdl.SetHat(g_js, 0, hat);
+    for (int i = 0; i < 11; i++) sdl.SetButton(js, i, (s->buttons >> i) & 1);
+    sdl.SetButton(js, 11, !!(hat & 1)); /* dpad up */
+    sdl.SetButton(js, 12, !!(hat & 4)); /* down */
+    sdl.SetButton(js, 13, !!(hat & 8)); /* left */
+    sdl.SetButton(js, 14, !!(hat & 2)); /* right */
+    sdl.SetHat(js, 0, hat);
 }
 
 static void msleep(long ms)
@@ -260,24 +271,30 @@ static void *worker(void *arg)
     }
     LOGI("winebus.so loaded, SDL ready, polling %p", (void *)g_shm);
 
-    struct pad_shm last, cur;
-    int have_last = 0, failed = 0;
     for (;;) {
-        memcpy(&cur, g_shm, 32);
-        int want = __atomic_load_n(&g_shm->connected, __ATOMIC_ACQUIRE) != 0;
-        if (want && !g_js) {
-            if (attach() < 0) { if (!failed++) LOGE("will keep retrying"); msleep(1000); continue; }
-            failed = 0;
-            have_last = 0;
-        } else if (!want && g_js) {
-            detach();
-        }
-        cur.seq = 0; /* seq/connected excluded from the change check */
-        cur.connected = 0;
-        if (g_js && (!have_last || memcmp(&cur, &last, 32))) {
-            apply(&cur);
-            last = cur;
-            have_last = 1;
+        for (int n = 0; n < NPADS; n++) {
+            struct pad *p = &g_pads[n];
+            struct pad_shm cur;
+            memcpy(&cur, &g_shm[n], 32);
+            int want = __atomic_load_n(&g_shm[n].connected, __ATOMIC_ACQUIRE) != 0;
+            if (want && !p->js) {
+                if (attach(n) < 0) {
+                    if (!p->failed++) LOGE("will keep retrying");
+                    msleep(1000);
+                    break; /* the pads after this one would get its player number */
+                }
+                p->failed = 0;
+                p->have_last = 0;
+            } else if (!want && p->js) {
+                detach(n);
+            }
+            cur.seq = 0; /* seq/connected excluded from the change check */
+            cur.connected = 0;
+            if (p->js && (!p->have_last || memcmp(&cur, &p->last, 32))) {
+                apply(p->js, &cur);
+                p->last = cur;
+                p->have_last = 1;
+            }
         }
         msleep(4);
     }
@@ -314,8 +331,8 @@ EXPORT_CTOR static void padshim_init(int argc, char **argv)
     int fd = open(path, O_RDWR | O_CLOEXEC);
     if (fd < 0) return;
     struct stat st;
-    if (fstat(fd, &st) || st.st_size < (off_t)sizeof(struct pad_shm)) { close(fd); return; }
-    void *m = mmap(NULL, sizeof(struct pad_shm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (fstat(fd, &st) || st.st_size < (off_t)(NPADS * sizeof(struct pad_shm))) { close(fd); return; }
+    void *m = mmap(NULL, NPADS * sizeof(struct pad_shm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (m == MAP_FAILED) return;
     g_shm = m;

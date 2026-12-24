@@ -224,7 +224,7 @@ fun OverlaySettings() {
                 ) { Text(label) }
             }
         }
-        SwitchRow("Game vibration", "The phone vibrates when the game rumbles its Xbox pad. Off while a physical controller is connected.", rumble,
+        SwitchRow("Game vibration", "Controllers, or the phone for the touch controls, vibrate when the game rumbles its Xbox pad. For one player: tap it in the Controller tab.", rumble,
             { rumble = it; OverlayPrefs.setGameRumble(ctx, it) })
     }
 }
@@ -375,7 +375,7 @@ internal fun SettingsCard(content: @Composable androidx.compose.foundation.layou
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
+internal fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
     Row(
         modifier = Modifier
             .fillMaxWidth()

@@ -33,7 +33,7 @@ enum class SettingsTab(val title: String) {
     LOGS("Logs"), GENERAL("General"), ABOUT("About"), LICENSE("License")
 }
 
-/** A card of a tab and the page behind it. [direct]: the tab shows the page itself. [words]: what else the search finds it by. */
+/** A card of a tab and the page behind it. [direct]: the tab shows it itself. [words]: what else the search finds it by. */
 class SettingsEntry(
     val tab: SettingsTab, val id: String, val title: String, val icon: ImageVector, val about: String, val words: String = "", val direct: Boolean = false
 )
@@ -68,6 +68,8 @@ val SETTINGS: List<SettingsEntry> = listOf(
         "overlay buttons keyboard mouse edit import export"),
     SettingsEntry(SettingsTab.CONTROLLER, "configs", "Controller configs", Icons.Rounded.Gamepad, "Buttons, triggers and sticks of the pad to keys and mouse",
         "gamepad joystick xbox mapping keyboard bluetooth usb template import export"),
+    SettingsEntry(SettingsTab.CONTROLLER, "players", "Players", Icons.Rounded.SportsEsports, "Up to four controllers, one for each player",
+        "multiplayer multi controller co-op coop slot player 1 2 3 4 gamepad order swap vibration battery bluetooth usb", direct = true),
 
     SettingsEntry(SettingsTab.GRAPHICS, "display", "Display", Icons.Rounded.Monitor, "X server, present path and default resolution",
         "screen termux x11 shm egl framebuffer size"),
@@ -194,7 +196,7 @@ fun SettingsPages(
             else if (cards[0].direct) content(cards[0].id)
             else PageList {
                 top[view.tab]?.let { item { it() } }
-                items(cards, key = { it.id }) { e -> FolderCard(e.title, listOf(state(e.id) ?: e.about), e.icon) { open(e) } }
+                items(cards.filter { !it.direct }, key = { it.id }) { e -> FolderCard(e.title, listOf(state(e.id) ?: e.about), e.icon) { open(e) } }
             }
         }
     }

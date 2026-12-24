@@ -108,7 +108,7 @@ class TouchOverlayView(context: Context) : View(context), TouchEngine.Host {
     }
 
     private fun captions() {
-        val cfg = preview ?: ControllerInput.config
+        val cfg = preview ?: ControllerSlots.config(ControllerSlots.touchSlot())
         for (l in engine.lives) { l.caption = ControlTypes.caption(l.c, cfg); l.icon = TouchIcons.path(l.c.icon) }
     }
 

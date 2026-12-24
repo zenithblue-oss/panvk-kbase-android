@@ -103,6 +103,11 @@ class MainActivity : ComponentActivity() {
         if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true) GameService.channel(this)
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        ControllerSlots.pressed(event)
+        return super.dispatchKeyEvent(event)
+    }
+
     private fun startGameLoop(i: Intent) {
         GameLoop.start(this, i)
         setContent { PanvkTheme(mode = "dark", dynamic = false) { GameLoopScreen() } }
@@ -1087,7 +1092,7 @@ fun LauncherApp(
             top = buildMap {
                 if (hasComponentsState(updateText ?: componentProgressText, componentError))
                     put(SettingsTab.COMPONENTS) { ComponentsState(isComponentBusy, updateText ?: componentProgressText, componentError) { componentError = null } }
-                put(SettingsTab.CONTROLLER) { PadCard() }
+                put(SettingsTab.CONTROLLER) { PlayersCard() }
                 put(SettingsTab.ABOUT) { AboutCard() }
             },
             actions = mapOf(
