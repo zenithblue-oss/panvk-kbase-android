@@ -69,6 +69,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_KBASE_HEAP_RENEW_WORK` | `65536` | Work threshold triggering tiler heap renewal |
 | `PANVK_KBASE_HEAP_SLOTS` | `4` | Number of live tiler heap descriptor slots (`2..4`) |
 | `PANVK_KBASE_HEAP_TERM_MAX` | `2` | Max retired heaps kept in the termination backlog (`0..16`) |
+| `PANVK_CSF_DRAW_AREA` | `1` | Limit the fragment jobs of a pass without attachments to the scissor boxes of its draws (`0` = whole render area) |
 | `PANVK_FAN_CHUNKS` | `0` | Chunked indirect/restart triangle fans |
 | `PANVK_TILER_LAYER_BUDGET` | `1` | Per-layer tiler descriptor budgeting |
 | `PANVK_TLS_FREE_OLD` | `1` | Free superseded CSF TLS buffers |

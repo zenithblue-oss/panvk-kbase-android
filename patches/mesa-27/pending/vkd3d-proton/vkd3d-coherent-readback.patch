@@ -15,7 +15,9 @@ empty and heaps below 2 MiB fail with E_OUTOFMEMORY. So drop HOST_CACHED in
 vkd3d_select_memory_flags() if no memory type has all the flags.
 
 Base: vkd3d-proton 2230755878b01993b4b82d0ac0c0624f3ab4d333
-Tested on a Mali-G57 (v9) only, one run each: fl12-3d 12_0 and 12_1 pass.
+Tested with fl12-3d in PanPlay 1.4.0: on a Mali-G615 (v11) 12_0 passes in 3 of 3
+runs and 12_1 in 5 of 5, on a Mali-G57 (v9) both pass. This fits stale cache
+lines as the cause of the older failures, but does not prove it.
 
 Generated-by: LLM
 ---

@@ -1,8 +1,11 @@
 # Own 3D tests for 12_0, 12_1 and 12_2 in PanPlay, v9 and v11 (2026-12-23)
 
-**On v11 (Mali-G615) both scenes FAIL**: `fl12_0` in all three runs, `fl12_1` in two of three. The cause is open.
-On v9 (Mali-G57) both passed in the first run, but **`fl12_0` fails there too in some later runs**, with the same check. The
-12_1 scene passes in every run on v9 and is much faster with patch 0012.
+**With PanPlay 1.4.0 (2026-12-24) both scenes pass** on v11 (Mali-G615), `fl12_1` in 5 of 5 runs and `fl12_0` in 3 of 3, and on v9
+(Mali-G57). 1.4.0 has the vkd3d-proton readback patch. The cause of the older failures is probably old CPU cache lines in the
+readback, not proven.
+
+Before that, on v11 `fl12_0` failed in every run and `fl12_1` in most. On v9 both passed in the first run, but `fl12_0` failed there
+too in some later runs, with the same check.
 
 Arm64ec test programs, 25 s per 3D scene if not noted otherwise, `PANVK_SPARSE_SHADOW=1`.
 
@@ -164,6 +167,9 @@ the third read also counts as `cache`. The 64 printed words fill four whole, ali
 With the old DLL, `fl12_0` failed in 2 of 3 plain runs on this tablet, so one pass does not prove the patch. Do not compare the fps
 with the older runs: the display path is new, and readbacks now use uncached memory.
 
+Reported by the PanProbe session, same APK and tablet, logs not read by us: `fl12_0` passed in 5 of 5 finished runs
+(`wrong_residency=0`, `wrong_contents=0`). One more run was stopped by its agent and has no result. `fl12_1` passed in one run.
+
 ## v11: driver with patches up to 0015
 
 2026-12-24, 00:07 to 00:16, Mali-G615 MC6, driver sha256 `85a9d4f4`, vkd3d-proton 3.0.1-452 from the APK (`d3d12core.dll`
@@ -183,7 +189,37 @@ Direct tests: `fl12_0_exec` 60 of 60, now with `no_attachments.empty_scissor`, a
 - Not run: `12_0 stale`, 12_0 with the patched vkd3d-proton, and vkd3d-proton 3.2. They need files inside the test app, and `run-as`
   does not work on this phone: `couldn't set SELinux security context 'default:targetSdkVersion=28:fromRunAs': Permission denied`.
 - A second run with the patched `d3d12core.dll` (`146e7655`) did not start: the phone had 8,304,080 kB free, 76 MB below the limit of
-  8,380,000 kB. So the scenes with that DLL, the `rov` check and the D3D9 and D3D11 speed of `85a9d4f4` are open on v11.
+  8,380,000 kB. It ran in the morning, see the next section.
+
+## v11: PanPlay 1.4.0 and PanProbe 1.4.0
+
+2026-12-24, 08:11 to 08:20, Mali-G615 MC6, PanPlay 1.4.0 test APK (sha256 `334d8c59`), driver sha256 `85a9d4f4` in every run. The
+patched `d3d12core.dll` (`146e7655`) is confirmed by the hash of the APK and by the package version `3.0.1-452-2-g22307558` in
+the session files. The file in `system32` was not hashed. `PANVK_SPARSE_SHADOW=1`, 12 s per scene. No GPU reset, hang or lost device.
+
+| Test | Runs | Result | fps | Voxelize |
+|---|---|---|---|---|
+| `fl12_1` | 5 | 5 PASS, `rov` 0 of 65536 pixels wrong with 2048 loops each, `voxels` 20 of 20 checks | 101.7 to 103.8 | 2.090 to 2.134 ms |
+| `fl12_0` | 3 | 3 PASS, `typed_uav_load` 0 wrong in 12 checks, `tiles` 12 of 12 checks | 115.4 to 117.3 | - |
+| vkd3d-tests `tiled` | 1 | PASS, 19049 checks | - | - |
+| vkd3d-tests `conservative` | 1 | PASS, 53 checks | - | - |
+| vkd3d-tests `rov` | 1 | PASS, 1599 checks | - | - |
+| Reserved resources sample | 1 | PASS | 309.3 | - |
+| `fl12_2` | 1 | fails as expected, missing features | 116.9 | - |
+
+The control without ordering showed the race in every `fl12_1` run, so `rov` could have failed.
+
+- PanProbe 1.4.0, 08:21, bundled driver built on 2026-12-24: `fl12_0_exec` 60 of 60 and `fl12_1_exec` 46 of 46, one run each. Its
+  logs do not have the hash of the driver.
+- **The D3D11 cube does not compare the drivers.** `85a9d4f4` had 255.8 and 250.8 fps (1 % low 112.6 and 106.9), `b5401628` 227.7 and
+  227.1 (83.4 and 86.6). But the environment set of the old driver was called `old`, and PanPlay merged it with its own set of that
+  name. So the old driver also ran with 20 switches at older values, for example `PANVK_KBASE_ZERO_ALL=1` and
+  `PANVK_CSF_DESC_DIRTY=0`. The new driver ran without them.
+- Not run: D3D9, the control with `PANVK_CSF_DRAW_AREA=0`, and D3D11 against v26.3.1.
+- The passes fit old CPU cache lines in the readback, but do not prove it: 1.4.0 differs from the APK that failed in more than
+  the DLL, and `rov` had failed only once.
+
+Logs: `v11-1.4.0-table.txt` is the table of the test script, `v11-1.4.0-checks.txt` has the result lines of all runs.
 
 ## v9: Bindless Sponza
 
@@ -221,5 +257,5 @@ The highest created level is 12_1. The same list is on the screen (`v9-fl12_2-1.
 
 ## Open points
 
-- `fl12_0` on v9 and v11 and `fl12_1` on v11: stale CPU cache or late GPU write, see above.
-- `rov` in `fl12_1` on v11 with the draw area patch: 272 wrong pixels in the only run. Readback or ordering.
+- The cause of the old failures of `fl12_0` and `fl12_1`: probably old CPU cache lines, not proven. All runs with 1.4.0 pass.
+- D3D11 speed of `85a9d4f4` against `b5401628` with equal switches, and D3D9.
