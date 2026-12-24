@@ -1,0 +1,88 @@
+g610-v10-csf kbase and PanProbe validation log
+date: 2026-12-21
+device: Redmi Note 13 Pro+ 5G (23090RA98G / zircon)
+soc: MediaTek Dimensity 7200-Ultra (MT6886)
+android: 16 (SDK 36, HyperOS OS3.0.304.0.WNOEUXM)
+pagesize: 4096
+node: crw-rw-rw- 1 system graphics u:object_r:gpu_device:s0 /dev/mali0
+selinux: Enforcing
+
+PROBE-BEGIN uid=2000
+NODE-EXISTS /dev/mali0: yes
+OPEN /dev/mali0 O_RDONLY: OK fd=3
+OPEN /dev/mali0 O_RDWR: OK fd=3
+GPUINFO: OPEN-FAIL errno=13(Permission denied)
+CORE_MASK: OPEN-FAIL errno=13(Permission denied)
+KERNEL: Linux version 5.15.194-android13-8-00038-g853eb7b6b965-ab15936612 (build-user@build-host) (Android (8508608, based on r450784e) clang version 14.0.7 (https://android.googlesource.com/toolchain/llvm-project 4c603efb0cca074e9238af8b4106c30add4418f6), LLD 14.0.7) #1 SMP PREEMPT Fri Jul 24 14:10:46 UTC 2026
+PROBE-END
+
+H-OK open fd=3
+H-OK VERSION_CHECK_CSF flavor=CSF major=1 minor=18
+H-OK SET_FLAGS
+H-OK tracking mmap
+H-PASS
+
+kbase flavor=CSF major=1 minor=18
+raw_gpu_id=0xa8670000
+texture_features[0]=0xc1fe039e
+texture_features[1]=0x00000000
+texture_features[2]=0x00000000
+texture_features[3]=0x00000000
+compressed_format_mask=0xc1fe039e
+=== Symbolic decode ===
+ETC2_RGB8=1
+ETC2_R11_UNORM=1
+ETC2_RGBA8=1
+ETC2_RG11_UNORM=1
+BC1_UNORM=1
+BC2_UNORM=1
+BC3_UNORM=1
+BC4_UNORM=0
+BC4_SNORM=0
+BC5_UNORM=0
+BC5_SNORM=0
+BC6H_UF16=0
+BC6H_SF16=0
+BC7_UNORM=0
+ETC2_R11_SNORM=1
+ETC2_RG11_SNORM=1
+ETC2_RGB8A1=1
+ASTC_3D_LDR=1
+ASTC_3D_HDR=1
+ASTC_2D_LDR=1
+ASTC_2D_HDR=1
+AFBC=1
+AFRC=0
+ASTC_2D_NARROW=1
+ASTC_3D_NARROW=1
+BC_ALL_10_FORMATS_MASK=0x0001ff80
+BC_SUPPORTED_MASK=0x00000380
+textureCompressionBC_native_eligible=false
+
+uapi_flavor=CSF uapi_version=1.18
+raw_gpu_id=0xa8670000 (product=0xa867 arch=v10.8.6 r0p0 status=0)
+raw_shader_present=0x50005 (core_count=4)
+raw_tiler_present=0x1
+raw_l2_present=0x1
+l2_log2_line_size=6 l2_log2_cache_size=18 l2_cache_kib=256 l2_num_slices=4
+raw_l2_features=0x07120306
+raw_tiler_features=0x00000809 tiler_bin_size_bytes=512 tiler_max_active_levels=8
+raw_mem_features=0x00000301
+raw_mmu_features=0x00002830 (va_bits=48 pa_bits=40)
+raw_coherency_mode=31 coherency_prop=769 coherency_num_groups=1 coherency_group_0=0x50005
+
+=== PanProbe v1.3.2 (build 122i / rc5 warm) ===
+DRIVER slot=RC5 driverInfo=Mesa 26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)
+RESULT swapchain_lifecycle PASS mismatch=0 fps=122.9 ms=4938 extra=resized FPS 123.7 | present_main 2440ms, resize 26ms, present_resized 970ms, destroy 24ms, cycle 830ms, teardown 9ms
+SPARSE_KBASE VERDICT v10 lazy-tile possible -- 64 KiB FIXED tiles commit 16->0->16 and re-alloc at the same VA (CSF 1.18)
+SPARSE_KBASE SUMMARY pass=18 fail=0 skip=0
+SPARSE_KBASE status=PASS ms=131 informational (not in pass/fail)
+PANPROBE_RESULT driver=Mesa 26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31) pass=41 fail=0 skip=0
+
+=== PanProbe v1.3.2 (rebuilt ThinLTO -mtune=cortex-a715, -Dandroid-libbacktrace=disabled, warm2) ===
+DRIVER slot=IMPORTED driverInfo=Mesa 26.3.0-devel (git-813dac4be4, p0175, 2026-12-21)
+RESULT swapchain_lifecycle PASS mismatch=0 fps=123.0 ms=4940 extra=resized FPS 123.8 | present_main 2440ms, resize 27ms, present_resized 969ms, destroy 26ms, cycle 831ms, teardown 12ms
+SPARSE_KBASE VERDICT v10 lazy-tile possible -- 64 KiB FIXED tiles commit 16->0->16 and re-alloc at the same VA (CSF 1.18)
+SPARSE_KBASE SUMMARY pass=18 fail=0 skip=0
+SPARSE_KBASE status=PASS ms=115 informational (not in pass/fail)
+PANPROBE_RESULT driver=Mesa 26.3.0-devel (git-813dac4be4, p0175, 2026-12-21) pass=41 fail=0 skip=0
