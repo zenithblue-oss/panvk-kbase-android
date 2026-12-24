@@ -239,7 +239,7 @@ static int c_10_bit_vertices(void) /* UDEC3 and DEC3N: three numbers with 10 bit
     }
     if (!n) return missing("UDEC3 and DEC3N");
     /* DXVK 3.2.1 reads them as A2B10G10R10 (DecodeDecltype in d3d9_util.cpp), so w comes from the top 2 bits */
-    if (zero_w) return bad("x, y, z are right, w is the top 2 bits and not 1: known fault in DXVK 3.2.1");
+    if (zero_w) return bad("x, y, z are right, w is the top 2 bits and not 1: known fault in DXVK");
     return good("%d types, w is 1", n);
 }
 static int c_draw_calls(void)
@@ -722,7 +722,7 @@ static int c_point_sprites_2(void)
     USE_PS(ps_uv);
     g = point();
     /* DXVK 3.2.1 looks only for the register types of shader models 1 and 3 (emitTexCoordPointSpriteAdjustment in dxbc-spirv) */
-    if (g[(7 * 16 + 7) * 4] == 0.7f) return bad("ps_2_0 gets the coordinate of the vertex: known fault in DXVK 3.2.1");
+    if (g[(7 * 16 + 7) * 4] == 0.7f) return bad("ps_2_0 gets the coordinate of the vertex: known fault in DXVK");
     for (int i = 0; i < 256; i++) {
         int x = i % 16 - 6, y = i / 16 - 6, in = x >= 0 && x < 4 && y >= 0 && y < 4;
         ABOUT("sprite u", g[i * 4], in ? (x + 0.5) / 4 : 0, 0.01);

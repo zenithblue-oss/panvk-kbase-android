@@ -498,7 +498,7 @@ static int c_second_stream(void)
     capture(b, s);
     WANT("points needed", s[1].PrimitivesStorageNeeded, 8);
     /* DXVK 3.2.1 gives the outputs of such a shader no stream number (dxbc-spirv, isMultiStreamGs() is asked before streamMask is set) */
-    if (!s[1].NumPrimitivesWritten) return bad("nothing recorded for stream 1: known fault in DXVK 3.2.1, a driver fault looks the same");
+    if (!s[1].NumPrimitivesWritten) return bad("nothing recorded for stream 1: known fault in DXVK, a driver fault looks the same");
     WANT("points written to stream 1", s[1].NumPrimitivesWritten, 8);
     g = pull_buf(b[1], 64);
     for (int i = 0; i < 8; i++) { ABOUT("stream 1", g[i * 2], (i * 2 + 1) * 3, 0); ABOUT("stream 1", g[i * 2 + 1], 7, 0); }

@@ -620,7 +620,7 @@ static int c_so_stride(void) /* the stride counts only when all entries use buff
     for (int i = 0; i < 16; i++) ABOUT("buffer 1", f[i * 2], i * 3, 0);
     f = pull_buf(b[0], 256);
     /* CreateGeometryShaderWithStreamOutput() in d3d10_device.cpp hands the 0 on as the stride of buffer 0 */
-    if (f[7] == 0) return bad("the points do not go one behind the other into buffer 0: known fault in DXVK 3.2.1");
+    if (f[7] == 0) return bad("the points do not go one behind the other into buffer 0: known fault in DXVK");
     for (int i = 0; i < 16; i++) ABOUT("buffer 0", f[i * 4 + 1], i * i, 0);
     return good("2 buffers, stride 0");
 }
@@ -636,7 +636,7 @@ static int c_so_layouts(void) /* one bytecode with two layouts */
     capture(s[1], 1, &b, &needed, &over);
     f = pull_buf(b, 512);
     /* ComputeShaderKey() in d3d11_device.cpp calls getDigest() after finalize(), which has already reset the hash */
-    if (f[3] == 0.5f && f[6] == 1) return bad("the second layout is taken for the first: known fault in DXVK 3.2.1");
+    if (f[3] == 0.5f && f[6] == 1) return bad("the second layout is taken for the first: known fault in DXVK");
     for (int i = 0; i < 16; i++) { ABOUT("b", f[i * 3], i * 3, 0); ABOUT("b", f[i * 3 + 1], 7, 0); ABOUT("c", f[i * 3 + 2], i * 0.25, 0); }
     return good("two layouts of one shader");
 }
@@ -1492,7 +1492,7 @@ static int c_statistics(void)
     api_idle();
     /* D3D10Query::GetData() hands the size on to Direct3D 11, which wants its own */
     if (GetData(q, &s, sizeof(s), 0) == E_INVALIDARG && ID3D10Asynchronous_GetDataSize((ID3D10Asynchronous *)q) == 11 * 8)
-        return bad("GetData wants the 88 bytes of Direct3D 11, not 64: known fault in DXVK 3.2.1");
+        return bad("GetData wants the 88 bytes of Direct3D 11, not 64: known fault in DXVK");
     answer(q, &s, sizeof(s));
     WANT("IAVertices", s.IAVertices, 3);
     WANT("IAPrimitives", s.IAPrimitives, 1);

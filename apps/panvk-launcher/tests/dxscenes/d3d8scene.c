@@ -822,7 +822,7 @@ static int c_bump_luminance(void)
     if (!offered(D3DFMT_X8L8V8U8, 0, D3DRTYPE_TEXTURE) || !(caps.TextureOpCaps & D3DTEXOPCAPS_BUMPENVMAPLUMINANCE)) return missing("BUMPENVMAPLUMINANCE with X8L8V8U8");
     g = bump_stages(1);
     /* sampleTexture() in d3d9_fixed_function_frag.glsl hides previousStageColorOp with a second variable of this name */
-    if (g[0] == MAP(2, 3)) return bad("moved, but not darker: known fault in DXVK 3.2.1");
+    if (g[0] == MAP(2, 3)) return bad("moved, but not darker: known fault in DXVK");
     ALL("darker", g, 16, 0xff4f7138, 1); /* MAP(2, 3) * (160 / 255 * 0.5 + 0.25) */
     return good("X8L8V8U8 changes the brightness of the next texture");
 }
@@ -840,7 +840,7 @@ static int c_bump_matrix(void) /* texbem and bem with a matrix that is not symme
     for (int k = 0; k < 2; k++) {
         const DWORD *g = ps_run(bem[k], t, 0, 0);
         /* applyBumpMapping() in sm3_converter.cpp takes the rows that DXVK stores (M00, M10) for columns */
-        if (g[0] == MAP(1, 2)) return bad("%s: M01 and M10 change places: known fault in DXVK 3.2.1", k ? "bem" : "texbem");
+        if (g[0] == MAP(1, 2)) return bad("%s: M01 and M10 change places: known fault in DXVK", k ? "bem" : "texbem");
         ALL(k ? "bem" : "texbem", g, 16, MAP(2, 3), 0);
     }
     return good("texbem and bem");
@@ -1017,7 +1017,7 @@ static int c_point_sprites_14(void)
     static const DWORD code[] = { PS(4), TEXCOORD, DST(R_, 0, 7), XYZ(T_, 0), MOV, DST(R_, 0, 8), SRC(C_, 0), END };
     const DWORD *g = point(code);
     /* emitTexCoordPointSpriteAdjustment() in sm3_io_map.cpp leaves out the t registers of the models 1.4 and 2 */
-    if (close8(g[7 * 16 + 7] & 0xffff00, 0xb3b300, 1)) return bad("ps_1_4 gets the coordinate of the vertex: known fault in DXVK 3.2.1");
+    if (close8(g[7 * 16 + 7] & 0xffff00, 0xb3b300, 1)) return bad("ps_1_4 gets the coordinate of the vertex: known fault in DXVK");
     if (!point_right(g)) return FAIL;
     return good("4 pixels wide, coordinates");
 }
@@ -1283,7 +1283,7 @@ static int c_texture_formats(void)
         n++;
     }
     /* the entry for this format in d3d9_format.cpp has no VK_COMPONENT_SWIZZLE_ONE, unlike X1R5G5B5 */
-    if (no_alpha) return bad("X4R4G4B4: alpha is read from the X bits and is not 1: known fault in DXVK 3.2.1");
+    if (no_alpha) return bad("X4R4G4B4: alpha is read from the X bits and is not 1: known fault in DXVK");
     return good("%d of 13 formats offered", n);
 }
 static int c_dxt(void)
