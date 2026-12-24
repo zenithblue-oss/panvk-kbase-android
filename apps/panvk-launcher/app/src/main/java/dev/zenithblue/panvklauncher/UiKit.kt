@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Scrolling page body: 16dp gutters, content capped at 760dp and centered so landscape/tablet stay readable. */
 @Composable
@@ -162,6 +164,8 @@ fun InfoRow(label: String, value: String, sub: String = "", subIsError: Boolean 
     ) {
         Text(
             label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // With a larger system font, "vkd3d-proton" is wider than the column: it gets smaller instead of a second line.
+            maxLines = 1, autoSize = TextAutoSize.StepBased(5.sp, MaterialTheme.typography.labelLarge.fontSize),
             modifier = Modifier.widthIn(min = labelWidth.dp, max = labelWidth.dp)
         )
         Column(Modifier.weight(1f)) {

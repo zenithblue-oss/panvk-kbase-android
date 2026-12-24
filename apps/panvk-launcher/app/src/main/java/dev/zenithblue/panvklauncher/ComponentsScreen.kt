@@ -2,6 +2,7 @@ package dev.zenithblue.panvklauncher
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -185,14 +186,17 @@ private fun ComponentCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+            // The label goes to a line of its own when it does not fit beside the title.
+            FlowRow(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.padding(end = 8.dp)) {
                     Text(e.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (e.note.isNotEmpty()) {
                         Text(e.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                Spacer(Modifier.width(8.dp))
                 when (st.status) {
                     ComponentStatus.Installed -> StatusPill("Installed ${versionLabel(st.installedVersion ?: "")}$tag", Tone.Ok)
                     ComponentStatus.UpdateAvailable -> StatusPill("Installed ${versionLabel(st.installedVersion ?: "")}", Tone.Warn)
