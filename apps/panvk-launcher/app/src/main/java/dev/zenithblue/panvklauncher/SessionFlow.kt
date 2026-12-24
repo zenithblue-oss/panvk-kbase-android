@@ -3,7 +3,9 @@ package dev.zenithblue.panvklauncher
 
 import com.winlator.xserver.Window
 import com.winlator.xserver.WindowManager
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -70,6 +72,12 @@ object SessionFlow {
 
     /** One of the pages is over the game: keys and the gamepad are for the page. */
     val covers get() = view.value.let { it != null && it.phase != SessionPhase.PLAYING }
+
+    /** Returns when the game that runs now has ended, or seems to have. Never for a session without pages. */
+    suspend fun awaitEnd() {
+        val own = view.value?.id ?: awaitCancellation()
+        view.first { it?.id != own || it.phase != SessionPhase.PLAYING }
+    }
 
     /** The first picture, or a window after the programs seemed to be over. */
     fun picture() = view.update { if (it?.waits == true) it.copy(phase = SessionPhase.PLAYING) else it }

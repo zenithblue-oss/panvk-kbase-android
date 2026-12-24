@@ -71,8 +71,8 @@ import kotlinx.coroutines.launch
 private const val LATE_MS = 30_000L
 private const val FADE_MS = 200
 
-/** The pages over the game on its own screen, which closes with the session. [onGame]: the game is in front now. */
-internal fun sessionPages(a: ComponentActivity, onGame: () -> Unit) = ComposeView(a).apply {
+/** The pages over the game on its own screen, which closes with the session. [onPage]: a page covers the game now. [onGame]: the game is in front now. */
+internal fun sessionPages(a: ComponentActivity, onPage: () -> Unit, onGame: () -> Unit) = ComposeView(a).apply {
     setContent {
         PanvkTheme(mode = UiPrefs.theme(a), dynamic = UiPrefs.dynamic(a)) { SessionPages(stay = true) }
     }
@@ -81,7 +81,7 @@ internal fun sessionPages(a: ComponentActivity, onGame: () -> Unit) = ComposeVie
         if (own == null) { visibility = View.GONE; return@launch } // a test loop or a Wine tool
         launch {
             SessionFlow.view.collect {
-                if (it?.phase != SessionPhase.PLAYING) { visibility = View.VISIBLE; return@collect }
+                if (it?.phase != SessionPhase.PLAYING) { visibility = View.VISIBLE; onPage(); return@collect }
                 onGame()
                 delay(FADE_MS + 100L)
                 if (SessionFlow.view.value?.phase == SessionPhase.PLAYING) visibility = View.GONE

@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -198,6 +200,8 @@ class TouchLayoutActivity : ComponentActivity() {
         overlay.onDragging = { tools.visibility = if (it) View.INVISIBLE else View.VISIBLE }
         setContentView(root)
         onBackPressedDispatcher.addCallback(this) { close() }
+        // Opened from the menu of a running game: does not stay over its exit page. Asks first when there is something to save.
+        if (intent.getBooleanExtra(ASSIGN, false)) lifecycleScope.launch { SessionFlow.awaitEnd(); close() }
         hideSystemBars()
     }
 

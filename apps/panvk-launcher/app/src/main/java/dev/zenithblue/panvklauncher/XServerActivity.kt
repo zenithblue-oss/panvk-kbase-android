@@ -125,7 +125,7 @@ class XServerActivity : ComponentActivity() {
                 }
             }
         }, FrameLayout.LayoutParams(0, 0))
-        root.addView(sessionPages(this) { pad.requestFocus() }, FrameLayout.LayoutParams(-1, -1))
+        root.addView(sessionPages(this, ::closeMenu) { pad.requestFocus() }, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         xView = view
         touchpad = pad
@@ -191,10 +191,16 @@ class XServerActivity : ComponentActivity() {
 
     /** The X server has stopped. The exit page stays on this screen until the session is over, see [sessionPages]. */
     fun serverStopped() {
-        menuOpen = false
+        closeMenu()
         if (SessionFlow.view.value == null) return finish()
         xView?.let { (it.parent as android.view.ViewGroup).removeView(it) } // nothing to draw any more
         xView = null
+    }
+
+    /** With all that is open in it. The layout editor closes by itself, see [SessionFlow.awaitEnd]. */
+    private fun closeMenu() {
+        menuOpen = false
+        askStop = false
     }
 
     /** Stops Wine + wineserver, then the X server. The exit page follows, and what comes after it: [afterSession]. */
@@ -221,7 +227,7 @@ class XServerActivity : ComponentActivity() {
             val ok = capture(shot, 1500)
             runOnUiThread {
                 fromEditor = true
-                if (!isFinishing) startActivity(TouchLayoutActivity.intent(this, ref, assign = true, GameSession.shortcutId, shot.path.takeIf { ok }))
+                if (!isFinishing && !SessionFlow.covers) startActivity(TouchLayoutActivity.intent(this, ref, assign = true, GameSession.shortcutId, shot.path.takeIf { ok }))
             }
         }, "editor-shot").start()
     }

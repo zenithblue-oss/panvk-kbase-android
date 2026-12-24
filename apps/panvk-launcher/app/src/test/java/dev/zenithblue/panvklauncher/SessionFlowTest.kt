@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +48,23 @@ class SessionFlowTest {
         SessionFlow.picture() // a dying program must not bring the game back
         assertEquals(SessionPhase.CLOSING, phase)
         assertTrue(SessionFlow.stopped)
+    }
+
+    @Test fun awaitEndReturnsWithTheGame() = runBlocking {
+        fun waiter() = launch(Dispatchers.Unconfined) { SessionFlow.awaitEnd() }
+        val none = waiter()
+        val id = started()
+        SessionFlow.picture()
+        assertFalse(none.isCompleted) // a session without pages
+        none.cancel()
+        val ends = listOf({ SessionFlow.closing() }, { SessionFlow.result(id, RunResult("Crashed", bad = true), null) }, { SessionFlow.clear(id) })
+        for (end in ends) {
+            SessionFlow.view.value = SessionView(id, "Game", null, phase = SessionPhase.PLAYING, started = true)
+            val w = waiter()
+            assertFalse(w.isCompleted)
+            end()
+            assertTrue(w.isCompleted)
+        }
     }
 
     @Test fun cancelBeforeAndAfterTheThreadRuns() {
