@@ -1,9 +1,341 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
+import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
+
 /** One part of a file. [id]: MD5 of the packed bytes, [md5]: of the unpacked ones. */
 class StoreChunk(val id: String, val packedSize: Long, val md5: String, val size: Long)
 
-/** [path] as the store sent it: not checked yet. */
-class StoreFile(val path: String, val chunks: List<StoreChunk>)
+/** [path] as the store sent it, until [StoreInstall.clean] has checked it. */
+class StoreFile(val path: String, val chunks: List<StoreChunk>) {
+    val size get() = chunks.sumOf { it.size }
+}
 class StoreFiles(val files: List<StoreFile>, val folders: List<String>)
+
+/** A game folder, from the [StoreInstall.STATE] file in it. [installed] is false from the first byte until every file is there. */
+class StoreGame(
+    val store: String, val id: String, val title: String, val buildId: String, val version: String, val link: String,
+    val language: String, val installed: Boolean, val dependencies: List<String>
+) {
+    fun with(installed: Boolean, dependencies: List<String>) =
+        StoreGame(store, id, title, buildId, version, link, language, installed, dependencies)
+
+    fun toJson(): JSONObject = JSONObject().put("store", store).put("id", id).put("title", title).put("buildId", buildId)
+        .put("version", version).put("link", link).put("language", language).put("installed", installed).put("dependencies", JSONArray(dependencies))
+
+    companion object {
+        fun fromJson(j: JSONObject) = StoreGame(
+            j.getString("store"), j.getString("id"), j.getString("title"), j.getString("buildId"), j.getString("version"), j.getString("link"),
+            j.getString("language"), j.getBoolean("installed"), j.getJSONArray("dependencies").let { a -> List(a.length()) { a.getString(it) } }
+        )
+    }
+}
+
+/** A part that does not have the size or the checksum of the file list. */
+internal class DamagedPart : IOException("damaged part")
+/** A part that could not be loaded after all tries. */
+internal class PartFailed(e: IOException) : IOException(e.message, e)
+
+/**
+ * Loads a game into filesDir/games/<store>/<id>. A second start continues it: finished files stay, and a file in progress
+ * ("<name>.panplay-part") goes on after its last good part. Only [start], [check] and their private helpers know GOG.
+ */
+object StoreInstall {
+    internal const val STATE = ".panplay-store.json"
+    private const val PART = ".panplay-part"
+    private const val RESERVE = 500L shl 20
+    private const val MAX_PACKED = 64L shl 20
+    private const val MAX_SIZE = 1L shl 32
+    private const val TRIES = 5
+    private const val BUFFER = 64 shl 10
+    private const val KEPT = "The loaded files are kept."
+    private val ID = Regex("[0-9]+")
+
+    val task = DownloadTask() // one game at a time
+    /** The ID of the game that [task] works on. */
+    @Volatile private var loading: String? = null
+
+    /** The ID becomes a folder name. */
+    fun root(ctx: Context, store: String, id: String): File {
+        require(ID.matches(id)) { "Not a product number" }
+        return File(ctx.filesDir, "games/$store/$id")
+    }
+
+    /** Installed games, and those that can be continued. */
+    fun list(ctx: Context, store: String): List<StoreGame> = (File(ctx.filesDir, "games/$store").listFiles() ?: emptyArray())
+        .mapNotNull { d -> read(d)?.takeIf { it.store == store && it.id == d.name && ID.matches(it.id) } }.sortedBy { it.title.lowercase() }
+
+    /** Installs [game], or continues it with the version that it was started with. */
+    fun start(ctx: Context, game: GogGame) = work(ctx, game.id, game.title) { app ->
+        val old = read(root(app, GogApi.STORE, game.id))
+        if (old?.installed == true) return@work
+        load(app, old ?: GogApi.build(app, game.id).let {
+            StoreGame(GogApi.STORE, game.id, game.title, it.id, it.version, it.link, Locale.getDefault().toLanguageTag(), false, emptyList())
+        }, check = false)
+    }
+
+    /** Compares every file with the file list, then loads what is missing or different. */
+    fun check(ctx: Context, game: StoreGame) = work(ctx, game.id, game.title) { app -> load(app, game, check = true) }
+
+    /** Null, or the reason why not. Blocking: not on the main thread. */
+    fun uninstall(ctx: Context, game: StoreGame): String? {
+        val dir = root(ctx, game.store, game.id)
+        if (dir.canonicalFile.parentFile != File(ctx.filesDir, "games/${game.store}").canonicalFile) return "This folder does not belong to the store."
+        if (loading == game.id) return "Pause the download first."
+        // Renamed first, like ContentManager.delete: the game is there or gone, also when the app dies while it deletes.
+        val trash = File(ContentManager.staging(ctx.filesDir), "del_${System.nanoTime()}")
+        val moved = ContainerManager.whenIdle(ctx.filesDir) { trash.parentFile?.mkdirs(); dir.renameTo(trash) }
+            ?: return "Close the running game first."
+        if (!moved) return "The game could not be deleted. Try again."
+        try { ContentManager.deleteTree(trash) } catch (_: Exception) {} // the next start deletes the rest
+        return null
+    }
+
+    private fun work(ctx: Context, id: String, title: String, block: suspend (Context) -> Unit) = task.start("Preparing $title…") {
+        loading = id
+        try { block(ctx.applicationContext) }
+        catch (e: CancellationException) { throw e }
+        catch (t: Throwable) { throw UserMessage(errorText(t)) }
+        finally { loading = null }
+    }
+
+    private suspend fun load(ctx: Context, game: StoreGame, check: Boolean) {
+        val root = root(ctx, game.store, game.id)
+        val (repo, raw) = GogApi.files(game.link, game.language)
+        val files = clean(raw)
+        val bad = if (check) { task.progress = "Checking ${game.title}…" to null; verify(root, files) } else emptyList()
+        if (check && bad.isEmpty() && game.installed) return
+
+        val total = files.files.sumOf { it.size }.coerceAtLeast(1)
+        var left = missing(root, files) + bad.filter { finished(target(root, it.path), it.size) }.sumOf { it.size }
+        val free = ctx.filesDir.usableSpace
+        if (free < left + RESERVE) throw UserMessage("Not enough free space: ${mib(left + RESERVE)} needed, ${mib(free)} free.")
+
+        save(root, game.with(installed = false, repo.dependencies))
+        for (f in bad) target(root, f.path).delete() // write() takes a file with the right size as finished
+        var shown = -1L
+        write(root, files, GogApi.parts(ctx, game.id), onBytes = { n ->
+            left -= n
+            val done = (total - left).coerceIn(0, total)
+            if (done shr 20 != shown) {
+                shown = done shr 20
+                task.progress = "Downloading ${game.title}: ${mib(done)} of ${mib(total)}" to done.toFloat() / total
+            }
+        })
+        save(root, game.with(installed = true, repo.dependencies))
+    }
+
+    internal fun errorText(t: Throwable): String = when {
+        t is UserMessage -> if (t.text == GogApi.SIGN_IN_AGAIN) "${t.text} $KEPT" else t.text
+        t.message?.contains("ENOSPC") == true -> "The device ran out of free space. $KEPT Free some space, then tap Continue."
+        t is DamagedPart -> "GOG sent a damaged file. Try again later."
+        t is PartFailed || t is HttpFail || t is java.net.UnknownHostException || t is java.net.SocketException ||
+            t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException ->
+            "The connection to GOG failed. $KEPT Tap Continue to try again." + if (t is HttpFail || t.cause is HttpFail) " (${t.message})" else ""
+        else -> "The installation stopped. $KEPT (${t.message ?: t.javaClass.simpleName})"
+    }
+
+    // ---- state file --------------------------------------------------------------------------------------------
+
+    internal fun read(root: File): StoreGame? =
+        try { StoreGame.fromJson(JSONObject(File(root, STATE).readText())) } catch (_: IOException) { null } catch (_: JSONException) { null }
+
+    internal fun save(root: File, game: StoreGame) {
+        root.mkdirs()
+        val tmp = File(root, "$STATE.tmp")
+        tmp.writeText(game.toJson().toString(2))
+        if (!tmp.renameTo(File(root, STATE))) throw IOException("Could not write $STATE")
+    }
+
+    // ---- files, without a store --------------------------------------------------------------------------------
+
+    /**
+     * The file list comes from the internet: refuses it as a whole if one path could leave the game folder, or one part is
+     * larger than any real one. Windows does not know upper and lower case, Android does: the first spelling of a folder counts
+     * for all, and of two entries for the same file the last one.
+     */
+    internal fun clean(list: StoreFiles): StoreFiles {
+        fun refuse(path: String): Nothing = throw UserMessage("The file list of this game is not valid, so it was not loaded. (${path.take(80)})")
+        fun parts(path: String) = path.replace('\\', '/').removePrefix("/").split('/').onEach { p ->
+            if (p.isEmpty() || p == "." || p == ".." || p.any { it == ':' || it.isISOControl() } ||
+                p.startsWith(".panplay-", true) || p.endsWith(PART, true)) refuse(path)
+        }
+        val spelling = HashMap<String, String>() // folder in lower case: as first written
+        fun folder(parts: List<String>): String {
+            var low = ""
+            var real = ""
+            for (p in parts) {
+                low += p.lowercase() + "/"
+                real = spelling.getOrPut(low) { "$real$p/" }
+            }
+            return real
+        }
+        val files = LinkedHashMap<String, StoreFile>()
+        for (f in list.files) {
+            if (f.chunks.any { it.packedSize !in 0..MAX_PACKED || it.size !in 0..MAX_SIZE }) refuse(f.path)
+            val p = parts(f.path)
+            val low = p.joinToString("/").lowercase()
+            files[low] = StoreFile(files[low]?.path ?: (folder(p.dropLast(1)) + p.last()), f.chunks)
+        }
+        for (d in list.folders) folder(parts(d.removeSuffix("\\").removeSuffix("/")))
+        files.entries.firstOrNull { it.key + "/" in spelling }?.let { refuse(it.value.path) } // a file and a folder of the same name
+        return StoreFiles(files.values.toList(), spelling.values.map { it.removeSuffix("/") })
+    }
+
+    /** Also refuses a way out through a link that something has put into the game folder. */
+    private fun target(root: File, path: String): File {
+        val f = File(root, path)
+        if (!f.canonicalPath.startsWith(root.canonicalPath + File.separator)) throw SecurityException("Path outside the game folder: $path")
+        return f
+    }
+
+    private fun finished(f: File, size: Long) = f.isFile && f.length() == size
+
+    /** Bytes that are still to write. Goes by the sizes: what [write] finds damaged comes on top. */
+    internal fun missing(root: File, files: StoreFiles): Long = files.files.sumOf { f ->
+        val t = target(root, f.path)
+        if (finished(t, f.size)) return@sumOf 0L
+        val have = File(t.path + PART).length()
+        var at = 0L
+        for (c in f.chunks) { if (at + c.size > have) break; at += c.size }
+        f.size - at
+    }
+
+    /** The files that are missing or do not have the content of the list. */
+    internal suspend fun verify(root: File, files: StoreFiles): List<StoreFile> = files.files.filter { f ->
+        val t = target(root, f.path)
+        !finished(t, f.size) || good(t, f.chunks).first != f.chunks.size
+    }
+
+    /** How many parts at the start of [file] are right, and their length together. */
+    private suspend fun good(file: File, chunks: List<StoreChunk>): Pair<Int, Long> {
+        if (!file.isFile) return 0 to 0L
+        var at = 0L
+        file.inputStream().use { s ->
+            val buf = ByteArray(BUFFER)
+            chunks.forEachIndexed { i, c ->
+                val md5 = MessageDigest.getInstance("MD5")
+                var left = c.size
+                while (left > 0) {
+                    currentCoroutineContext().ensureActive()
+                    val n = s.read(buf, 0, minOf(left, BUFFER.toLong()).toInt())
+                    if (n < 0) return i to at
+                    md5.update(buf, 0, n)
+                    left -= n
+                }
+                if (!same(md5, c.md5)) return i to at
+                at += c.size
+            }
+        }
+        return chunks.size to at
+    }
+
+    private fun same(md5: MessageDigest, hex: String) = md5.digest().joinToString("") { "%02x".format(it) }.equals(hex, true)
+
+    /** One step of the writer: opens [file] at [at] if it is not open, adds [data], and gives the file its name after the [last] one. */
+    private class Item(val file: StoreFile, val at: Long, val chunk: StoreChunk?, val data: Deferred<ByteArray>?, val last: Boolean)
+
+    /**
+     * Writes everything that is missing. Up to four parts load at the same time, across file borders, and stay packed until one
+     * writer has written them in order. A cancel is a pause: everything stays. [onBytes]: unpacked bytes that were added.
+     * [pause]: milliseconds before the second try, twice as long before each further one.
+     */
+    internal suspend fun write(
+        root: File, files: StoreFiles, fetch: suspend (StoreChunk) -> ByteArray, onBytes: (Long) -> Unit, pause: Long = 1000
+    ) = coroutineScope {
+        root.mkdirs()
+        for (d in files.folders) target(root, d).let { if (!it.isDirectory && !it.mkdirs()) throw IOException("Could not create the folder $d") }
+        // 4 parts: one that the writer waits for, two in the channel, and one that waits for a place in it.
+        val items = Channel<Item>(2)
+        launch {
+            for (f in files.files) {
+                val t = target(root, f.path)
+                if (finished(t, f.size)) continue
+                // Read again and not only counted: the device may have lost the last bytes when it went off.
+                val (n, start) = good(File(t.path + PART), f.chunks)
+                var at = start
+                if (n == f.chunks.size) items.send(Item(f, at, null, null, last = true))
+                for (i in n until f.chunks.size) {
+                    val c = f.chunks[i]
+                    items.send(Item(f, at, c, async { loadPart(c, fetch, pause) }, last = i == f.chunks.size - 1))
+                    at += c.size
+                }
+            }
+            items.close()
+        }
+        var out: RandomAccessFile? = null
+        try {
+            for (i in items) {
+                val t = target(root, i.file.path)
+                val part = File(t.path + PART)
+                val o = out ?: run {
+                    t.parentFile?.mkdirs()
+                    RandomAccessFile(part, "rw").also { out = it; it.setLength(i.at); it.seek(i.at) }
+                }
+                if (i.chunk != null && i.data != null) {
+                    unpack(i.data.await(), i.chunk, o)
+                    onBytes(i.chunk.size)
+                }
+                if (i.last) {
+                    o.close()
+                    out = null
+                    if (!part.renameTo(t)) throw IOException("Could not write ${i.file.path}")
+                }
+            }
+        } finally { out?.close() }
+    }
+
+    private suspend fun loadPart(c: StoreChunk, fetch: suspend (StoreChunk) -> ByteArray, pause: Long): ByteArray {
+        var n = 1
+        while (true) {
+            // Every kind of failure is tried again: GogLinks takes another server after two of them.
+            try {
+                val data = fetch(c)
+                val md5 = MessageDigest.getInstance("MD5").apply { update(data) }
+                if (data.size.toLong() != c.packedSize || !same(md5, c.id)) throw DamagedPart()
+                return data
+            } catch (e: UserMessage) { throw e } catch (e: IOException) {
+                if (n == TRIES) throw if (e is DamagedPart) e else PartFailed(e)
+            }
+            delay(pause shl (n++ - 1))
+        }
+    }
+
+    private suspend fun unpack(data: ByteArray, c: StoreChunk, out: RandomAccessFile) {
+        val md5 = MessageDigest.getInstance("MD5")
+        val buf = ByteArray(BUFFER)
+        var size = 0L
+        val inf = Inflater()
+        try {
+            inf.setInput(data)
+            while (!inf.finished()) {
+                currentCoroutineContext().ensureActive()
+                val n = inf.inflate(buf)
+                size += n
+                if (n == 0 && !inf.finished() || size > c.size) throw DamagedPart()
+                md5.update(buf, 0, n)
+                out.write(buf, 0, n)
+            }
+        } catch (_: DataFormatException) { throw DamagedPart() } finally { inf.end() }
+        if (size != c.size || !same(md5, c.md5)) throw DamagedPart()
+    }
+}

@@ -45,7 +45,7 @@ object GogApi {
     private const val CONTENT = "https://content-system.gog.com/products"
     private const val META = "https://gog-cdn-fastly.gog.com/content-system/v2/meta"
     private const val MAX = 64 shl 20 // bytes of one answer
-    private const val SIGN_IN_AGAIN = "Sign in to GOG again."
+    internal const val SIGN_IN_AGAIN = "Sign in to GOG again."
     private const val OLD_FORMAT = "This game uses an older GOG format that PanPlay does not support yet. " +
         "You can download the offline installer from gog.com and start it with Add game."
     private val HASH = Regex("[0-9a-f]{32}")
