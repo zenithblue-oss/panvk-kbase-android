@@ -162,6 +162,9 @@ android {
         versionName = "1.4.0"
         // Firebase game loop (GameLoop.kt): com.google.test.loops = number of scenarios in assets/gameloop.json.
         manifestPlaceholders["gameLoopScenarios"] = gameLoopScenarios.toString()
+        // -PgogCheck=true, never for a release: adb can open the GOG sign-in (GogSignInActivity.EXTRA_CHECK). Releases are
+        // debuggable too, so the debuggable flag cannot tell them apart. Remove it with the check when the Stores page exists.
+        manifestPlaceholders["gogCheck"] = (providers.gradleProperty("gogCheck").orNull == "true").toString()
 
         ndk {
             abiFilters.add("arm64-v8a")

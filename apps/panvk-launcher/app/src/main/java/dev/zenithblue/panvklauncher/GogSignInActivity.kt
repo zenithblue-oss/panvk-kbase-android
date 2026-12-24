@@ -182,7 +182,8 @@ class GogSignInActivity : ComponentActivity() {
     )
 
     // ---- check with a real account -----------------------------------------------------------------------------
-    // shortcut: only numbers, opened with an adb extra. Remove it when the Stores page exists (step 7).
+    // shortcut: only numbers. Remove it when the Stores page exists (step 7). In a build with -PgogCheck=true:
+    // adb shell am start -n dev.zenithblue.panvklauncher/.GogSignInActivity --ez gogCheck true
 
     private fun listGames() = work { games = GogApi.games(this); step = Step.CHECK }
 

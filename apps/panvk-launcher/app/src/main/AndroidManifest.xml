@@ -59,10 +59,11 @@
             android:name=".SessionLogsActivity"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout|smallestScreenSize|uiMode|density"
             android:exported="false" />
+        <!-- Not exported, except in a test build with -PgogCheck=true (build.gradle.kts). -->
         <activity
             android:name=".GogSignInActivity"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout|smallestScreenSize|uiMode|density"
-            android:exported="false" />
+            android:exported="${gogCheck}" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

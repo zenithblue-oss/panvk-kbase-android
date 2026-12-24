@@ -88,9 +88,6 @@ class MainActivity : ComponentActivity() {
     private fun handleUploadEndpointIntent(intent: Intent?) {
         // Debug builds only (checked in DriverUpdate): --es updateAs 0.1.0-beta.15 makes an older release look newer.
         intent?.getStringExtra("updateAs")?.let { DriverUpdate.debugInstalledAs = it.ifEmpty { null } }
-        // --ez gogCheck true: GOG sign-in, then the numbers of the account. Until the Stores page exists.
-        if (intent?.getBooleanExtra(GogSignInActivity.EXTRA_CHECK, false) == true)
-            startActivity(Intent(this, GogSignInActivity::class.java).putExtra(GogSignInActivity.EXTRA_CHECK, true))
         if (intent?.hasExtra("uploadEndpoint") == true) {
             val extra = intent.getStringExtra("uploadEndpoint")
             if (extra.isNullOrEmpty()) {
