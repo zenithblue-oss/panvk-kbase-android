@@ -28,7 +28,7 @@ object WhatsNew {
         "New touch controls: edit, import and export layouts, for all games or for one game",
         "Changed how the picture reaches the screen, to prevent shifted lines on some phones",
         "A new menu beside the game, and vibration of the phone for game rumble",
-        "Comes with the driver Mesa PanVK 27.0.0-devel (git-7ed9327b9b)",
+        "Comes with the driver Mesa PanVK 27.0.0-devel (git-fd636af89c)",
         "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
         "Render API Auto now picks OpenGL for Ren'Py games",
         "Search and a list view on the Games page",
@@ -46,6 +46,9 @@ object WhatsNew {
         "PanPlay's log recorded the keys pressed in games, and session reports included it. Keys are no longer recorded, and the old logs are deleted",
     )
     val driver = listOf(
+        "32-bit Direct3D 8 and 9 programs no longer crash at the start on phones with an old memory interface of the kernel, for example the Galaxy A05",
+        "Mali v6 and v7: geometry shaders run much faster in draws whose size only the GPU knows",
+        "Mali v6 and v7: a query for the texture detail level respects the levels of the view",
         "Games should now start on Pixel phones with a Mali-G715, where there was no usable Vulkan driver",
         "Mali v9, for example G57: point sprites have the right size, and layered geometry shaders run faster",
         "Mali v9: a multisampled image that is resolved without a draw is no longer empty",
@@ -59,7 +62,7 @@ object WhatsNew {
 }
 
 fun LazyListScope.whatsNew() {
-    for ((head, lines) in listOf("Added" to WhatsNew.added, "Fixed" to WhatsNew.fixed, "Driver git-7ed9327b9b" to WhatsNew.driver)) {
+    for ((head, lines) in listOf("Added" to WhatsNew.added, "Fixed" to WhatsNew.fixed, "Driver git-fd636af89c" to WhatsNew.driver)) {
         item { SectionTitle(head) }
         items(lines) { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
     }
