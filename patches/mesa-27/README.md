@@ -56,6 +56,15 @@ ID; `sources.lock` still pins the 26.3 series.
   that only exists since v10. Confirmed on a Mali-G57 with the extension on:
   blocks in 0 of 16 pictures, with the old wait in 16 of 16. v6 and v7 already
   wait, by the source; they have not run this path.
+- `0018-…`: from kbase uAPI 1.34 on, v11 to v13 use one queue group per
+  subqueue, as v10 and v14 always do. With one group for all, `vkCreateDevice`
+  fails on Mali-G715 (Pixel) with uAPI 1.38. This is a stopgap that we have
+  not tested on a Pixel. It costs incremental rendering, so a full tiler heap
+  means device lost, and one reporter measured 19.0 instead of 22.4 fps. The
+  better repair, to use the input fields of each queue 16 bytes further in the
+  shared page, comes later and needs tests on devices. Below 1.34 nothing
+  changes. `PANVK_KBASE_TILER_IR=1` brings the one group back, `=0` turns it
+  off on every version.
 
 There is no `0013`: it was a draft that `0011` made unnecessary.
 
@@ -77,9 +86,10 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-914110e46e)`, sha256 `2b8c3e54`, with `0001` to `0017`. This
-file has not run on a device yet. `0017` ran on v9 in a test driver, `0016` through a switch that hides the extension. On v10 to
-v14 only the name differs from the driver with `0001` to `0015` (`85a9d4f4`, or `606a8c03` with another name).
+The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-914110e46e)`, sha256 `2b8c3e54`, with `0001` to `0017`. It
+passed on 2026-12-24: PanProbe 49 of 49 on a Mali-G615, and Need for Speed twice on a Mali-G57 with blocks in 0 of 32 pictures,
+30.4 and 30.0 fps, level with 26.3.1. The driver with `0018` has not run yet. On v10 to v14 only the name of `2b8c3e54` differs
+from the driver with `0001` to `0015` (`85a9d4f4`, or `606a8c03` with another name).
 
 The `fl12_*` results on v9 and v11 and our 3D scenes on v11 are from the driver
 with `0001` to `0015`, the other v9 results from the one without `0015`,

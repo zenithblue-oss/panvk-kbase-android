@@ -1,0 +1,205 @@
+Subject: [PATCH] panvk/csf: one queue group per subqueue from kbase uAPI 1.34
+
+On Mali-G715 (v11) with kbase uAPI 1.38, vkCreateDevice failed after a
+timeout on subqueue 1. v11 to v13 put all subqueues into one queue group, and
+on this kernel only the first command stream of the group runs. According to
+the reporter of issue 46, the streams of a group share their USER_IO pages
+there, each with its fields 16 bytes further. We have not checked that.
+
+From uAPI 1.34 on the default is now PANVK_KBASE_TILER_IR=0: one group per
+subqueue, and tiler heaps that are renewed instead of recycled. v10 and v14
+already work that way. The group layout, the heap renewal and the command
+buffers now read one function, so they always agree. An explicit
+PANVK_KBASE_TILER_IR still wins.
+
+Below 1.34 nothing changes. 1.30 is the newest version that works in our logs
+with one group, 1.38 the oldest that fails; the versions between are unknown.
+
+This is a stopgap. Cost from 1.34 on: no incremental rendering, so a full tiler
+heap is DEVICE_LOST, and waits between subqueues go through the kernel. The
+reporter measured 19.0 instead of 22.4 fps in one game scene. The better fix is
+to use the shared pages, which brings the one group back. It comes later,
+because it needs tests on devices.
+
+Tested GPU: none yet. We have no Pixel with uAPI 1.38. Reporters of issue 46
+say that PANVK_KBASE_TILER_IR=0 makes vkCreateDevice work there.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
+index 3e178c1..e2db173 100644
+--- a/src/panfrost/vulkan/csf/panvk_queue.h
++++ b/src/panfrost/vulkan/csf/panvk_queue.h
+@@ -16,6 +16,8 @@
+ 
+ #include "panvk_device.h"
+ 
++#include "util/u_atomic.h"
++#include "util/u_debug.h"
+ #include "util/u_queue.h"
+ #include "vk_queue.h"
+ 
+@@ -26,8 +28,27 @@ enum panvk_subqueue_id {
+    PANVK_SUBQUEUE_COUNT,
+ };
+ 
+-/* Default of PANVK_KBASE_TILER_IR, see panvk_vX_cmd_draw.c. */
+-#define PANVK_KBASE_TILER_IR_DEFAULT (PAN_ARCH >= 11 && PAN_ARCH <= 13)
++/* PANVK_KBASE_TILER_IR, see panvk_vX_gpu_queue.c.  Off by default from uAPI
++ * 1.34 on: on Mali-G715 with uAPI 1.38 only the first CS of a group runs, and
++ * vkCreateDevice fails.  1.30 is the newest version that is known to work.
++ * shortcut: a version check, replace it once the driver can use USER_IO pages
++ * that the CSs of a group share. */
++static inline bool
++panvk_kbase_tiler_ir(const struct panvk_device *dev)
++{
++   static int8_t cached = -1;
++   int8_t v = p_atomic_read_relaxed(&cached);
++
++   if (v < 0) {
++      v = debug_get_bool_option(
++         "PANVK_KBASE_TILER_IR",
++         PAN_ARCH >= 11 && PAN_ARCH <= 13 &&
++            !pan_kmod_driver_version_at_least(&dev->kmod.dev->driver, 1, 34));
++      p_atomic_set(&cached, v);
++   }
++
++   return v;
++}
+ 
+ struct panvk_tiler_heap {
+    uint32_t chunk_size;
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index a206b6f..9fe0b56 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -75,15 +75,6 @@ cmdbuf_skips_gpu_heap_ops(const struct panvk_cmd_buffer *cmdbuf)
+    return phys_dev->kbase_node_path[0] != '\0';
+ }
+ 
+-/* kbase incremental rendering (jm-v7-wip 0161, panvk_vX_gpu_queue.c). */
+-/* jm-v7-wip 0167: on by default only where verified (v11 X6 Pro, v13 S11
+- * Ultra).  On v14 G1-Ultra the first submit hangs (subqueue 1 timeout,
+- * DEVICE_LOST at vkCreateDevice); v10/v12 are untested.  PANVK_KBASE_TILER_IR
+- * =1 forces it on, =0 off.  jm-v7-wip 0174: also on for v12 (SM-X926B
+- * workload_perf: gs_layer -45 %, msaa -8 to -14 %, no failures). */
+-DEBUG_GET_ONCE_BOOL_OPTION(kbase_tiler_ir, "PANVK_KBASE_TILER_IR",
+-                           PANVK_KBASE_TILER_IR_DEFAULT)
+-
+ static bool
+ render_needs_zs_crc_ext(struct panvk_cmd_buffer *cmdbuf)
+ {
+@@ -8202,7 +8193,8 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+        * with 8 max chunks).  PANVK_KBASE_TILER_IR=0: old behaviour. */
+       const bool heap_stats = !cmdbuf_skips_gpu_heap_ops(cmdbuf);
+ 
+-      if (!heap_stats && !debug_get_option_kbase_tiler_ir()) {
++      if (!heap_stats &&
++          !panvk_kbase_tiler_ir(to_panvk_device(cmdbuf->vk.base.device))) {
+          /* Heap chunks are reclaimed by the queue's heap renewal. */
+       } else if (td_count == 1) {
+          cs_load_to(b, completed, cur_tiler, BITFIELD_MASK(4), 40);
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 1722256..e992a96 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -94,24 +94,23 @@ static_assert(KBASE_STATS_TS_OFFSET(PANVK_SUBQUEUE_COUNT) <= 4096,
+  * submission on Mali-G615, and destroying the old one while the next heap
+  * grows page faults (DEVICE_LOST). */
+ static bool
+-kbase_tiler_heap_recycles(void)
++kbase_tiler_heap_recycles(const struct panvk_gpu_queue *queue)
+ {
+-   return debug_get_bool_option("PANVK_KBASE_TILER_IR",
+-                                PANVK_KBASE_TILER_IR_DEFAULT);
++   return panvk_kbase_tiler_ir(to_panvk_device(queue->vk.base.device));
+ }
+ 
+ /* Diagnostic override for the tiler-heap renewal cadence.
+  * PANVK_KBASE_HEAP_RENEW_INTERVAL=0 disables renewal entirely; any positive
+  * value replaces the default interval. */
+ static uint32_t
+-kbase_tiler_heap_renew_interval(void)
++kbase_tiler_heap_renew_interval(const struct panvk_gpu_queue *queue)
+ {
+    static uint32_t interval;
+ 
+    if (!interval) {
+       int64_t v = debug_get_num_option(
+          "PANVK_KBASE_HEAP_RENEW_INTERVAL",
+-         kbase_tiler_heap_recycles() ? 0 : KBASE_TILER_HEAP_RENEW_INTERVAL);
++         kbase_tiler_heap_recycles(queue) ? 0 : KBASE_TILER_HEAP_RENEW_INTERVAL);
+       interval = (v <= 0 || v > UINT32_MAX) ? UINT32_MAX : (uint32_t)v;
+    }
+ 
+@@ -133,14 +132,14 @@ kbase_flush_id_self_enabled(void)
+ }
+ 
+ static uint64_t
+-kbase_tiler_heap_renew_work(void)
++kbase_tiler_heap_renew_work(const struct panvk_gpu_queue *queue)
+ {
+    static uint64_t threshold = UINT64_MAX;
+ 
+    if (threshold == UINT64_MAX) {
+       int64_t v = debug_get_num_option(
+          "PANVK_KBASE_HEAP_RENEW_WORK",
+-         kbase_tiler_heap_recycles() ? 0 : KBASE_TILER_HEAP_RENEW_WORK);
++         kbase_tiler_heap_recycles(queue) ? 0 : KBASE_TILER_HEAP_RENEW_WORK);
+       threshold = v > 0 ? v : 0;
+    }
+ 
+@@ -1245,9 +1244,8 @@ kbase_queue_wait_current(struct panvk_gpu_queue *queue,
+  * Ultra).  On v14 G1-Ultra the first submit hangs (subqueue 1 timeout,
+  * DEVICE_LOST at vkCreateDevice); v10/v12 are untested.  PANVK_KBASE_TILER_IR
+  * =1 forces it on, =0 off.  jm-v7-wip 0174: also on for v12 (SM-X926B
+- * workload_perf: gs_layer -45 %, msaa -8 to -14 %, no failures). */
+-DEBUG_GET_ONCE_BOOL_OPTION(kbase_one_group, "PANVK_KBASE_TILER_IR",
+-                           PAN_ARCH == 11 || PAN_ARCH == 12 || PAN_ARCH == 13)
++ * workload_perf: gs_layer -45 %, msaa -8 to -14 %, no failures).
++ * 0018: off from uAPI 1.34 on, see panvk_kbase_tiler_ir(). */
+ 
+ static void
+ kbase_destroy_group(struct panvk_gpu_queue *queue)
+@@ -1292,7 +1290,7 @@ kbase_create_group(struct panvk_gpu_queue *queue)
+    for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
+       queue->subqueues[i].kbase.group_handle = UINT32_MAX;
+ 
+-   const bool one_group = debug_get_option_kbase_one_group();
++   const bool one_group = panvk_kbase_tiler_ir(dev);
+ 
+    for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++) {
+       struct panvk_subqueue *subq = &queue->subqueues[i];
+@@ -2550,8 +2548,8 @@ kbase_spare_heap_init(struct panvk_gpu_queue *queue)
+    queue->kbase_heap_slots =
+       CLAMP(debug_get_option_kbase_heap_slots(), 2, PANVK_KBASE_HEAP_SLOTS);
+ 
+-   if (kbase_tiler_heap_renew_interval() != UINT32_MAX ||
+-       kbase_tiler_heap_renew_work())
++   if (kbase_tiler_heap_renew_interval(queue) != UINT32_MAX ||
++       kbase_tiler_heap_renew_work(queue))
+       kbase_spare_heap_kick(queue);
+ }
+ 
+@@ -3511,10 +3509,10 @@ kbase_queue_submit_jobs(struct panvk_queue_submit *submit)
+        queue->kbase_retired_heap_count)
+       kbase_try_destroy_retired_heap(queue);
+ 
+-   uint64_t renew_work = kbase_tiler_heap_renew_work();
++   uint64_t renew_work = kbase_tiler_heap_renew_work(queue);
+    if (submit->tiler_work_estimate &&
+        (queue->kbase_tiler_submit_count >=
+-           kbase_tiler_heap_renew_interval() ||
++           kbase_tiler_heap_renew_interval(queue) ||
+         (renew_work && queue->kbase_tiler_work_count >= renew_work))) {
+       /* No graphics drain: in-flight entries keep the retired heap and its
+        * descriptor slot (see kbase_subqueue_emit_job()).  Draining here
+@@ -3524,7 +3522,7 @@ kbase_queue_submit_jobs(struct panvk_queue_submit *submit)
+       /* Backpressure: the heap does not recycle chunks between renewals, so
+        * if the retired heap stays busy for 4x the renewal budget, drain the
+        * graphics subqueues once and renew, to bound the current heap. */
+-      const uint32_t interval = kbase_tiler_heap_renew_interval();
++      const uint32_t interval = kbase_tiler_heap_renew_interval(queue);
+       if (result == VK_INCOMPLETE &&
+           ((interval && queue->kbase_tiler_submit_count >= 4ull * interval) ||
+            (renew_work && queue->kbase_tiler_work_count / 4 >= renew_work))) {
