@@ -475,13 +475,13 @@ object BuiltinTests {
     // (D3DFL_LEVEL picks one); they print "D3DFL: feature ...", "D3DFL: level ...", "D3DFL: PASS|FAIL|UNSUPPORTED|DONE".
     val TESTS = listOf(
         BuiltinTest("d3d8", 8, "Cube · D3D8", "dxcube8", "", "Four turning blocks drawn with Direct3D 8, as a quick check that a picture appears."),
-        BuiltinTest("d3d8scene", 8, "D3D8 · 3D scene", "d3d8scene", "", "A 3D scene that uses the features of Direct3D 8 and shows the results on screen."),
+        BuiltinTest("d3d8scene", 8, "D3D8 · 3D scene", "d3d8scene", "", "A 3D scene that uses the features of Direct3D 8 and shows the results on screen. \"Known\" is a known limit of the driver."),
         BuiltinTest("d3d9", 9, "Cube · D3D9", "dxcube", "d3d9", "Four turning blocks drawn with Direct3D 9, as a quick check that a picture appears."),
-        BuiltinTest("d3d9scene", 9, "D3D9 · 3D scene", "d3d9scene", "", "A 3D scene that uses the features of Direct3D 9 and shows the results on screen."),
+        BuiltinTest("d3d9scene", 9, "D3D9 · 3D scene", "d3d9scene", "", "A 3D scene that uses the features of Direct3D 9 and shows the results on screen. \"Known\" is a known limit of the driver."),
         BuiltinTest("d3d10", 10, "Cube · D3D10", "dxcube", "d3d10", "Four turning blocks drawn with Direct3D 10, as a quick check that a picture appears."),
-        BuiltinTest("d3d10scene", 10, "D3D10 · 3D scene", "d3d10scene", "", "A 3D scene that uses the features of Direct3D 10 and shows the results on screen."),
+        BuiltinTest("d3d10scene", 10, "D3D10 · 3D scene", "d3d10scene", "", "A 3D scene that uses the features of Direct3D 10 and shows the results on screen. \"Known\" is a known limit of the driver."),
         BuiltinTest("d3d11", 11, "Cube · D3D11", "dxcube", "d3d11", "Four turning blocks drawn with Direct3D 11, as a quick check that a picture appears."),
-        BuiltinTest("d3d11scene", 11, "D3D11 · 3D scene", "d3d11scene", "", "A 3D scene that uses the features of Direct3D 11 and shows the results on screen."),
+        BuiltinTest("d3d11scene", 11, "D3D11 · 3D scene", "d3d11scene", "", "A 3D scene that uses the features of Direct3D 11 and shows the results on screen. \"Known\" is a known limit of the driver."),
         BuiltinTest("d3d11fl", 11, "D3D11 · Feature levels", "d3d11fl", "", "Checks the features of Direct3D 11 levels 10_0 to 11_1, one level after the other."),
         BuiltinTest("d3d12", 12, "D3D12 · SquidRoom", "d3d12-multithreading", "", "Microsoft's sample of a room with textures and shadows, drawn by several CPU threads."),
         BuiltinTest("d3d12gears", 12, "D3D12 · Gears", "vkd3d-gears", "", "Three turning gears. Starts fast, so it is a good first check of Direct3D 12."),
@@ -514,7 +514,7 @@ object BuiltinTests {
     private val RESULT = Regex("^\\w+: (?:PASS|FAIL) .*", RegexOption.MULTILINE)
 
     /**
-     * "43 passed, 1 failed, 2 known deviations, 3 not offered" from the last result line in the log of a test with several checks:
+     * "43 passed, 1 failed, 2 known, 3 not offered" from the last result line in the log of a test with several checks:
      * "<WORD>: PASS|FAIL ... pass=43 fail=1 known=2 not_offered=3 ...". A test that hangs or loses the device prints only
      * "<WORD>: FAIL ... reason=hang during=...": "Failed: hang during=...". Null without such a line.
      */
@@ -525,10 +525,14 @@ object BuiltinTests {
         if (pass == null || fail == null) return line.substringAfter(" reason=", "").ifEmpty { null }?.let { "Failed: $it" }
         return listOfNotNull(
             "$pass passed", "$fail failed".takeIf { fail > 0 },
-            (if (known == 1) "1 known deviation" else "$known known deviations").takeIf { known > 0 },
+            "$known known".takeIf { known > 0 },
             "$missing not offered".takeIf { missing > 0 }
         ).joinToString()
     }
+
+    /** Exit reason of a test that ran to its end and exits with 1 because of failed checks. Null when [checks] has no such number. */
+    fun finished(checks: String?): String? = Regex("(\\d+) failed").find(checks ?: "")?.groupValues?.get(1)
+        ?.let { "Finished, $it ${if (it == "1") "check" else "checks"} failed" }
 
     /** The result of a stored session. The exit reason stays unless the checks explain it: these tests exit with 1 when a check failed. */
     fun result(session: JSONObject): String {

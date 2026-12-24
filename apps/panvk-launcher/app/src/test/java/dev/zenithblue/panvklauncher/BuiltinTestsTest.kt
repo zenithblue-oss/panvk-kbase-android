@@ -89,14 +89,20 @@ class BuiltinTestsTest {
 
     @Test fun theLastResultLineGivesTheNumbers() {
         val line = "DXSCENE: FAIL api=d3d11 level=11_0 reason=a,b features=49 pass=43 fail=1 known=2 not_offered=3 checks=900 driver=\"x pass=9\""
-        assertEquals("43 passed, 1 failed, 2 known deviations, 3 not offered", BuiltinTests.checks("start\r\n$line\r\nwine: end\r\n"))
+        assertEquals("43 passed, 1 failed, 2 known, 3 not offered", BuiltinTests.checks("start\r\n$line\r\nwine: end\r\n"))
         assertEquals("45 passed", BuiltinTests.checks("$line\nDXSCENE: PASS api=d3d11 features=45 pass=45 fail=0 not_offered=0"))
-        assertEquals("44 passed, 1 known deviation", BuiltinTests.checks("X: PASS pass=44 fail=0 known=1"))
+        assertEquals("44 passed, 1 known", BuiltinTests.checks("X: PASS pass=44 fail=0 known=1"))
         // A hang after an earlier result: no old numbers.
         assertEquals("Failed: hang during=GEOMETRY SHADER", BuiltinTests.checks("$line\nDXSCENE: FAIL api=d3d11 level=11_1 reason=hang during=GEOMETRY SHADER\r\n"))
         // Lines of the tests that are there today, and of single checks.
         for (l in listOf("", "CUBE: PASS api=d3d11 frames=9 (check pixels)", "D3DFL: level 11_0 PASS pass=9 fail=0 unsupported=0", "X: FAIL one new=1 known=0"))
             assertEquals(l, null, BuiltinTests.checks(l))
+    }
+
+    @Test fun failedChecksAreNoCrash() {
+        assertEquals("Finished, 1 check failed", BuiltinTests.finished("43 passed, 1 failed, 2 known"))
+        assertEquals("Finished, 12 checks failed", BuiltinTests.finished("0 passed, 12 failed"))
+        for (c in listOf(null, "45 passed", "Failed: hang during=X")) assertEquals(c, null, BuiltinTests.finished(c))
     }
 
     @Test fun theExitReasonStaysUnlessTheChecksExplainIt() {

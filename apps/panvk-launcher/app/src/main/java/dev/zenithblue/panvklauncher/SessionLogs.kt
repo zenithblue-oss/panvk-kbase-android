@@ -132,10 +132,13 @@ object SessionLogs {
         val exit = run?.exit ?: Int.MIN_VALUE
         val deviceLost = Regex("(?i)device[_ ]lost").containsMatchIn(wineLog + logcat)
         var crash = false
+        val checks = if (sc != null && BuiltinTests.isBuiltin(sc)) BuiltinTests.checks(wineLog) else null
+        val finished = if (exit == 1 && !deviceLost) BuiltinTests.finished(checks) else null
         val reason = when {
             run == null -> if (ok) "No Wine run recorded" else "Launch failed before Wine started"
             ContainerManager.userStopped -> "User exit (overlay EXIT or Stop)"
             exit == 0 -> "Game exited normally (exit 0)"
+            finished != null -> finished
             exit > 128 -> { crash = true; "Crash: Wine killed by ${sig(exit - 128)} (exit $exit)" }
             exit == Int.MIN_VALUE -> { crash = true; "Run aborted (no exit code)" }
             else -> { crash = true; "Abnormal exit (code $exit)" }
@@ -157,7 +160,7 @@ object SessionLogs {
             put("time", now); put("startMs", run?.startMs ?: startMs); put("durationSec", dur)
             put("perfId", PerfRecorder.lastId ?: JSONObject.NULL)
             put("game", sc?.name ?: exeFile.name); put("exe", exePath); put("reason", reason)
-            if (sc != null && BuiltinTests.isBuiltin(sc)) BuiltinTests.checks(wineLog)?.let { put("checks", it) }
+            checks?.let { put("checks", it) }
             put("exit", if (exit == Int.MIN_VALUE) JSONObject.NULL else exit)
             put("userStopped", ContainerManager.userStopped); put("crash", crash || deviceLost)
             put("deviceLost", deviceLost); put("tombstone", tomb ?: JSONObject.NULL)
