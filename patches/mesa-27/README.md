@@ -56,10 +56,11 @@ git apply /path/to/patches/mesa-27/00[01][0-9]-*.patch
 
 The driver reports `Mesa 27.0.0-devel (git-<commit>)`, without a date. `<commit>` is
 the last commit of this repository that changed the patches above, not a
-Mesa commit. Set it for the build, or Mesa puts its own commit there:
+Mesa commit. It has 10 characters, the limit of `bin/git_sha1_gen.py`; with 8 it can look
+like a date. Set it for the build, or Mesa puts its own commit there:
 
 ```sh
-export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[01][0-9]-*.patch' | cut -c1-8)
+export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[01][0-9]-*.patch' | cut -c1-10)
 ```
 
 ## State per arch
