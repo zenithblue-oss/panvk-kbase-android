@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -75,9 +77,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -172,7 +176,7 @@ fun GamesScreen(
             AnimatedVisibility(visible = busy) { RunningBanner(runningName, onStop) }
             run {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 400.dp),
+                    columns = if (tests != null) GridCells.Adaptive(minSize = 400.dp) else gameColumns(),
                     modifier = Modifier.fillMaxSize(),
                     state = if (folder != null) testState else if (tests != null) dxState else listState,
                     // Bottom padding keeps the last row clear of the FAB.
@@ -182,32 +186,30 @@ fun GamesScreen(
                 ) {
                     if (folder != null) {
                         val (test, variants) = folder
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             FolderHeader(listOf("Built-in tests", "DirectX $openDx"), test.title, test.about, goUp)
                         }
                         items(variants, key = { it.id }) { g ->
-                            GameCard(
+                            TestCard(
                                 g = g.copy(name = BuiltinTests.variantName(g)), busy = busy, defaultResolution = defaultResolution,
-                                menuOpen = false, onOpenMenu = {}, onCloseMenu = {},
-                                onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { launching = ShortcutStore.find(ctx, g.id) ?: g }, onEdit = {}, onDuplicate = {}, onDelete = {},
-                                readOnly = true,
+                                onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { launching = ShortcutStore.find(ctx, g.id) ?: g },
                                 status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${BuiltinTests.result(it)}" } ?: "No result stored"
                             )
                         }
-                        if (test.api == BuiltinTests.BINDLESS) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
+                        if (test.api == BuiltinTests.BINDLESS) item(span = { GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
                         return@LazyVerticalGrid
                     }
                     if (tests != null) {
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { FolderHeader(listOf("Built-in tests"), "DirectX $openDx", null, goUp) }
+                        item(span = { GridItemSpan(maxLineSpan) }) { FolderHeader(listOf("Built-in tests"), "DirectX $openDx", null, goUp) }
                         items(tests, key = { "test-${it.first.api}" }) { (test, variants) ->
                             FolderCard(test.title, listOf(test.about, variants.joinToString { BuiltinTests.variantName(it) }.ifEmpty { "Not installed" })) { openTest = test.api }
                         }
                         return@LazyVerticalGrid
                     }
-                    if (stores) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                        OutlinedButton(onClick = { showStores = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stores") }
+                    if (stores) item(span = { GridItemSpan(maxLineSpan) }) {
+                        StoresCard { showStores = true }
                     }
-                    if (games.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                    if (games.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             "No games yet. Tap Add game to pick a Windows .exe, or run a built-in test below.",
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -233,17 +235,17 @@ fun GamesScreen(
                             onDelete = { menuFor = null; deleting = g }
                         )
                     }
-                    if (missing.isNotEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                    if (missing.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         TextButton(onClick = { showMissing = !showMissing }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(if (showMissing) "Hide missing (${missing.size})" else "Show missing (${missing.size})")
                         }
                     }
                     if (builtin.isNotEmpty()) {
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             Text("Built-in tests", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
                         }
-                        items(versions.keys.toList(), key = { "dx-$it" }) { dx ->
+                        items(versions.keys.toList(), key = { "dx-$it" }, span = { GridItemSpan(minOf(2, maxLineSpan)) }) { dx ->
                             val n = versions.getValue(dx).size
                             FolderCard("DirectX $dx", listOf(if (n == 1) "1 test" else "$n tests")) { openDx = dx }
                         }
@@ -287,7 +289,7 @@ fun GamesScreen(
     }
 
     if (showStores) StoresPage(
-        steam = { SteamSection(busy, onRun = { showStores = false; onRunExe(it) }, onStart = { showStores = false; refresh(); onLaunch(it) }) }
+        busy, onRunExe = { showStores = false; onRunExe(it) }, onLaunch = { showStores = false; refresh(); onLaunch(it) }
     ) { showStores = false; refresh() }
 
     val storeGame = remember(deleting) { deleting?.takeIf { it.store.isNotEmpty() }?.let { g -> StoreInstall.list(ctx, g.store).firstOrNull { it.id == g.storeId } } }
@@ -385,6 +387,28 @@ private fun FolderHeader(parents: List<String>, title: String, about: String?, o
     }
 }
 
+/** The way to the Stores page. */
+@Composable
+private fun StoresCard(onOpen: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Card(
+        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClickLabel = "Open the stores", onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = cs.primaryContainer, contentColor = cs.onPrimaryContainer), shape = MaterialTheme.shapes.large
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Stores", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(StoreBrand.entries.joinToString { it.title }, style = MaterialTheme.typography.bodySmall)
+            }
+            StoreBrand.entries.forEach { Icon(painterResource(it.icon), contentDescription = null, modifier = Modifier.size(26.dp)) }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
+        }
+    }
+}
+
+private fun played(g: Shortcut) = if (g.lastPlayed > 0) "Played ${ago(g.lastPlayed)}" else "Never played"
+
+/** A game of the library: the cover of a store game, the icon of a local one. */
 @Composable
 private fun GameCard(
     g: Shortcut,
@@ -397,10 +421,39 @@ private fun GameCard(
     onOptions: () -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
-    onDelete: () -> Unit,
-    readOnly: Boolean = false,
-    status: String = if (g.lastPlayed > 0) "Played ${ago(g.lastPlayed)}" else "Never played"
+    onDelete: () -> Unit
+) = GameTile(
+    title = g.name, lines = listOf("${g.arch}  ·  ${g.resolution.ifEmpty { defaultResolution }}", played(g)),
+    onOpen = onOptions, openLabel = "Open launcher for ${g.name}", enabled = !busy, brand = StoreBrand.of(g.store),
+    cover = { if (g.store.isEmpty()) IconCover(g) else Cover(g.name, g.store, g.storeId, blank = { IconCover(g) }) }
 ) {
+    // Quick launch with the game's saved settings; tapping the card opens the launch sheet instead.
+    FilledTonalButton(
+        onClick = onPlay, enabled = !busy, contentPadding = PaddingValues(horizontal = 12.dp),
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = if (busy) "Wine is running" else "Launch ${g.name}" }
+    ) {
+        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+        Spacer(Modifier.width(4.dp))
+        Text("Play", maxLines = 1)
+    }
+    Box {
+        IconButton(onClick = onOpenMenu, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Rounded.MoreVert, contentDescription = "Options for ${g.name}")
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = onCloseMenu) {
+            DropdownMenuItem(text = { Text("Launch options") }, onClick = onOptions, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) }, modifier = Modifier.heightIn(min = 48.dp))
+            val pctx = LocalContext.current
+            DropdownMenuItem(text = { Text("Last session performance") }, onClick = { onCloseMenu(); PerfReportActivity.open(pctx, game = g.name) }, leadingIcon = { Icon(Icons.Rounded.Speed, null) }, modifier = Modifier.heightIn(min = 48.dp))
+            DropdownMenuItem(text = { Text("Edit") }, onClick = onEdit, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, modifier = Modifier.heightIn(min = 48.dp))
+            DropdownMenuItem(text = { Text("Duplicate") }, onClick = onDuplicate, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, modifier = Modifier.heightIn(min = 48.dp))
+            DropdownMenuItem(text = { Text("Delete") }, onClick = onDelete, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) }, modifier = Modifier.heightIn(min = 48.dp))
+        }
+    }
+}
+
+/** One variant of a built-in test. */
+@Composable
+private fun TestCard(g: Shortcut, busy: Boolean, defaultResolution: String, onPlay: () -> Unit, onOptions: () -> Unit, status: String) {
     val res = g.resolution.ifEmpty { defaultResolution }
     Card(
         modifier = Modifier
@@ -422,19 +475,6 @@ private fun GameCard(
                 )
                 Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            if (!readOnly) Box {
-                IconButton(onClick = onOpenMenu, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "Options for ${g.name}")
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = onCloseMenu) {
-                    DropdownMenuItem(text = { Text("Launch options") }, onClick = onOptions, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) }, modifier = Modifier.heightIn(min = 48.dp))
-                    val pctx = LocalContext.current
-                    DropdownMenuItem(text = { Text("Last session performance") }, onClick = { onCloseMenu(); PerfReportActivity.open(pctx, game = g.name) }, leadingIcon = { Icon(Icons.Rounded.Speed, null) }, modifier = Modifier.heightIn(min = 48.dp))
-                    DropdownMenuItem(text = { Text("Edit") }, onClick = onEdit, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, modifier = Modifier.heightIn(min = 48.dp))
-                    DropdownMenuItem(text = { Text("Duplicate") }, onClick = onDuplicate, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, modifier = Modifier.heightIn(min = 48.dp))
-                    DropdownMenuItem(text = { Text("Delete") }, onClick = onDelete, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) }, modifier = Modifier.heightIn(min = 48.dp))
-                }
-            }
             // Quick launch with the game's saved settings; tapping the card opens the launch sheet instead.
             FilledIconButton(onClick = onPlay, enabled = !busy, modifier = Modifier.size(52.dp)) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = if (busy) "Wine is running" else "Launch ${g.name}", modifier = Modifier.size(28.dp))
@@ -444,19 +484,29 @@ private fun GameCard(
 }
 
 @Composable
-fun GameIcon(g: Shortcut, size: Int = 56) {
+private fun iconOf(g: Shortcut): ImageBitmap? {
     val ctx = LocalContext.current
-    val cs = MaterialTheme.colorScheme
-    val bmp = remember(g.id, g.icon) {
+    return remember(g.id, g.icon) {
         if (g.icon == "res:ic_directx_cube") BitmapFactory.decodeResource(ctx.resources, R.drawable.ic_directx_cube)?.asImageBitmap()
         else ShortcutStore.iconFile(ctx, g)?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
     }
-    // Restrained fallback palette: the three theme container colors, picked by name so a game keeps its color.
-    val (bg, fg) = when (Math.floorMod(g.name.hashCode(), 3)) {
-        0 -> cs.primaryContainer to cs.onPrimaryContainer
-        1 -> cs.secondaryContainer to cs.onSecondaryContainer
-        else -> cs.tertiaryContainer to cs.onTertiaryContainer
+}
+
+/** The icon of the program on a plain card, or the initial letter. */
+@Composable
+private fun IconCover(g: Shortcut) {
+    val icon = iconOf(g) ?: return LetterCover(g.name)
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+        // Exe icons are 32-48 px: keep them crisp instead of blowing them up.
+        Image(icon, contentDescription = "Icon of ${g.name}", filterQuality = FilterQuality.Low, modifier = Modifier.size(64.dp))
     }
+}
+
+@Composable
+fun GameIcon(g: Shortcut, size: Int = 56) {
+    val cs = MaterialTheme.colorScheme
+    val bmp = iconOf(g)
+    val (bg, fg) = letterColors(g.name)
     Surface(
         color = if (bmp != null) cs.surfaceContainerHighest else bg,
         shape = RoundedCornerShape((size / 5).dp), modifier = Modifier.size(size.dp)

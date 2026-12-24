@@ -55,6 +55,8 @@ object EpicApi : StoreApi {
     internal const val NEEDS_SIGN_IN = "Epic's launcher signs this game in at every start. PanPlay cannot do that yet, so the game may " +
         "refuse to start or run without its online functions."
     private val CODE = Regex(""""authorizationCode"\s*:\s*"([A-Za-z0-9_\-]{16,128})"""")
+    /** Kinds of images in the catalog, the best one for a wide card first. */
+    private val COVERS = listOf("DieselGameBox", "DieselStoreFrontWide", "OfferImageWide", "DieselGameBoxTall", "OfferImageTall", "Thumbnail")
     private val NAME = Regex("[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,99}")
 
     private val session = StoreSession(this) { requestTokens("refresh_token", "refresh_token" to it) }
@@ -186,7 +188,9 @@ object EpicApi : StoreApi {
                     other.isNotEmpty() -> "This game is installed by another program ($other), so PanPlay cannot install it."
                     attribute("CanRunOffline") != "true" || attribute("OwnershipToken") == "true" -> NEEDS_SIGN_IN
                     else -> ""
-                }
+                },
+                image = i.optJSONArray("keyImages").objects().associate { it.optString("type") to it.optString("url") }.let { all -> COVERS.firstNotNullOfOrNull(all::get) }
+                    ?.takeIf { it.isNotEmpty() && '?' !in it }?.let { "$it?w=640&resize=1&quality=medium" }.orEmpty()
             )
         }
     }

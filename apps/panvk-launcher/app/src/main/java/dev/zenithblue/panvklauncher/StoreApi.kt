@@ -11,9 +11,12 @@ import java.io.File
 
 /**
  * A game that the account owns. [item]: what the store needs besides the [id] to find the game. [note]: a limit that the user
- * should know before the installation. [blocked]: PanPlay cannot install it, for the reason in [note].
+ * should know before the installation. [blocked]: PanPlay cannot install it, for the reason in [note]. [image]: address of the
+ * cover, unchecked ([coverAllowed]), or "".
  */
-class StoreTitle(val id: String, val title: String, val item: String = "", val note: String = "", val blocked: Boolean = false)
+class StoreTitle(
+    val id: String, val title: String, val item: String = "", val note: String = "", val blocked: Boolean = false, val image: String = ""
+)
 
 /** [list]: the store's own file list, if it must stay in the game folder because the store does not keep old ones. */
 class StoreContent(val files: StoreFiles, val dependencies: List<String>, val list: ByteArray? = null)
