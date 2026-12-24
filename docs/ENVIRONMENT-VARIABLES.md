@@ -78,6 +78,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_ZS_PRELOAD_ALWAYS` | `0` | v9 to v11 only: `1` forces always-run ZS preload (`0` = INTERSECT) |
 | `PANVK_CS_TRACEBUF_SIZE` | 2 MiB | CSF command stream trace buffer size |
 | `PANVK_DESC_TRACEBUF_SIZE` | 2 MiB | CSF descriptor trace buffer size |
+| `PANVK_NO_FS_COLOR_F16` | `0` | Disable f16 lowering of 8-bit UNORM/SRGB fragment color outputs on v10+ (`1` keeps f32) |
 
 ## JM frontend (v6, v7 and v9)
 
@@ -125,6 +126,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | Parameter | Default | Values / Purpose |
 |---|---|---|
 | `PANVK_BC_MODE` | `lowmem` | `lowmem` (ETC2/EAC transcode, v10+) or `exact` |
+| `PANVK_BC_NATIVE` | `1` | Use native hardware BC formats reported by `texture_features` (`0` forces emulation) |
 | `PANVK_BC_AFRC` | `16` / `24` / `32` | AFRC bitrate target for BC8 / BC12 / other formats (`0` = exact decode) |
 | `PANVK_BC_BC6H` | `exact` | `astc`, `astc_sf` or `exact` |
 | `PANVK_BC_BC6H_DECODE` | `block` | `block` or `fragment` |

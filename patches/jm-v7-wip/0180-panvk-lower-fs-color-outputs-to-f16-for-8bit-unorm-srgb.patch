@@ -1,0 +1,150 @@
+From 211cb1c7a873ecad8c950bae92e140f6886862fb Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 01:52:28 +0200
+Subject: [PATCH] panvk: lower FS color outputs to f16 for 8-bit UNORM/SRGB
+ targets on v10+
+
+When every color attachment in a graphics pipeline is a plain UNORM or
+SRGB format with at most 8 bits per channel, convert float32 fragment
+outputs (FRAG_RESULT_DATA0+) to float16 (nir_fsat + nir_f2f16_rtne) before
+pan_nir_lower_fs_outputs(). Because f16 retains 11 mantissa bits, the
+stored 8-bit value differs by at most 1 LSB (0 LSB diff measured across
+4.19M bytes on Mali-G610 MC4) while halving BLEND staging registers.
+
+Key the lowering into panvk_hash_state() so shader cache entries never
+collide, and provide PANVK_NO_FS_COLOR_F16=1 to opt out back to f32.
+
+Measured A-B-B-A on Mali-G610 MC4 (v10 CSF, 1024x1024, 64 blended draws):
+- f32_blend_unorm8: 6.513 -> 6.051 ms (-7.1% high OPP); 17.602 -> 15.582 ms (-11.5% low OPP)
+- f32_blend_srgb8:  6.328 -> 5.602 ms (-11.5% high OPP); 17.570 -> 15.535 ms (-11.6% low OPP)
+- blend, shader_arith, tessellation, submit_stress, vk_opaque_fd_test,
+  bc_decode and bc_verify.py: PASS, 0 GPU faults.
+---
+ src/panfrost/vulkan/panvk_vX_shader.c | 69 ++++++++++++++++++++++++++-
+ 1 file changed, 68 insertions(+), 1 deletion(-)
+
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 78730884..112343e5 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -29,7 +29,6 @@
+ #include "libpoly.h"
+ #else
+ /* Tessellation on v6/v7 (jm-v7 014). */
+-#include "util/format/u_format.h"
+ #include "poly/geometry.h"
+ #include "poly/tessellator.h"
+ #include "poly/nir/poly_nir.h"
+@@ -37,6 +36,7 @@
+ #endif
+ 
+ #include "spirv/nir_spirv.h"
++#include "util/format/u_format.h"
+ #include "util/memstream.h"
+ #include "util/mesa-blake3.h"
+ #include "util/shader_stats.h"
+@@ -52,6 +52,7 @@
+ #include "util/log.h"
+ 
+ #include "shader_enums.h"
++#include "vk_format.h"
+ #include "vk_graphics_state.h"
+ #include "vk_nir_convert_ycbcr.h"
+ #include "vk_shader_module.h"
+@@ -455,6 +456,13 @@ panvk_get_nir_options(UNUSED struct vk_physical_device *vk_pdev,
+    return pan_get_nir_shader_compiler_options(PAN_ARCH, stage, false);
+ }
+ 
++/* Float colour outputs can reach the blend unit as f16 when every colour
++ * attachment is a plain UNORM/SRGB format with at most 8 bits per channel:
++ * f16 keeps 11 mantissa bits, so the stored value moves by at most one LSB.
++ * It halves the BLEND staging registers on Valhall v10+.
++ * PANVK_NO_FS_COLOR_F16=1 keeps f32 exports. */
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_no_fs_color_f16, "PANVK_NO_FS_COLOR_F16", false)
++
+ static struct spirv_to_nir_options
+ panvk_get_spirv_options(UNUSED struct vk_physical_device *vk_pdev,
+                         UNUSED mesa_shader_stage stage,
+@@ -2668,6 +2676,57 @@ panvk_v7_lower_fs_prim_id(nir_builder *b, nir_intrinsic_instr *intr,
+ }
+ #endif
+ 
++/* Float colour outputs can reach the blend unit as f16 when every colour
++ * attachment is a plain UNORM/SRGB format with at most 8 bits per channel:
++ * f16 keeps 11 mantissa bits, so the stored value moves by at most one LSB.
++ * It halves the BLEND staging registers on Valhall v10+.
++ */
++static bool
++panvk_fs_color_f16(const struct vk_graphics_pipeline_state *state)
++{
++   if (PAN_ARCH < 10 || debug_get_option_panvk_no_fs_color_f16() ||
++       !state || !state->rp ||
++       !vk_render_pass_state_has_attachment_info(state->rp))
++      return false;
++
++   bool any = false;
++   for (unsigned i = 0; i < state->rp->color_attachment_count; i++) {
++      VkFormat vkfmt = state->rp->color_attachment_formats[i];
++      if (vkfmt == VK_FORMAT_UNDEFINED)
++         continue;
++
++      const struct util_format_description *desc =
++         util_format_description(vk_format_to_pipe_format(vkfmt));
++      if (!desc || desc->layout != UTIL_FORMAT_LAYOUT_PLAIN || !desc->is_unorm)
++         return false;
++      for (unsigned c = 0; c < desc->nr_channels; c++) {
++         if (desc->channel[c].size > 8)
++            return false;
++      }
++      any = true;
++   }
++   return any;
++}
++
++static bool
++lower_fs_color_f16(nir_builder *b, nir_intrinsic_instr *intr, UNUSED void *data)
++{
++   if (intr->intrinsic != nir_intrinsic_store_output ||
++       nir_intrinsic_src_type(intr) != nir_type_float32 ||
++       nir_intrinsic_io_semantics(intr).location < FRAG_RESULT_DATA0)
++      return false;
++
++   b->cursor = nir_before_instr(&intr->instr);
++   /* Clamp to [0, 1] before narrowing so values > 65504.0 (or < -65504.0)
++    * cannot overflow f16 to +/-Inf and produce NaN when blended with 0.0
++    * (UNORM/SRGB outputs are clamped to [0, 1] by the Vulkan spec prior to
++    * blending). */
++   nir_def *clamped = nir_fsat(b, intr->src[0].ssa);
++   nir_src_rewrite(&intr->src[0], nir_f2f16_rtne(b, clamped));
++   nir_intrinsic_set_src_type(intr, nir_type_float16);
++   return true;
++}
++
+ static void
+ panvk_hash_state(struct vk_physical_device *device,
+                  const struct vk_graphics_pipeline_state *state,
+@@ -2747,6 +2806,11 @@ panvk_hash_state(struct vk_physical_device *device,
+       if (state->ial)
+          _mesa_blake3_update(&blake3_ctx, state->ial, sizeof(*state->ial));
+ 
++      if (stages & VK_SHADER_STAGE_FRAGMENT_BIT) {
++         const bool color_f16 = panvk_fs_color_f16(state);
++         _mesa_blake3_update(&blake3_ctx, &color_f16, sizeof(color_f16));
++      }
++
+       bool depth_bounds = panvk_depth_bounds_lowered(enabled_features, state);
+       _mesa_blake3_update(&blake3_ctx, &depth_bounds, sizeof(depth_bounds));
+ #if PAN_ARCH >= 9
+@@ -6079,6 +6143,9 @@ panvk_compile_shader(struct panvk_device *dev,
+ 
+       nir_assign_io_var_locations(nir, nir_var_shader_out);
+       panvk_lower_nir_io(nir);
++      if (panvk_fs_color_f16(state))
++         NIR_PASS(_, nir, nir_shader_intrinsics_pass, lower_fs_color_f16,
++                  nir_metadata_control_flow, NULL);
+ 
+       /* Lower FS outputs now so that we can lower load_blend_descriptor_pan
+        * to a driver-provided FAU instead of using the blend descriptors
+-- 
+2.56.1
+
