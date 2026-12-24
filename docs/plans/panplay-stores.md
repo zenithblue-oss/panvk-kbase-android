@@ -1,6 +1,6 @@
 # PanPlay: Steam, Epic and GOG games, and the Steam client on our display server
 
-Status: the user decided the open points on 24 December 2026 (section 10). No code is written yet.
+Status: the user decided the open points on 24 December 2026 (section 10). GOG (sign-in, list, install), Steam (installs Valve's own Windows client) and Epic (sign-in, list, install) are written; Epic games that need a one-time code at the start are not supported. The GOG sign-in has worked on one device, everything else is untried. The page is off in normal builds; `-Pstores=true` shows it.
 
 **Start condition:** the base is the state of `main` after the PanPlay 1.4.0 commits. Nobody starts coding before those commits are in.
 
