@@ -1,0 +1,36 @@
+Subject: [PATCH] pan/kmod: halve the address range kept for sparse resources on kbase
+
+The driver reserves the range when it enumerates the device, in every process
+and also for applications without sparse resources (DXVK enables sparse binding
+on each device). On v9 and later it was 3 x 32 GiB, 100 GiB with the gap above
+it. A process with 39-bit addresses has 512 GiB, and Wine, FEX and DXVK need
+large ranges too: a test with 28 D3D11 devices ran out of address space on a
+Mali-G615. The largest free piece at the start was 247 GiB instead of 379.
+
+Take 3 x 16 GiB. sparseAddressSpaceSize becomes 16 GiB, the limit for
+all sparse resources of a process together; one resource stays limited by
+maxResourceSize and maxBufferSize, which are just under 4 GiB and do not
+change. When the range is full or too fragmented, vkCreateBuffer and
+vkCreateImage return VK_ERROR_OUT_OF_DEVICE_MEMORY and give back what they
+reserved. v6 and v7 keep their smaller range.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index a0fd37f..fc68f8a 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -4330,7 +4330,10 @@ kbase_kmod_sparse_init(struct pan_kmod_dev *dev)
+ {
+    const unsigned arch = pan_arch(dev->props.gpu_id);
+    const unsigned va_bits = MMU_FEATURES_VA_BITS(dev->props.mmu_features);
+-   uint64_t slice_max = 32ull << 30;
++   /* The arena takes three slices of the 512 GiB that a process has with 39-bit
++    * addresses, whether it uses sparse resources or not.
++    */
++   uint64_t slice_max = 16ull << 30;
+ 
+    /* v6/v7 index descriptors within 64 GiB (PANVK_DIRECT_BASE_SPAN), and there
+     * may be some on both sides of the arena. With 35 bits, most of the address
