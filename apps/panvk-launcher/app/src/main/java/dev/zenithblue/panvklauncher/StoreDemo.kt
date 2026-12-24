@@ -2,9 +2,17 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import `in`.dragonbra.javasteam.enums.EResult
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_AllowedConfirmation
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_PollAuthSessionStatus_Response
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.EAuthSessionGuardType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import java.net.UnknownHostException
+import java.util.Base64
 
 /**
  * Made-up games for the store pages, to look at their design without an account. Only in a build with -Pstores=demo, which is
@@ -28,6 +36,57 @@ object StoreDemo {
     )
 
     fun signedIn(id: String) = id !in signedOut
+    fun signIn(id: String) { signedOut -= id }
+
+    /** The text for the page, see [Auth]. */
+    const val SIGN_IN = "Demo, nothing is sent. Names: app, code, mail, link, none, wrong, limit, ended, offline. Any password. Every code but 00000 is right."
+
+    /** Steam's answers for the sign-in page. The name of the account chooses the case. The QR code is never approved. */
+    internal class Auth : SteamAuth {
+        private var asked = 0
+        private var right = false
+        private var name = ""
+
+        override suspend fun beginSignIn(device: String): SteamSession { delay(1000); return SteamSession(1, ByteArray(0), 2000, "https://example.com/made-up") }
+
+        override suspend fun beginSignIn(device: String, name: String, password: CharArray): SteamSession {
+            password.fill('\u0000')
+            delay(1500)
+            this.name = name.lowercase()
+            fun step(type: EAuthSessionGuardType, text: String = "") = CAuthentication_AllowedConfirmation.newBuilder().setConfirmationType(type).setAssociatedMessage(text).build()
+            val code = step(EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceCode)
+            return SteamSession(1, ByteArray(0), 2000, steps = when (this.name) {
+                "app", "ended" -> listOf(step(EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceConfirmation), code)
+                "code" -> listOf(code)
+                "mail" -> listOf(step(EAuthSessionGuardType.k_EAuthSessionGuardType_EmailCode, "m***@example.com"))
+                "link" -> listOf(step(EAuthSessionGuardType.k_EAuthSessionGuardType_EmailConfirmation, "example.com"))
+                "none" -> listOf(step(EAuthSessionGuardType.k_EAuthSessionGuardType_None))
+                "limit" -> throw SteamLink.signInError(EResult.RateLimitExceeded)!!
+                "offline" -> throw UnknownHostException("made-up")
+                else -> throw SteamLink.signInError(EResult.InvalidPassword)!!
+            })
+        }
+
+        /** Approved after 20 s, or after the right code. */
+        override suspend fun pollSignIn(s: SteamSession): CAuthentication_PollAuthSessionStatus_Response.Builder {
+            val late = ++asked >= 10
+            if (name == "ended" && late) throw SteamLink.signInError(EResult.Expired)!!
+            val token = "x." + Base64.getUrlEncoder().encodeToString("{\"sub\":\"1\",\"exp\":1}".toByteArray()) + ".x"
+            return CAuthentication_PollAuthSessionStatus_Response.newBuilder().apply { if (right || name == "none" || late && name in listOf("app", "link")) setRefreshToken(token) }
+        }
+        override suspend fun sendCode(s: SteamSession, code: String): Boolean { delay(1000); right = code != "00000"; return right }
+        override fun close() {}
+    }
+
+    /** Whether Steam itself is there. "Install" loads it in ten seconds, "Open" takes it away again, so that both states can be seen. */
+    var client by mutableStateOf(false); private set
+    fun client(task: DownloadTask) {
+        if (client) { client = false; return }
+        task.start("Downloading Steam…") {
+            for (i in 0..100) { task.progress = "Downloading Steam…" to i / 100f; delay(100) }
+            client = true
+        }
+    }
 
     fun owned(id: String) = List(500) { i ->
         StoreTitle("demo$i", names[i % names.size] + if (i < names.size) "" else " ${i / names.size + 1}", blocked = i == 5,

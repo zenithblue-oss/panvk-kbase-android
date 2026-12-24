@@ -21,7 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -72,7 +74,7 @@ private val ownedGames = mutableStateMapOf<String, List<StoreTitle>>()
 
 /**
  * The page of a store: sign in, install, continue, play, check and uninstall games. [clientGames]: what the store's own program has
- * installed, and [header] the card of that program.
+ * installed, and [header] the row of that program.
  */
 @Composable
 fun StorePage(
@@ -187,17 +189,24 @@ fun StorePage(
             Box {
                 GameGrid(state = grid) {
                     if (header != null) wide("header") { header() }
-                    if (signedIn == false && store != null) wide("sign-in") {
-                        EmptyState(ImageVector.vectorResource(brand.icon), "Sign in to ${brand.title}", "See the games that you own and install them on this device.") {
-                            Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign in") }
-                        }
+                    if (signedIn == false && store != null && local != null && client != null) wide("sign-in") {
+                        val button = @Composable { Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign in") } }
+                        // With games on the device, those are what the page is for.
+                        if (any) StoreRow(brand, "Not signed in", "Sign in to see all games that you own.") { button() }
+                        else EmptyState(ImageVector.vectorResource(brand.icon), "Sign in to ${brand.title}", "See the games that you own and install them on this device.") { button() }
                     }
                     if (any || first) {
                         wide("search") {
-                            // One line on a tablet, two on a phone.
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                                SearchRow(search, { search = it }, enabled = any)
+                            val chips = @Composable {
                                 GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, enabled = any, label = { Text(f.label) }, modifier = Modifier.heightIn(min = 48.dp)) }
+                            }
+                            // One line on a tablet and on a phone in landscape, two on a phone in portrait.
+                            if (LocalConfiguration.current.screenWidthDp >= 600) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f, fill = false)) { SearchRow(search, { search = it }, enabled = any) }
+                                chips()
+                            } else Column {
+                                SearchRow(search, { search = it }, enabled = any)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
                             }
                         }
                     }
@@ -238,6 +247,23 @@ fun StorePage(
     )
     removing?.let { UninstallDialog(it, onShortcutOnly = null) { removing = null; changed++ } }
 }
+
+/** One line above the games, with its button and its menu as [actions]. [bar]: a progress bar below, with [progress] if that is known. */
+@Composable
+internal fun StoreRow(brand: StoreBrand, title: String, state: String, bar: Boolean = false, progress: Float? = null, actions: @Composable RowScope.() -> Unit) =
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column {
+            Row(Modifier.heightIn(min = 56.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(painterResource(brand.icon), contentDescription = null, modifier = Modifier.size(24.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Text(state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                actions()
+            }
+            if (bar) { if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        }
+    }
 
 @Composable
 private fun PauseButton(d: Download, modifier: Modifier) {

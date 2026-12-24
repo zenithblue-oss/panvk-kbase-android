@@ -7,12 +7,18 @@ import `in`.dragonbra.javasteam.networking.steam3.Connection
 import `in`.dragonbra.javasteam.networking.steam3.IConnectionFactory
 import `in`.dragonbra.javasteam.networking.steam3.NetMsgEventArgs
 import `in`.dragonbra.javasteam.networking.steam3.ProtocolTypes
+import `in`.dragonbra.javasteam.protobufs.steamclient.Enums.ESessionPersistence
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_AllowedConfirmation
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_BeginAuthSessionViaCredentials_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_DeviceDetails
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_GetPasswordRSAPublicKey_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_PollAuthSessionStatus_Request
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_PollAuthSessionStatus_Response
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_Token_Revoke_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_UpdateAuthSessionWithSteamGuardCode_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.EAuthSessionGuardType
 import `in`.dragonbra.javasteam.rpc.service.Authentication
 import `in`.dragonbra.javasteam.steam.authentication.AuthSessionDetails
-import `in`.dragonbra.javasteam.steam.authentication.QrAuthSession
 import `in`.dragonbra.javasteam.steam.discovery.IServerListProvider
 import `in`.dragonbra.javasteam.steam.discovery.ServerRecord
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.License
@@ -57,20 +63,47 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.io.IOException
+import java.math.BigInteger
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketException
+import java.nio.CharBuffer
+import java.security.KeyFactory
+import java.security.spec.RSAPublicKeySpec
 import java.time.Instant
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
 import kotlin.random.Random
 import `in`.dragonbra.javasteam.steam.steamclient.SteamClient as ValveClient
+
+/** A sign-in that Valve has begun. [wait]: milliseconds between two questions whether it is approved. [url]: of the QR code. [steps]: how the user can approve it. */
+internal class SteamSession(
+    var id: Long, val request: ByteArray, val wait: Long, val url: String = "", val user: Long = 0, val steps: List<CAuthentication_AllowedConfirmation> = emptyList()
+) {
+    /** The code that Valve accepts, null if none. */
+    val codeType get() = listOf(EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceCode, EAuthSessionGuardType.k_EAuthSessionGuardType_EmailCode)
+        .firstOrNull { t -> steps.any { it.confirmationType == t } }
+}
+
+/** What a sign-in asks of Valve. [SteamLink] does it, the tests and the demo play it. Every failure is an [IOException] with a text that has no secret in it. */
+internal interface SteamAuth {
+    /** With a QR code. */
+    suspend fun beginSignIn(device: String): SteamSession
+    /** [password] is empty afterwards, also after a failure. */
+    suspend fun beginSignIn(device: String, name: String, password: CharArray): SteamSession
+    suspend fun pollSignIn(s: SteamSession): CAuthentication_PollAuthSessionStatus_Response.Builder
+    /** False: the code is wrong or too old. */
+    suspend fun sendCode(s: SteamSession, code: String): Boolean
+    fun close()
+}
 
 /**
  * One connection to Valve's network, through the library JavaSteam. The library has a log of its own to which nobody listens: no
  * token and no sign-in link reaches a log of PanPlay. Every failure is an [IOException] with a text that has no secret in it.
  */
-internal class SteamLink private constructor() {
+internal class SteamLink private constructor() : SteamAuth {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = ValveClient(CONFIG, scope)
     private val connected = CompletableDeferred<Unit>()
@@ -99,7 +132,7 @@ internal class SteamLink private constructor() {
     }
 
     /** Does not wait: the library may still be busy with [open]. */
-    fun close() {
+    override fun close() {
         open = false
         CoroutineScope(Dispatchers.IO).launch { client.disconnect(); scope.cancel() }
     }
@@ -113,18 +146,37 @@ internal class SteamLink private constructor() {
         logOnError(answer { loggedOn.await() })?.let { throw it }
     }
 
-    // ---- sign-in with a QR code --------------------------------------------------------------------------------
+    // ---- sign-in -----------------------------------------------------------------------------------------------
 
-    suspend fun beginSignIn(device: String): QrAuthSession =
+    override suspend fun beginSignIn(device: String): SteamSession =
         answer { client.authentication.beginAuthSessionViaQR(AuthSessionDetails().apply { deviceFriendlyName = device }, scope).await() }
+            .let { SteamSession(it.clientID, it.requestID, pause(it.pollingInterval), it.challengeUrl) }
+
+    /** The library's own function needs BouncyCastle, which PanPlay does not have. So the messages are the library's, and only the encryption is Android's. */
+    override suspend fun beginSignIn(device: String, name: String, password: CharArray): SteamSession = try {
+        val key = answer { sessions.getPasswordRSAPublicKey(CAuthentication_GetPasswordRSAPublicKey_Request.newBuilder().setAccountName(name).build()).await() }
+        signInError(key.result)?.let { throw it }
+        val like = AuthSessionDetails() // the same values as with the QR code
+        val ask = CAuthentication_BeginAuthSessionViaCredentials_Request.newBuilder().setAccountName(name)
+            .setEncryptedPassword(seal(key.body.publickeyMod, key.body.publickeyExp, password)).setEncryptionTimestamp(key.body.timestamp)
+            .setPersistence(ESessionPersistence.k_ESessionPersistence_Persistent).setWebsiteId(like.websiteID)
+            .setDeviceDetails(CAuthentication_DeviceDetails.newBuilder().setDeviceFriendlyName(device).setPlatformType(like.platformType).setOsType(like.clientOSType.code()))
+        val a = answer { sessions.beginAuthSessionViaCredentials(ask.build()).await() }
+        signInError(a.result)?.let { throw it }
+        a.body.run { SteamSession(clientId, requestId.toByteArray(), pause(interval), user = steamid, steps = allowedConfirmationsList) }
+    } finally { password.fill('\u0000') }
 
     /** Not the library's own loop, which takes Valve's seconds for milliseconds. It also works on another connection than [beginSignIn]. */
-    suspend fun pollSignIn(session: Long, request: ByteArray): CAuthentication_PollAuthSessionStatus_Response.Builder {
-        val ask = CAuthentication_PollAuthSessionStatus_Request.newBuilder().setClientId(session).setRequestId(com.google.protobuf.ByteString.copyFrom(request))
+    override suspend fun pollSignIn(s: SteamSession): CAuthentication_PollAuthSessionStatus_Response.Builder {
+        val ask = CAuthentication_PollAuthSessionStatus_Request.newBuilder().setClientId(s.id).setRequestId(com.google.protobuf.ByteString.copyFrom(s.request))
         val a = answer { sessions.pollAuthSessionStatus(ask.build()).await() }
-        if (a.result == EResult.Expired || a.result == EResult.FileNotFound) throw UserMessage("The code is no longer valid. Try again.")
-        if (a.result != EResult.OK) throw UserMessage("Steam refused the sign-in (${a.result}). Try again later.")
+        signInError(a.result)?.let { throw it }
         return a.body
+    }
+
+    override suspend fun sendCode(s: SteamSession, code: String): Boolean {
+        val ask = CAuthentication_UpdateAuthSessionWithSteamGuardCode_Request.newBuilder().setClientId(s.id).setSteamid(s.user).setCode(code).setCodeType(s.codeType)
+        return codeAccepted(answer { sessions.updateAuthSessionWithSteamGuardCode(ask.build()).await() }.result)
     }
 
     /** The token is worthless after this. */
@@ -203,13 +255,43 @@ internal class SteamLink private constructor() {
             throw error!!
         }
 
+        private fun pause(seconds: Float) = (seconds * 1000).toLong().coerceIn(2_000, 30_000)
+
+        /** [password] as Valve wants it: encrypted with the public key that it made for this sign-in. Nothing of it stays in memory in clear text. */
+        internal fun seal(mod: String, exp: String, password: CharArray): String {
+            val plain = Charsets.UTF_8.encode(CharBuffer.wrap(password))
+            return try {
+                val key = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(BigInteger(mod, 16), BigInteger(exp, 16)))
+                val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding").apply { init(Cipher.ENCRYPT_MODE, key) }
+                Base64.getEncoder().encodeToString(cipher.doFinal(plain.array(), 0, plain.limit()))
+            } catch (_: Exception) { throw UserMessage("Steam did not send the expected answer. Try again.") }
+            finally { plain.array().fill(0); password.fill('\u0000') }
+        }
+
+        private const val TOO_MANY = "Steam does not accept more sign-ins from this connection for now. Wait half an hour, then try again."
+
+        /** Null: the sign-in goes on. */
+        internal fun signInError(r: EResult): IOException? = when (r) {
+            EResult.OK -> null
+            EResult.InvalidPassword, EResult.IllegalPassword, EResult.InvalidName, EResult.AccountNotFound -> UserMessage("The account name or the password is wrong.")
+            EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle, EResult.LimitExceeded, EResult.AccountLimitExceeded, EResult.AccountActivityLimitExceeded ->
+                UserMessage(TOO_MANY)
+            EResult.Expired, EResult.FileNotFound -> UserMessage("The sign-in has ended: it took too long or was refused. Try again.")
+            else -> UserMessage("Steam refused the sign-in ($r). Try again later.")
+        }
+
+        internal fun codeAccepted(r: EResult): Boolean = when (r) {
+            EResult.DuplicateRequest -> true // sent again after a lost connection, or approved in the Steam app at the same time
+            EResult.InvalidLoginAuthCode, EResult.ExpiredLoginAuthCode, EResult.TwoFactorCodeMismatch -> false
+            else -> signInError(r)?.let { throw it } ?: true
+        }
+
         /** Null: logged on. [UserMessage] with [SteamApi.signInAgain]: the token is worthless. */
         internal fun logOnError(r: EResult): IOException? = when (r) {
             EResult.OK -> null
             EResult.InvalidPassword, EResult.AccessDenied, EResult.Expired, EResult.Revoked, EResult.InvalidSignature, EResult.LogonSessionReplaced ->
                 UserMessage(SteamApi.signInAgain)
-            EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle ->
-                UserMessage("Steam does not accept more sign-ins from this connection for now. Wait half an hour, then try again.")
+            EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle -> UserMessage(TOO_MANY)
             else -> SocketException("Steam refused the connection ($r)")
         }
     }

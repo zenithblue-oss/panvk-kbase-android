@@ -2,12 +2,25 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,6 +34,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -127,7 +143,16 @@ object SteamClient {
     }
 }
 
-/** Steam on the Stores page. [onRun] runs the installer, [onStart] starts the entry of the Games tab. */
+/** The second line of the row. [progress]: text and part of the download, null without one. */
+internal fun steamState(installed: Boolean?, progress: Pair<String, Float?>?) = when {
+    progress != null -> progress.first + progress.second?.let { " ${(it * 100).toInt()} %" }.orEmpty()
+    installed == null -> "…"
+    else -> if (installed) "Installed" else "Not installed"
+}
+
+private const val LOADS = "PanPlay downloads Valve's installer (about 2 MiB) and opens it. Steam then loads the rest itself, also over mobile data."
+
+/** Steam on its store page, in one row. [onRun] runs the installer, [onStart] starts the entry of the Games tab. */
 @Composable
 fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> Unit) {
     val ctx = LocalContext.current
@@ -136,50 +161,69 @@ fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> 
     val progress = task.progress
     val prefs = remember { ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
     var asking by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var help by remember { mutableStateOf(false) }
     var wanted by rememberSaveable { mutableStateOf(false) } // not in the task: nothing starts when the user has left the page
-    val installed by produceState<Boolean?>(null, busy) { value = withContext(Dispatchers.IO) { SteamClient.installed(ctx) != null } }
+    val found by produceState<Boolean?>(null, busy) { value = withContext(Dispatchers.IO) { SteamClient.installed(ctx) != null } }
+    val installed = if (StoreDemo.on) StoreDemo.client else found
     var entry by remember { mutableStateOf<Shortcut?>(null) }
-    LaunchedEffect(installed) { entry = if (installed == true) withContext(Dispatchers.IO) { SteamClient.entry(ctx, save = false) } else null }
+    LaunchedEffect(installed) {
+        entry = if (installed != true) null else if (StoreDemo.on) SteamClient.entry(null, "C:\\made-up\\steam.exe") else withContext(Dispatchers.IO) { SteamClient.entry(ctx, save = false) }
+    }
     LaunchedEffect(task.revision) {
         val setup = SteamClient.setup(ctx)
         if (wanted && setup.isFile) { wanted = false; onRun(setup.path) }
     }
     fun go() {
-        if (installed == true) entry?.let { scope.launch { withContext(Dispatchers.IO) { SteamClient.save(ctx, it) }; onStart(it) } }
+        if (StoreDemo.on) StoreDemo.client(task)
+        else if (installed == true) entry?.let { scope.launch { withContext(Dispatchers.IO) { SteamClient.save(ctx, it) }; onStart(it) } }
         else { wanted = true; SteamClient.download(ctx) }
     }
 
-    PlainCard {
-        Text("Steam", style = MaterialTheme.typography.titleMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         task.error?.let { ErrorBanner(it, onDismiss = { task.error = null }) }
-        if (progress != null) {
-            BusyCard(progress.first, progress.second)
-            OutlinedButton(onClick = { task.cancel() }) { Text("Cancel") }
-        } else {
-            Text(
-                if (installed == true) "Sign in, install games and start them in Steam's own interface. Steam is also on the Games tab. " +
-                    "To type, press Back and choose Keyboard. To leave, exit Steam in its own menu, or press Back and choose Stop."
-                else "PanPlay downloads Valve's installer (about 2 MiB) and opens it. Steam then loads the rest itself, also over mobile data.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Button(onClick = { if (prefs.getBoolean(SteamClient.ACCEPTED, false)) go() else asking = true }, enabled = !busy && installed != null && (installed == false || entry != null)) {
-                Text(if (installed == true) "Open Steam" else "Install Steam")
-            }
-            entry?.let { e ->
-                val mode = SteamMode.of(e)
-                DropdownField("Steam start mode", SteamMode.entries.map { it.name to it.label }, mode?.name ?: "Your own arguments", { name ->
-                    val new = SteamMode.valueOf(name).on(e)
-                    entry = new
-                    scope.launch(Dispatchers.IO) { SteamClient.save(ctx, new) }
-                }, enabled = !busy)
-                Text(mode?.hint ?: e.args, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (android.os.Build.VERSION.SDK_INT >= 34) Text(
-                    "If Steam closes by itself, turn on \"Disable child process restrictions\" in Android's developer options.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        StoreRow(StoreBrand.STEAM, "Steam", steamState(installed, progress), bar = progress != null, progress = progress?.second) {
+            if (progress != null) OutlinedButton(onClick = { task.cancel() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            else Button(
+                onClick = { if (prefs.getBoolean(SteamClient.ACCEPTED, false)) go() else asking = true },
+                enabled = !busy && installed != null && (installed == false || entry != null), modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text(if (installed == true) "Open" else "Install") }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "Steam options") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    entry?.let { e ->
+                        val mode = SteamMode.of(e)
+                        Text("Steam start mode", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        SteamMode.entries.forEach { m ->
+                            ModeItem(m.label, m.hint, m == mode, enabled = !busy) {
+                                menu = false
+                                val new = m.on(e)
+                                entry = new
+                                if (!StoreDemo.on) scope.launch(Dispatchers.IO) { SteamClient.save(ctx, new) }
+                            }
+                        }
+                        if (mode == null) ModeItem("Your own arguments", e.args, selected = true, enabled = false) {}
+                        HorizontalDivider()
+                    }
+                    DropdownMenuItem(text = { Text(if (installed == true) "How to use Steam" else "About the download") }, onClick = { menu = false; help = true }, modifier = Modifier.heightIn(min = 48.dp))
+                }
             }
         }
     }
+    if (help) AlertDialog(
+        onDismissRequest = { help = false },
+        title = { Text(if (installed == true) "How to use Steam" else "About the download") },
+        text = {
+            Text(
+                if (installed != true) LOADS
+                else "Sign in, install games and start them in Steam's own interface. Steam is also on the Games tab.\n\n" +
+                    "To type, press Back and choose Keyboard. To leave, exit Steam in its own menu, or press Back and choose Stop." +
+                    if (android.os.Build.VERSION.SDK_INT >= 34) "\n\nIf Steam closes by itself, turn on \"Disable child process restrictions\" in Android's developer options." else "",
+                Modifier.verticalScroll(rememberScrollState())
+            )
+        },
+        confirmButton = { TextButton(onClick = { help = false }) { Text("Close") } }
+    )
     if (asking) AlertDialog(
         onDismissRequest = { asking = false },
         title = { Text("Before you use Steam") },
@@ -188,12 +232,24 @@ fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> 
                 "PanPlay is not made or approved by Valve. It runs Valve's own Steam program for Windows, unchanged. " +
                     "Steam may not work here, and Valve could limit your account. PanPlay cannot help you with that.\n\n" +
                     "Online games with anti-cheat may refuse to run and could ban you.\n\n" +
-                    "You sign in inside Steam. PanPlay never asks for your password. " +
-                    "Steam keeps its own sign-in data in PanPlay's Windows folder on this device. PanPlay makes no session report for Steam.",
+                    "You sign in inside Steam, and PanPlay does not see your password there. " +
+                    "Steam keeps its own sign-in data in PanPlay's Windows folder on this device. PanPlay makes no session report for Steam." +
+                    if (installed == false) "\n\n$LOADS" else "",
                 Modifier.verticalScroll(rememberScrollState())
             )
         },
-        confirmButton = { TextButton(onClick = { asking = false; prefs.edit().putBoolean(SteamClient.ACCEPTED, true).apply(); go() }) { Text("I accept") } },
+        confirmButton = { TextButton(onClick = { asking = false; if (!StoreDemo.on) prefs.edit().putBoolean(SteamClient.ACCEPTED, true).apply(); go() }) { Text("I accept") } },
         dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } }
     )
 }
+
+@Composable
+private fun ModeItem(label: String, hint: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) = DropdownMenuItem(
+    text = {
+        Column(Modifier.padding(vertical = 4.dp)) {
+            Text(label)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    },
+    leadingIcon = { RadioButton(selected = selected, onClick = null) }, onClick = onClick, enabled = enabled, modifier = Modifier.semantics { this.selected = selected }
+)

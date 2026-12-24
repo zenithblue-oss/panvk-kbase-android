@@ -5,12 +5,20 @@ import com.google.protobuf.ByteString
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.protobufs.steamclient.ContentManifest.ContentManifestMetadata
 import `in`.dragonbra.javasteam.protobufs.steamclient.ContentManifest.ContentManifestPayload
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_AllowedConfirmation
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_BeginAuthSessionViaCredentials_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_PollAuthSessionStatus_Response
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.CAuthentication_UpdateAuthSessionWithSteamGuardCode_Request
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.EAuthSessionGuardType
 import `in`.dragonbra.javasteam.types.KeyValue
+import `in`.dragonbra.javasteam.util.log.LogManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,10 +34,13 @@ import org.tukaani.xz.LZMAOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.SocketException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -394,6 +405,151 @@ class SteamApiTest {
             assertEquals("a second run changes nothing", out, Redact.text(out))
         }
         assertEquals("steam.exe and libsteam.so stay", Redact.text("steam.exe and libsteam.so stay"))
+    }
+
+    // ---- sign-in with name and password: Valve is played, nothing is sent --------------------------------------
+
+    private fun step(type: EAuthSessionGuardType, text: String = "") = CAuthentication_AllowedConfirmation.newBuilder().setConfirmationType(type).setAssociatedMessage(text).build()
+    private val inApp = step(EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceConfirmation)
+    private val appCode = step(EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceCode)
+    private fun mailCode(to: String) = step(EAuthSessionGuardType.k_EAuthSessionGuardType_EmailCode, to)
+    private val noGuard = step(EAuthSessionGuardType.k_EAuthSessionGuardType_None)
+
+    /** [polls]: what each question brings, null: not approved yet. After the last one: the token. */
+    private inner class FakeValve(val steps: List<CAuthentication_AllowedConfirmation>, vararg polls: EResult?, val begin: EResult = EResult.OK, val right: String? = null, val url: String = "") : SteamAuth {
+        val polls = polls.toMutableList()
+        val sent = ArrayList<String>()
+        var breaks = 0
+        var begun = 0
+        var opened = 0
+        var closed = 0
+        override suspend fun beginSignIn(device: String) = SteamSession(1, ByteArray(1), 1, url)
+        override suspend fun beginSignIn(device: String, name: String, password: CharArray): SteamSession {
+            begun++
+            SteamLink.signInError(begin)?.let { throw it }
+            return SteamSession(1, ByteArray(1), 1, user = 7, steps = steps)
+        }
+        override suspend fun pollSignIn(s: SteamSession): CAuthentication_PollAuthSessionStatus_Response.Builder {
+            if (breaks > 0) { breaks--; throw SocketException("made up") }
+            val answer = CAuthentication_PollAuthSessionStatus_Response.newBuilder()
+            if (right != null && sent.lastOrNull() != right) { delay(5); return answer }
+            if (polls.isNotEmpty()) { polls.removeAt(0)?.let { r -> throw SteamLink.signInError(r)!! }; return answer }
+            return answer.setRefreshToken(token).setAccountName("made_up_name")
+        }
+        override suspend fun sendCode(s: SteamSession, code: String): Boolean { sent += code; if (breaks > 0) { breaks--; throw SocketException("made up") }; return code == right }
+        override fun close() { closed++ }
+    }
+
+    /** The texts of the steps, "wrong: " before the one after a wrong code. [codes]: entered one after the other, each time the page asks. */
+    private fun signIn(v: FakeValve, vararg codes: String, qr: Boolean = false): Pair<Tokens, List<String>> = runBlocking {
+        val shown = ArrayList<String>()
+        val entered = Channel<String>(Channel.CONFLATED)
+        val rest = codes.toMutableList()
+        val t = withTimeout(20_000) {
+            SteamSignIn.run({ v.opened++; v }, { if (qr) it.beginSignIn("d") else it.beginSignIn("d", "made_up_name", "x".toCharArray()) }, entered) {
+                shown += when (it) {
+                    is SteamSignIn.Guard -> (if (it.wrong) "wrong: " else "") + (if (it.waits) it.waitText else it.codeText)
+                    is SteamSignIn.Code -> it.url
+                    else -> "?"
+                }
+                if (rest.isNotEmpty()) entered.trySend(rest.removeAt(0))
+            }
+        }
+        assertTrue("every connection is closed", v.closed >= v.opened)
+        t to shown
+    }
+    private fun fails(v: FakeValve, vararg codes: String) = assertThrows(IOException::class.java) { signIn(v, *codes) }
+
+    @Test fun signsInWithoutSteamGuard() {
+        val (t, shown) = signIn(FakeValve(listOf(noGuard)))
+        assertEquals("made_up_name" to "76561190000000042", t.name to t.userId)
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test fun waitsForTheSteamApp() {
+        val v = FakeValve(listOf(inApp, appCode), null, null)
+        assertTrue("Approve" in signIn(v).second.single())
+        assertTrue(v.sent.isEmpty())
+        assertEquals("or a code instead", listOf("AB2CD"), FakeValve(listOf(inApp, appCode), right = "AB2CD").also { signIn(it, "AB2CD") }.sent)
+    }
+
+    @Test fun asksForTheCode() {
+        assertTrue("Steam app" in signIn(FakeValve(listOf(appCode), right = "AB2CD"), "AB2CD").second.single())
+        for ((to, text) in listOf("m***@example.com" to "to m***@example.com.", "example.com" to "to your address at example.com.", "" to "an e-mail."))
+            assertTrue(text, text in signIn(FakeValve(listOf(mailCode(to)), right = "AB2CD"), "AB2CD").second.single())
+        val link = signIn(FakeValve(listOf(step(EAuthSessionGuardType.k_EAuthSessionGuardType_EmailConfirmation)), null)).second.single()
+        assertTrue(link, "Open the link" in link)
+    }
+
+    @Test fun wrongCodeCanBeEnteredAgain() {
+        val v = FakeValve(listOf(appCode), right = "AB2CD")
+        val shown = signIn(v, "XXXXX", "AB2CD").second
+        assertEquals(listOf(false, true), shown.map { it.startsWith("wrong: ") })
+        assertEquals("each code once", listOf("XXXXX", "AB2CD"), v.sent)
+        assertEquals("the same sign-in", 1, v.begun)
+        assertEquals(listOf(true, true, false, false, false),
+            listOf(EResult.OK, EResult.DuplicateRequest, EResult.InvalidLoginAuthCode, EResult.ExpiredLoginAuthCode, EResult.TwoFactorCodeMismatch).map { SteamLink.codeAccepted(it) })
+        assertTrue("Wait" in assertThrows(UserMessage::class.java) { SteamLink.codeAccepted(EResult.RateLimitExceeded) }.text)
+    }
+
+    @Test fun refusedSignIn() {
+        for ((r, text) in listOf(EResult.InvalidPassword to "password is wrong", EResult.RateLimitExceeded to "Wait half an hour", EResult.AccountLoginDeniedThrottle to "Wait half an hour", EResult.AccountDisabled to "AccountDisabled")) {
+            val v = FakeValve(emptyList(), begin = r)
+            val e = fails(v) as UserMessage
+            assertTrue(e.text, text in e.text)
+            assertEquals("no second try", 1 to 1, v.begun to v.opened)
+        }
+        assertTrue("has ended" in (fails(FakeValve(listOf(inApp), null, EResult.Expired)) as UserMessage).text)
+        assertTrue("a step that nobody knows", "QR code" in (fails(FakeValve(emptyList())) as UserMessage).text)
+    }
+
+    @Test fun lostConnectionDuringTheSignIn() {
+        val v = FakeValve(listOf(appCode), right = "AB2CD").apply { breaks = 2 }
+        signIn(v, "AB2CD")
+        assertEquals("sent again until Steam had it", setOf("AB2CD"), v.sent.toSet())
+        assertEquals("the password only once", 1, v.begun)
+        assertFalse("no endless tries", fails(FakeValve(listOf(inApp)).apply { breaks = 100 }) is UserMessage)
+    }
+
+    @Test fun qrCodeStillWorks() {
+        assertEquals(listOf("https://example.com/q"), signIn(FakeValve(emptyList(), null, url = "https://example.com/q"), qr = true).second)
+        assertThrows(UserMessage::class.java) { signIn(FakeValve(emptyList(), url = "http://example.com/q"), qr = true) }
+    }
+
+    @Test fun cancelClosesTheConnection() = runBlocking {
+        val v = FakeValve(listOf(inApp), *arrayOfNulls(100_000))
+        val job = launch(Dispatchers.Default) { SteamSignIn.run({ v }, { it.beginSignIn("d", "n", CharArray(1)) }, Channel()) {} }
+        delay(50)
+        job.cancelAndJoin()
+        assertEquals(1, v.closed)
+    }
+
+    @Test fun passwordIsEncryptedAndForgotten() {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val key = pair.public as RSAPublicKey
+        val typed = "Zq7-made up pässword".toCharArray()
+        val sealed = SteamLink.seal(key.modulus.toString(16), key.publicExponent.toString(16), typed)
+        val back = Cipher.getInstance("RSA/ECB/PKCS1Padding").apply { init(Cipher.DECRYPT_MODE, pair.private) }.doFinal(Base64.getDecoder().decode(sealed))
+        assertEquals("Zq7-made up pässword", String(back))
+        assertTrue(typed.all { it == '\u0000' })
+        val again = "Zq7-made-up".toCharArray()
+        val e = assertThrows(UserMessage::class.java) { SteamLink.seal("", "x", again) }
+        assertTrue("also after a failure", again.all { it == '\u0000' } && e.cause == null)
+    }
+
+    /** What the library's messages look like as text. Its log has no listener, so not even that is written. */
+    @Test fun signInStaysOutOfLogs() {
+        assertTrue(LogManager.LOG_LISTENERS.isEmpty())
+        val secret = "Zq7-made_up/Secret+0123456789=="
+        val begin = CAuthentication_BeginAuthSessionViaCredentials_Request.newBuilder().setAccountName("made_up_name").setEncryptedPassword(secret).setGuardData(secret).build().toString()
+        val code = CAuthentication_UpdateAuthSessionWithSteamGuardCode_Request.newBuilder().setCode("7K3QD").build().toString()
+        val poll = CAuthentication_PollAuthSessionStatus_Response.newBuilder().setRefreshToken(token).setAccessToken(token).setAccountName("made_up_name").setNewGuardData(secret).build().toString()
+        for (line in listOf(begin, code, poll, "accountName=made_up_name, password=$secret", "{\"guard_code\":\"7K3QD\",\"password\":\"$secret\"}", "twoFactorCode: 7K3QD")) {
+            val out = Redact.text(line)
+            for (s in listOf("made_up_name", secret, "7K3QD", token.substringAfter('.'))) assertFalse(out, s in out)
+            assertTrue(out, Redact.GONE in out)
+        }
+        for (l in listOf("error code: 12345", "code: ABORT", "code 7K3QD9")) assertEquals(l, Redact.text(l))
     }
 
     /** Made with "qrencode -8 -v 5 -l L", which chose the same mask for this text. */

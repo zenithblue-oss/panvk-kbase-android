@@ -114,6 +114,8 @@ class StorePagesTest {
         assertFalse("nothing about a download", "Continue" in listError(IOException("x"), "GOG"))
         assertEquals(listOf("900 MiB", "${"%.1f".format(1.5)} GiB"), listOf(900L shl 20, 1536L shl 20).map(::sizeText))
         assertEquals("text", listError(UserMessage("text"), "GOG"))
+        assertEquals(listOf("…", "Installed", "Not installed", "Loading 42 %", "Loading"),
+            listOf(steamState(null, null), steamState(true, null), steamState(false, null), steamState(false, "Loading" to 0.42f), steamState(null, "Loading" to null)))
     }
 
     @Test fun installedGameStaysWithoutTheListOfTheAccount() =

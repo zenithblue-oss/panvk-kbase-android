@@ -13,6 +13,8 @@ object Redact {
     const val GONE = "[removed]"
     private const val MIN_SECRET = 8
     private const val MIN_CODE = 20
+    /** Steam Guard, from the app or by e-mail. */
+    private val STEAM_CODE = Regex("(?=\\d*[A-Z])[2-9B-DF-HJKMNP-RTV-Y]{5}")
 
     private const val BEARER_CHARS = """[A-Za-z0-9._~+/=\-]"""
     private val HEADER = Regex("""(?i)(Bearer|Basic)(\s+)($BEARER_CHARS++(?:\\+/$BEARER_CHARS*+)*+)""")
@@ -26,7 +28,7 @@ object Redact {
     private const val VALUE_CHARS = """[^"'\\\s&,\}\]]"""
     // "token" also covers access_token, refresh_token, id_token and accessToken; "password" covers AUTH_PASSWORD.
     private val NAMED = Regex(
-        """(?i)(token|session_id|client_secret|hmac|password|epicovt|auth_login|epicuser(?:name|id)|user_?name|user_id|e-?mail|authorization|code)""" +
+        """(?i)(token|session_id|client_secret|hmac|password|guard_?data|(?:guard|auth|two_?factor)_?code|epicovt|auth_login|epicuser(?:name|id)|user_?name|account_?name|user_id|e-?mail|authorization|code)""" +
             """((?:\\*["'])?)([ \t]*(?:[=:]|%3D|%3A|\\+u003d)[ \t]*)((?:\\*["'])?)""" +
             """(?!\[|\{|(?:Bearer|Basic)\s)($VALUE_CHARS*+(?:\\+/$VALUE_CHARS*+)*+)"""
     )
@@ -64,7 +66,7 @@ object Redact {
     }
 
     /** Not "code 5", "code: VK_ERROR_DEVICE_LOST" or "code=0xc0000005". */
-    private fun isLoginCode(v: String) =
+    private fun isLoginCode(v: String) = STEAM_CODE.matches(v) ||
         v.length >= MIN_CODE && !v.startsWith("0x") && v.any { it.isDigit() } && v.any { it.isLowerCase() }
 
     /** Cleans every .log, .txt and .json file below [dir], in place. A file that cannot be cleaned is deleted. */
