@@ -21,6 +21,8 @@
   26.3.1 cannot create the device. PanPlay and games have not run on a Pixel with this driver. Heavy scenes can be much slower there,
   or fail when the GPU runs out of tiler memory. A better repair is planned for a later driver.
 - **Tests:** more D3D12 tests for 12_0, 12_1 and 12_2, and the Bindless Sponza test as a download.
+- **Test folders:** the built-in tests are grouped by DirectX version, with one folder per test. A folder shows all variants of the test
+  (x86, x64, ARM64EC) and the last result of each.
 - **vkd3d-proton 3.0.1-452-2:** the same commit as before (22307558). The ARM64EC build uses coherent memory for readback heaps, so
   that a program does not read old data from the CPU cache.
 - Fixed: games with the Xbox pad layout sometimes hung at the start and never appeared.
