@@ -44,6 +44,13 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0015-…`: a draw with an empty scissor, or with a scissor beside the
   viewport, draws nothing instead of one pixel, row or column. Tested on v9
   and v11, not on v6, v7, v10 and v12 to v14. Needs `0014`.
+- `0016-…`: `VK_KHR_maintenance10` is not offered on v6, v7 and v9, as in
+  26.3.1. With it, DXVK copies the render target inside the render pass, and
+  Need for Speed (D3D9) had small black 2x2 blocks on a Mali-G57 in 27 of 28
+  pictures, without it in 0 of 64. Only v9 was measured; v6 and v7 are a
+  precaution. The likely cause is still in the driver: on v9 a shader that
+  reads a color attachment inside a pass and does not write it may read too
+  early, also without this extension.
 
 There is no `0013`: it was a draft that `0011` made unnecessary.
 

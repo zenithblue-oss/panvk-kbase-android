@@ -1,0 +1,46 @@
+Subject: [PATCH] panvk/jm: do not offer VK_KHR_maintenance10 below v10
+
+With it, DXVK copies the current render target inside the render pass: a
+fragment shader reads the color from the tile and writes it to a storage
+image. In Need for Speed (D3D9) on a Mali-G57 (v9) the picture then had small
+black 2x2 blocks. 26.3.1 did not offer the extension and had none. On a v11
+GPU the same game has no blocks with the extension.
+
+That the extension triggers the fault is tested. The likely cause, found by
+reading the code only, is the wait before the tile read: read-only color uses
+the flow wait_resource, which exists since v10. Another app that reads a color
+attachment inside a pass and does not write it can meet the same fault on v9
+without this extension, through VK_KHR_dynamic_rendering_local_read or
+subpasses.
+
+v6 and v7 have not run this path. They do not offer the extension either now,
+as in 26.3.1. v10 and later are unchanged.
+
+Tested GPU: Mali-G57 (v9), with a test driver that hides the extension through
+a switch. Need for Speed then had no blocks in 4 passes with 16 pictures each.
+Before, 27 of 28 pictures had blocks. v6 and v7 are a precaution, not tested.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index db720e8..4e3591b 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -93,7 +93,7 @@ panvk_per_arch(get_physical_device_extensions)(
+       .KHR_maintenance7 = true,
+       .KHR_maintenance8 = true,
+       .KHR_maintenance9 = true,
+-      .KHR_maintenance10 = true,
++      .KHR_maintenance10 = PAN_ARCH >= 10,
+       .KHR_maintenance11 = true,
+       .KHR_map_memory2 = true,
+       .KHR_multiview = true,
+@@ -547,7 +547,7 @@ panvk_per_arch(get_physical_device_features)(
+       .vertexAttributeRobustness = true,
+ 
+       /* VK_KHR_maintenance10 */
+-      .maintenance10 = true,
++      .maintenance10 = PAN_ARCH >= 10,
+ 
+       /* VK_KHR_maintenance11 */
+       .maintenance11 = true,
