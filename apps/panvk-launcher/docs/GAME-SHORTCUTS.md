@@ -7,7 +7,7 @@ Games tab in PanPlay (the launcher, `apps/panvk-launcher`) = library of Windows 
 
 - Games tab (bottom bar) -> **Add game**: Browse (SAF picker, file is resolved/copied by the
   existing `ContainerManager.importUri`) or type a device path / `C:\...` path, name, args,
-  env (`KEY=VALUE` per line, default `DXVK_HUD=full`), arch (Auto = detected from PE header;
+  env (`KEY=VALUE` per line, default none; `DXVK_HUD=full` shows the DXVK HUD for this game), arch (Auto = detected from PE header;
   i386 / x86_64 / arm64ec), resolution (default or 800x600..1920x1080), driver (default or
   any installed driver).
 - Tap card = launch through the normal Wine launch path (`runWineExe` -> `ContainerManager.runExe`).
@@ -18,7 +18,7 @@ Games tab in PanPlay (the launcher, `apps/panvk-launcher`) = library of Windows 
 
 ```json
 {"id":"g1a2b3c4d","name":"dxcube","exe":"/data/user/0/dev.zenithblue.panvklauncher/files/games/dxcube.exe",
- "args":"","env":{"DXVK_HUD":"full"},"arch":"x86_64","resolution":"","driver":"","fex":"",
+ "args":"","env":{"DXVK_HUD":"full"},"hudV":1,"arch":"x86_64","resolution":"","driver":"","fex":"",
  "icon":"auto","created":0,"lastPlayed":0}
 ```
 
@@ -27,6 +27,7 @@ Games tab in PanPlay (the launcher, `apps/panvk-launcher`) = library of Windows 
 `icon`: `auto` = app extracts on next Games-tab open, `none` = no icon, else file name.
 `resolution`: `""` = leave the launcher display resolution alone, else sets the display
 resolution pref before launch (global pref, persists). `driver`: `""` = selected driver, else `Driver.id`. `fex`: FEX preset (`""` = Intermediate; Stability, Compatibility, Intermediate, Performance, Extreme, Denuvo), applied as `FEX_*` env before the per-game `env`.
+`hudV`: 1. Without it, `DXVK_HUD=full` in `env` is dropped, because old versions wrote it into every game.
 `components`: optional, `{"<type>": "<version>"}` for this game only. Types: `Proton`, `DXVK`, `VKD3D`, `FEXCore`, `Box64`,
 `PulseAudio`, `ALSA`, `Mesa-Zink`, `MangoHud`. The version is the folder name in `files/contents/<type>/`, or `panplay` for
 PanPlay's own current build. A type that is not listed uses the version set for all games. If a version is not
@@ -61,6 +62,6 @@ tools/launch-shortcut.py --delete dxcube
 ```
 
 `--add` detects arch from the PE header (re-adding the same name updates it). `--env` given
-replaces the default `DXVK_HUD=full`. `--logs DIR` pulls the newest `files/logs/run-*.log`
+replaces the env of the game (default: none). `--logs DIR` pulls the newest `files/logs/run-*.log`
 (Wine + DXVK stderr), DXVK `<exe>_d3d*.log` from the exe dir, and the launcher logcat tag.
 Screenshot = `adb exec-out screencap -p` of whatever is on screen.

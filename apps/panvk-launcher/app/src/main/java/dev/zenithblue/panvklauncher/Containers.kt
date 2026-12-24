@@ -1103,7 +1103,7 @@ object ContainerManager {
             envMap["LD_PRELOAD"] = listOfNotNull(envMap["LD_PRELOAD"], xfixes.path).joinToString(":")
         envMap.remove(EXTRA_DLL_OVERRIDES)?.let { envMap["WINEDLLOVERRIDES"] = envMap["WINEDLLOVERRIDES"] + it }
         // MangoHud Vulkan layer (graphical runs): global or per-game settings from the MangoHud page.
-        // MangoHud is on by default for games; benchmark runs stay overlay-free.
+        // Off by default; benchmark runs stay overlay-free.
         if (extra?.containsKey("DISPLAY") == true && !GameLoop.active) envMap.putAll(MangoHudSettings.env(ctx, launchOpts.get()?.gameId, containerDir))
         // OpenGL for Wine: winex11's EGL backend (HKCU X11 Driver UseEGL) loads libEGL.so.1 from the Mesa-Zink component,
         // which renders through Zink on PanVK. Appended last so imagefs libs (libexpat, libxcb...) keep priority.
@@ -1906,17 +1906,20 @@ object ContainerManager {
 
 typealias Containers = ContainerManager
 
-/** DXVK HUD: global on/off + items (Settings > Graphics); a game's own DXVK_HUD env line wins ("0" / "off" / empty = off). */
+/** DXVK HUD, off by default: global on/off + items (Settings > Graphics); a game's own DXVK_HUD env line wins ("0" / "off" / empty = off). */
 object DxvkHud {
     const val DEFAULT = "full"
+    const val DEFAULT_ON = false
     private fun p(c: Context) = c.getSharedPreferences("dxvk_hud", Context.MODE_PRIVATE)
-    fun enabled(c: Context) = p(c).getBoolean("on", true)
+    fun enabled(c: Context) = p(c).getBoolean("on", DEFAULT_ON)
     fun params(c: Context): String = p(c).getString("params", null)?.trim()?.ifEmpty { null } ?: DEFAULT
     fun set(c: Context, on: Boolean, params: String) = p(c).edit().putBoolean("on", on).putString("params", params.trim()).apply()
 
     /** DXVK_HUD value to set, or null for no HUD. [perGame]: the game's DXVK_HUD env value, null = use the global setting. */
-    fun resolve(c: Context, perGame: String?): String? {
-        val v = perGame?.trim() ?: if (enabled(c)) params(c) else return null
+    fun resolve(c: Context, perGame: String?): String? = resolve(enabled(c), params(c), perGame)
+
+    fun resolve(on: Boolean, params: String, perGame: String?): String? {
+        val v = perGame?.trim() ?: if (on) params else return null
         return v.takeUnless { it.isEmpty() || it == "0" || it.equals("off", true) }
     }
 }

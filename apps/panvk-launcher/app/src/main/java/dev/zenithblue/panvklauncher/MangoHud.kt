@@ -175,7 +175,7 @@ object MangoHudSettings {
             "reset_fps_metrics", "upload_log").forEach { put(it, "Not available on this device: the X server has no keyboard state query (QueryKeymap)") }
     }
 
-    data class Cfg(val enabled: Boolean = true, val values: Map<String, String> = emptyMap()) {
+    data class Cfg(val enabled: Boolean = false, val values: Map<String, String> = emptyMap()) {
         fun get(o: Opt) = values[o.key] ?: o.def
     }
 
@@ -183,8 +183,12 @@ object MangoHudSettings {
     private fun key(gameId: String?) = if (gameId.isNullOrEmpty()) "global" else "game_$gameId"
 
     /** Saved config: global (gameId null) or the game's override (null when the game uses the global one). */
-    fun load(c: Context, gameId: String?): Cfg? {
-        val s = prefs(c).getString(key(gameId), null) ?: return if (gameId.isNullOrEmpty()) Cfg() else null
+    fun load(c: Context, gameId: String?): Cfg? = parse(stored(c, gameId)) ?: if (gameId.isNullOrEmpty()) Cfg() else null
+
+    private fun stored(c: Context, gameId: String?) = prefs(c).getString(key(gameId), null)
+
+    private fun parse(s: String?): Cfg? {
+        if (s == null) return null
         return try {
             val j = JSONObject(s)
             val v = j.optJSONObject("values")
@@ -193,12 +197,17 @@ object MangoHudSettings {
     }
 
     fun save(c: Context, gameId: String?, cfg: Cfg) {
-        prefs(c).edit().putString(key(gameId), JSONObject().put("enabled", cfg.enabled).put("values", JSONObject(cfg.values)).toString()).apply()
+        prefs(c).edit().putString(key(gameId), toJson(cfg)).apply()
     }
+
+    fun toJson(cfg: Cfg) = JSONObject().put("enabled", cfg.enabled).put("values", JSONObject(cfg.values)).toString()
 
     fun clear(c: Context, gameId: String) = prefs(c).edit().remove(key(gameId)).apply()
 
-    fun effective(c: Context, gameId: String?): Cfg = (if (gameId.isNullOrEmpty()) null else load(c, gameId)) ?: load(c, null) ?: Cfg()
+    fun effective(c: Context, gameId: String?): Cfg = effective(stored(c, null), stored(c, gameId))
+
+    /** From the stored texts, null = never saved: the game's own, else the global one, else the default (off). */
+    fun effective(global: String?, game: String?): Cfg = parse(game) ?: parse(global) ?: Cfg()
 
     /** MangoHud.conf text. Switches that are off by default are only written when on (some are not 0/1 parsers). */
     fun confText(cfg: Cfg): String = buildString {

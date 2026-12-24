@@ -34,7 +34,9 @@ data class Shortcut(
     val needsMesa: Int = 0, // built-in tests only, never stored: first Mesa version whose driver can pass
     val icon: String = "auto",
     val created: Long = System.currentTimeMillis(),
-    val lastPlayed: Long = 0
+    val lastPlayed: Long = 0,
+    val store: String = "", // "" = made by the user, else the store that installed the game (StoreInstall)
+    val storeId: String = ""
 )
 
 /** Per-launch overrides threaded into ContainerManager.env() / runExe(). */
@@ -148,6 +150,7 @@ object ShortcutStore {
         put("driver", s.driver); put("fex", s.fex); put("fpsLimit", s.fpsLimit); put("audio", s.audio); put("renderApi", s.renderApi); put("present", s.present);put("lastApi", s.lastApi); put("icon", s.icon); put("created", s.created)
         put("lastPlayed", s.lastPlayed); put("hudV", 1)
         if (s.components.isEmpty()) remove("components") else put("components", JSONObject(s.components))
+        if (s.store.isEmpty()) { remove("store"); remove("storeId") } else { put("store", s.store); put("storeId", s.storeId) }
     }
 
     private fun strings(o: JSONObject?): MutableMap<String, String> =
@@ -165,7 +168,8 @@ object ShortcutStore {
             audio = j.optString("audio", "").takeIf { a -> GameAudio.drivers.any { it.first == a } } ?: "", renderApi = RenderApi.norm(j.optString("renderApi", RenderApi.AUTO)), present = j.optString("present", ""), lastApi = j.optString("lastApi", ""),
             components = strings(j.optJSONObject("components")).filterValues { it.isNotEmpty() },
             icon = j.optString("icon", "auto"),
-            created = j.optLong("created", 0), lastPlayed = j.optLong("lastPlayed", 0)
+            created = j.optLong("created", 0), lastPlayed = j.optLong("lastPlayed", 0),
+            store = j.optString("store", ""), storeId = j.optString("storeId", "")
         )
     }
 
@@ -198,6 +202,11 @@ object ShortcutStore {
         TouchLayouts.assign(ctx, s.id, "")
     }
 
+    /** Without the store: the copy belongs to the user, so uninstalling the game does not delete it. */
+    internal fun copyOf(s: Shortcut, id: String, icon: String) = s.copy(
+        id = id, name = s.name + " (copy)", icon = icon, created = System.currentTimeMillis(), lastPlayed = 0, store = "", storeId = ""
+    )
+
     fun duplicate(ctx: Context, s: Shortcut): Shortcut {
         val id = newId()
         var icon = s.icon
@@ -209,7 +218,7 @@ object ShortcutStore {
         ControllerConfig.file(ctx, s.id).takeIf { it.isFile }?.copyTo(ControllerConfig.file(ctx, id), overwrite = true)
         TouchLayouts.assign(ctx, id, TouchLayouts.assignment(ctx, s.id))
         File(dir(ctx), "${s.id}.json").takeIf { it.isFile }?.copyTo(File(dir(ctx), "$id.json")) // save() keeps the unknown fields
-        val copy = s.copy(id = id, name = s.name + " (copy)", icon = icon, created = System.currentTimeMillis(), lastPlayed = 0)
+        val copy = copyOf(s, id, icon)
         save(ctx, copy)
         return copy
     }
@@ -448,28 +457,99 @@ object PeInfo {
     }
 }
 
+/**
+ * One built-in test: a folder in the folder of its DirectX version [dx], with one variant per CPU type. [api] is part of the shortcut ids, which the
+ * game loop and the saved choices use, and [label] of the names in the session logs: do not change them.
+ */
+class BuiltinTest(
+    val api: String, val dx: Int, val label: String, val exe: String, val arg: String,
+    /** One sentence for the folder. */
+    val about: String,
+    /** First Mesa version whose PanVK has what the test needs (feature levels 12_0 and 12_1), 0 = any. */
+    val needsMesa: Int = 0
+) {
+    /** Name on the screen, where the folder around it already says the version. */
+    val title get() = label.removePrefix("D3D$dx · ").removeSuffix(" · D3D$dx")
+}
+
 /** Own test programs (built from tests/dxcube.c) shipped in assets/builtin; read-only shortcuts, never stored in files/shortcuts. */
 object BuiltinTests {
     private val ARCHES = listOf(Triple("i686", "i386", "x86"), Triple("x86_64", "x86_64", "x64"), Triple("arm64ec", "arm64ec", "ARM64EC"))
-    // (api, display name, exe prefix, argument); the name gets " · <arch>" appended.
+    // To add a test, add one entry here and put <exe>-<i686|x86_64|arm64ec>.exe in assets/builtin. A variant without its exe is
+    // left out, and so is a test without any variant. The folders show the tests in this order. The shortcut name is the label with " · <arch>" appended.
     // D3D12 (vkd3d-proton, 64-bit only, so no i686 exe): the Microsoft D3D12 Multithreading sample (SquidRoom
     // scene; SquidRoom.bin and the two .cso files sit next to the exe) and vkd3d-proton's gears demo. Sources,
     // patches and build scripts: tests/dx12. Both print "DX12: Present frame=", "DX12: fps=", "DX12: PASS|FAIL".
     // Feature levels (tests/dfl, own code): D3D12 11_0-12_2 and D3D11 10_0-11_1, every level by default
     // (D3DFL_LEVEL picks one); they print "D3DFL: feature ...", "D3DFL: level ...", "D3DFL: PASS|FAIL|UNSUPPORTED|DONE".
-    private val APIS = listOf(
-        listOf("d3d8", "Cube · D3D8", "dxcube8", ""), listOf("d3d9", "Cube · D3D9", "dxcube", "d3d9"),
-        listOf("d3d10", "Cube · D3D10", "dxcube", "d3d10"), listOf("d3d11", "Cube · D3D11", "dxcube", "d3d11"),
-        listOf("d3d12", "D3D12 · SquidRoom", "d3d12-multithreading", ""), listOf("d3d12gears", "D3D12 · Gears", "vkd3d-gears", ""),
-        listOf("d3d12fl", "D3D12 · Feature levels", "d3d12fl", ""), listOf("d3d11fl", "D3D11 · Feature levels", "d3d11fl", ""),
-        listOf("d3d12tiled", "D3D12 · Reserved resources (12_0)", "d3d12-reserved-resources", ""),
-        listOf("vkd3dtiled", "D3D12 · Tiled tests (12_0)", "vkd3d-tests", "tiled"),
-        listOf("vkd3drov", "D3D12 · ROV tests (12_1)", "vkd3d-tests", "rov"),
-        listOf("vkd3dcons", "D3D12 · Conservative raster tests (12_1)", "vkd3d-tests", "conservative"),
-        listOf("fl12_0", "D3D12 · 3D island, tiled (12_0)", "fl12-3d", "12_0"),
-        listOf("fl12_1", "D3D12 · 3D glass and voxels (12_1)", "fl12-3d", "12_1"),
-        listOf("fl12_2", "D3D12 · 3D Ultimate test (12_2)", "fl12-3d", "12_2")
+    val TESTS = listOf(
+        BuiltinTest("d3d8", 8, "Cube · D3D8", "dxcube8", "", "Four turning blocks drawn with Direct3D 8, as a quick check that a picture appears."),
+        BuiltinTest("d3d8scene", 8, "D3D8 · 3D scene", "d3d8scene", "", "Checks 36 features of Direct3D 8, from fixed lighting to pixel shader 1.4. \"Known\" is a known limit of the driver."),
+        BuiltinTest("d3d9", 9, "Cube · D3D9", "dxcube", "d3d9", "Four turning blocks drawn with Direct3D 9, as a quick check that a picture appears."),
+        BuiltinTest("d3d9scene", 9, "D3D9 · 3D scene", "d3d9scene", "", "Checks 37 features of Direct3D 9, with shader models 2 and 3. \"Known\" is a known limit of the driver."),
+        BuiltinTest("d3d10", 10, "Cube · D3D10", "dxcube", "d3d10", "Four turning blocks drawn with Direct3D 10, as a quick check that a picture appears."),
+        BuiltinTest("d3d10scene", 10, "D3D10 · 3D scene", "d3d10scene", "", "Checks 46 features of Direct3D 10 and 10.1, with geometry shaders and stream output. \"Known\" is a known limit of the driver."),
+        BuiltinTest("d3d11", 11, "Cube · D3D11", "dxcube", "d3d11", "Four turning blocks drawn with Direct3D 11, as a quick check that a picture appears."),
+        BuiltinTest("d3d11scene", 11, "D3D11 · 3D scene", "d3d11scene", "", "Checks 50 features of Direct3D 11 and 11.1, with tessellation and compute shaders. \"Known\" is a known limit of the driver."),
+        BuiltinTest("d3d11fl", 11, "D3D11 · Feature levels", "d3d11fl", "", "Checks the features of Direct3D 11 levels 10_0 to 11_1, one level after the other."),
+        BuiltinTest("d3d12", 12, "D3D12 · SquidRoom", "d3d12-multithreading", "", "Microsoft's sample of a room with textures and shadows, drawn by several CPU threads."),
+        BuiltinTest("d3d12gears", 12, "D3D12 · Gears", "vkd3d-gears", "", "Three turning gears. Starts fast, so it is a good first check of Direct3D 12."),
+        BuiltinTest("d3d12fl", 12, "D3D12 · Feature levels", "d3d12fl", "", "Checks the features of Direct3D 12 levels 11_0 to 12_2, one level after the other."),
+        BuiltinTest("d3d12tiled", 12, "D3D12 · Reserved resources (12_0)", "d3d12-reserved-resources", "", "Microsoft's sample of a texture that is only partly in memory.", 27),
+        BuiltinTest("vkd3dtiled", 12, "D3D12 · Tiled tests (12_0)", "vkd3d-tests", "tiled", "vkd3d-proton's own checks of tiled resources. Shows no picture.", 27),
+        BuiltinTest("fl12_0", 12, "D3D12 · 3D island, tiled (12_0)", "fl12-3d", "12_0", "An island with one very large texture, loaded in tiles as the camera moves.", 27),
+        // Its exe is a download, see BindlessTest.shortcut.
+        BuiltinTest(BINDLESS, 12, BindlessTest.NAME, "", "", "The Sponza scene with bindless textures. An optional download.", 27),
+        BuiltinTest("vkd3drov", 12, "D3D12 · ROV tests (12_1)", "vkd3d-tests", "rov", "vkd3d-proton's own checks of rasterizer ordered views. Shows no picture.", 27),
+        BuiltinTest("vkd3dcons", 12, "D3D12 · Conservative raster tests (12_1)", "vkd3d-tests", "conservative", "vkd3d-proton's own checks of conservative rasterization. Shows no picture.", 27),
+        BuiltinTest("fl12_1", 12, "D3D12 · 3D glass and voxels (12_1)", "fl12-3d", "12_1", "Overlapping glass with rasterizer ordered views, and a knot made of voxels with conservative rasterization.", 27),
+        BuiltinTest("fl12_2", 12, "D3D12 · 3D Ultimate test (12_2)", "fl12-3d", "12_2", "Mesh shaders, ray tracing, variable rate shading and sampler feedback in one scene.")
     )
+    const val BINDLESS = "bindless"
+
+    /** The table entry of a built-in shortcut. */
+    fun test(s: Shortcut) = TESTS.first { it.api == s.id.split('-')[1] }
+
+    /** One folder per test, with its variants from [all]. Bindless is there without a variant too: its folder has the download. */
+    fun folders(all: List<Shortcut>): List<Pair<BuiltinTest, List<Shortcut>>> =
+        TESTS.map { t -> t to all.filter { test(it) === t } }.filter { (t, variants) -> variants.isNotEmpty() || t.api == BINDLESS }
+
+    /** The same folders by DirectX version. */
+    fun versions(all: List<Shortcut>) = folders(all).groupBy { it.first.dx }
+
+    /** Name of a variant inside its folder. */
+    fun variantName(s: Shortcut) = when (s.arch) { "i386" -> "32-bit"; "x86_64" -> "64-bit (x86-64)"; else -> "ARM64EC" }
+
+    private val RESULT = Regex("^\\w+: (?:PASS|FAIL) .*", RegexOption.MULTILINE)
+
+    /**
+     * "43 passed, 1 failed, 2 known, 3 not offered" from the last result line in the log of a test with several checks:
+     * "<WORD>: PASS|FAIL ... pass=43 fail=1 known=2 not_offered=3 ...". A test that hangs or loses the device prints only
+     * "<WORD>: FAIL ... reason=hang during=...": "Failed: hang during=...". Null without such a line.
+     */
+    fun checks(log: String): String? {
+        val line = RESULT.findAll(log).lastOrNull()?.value ?: return null
+        fun n(key: String) = Regex(" $key=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull()
+        val pass = n("pass"); val fail = n("fail"); val known = n("known") ?: 0; val missing = n("not_offered") ?: 0
+        if (pass == null || fail == null) return line.substringAfter(" reason=", "").ifEmpty { null }?.let { "Failed: $it" }
+        return listOfNotNull(
+            "$pass passed", "$fail failed".takeIf { fail > 0 },
+            "$known known".takeIf { known > 0 },
+            "$missing not offered".takeIf { missing > 0 }
+        ).joinToString()
+    }
+
+    /** Exit reason of a test that ran to its end and exits with 1 because of failed checks. Null when [checks] has no such number. */
+    fun finished(checks: String?): String? = Regex("(\\d+) failed").find(checks ?: "")?.groupValues?.get(1)
+        ?.let { "Finished, $it ${if (it == "1") "check" else "checks"} failed" }
+
+    /** The result of a stored session. The exit reason stays unless the checks explain it: these tests exit with 1 when a check failed. */
+    fun result(session: JSONObject): String {
+        val checks = session.optString("checks"); val reason = session.optString("reason")
+        val exit = if (session.isNull("exit")) -1 else session.optInt("exit", -1)
+        val explained = !session.optBoolean("deviceLost") && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true))
+        return if (checks.isEmpty()) reason else if (explained) checks else "$checks. $reason"
+    }
 
     fun isBuiltin(s: Shortcut) = s.id.startsWith("builtin-")
     private fun dir(ctx: Context) = File(ctx.filesDir, "games/builtin")
@@ -488,18 +568,19 @@ object BuiltinTests {
         } catch (_: Exception) {}
     }
 
-    fun list(ctx: Context): List<Shortcut> = APIS.flatMap { (api, label, exe, arg) ->
+    fun list(ctx: Context): List<Shortcut> =
+        (inDir(dir(ctx)) + listOfNotNull(BindlessTest.shortcut(ctx))).map { withChoices(ctx, it) }
+
+    /** Every variant whose exe is in [dir]. */
+    fun inDir(dir: File): List<Shortcut> = TESTS.flatMap { t ->
         ARCHES.mapNotNull { (file, arch, short) ->
-            val f = File(dir(ctx), "$exe-$file.exe")
+            val f = File(dir, "${t.exe}-$file.exe")
             if (!f.isFile) null else Shortcut(
-                id = "builtin-$api-$file", name = "$label · $short", exe = f.path, args = arg,
+                id = "builtin-${t.api}-$file", name = "${t.label} · $short", exe = f.path, args = t.arg,
                 arch = arch, icon = "res:ic_directx_cube", created = 0
             )
         }
-    }.plus(listOfNotNull(BindlessTest.shortcut(ctx))).map { withChoices(ctx, it) }
-
-    /** These use what PanVK has since Mesa 27 (feature levels 12_0 and 12_1). */
-    private val NEEDS_MESA_27 = setOf("d3d12tiled", "vkd3dtiled", "vkd3drov", "vkd3dcons", "fl12_0", "fl12_1", "bindless")
+    }
 
     private fun choices(ctx: Context) = ctx.getSharedPreferences("builtin_choices", Context.MODE_PRIVATE)
 
@@ -514,7 +595,7 @@ object BuiltinTests {
     private fun withChoices(ctx: Context, s: Shortcut): Shortcut {
         val saved = try { choices(ctx).getString(s.id, null)?.let { ShortcutStore.fromJson(JSONObject(it).put("id", s.id).put("exe", s.exe)) } } catch (_: Exception) { null }
         return s.copy(driver = saved?.driver ?: "", components = saved?.components ?: emptyMap(),
-            needsMesa = if (s.id.split('-')[1] in NEEDS_MESA_27) 27 else 0)
+            needsMesa = test(s).needsMesa)
     }
 
     /** Text when [driver] is too old for the built-in test [s], else null. */

@@ -101,6 +101,22 @@ class ComponentManagerTest {
         assertEquals(ComponentStatus.Installed, ContentManager.stateFor(entry, foreign + content(own)).status)
     }
 
+    @Test fun anOlderBundledVersionReplacesOursButNoChoice() {
+        val entry = ContentManager.CATALOG.first { it.type == "DXVK" }
+        val newer = content("3.2.1-1-arm64ec")
+        assertTrue(ContentManager.isNewer(newer.versionName, own))
+        assertEquals(ComponentStatus.UpdateAvailable, ContentManager.stateFor(entry, listOf(newer)).status)
+        val bundled = content(own); val all = listOf(newer, bundled); val choice = mapOf("DXVK" to newer.versionName)
+        assertEquals(ComponentStatus.Installed, ContentManager.stateFor(entry, all).status)
+        // Nobody chose the newer one: it goes, and the bundled one is used.
+        assertEquals(bundled, ComponentChoice.pick("DXVK", emptyMap(), emptyMap(), all).content)
+        assertEquals(listOf(newer), ContentManager.superseded(listOf(newer), bundled, ""))
+        // Chosen for all games or for one game: it stays and is used.
+        assertEquals(newer, ComponentChoice.pick("DXVK", emptyMap(), choice, all).content)
+        assertEquals(newer, ComponentChoice.pick("DXVK", choice, emptyMap(), all).content)
+        assertEquals(emptyList<InstalledContent>(), ContentManager.superseded(listOf(newer), bundled, "", setOf(newer.versionName)))
+    }
+
     @Test fun namesWhoUsesAVersion() {
         val games = listOf(game("A", mapOf("DXVK" to "1")), game("B", mapOf("VKD3D" to "1")), game("C", driver = "d1"))
         assertEquals(listOf("A"), ComponentChoice.usedBy("1", "DXVK", emptyMap(), games))

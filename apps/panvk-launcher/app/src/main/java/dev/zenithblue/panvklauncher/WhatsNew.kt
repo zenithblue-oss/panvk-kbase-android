@@ -23,11 +23,13 @@ object WhatsNew {
     val added = listOf(
         "Choose the versions of DXVK, vkd3d-proton, FEX, Box64 and Proton, for all games or for one game. Download other versions in Components",
         "Damaged Windows files can be repaired, or made new. Your saves are kept",
-        "Newer DXVK 3.2.1, FEX 2611.1 and Box64 0.4.5-2",
+        "Newer FEX 2611.1 and Box64 0.4.5-2",
         "New touch controls: edit, import and export layouts, for all games or for one game",
         "Changed how the picture reaches the screen, to prevent shifted lines on some phones",
         "A new menu beside the game, and vibration of the phone for game rumble",
         "Newer Mesa PanVK 27.0.0-devel driver",
+        "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
+        "New 3D tests for Direct3D 8, 9, 10 and 11, and folders for the built-in tests",
         "More built-in tests for Direct3D 12 feature levels 12_0, 12_1 and 12_2",
     )
     val fixed = listOf(
@@ -36,7 +38,7 @@ object WhatsNew {
         "Clicks and keys were lost in some games",
         "The picture went black when Android opened the game screen again, for example after a font size change",
         "Deleting a Wine folder in the Files app could also delete files in Download",
-        "Games should now start on Pixel phones with a Mali-G715 and Android 17, where PanPlay found no usable Vulkan driver",
+        "Games should now start on Pixel phones with a Mali-G715, where PanPlay found no usable Vulkan driver",
     )
 
     private const val KEY = "changelog_seen"
