@@ -31,10 +31,19 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class StoreDownloadService : Service() {
     companion object {
-        private const val CHANNEL = "games"
+        internal const val CHANNEL = "games"
         private const val ID = 1
         private const val ENDED = 2
+        // Extras: the key of a download, or "" for all.
         private const val PAUSE = "pause"
+        private const val GO_ON = "continue"
+
+        private fun manager(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
+
+        fun channel(ctx: Context) = manager(ctx).createNotificationChannel(NotificationChannel(CHANNEL, "Game downloads", NotificationManager.IMPORTANCE_LOW))
+
+        /** The files of a stopped download are gone: nothing to continue. */
+        fun forgetEnded(ctx: Context) = manager(ctx).cancel(ENDED)
 
         /** After the start of a download: without one the service ends at once. */
         fun start(ctx: Context) {
@@ -47,16 +56,24 @@ class StoreDownloadService : Service() {
     private var follow: Job? = null
     private var wake: PowerManager.WakeLock? = null
     private var last = 0
-    private val manager get() = getSystemService(NotificationManager::class.java)
+    /** Key of the download that was paused in the notification: it stays there, to be continued. */
+    private var paused: String? = null
+    private var pausedAll = false
+    private val manager get() = manager(this)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val queue = StoreInstall.queue(this)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Game downloads", NotificationManager.IMPORTANCE_LOW))
+        channel(this)
+        intent?.getStringExtra(GO_ON)?.let { if (it.isEmpty()) queue.resumeAll() else queue.resume(it) }
         startForeground(ID, notification(queue))
         manager.cancel(ENDED)
-        intent?.getStringExtra(PAUSE)?.let(queue::pause)
+        intent?.getStringExtra(PAUSE)?.let {
+            paused = it.ifEmpty { queue.running?.key }
+            pausedAll = it.isEmpty()
+            if (pausedAll) queue.pauseAll() else queue.pause(it)
+        }
         last = startId
         if (follow?.isActive != true) follow = scope.launch {
             // No time limit: a large game can take hours, and onDestroy always releases it.
@@ -70,7 +87,7 @@ class StoreDownloadService : Service() {
                 withTimeoutOrNull(1000) { snapshotFlow { queue.running?.key }.first { it != key } }
             }
             // Ended by itself, maybe while nobody looked.
-            queue.find(key)?.takeIf { it.state != LoadState.PAUSED || it.reason.isNotEmpty() }?.let { manager.notify(ENDED, ended(it)) }
+            queue.find(key)?.takeIf { it.state != LoadState.PAUSED || it.reason.isNotEmpty() || it.key == paused }?.let { manager.notify(ENDED, ended(it)) }
             stopSelf(last) // not if the next download has already asked for the service
         }
         return START_NOT_STICKY
@@ -88,22 +105,34 @@ class StoreDownloadService : Service() {
 
     private fun action(text: String, intent: PendingIntent) = Notification.Action.Builder(null as Icon?, text, intent).build()
 
+    /** [what]: [PAUSE] or [GO_ON]. */
+    private fun action(text: String, code: Int, what: String, key: String) = action(text, PendingIntent.getForegroundService(
+        this, code, Intent(this, StoreDownloadService::class.java).putExtra(what, key), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    ))
+
     private fun notification(queue: DownloadQueue): Notification {
-        val b = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download).setContentIntent(open()).setOngoing(true).setOnlyAlertOnce(true)
+        val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentIntent(open()).setOngoing(true).setOnlyAlertOnce(true)
         val d = queue.running ?: return b.setContentTitle("Game downloads").build()
         val p = queue.progress
         val waiting = queue.all.count { it.state == LoadState.WAITING }
-        if (waiting > 0) b.setSubText("$waiting waiting")
-        val pause = Intent(this, StoreDownloadService::class.java).putExtra(PAUSE, d.key)
+        val lines = loadLines(d, p, waiting)
+        // Android shows three buttons at most. After "Pause this" the next game starts.
+        b.addAction(action(if (waiting > 0) "Pause this" else "Pause", 2, PAUSE, d.key))
+        if (waiting > 0) b.addAction(action("Pause all", 4, PAUSE, ""))
         return b.setContentTitle(d.game.title)
-            .setContentText(listOf(loadText(d, p), loadFacts(d, p)).filter { it.isNotEmpty() }.joinToString(", "))
+            .setSubText(StoreBrand.of(d.store)?.title)
+            .setContentText(lines.joinToString(", ")).setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n")))
             .setProgress(100, ((p?.part ?: 0f) * 100).toInt(), p?.part == null)
-            .addAction(action("Pause", PendingIntent.getForegroundService(this, 2, pause, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)))
             .addAction(action("Stop", open(d.key))) // the page asks first
             .build()
     }
 
-    private fun ended(d: Download): Notification = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download_done)
-        .setContentTitle(d.game.title).setContentText("${loadText(d, null)}. ${d.reason}".trim()).setStyle(Notification.BigTextStyle().bigText("${loadText(d, null)}. ${d.reason}".trim()))
-        .setContentIntent(open()).setAutoCancel(true).build()
+    private fun ended(d: Download): Notification {
+        val text = "${loadText(d, null)}. ${d.reason}".trim()
+        val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(d.game.title).setSubText(StoreBrand.of(d.store)?.title)
+            .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open()).setAutoCancel(true)
+        if (d.state == LoadState.DONE) return b.build()
+        val all = pausedAll && d.key == paused
+        return b.addAction(action(if (all) "Continue all" else goOnText(d), 3, GO_ON, if (all) "" else d.key)).addAction(action("Stop", open(d.key))).build()
+    }
 }

@@ -84,6 +84,12 @@ class MainActivity : ComponentActivity() {
         DownloadsView.fromIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Android's question about notifications comes with the first channel: here, not over a game and not in a start by adb.
+        if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true) GameService.channel(this)
+    }
+
     private fun startGameLoop(i: Intent) {
         GameLoop.start(this, i)
         setContent { PanvkTheme(mode = "dark", dynamic = false) { GameLoopScreen() } }
@@ -478,7 +484,7 @@ fun LauncherApp(
                 }
                 UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show() } }
                 // Game returned (exit, crash or driver failure): collect every log and show the Session logs screen.
-                if (!gaming && !refused && !ContainerProblem.open) try { // not over the dialog
+                if (!gaming && !refused && !ContainerProblem.open && !GameService.swiped) try { // not over the dialog
                     val dir = SessionLogs.collect(context, sc, exePath, startMs, launcherLog.toString(), launched)
                     mainHandler.post { SessionLogsActivity.open(context, dir.name) }
                 } catch (t: Throwable) {
@@ -496,6 +502,7 @@ fun LauncherApp(
     fun startExplorer() {
         isWineRunning = true
         runningName = "Wine Explorer"
+        GameSession.set(null, "Wine Explorer")
         scope.launch(Dispatchers.IO) {
             try {
                 ContainerManager.runExplorer(context) { line ->

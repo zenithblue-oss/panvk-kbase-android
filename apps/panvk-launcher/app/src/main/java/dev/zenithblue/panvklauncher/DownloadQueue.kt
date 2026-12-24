@@ -257,6 +257,11 @@ internal fun loadFacts(d: Download, p: LoadProgress?): String {
     return if (r == null || r.part == null || r.speed <= 0) size else "$size, ${mib(r.speed)}/s, ${timeText((total - done) / r.speed)} left"
 }
 
+/** For the notification, the most important first. [waiting]: number of games after this one. */
+internal fun loadLines(d: Download, p: LoadProgress?, waiting: Int): List<String> = listOf(
+    loadText(d, p), loadFacts(d, p), when (waiting) { 0 -> ""; 1 -> "1 more game waits"; else -> "$waiting more games wait" }
+).filter { it.isNotEmpty() }
+
 internal fun timeText(seconds: Long): String = when {
     seconds < 60 -> "less than a minute"
     seconds < 3600 -> "${seconds / 60} min"

@@ -28,6 +28,9 @@
   (x86, x64, ARM64EC) and the last result of each.
 - **vkd3d-proton 3.0.1-452-2:** the same commit as before (22307558). The ARM64EC build uses coherent memory for readback heaps, so
   that a program does not read old data from the CPU cache.
+- **Running game:** a notification shows the game, its running time, the container, the graphics driver and the DirectX versions, with
+  "Return to game" and "Stop game". It also keeps the game alive in the background. Swiping PanPlay away stops the game.
+- **Backup:** logs and session reports are no longer part of Android's backup.
 - Fixed: games with the Xbox pad layout sometimes hung at the start and never appeared.
 - Fixed: clicks and keys that did not reach games with raw input or a clipped cursor.
 - Fixed: a black picture after Android recreated the game screen.

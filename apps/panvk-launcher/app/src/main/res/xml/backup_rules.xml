@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logs and session reports stay on the device. Everything else is in the backup as before. Same list in backup_rules_old.xml, for Android 11 and older. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="logs" />
+        <exclude domain="file" path="gfx-logs" />
+        <exclude domain="file" path="sessions" />
+        <exclude domain="file" path="gameloop" />
+        <exclude domain="file" path="xserver.log" />
+        <exclude domain="file" path="xdump.txt" />
+        <exclude domain="external" path="gameloop" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="logs" />
+        <exclude domain="file" path="gfx-logs" />
+        <exclude domain="file" path="sessions" />
+        <exclude domain="file" path="gameloop" />
+        <exclude domain="file" path="xserver.log" />
+        <exclude domain="file" path="xdump.txt" />
+        <exclude domain="external" path="gameloop" />
+    </device-transfer>
+</data-extraction-rules>

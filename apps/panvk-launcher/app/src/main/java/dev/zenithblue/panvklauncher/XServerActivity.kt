@@ -102,6 +102,7 @@ class XServerActivity : ComponentActivity() {
     private var xView: XServerView? = null
     private var overlay: TouchOverlayView? = null
     private var menuOpen by mutableStateOf(false)
+    private var askStop by mutableStateOf(false) // the question in the menu
     private var keyboardWanted = false // shown when the menu has given the window focus back
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -141,6 +142,7 @@ class XServerActivity : ComponentActivity() {
                         onControlsChanged = { overlay.reload() },
                         onEditLayout = { menuOpen = false; editLayout() },
                         onKeyboard = { menuOpen = false; pad.requestFocus(); keyboardWanted = true },
+                        askStop = askStop, onAskStop = { askStop = it },
                         onStop = { stopGame() },
                         onDismiss = { menuOpen = false; pad.requestFocus() }
                     )
@@ -160,9 +162,25 @@ class XServerActivity : ComponentActivity() {
         BuiltinXServer.attach(this)
         current = java.lang.ref.WeakReference(this)
         hideSystemBars()
+        stopFromNotification(intent)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        stopFromNotification(intent)
+    }
+
+    /** Once per intent: Android gives the same one again to a new activity. */
+    private fun stopFromNotification(intent: android.content.Intent) {
+        if (!intent.getBooleanExtra(STOP, false)) return
+        intent.removeExtra(STOP)
+        openMenu()
+        askStop = true
     }
 
     companion object {
+        /** Extra: ask whether to stop the game. */
+        const val STOP = "stop"
         @Volatile private var current: java.lang.ref.WeakReference<XServerActivity>? = null
 
         /** Game loop only: what a change of the system font does while a game runs. */
@@ -300,7 +318,7 @@ class XServerActivity : ComponentActivity() {
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsChanged: () -> Unit, onEditLayout: () -> Unit, onKeyboard: () -> Unit, onStop: () -> Unit, onDismiss: () -> Unit) {
+private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsChanged: () -> Unit, onEditLayout: () -> Unit, onKeyboard: () -> Unit, askStop: Boolean, onAskStop: (Boolean) -> Unit, onStop: () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val id = GameSession.shortcutId
     var rev by remember { mutableStateOf(0) }
@@ -327,9 +345,9 @@ private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsCha
 
     if (editing && id != null) {
         GameControllerEditor(id, GameSession.name, GameSession.exePath) { editing = false; reload() }
+        if (askStop) StopGameDialog({ onAskStop(false) }, onStop)
         return
     }
-    var confirmStop by remember { mutableStateOf(false) }
     var customFps by remember { mutableStateOf(false) }
     fun setFps(n: Int) {
         fps = n
@@ -387,7 +405,7 @@ private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsCha
                         MenuTile(if (hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (hidden) "Show" else "Hide", { onHide(!hidden) }, Modifier.weight(1f), desc = if (hidden) "Show touch controls" else "Hide touch controls")
                         MenuTile(Icons.Rounded.Edit, "Edit", onEditLayout, Modifier.weight(1f), desc = "Edit touch layout")
                         MenuTile(Icons.Rounded.Keyboard, "Keyboard", onKeyboard, Modifier.weight(1f), desc = "Show keyboard")
-                        MenuTile(Icons.Rounded.Stop, "Stop", { confirmStop = true }, Modifier.weight(1f), content = cs.error, desc = "Stop game")
+                        MenuTile(Icons.Rounded.Stop, "Stop", { onAskStop(true) }, Modifier.weight(1f), content = cs.error, desc = "Stop game")
                     }
 
                     MenuTitle(if (id != null) "Touch controls" else "Touch controls for all games")
@@ -428,19 +446,23 @@ private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsCha
             }
         }
         if (customFps) FpsCustomDialog(fps, ::setFps) { customFps = false }
-        if (confirmStop) {
-            AlertDialog(
-                onDismissRequest = { confirmStop = false },
-                icon = { Icon(Icons.Rounded.Stop, contentDescription = null, tint = cs.error) },
-                title = { Text("Stop ${GameSession.name}?") },
-                text = { Text("Unsaved progress is lost.") },
-                confirmButton = {
-                    TextButton(onClick = { confirmStop = false; onStop() }, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text("Stop game") }
-                },
-                dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Cancel") } }
-            )
-        }
+        if (askStop) StopGameDialog({ onAskStop(false) }, onStop)
     }
+}
+
+@Composable
+private fun StopGameDialog(onDismiss: () -> Unit, onStop: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Stop, contentDescription = null, tint = cs.error) },
+        title = { Text("Stop ${GameSession.name}?") },
+        text = { Text("Unsaved progress is lost.") },
+        confirmButton = {
+            TextButton(onClick = { onDismiss(); onStop() }, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text("Stop game") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

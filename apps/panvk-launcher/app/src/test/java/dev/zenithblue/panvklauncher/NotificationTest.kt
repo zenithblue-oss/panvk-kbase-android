@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+package dev.zenithblue.panvklauncher
+
+import android.app.NotificationManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NotificationTest {
+    @Test fun gameDetails() {
+        val used = mapOf("Proton" to "11.0-2-arm64ec", "DXVK" to "3.1.1-5", "VKD3D" to "3.0.1", "FEXCore" to "2611.1")
+        fun lines(api: String) = gameLines(used, "Mesa PanVK — 27.0.0", api)
+        val rest = listOf("Container: Proton v11.0-2-arm64ec", "Graphics driver: Mesa PanVK — 27.0.0")
+        assertEquals(listOf("DXVK v3.1.1-5, vkd3d-proton v3.0.1") + rest, lines(RenderApi.AUTO))
+        assertEquals(listOf("DXVK v3.1.1-5") + rest, lines(RenderApi.DXVK))
+        assertEquals(listOf("vkd3d-proton v3.0.1") + rest, lines(RenderApi.VKD3D))
+        assertEquals("the game uses neither", rest, lines(RenderApi.VULKAN))
+        assertEquals("switched off, missing or not known", emptyList<String>(), gameLines(mapOf("Proton" to "none", "DXVK" to "none"), "", RenderApi.AUTO))
+    }
+
+    @Test fun gameStartNeverOpensAndroidsQuestion() {
+        assertTrue("new installation", wouldAsk(33, enabled = false, channels = 0))
+        assertFalse("already asked", wouldAsk(36, enabled = false, channels = 1))
+        assertFalse("allowed", wouldAsk(36, enabled = true, channels = 0))
+        assertFalse("Android 12 does not ask", wouldAsk(32, enabled = false, channels = 0))
+    }
+
+    @Test fun blockedNotifications() {
+        assertTrue("for the app", notificationsBlocked(false, NotificationManager.IMPORTANCE_LOW))
+        assertTrue("for the downloads", notificationsBlocked(true, NotificationManager.IMPORTANCE_NONE))
+        assertFalse(notificationsBlocked(true, NotificationManager.IMPORTANCE_LOW))
+        assertFalse("before the first download", notificationsBlocked(true, null))
+    }
+}
