@@ -29,6 +29,8 @@ data class Shortcut(
     val audio: String = "", // "" = launcher default, else GameAudio.PULSE | ALSA | OFF
     val renderApi: String = RenderApi.AUTO, // RenderApi.AUTO | DXVK | VKD3D | WINED3D | OPENGL | VULKAN | CNC
     val present: String = "", // "" = global present path, else DisplayServer.PRESENT_DEFAULT | PRESENT_EGL
+    val gpu: String = "", // "" = the global setting, else the GPU that the game is told: ShownGpu.cardOptions
+    val gpuMemory: String = "", // "" = the global setting, else its memory: ShownGpu.memoryOptions
     val lastApi: String = "", // API the last run actually used (RenderApi.used), shown on the page Graphics of the game
     val components: Map<String, String> = emptyMap(), // component type -> version or ComponentChoice.OWN; absent = the global choice
     val needsMesa: Int = 0, // built-in tests only, never stored: first Mesa version whose driver can pass
@@ -50,6 +52,8 @@ data class LaunchOptions(
     val audio: String = "",
     val renderApi: String = RenderApi.AUTO,
     val present: String = "",
+    val gpu: String = "",
+    val gpuMemory: String = "",
     val gameId: String = "", // shortcut id: per-game MangoHud settings
     val components: Map<String, String> = emptyMap(), // see Shortcut.components
     val signIn: Boolean = true // false: start a game of Epic without its sign-in, or one of Steam without Steam
@@ -154,6 +158,7 @@ object ShortcutStore {
         put("env", JSONObject(s.env)); put("arch", s.arch); put("resolution", s.resolution)
         put("driver", s.driver); put("fex", s.fex); put("fpsLimit", s.fpsLimit); put("audio", s.audio); put("renderApi", s.renderApi); put("present", s.present);put("lastApi", s.lastApi); put("icon", s.icon); put("created", s.created)
         put("lastPlayed", s.lastPlayed); put("playSec", s.playSec); put("hudV", 1)
+        put("gpu", s.gpu); put("gpuMemory", s.gpuMemory)
         if (s.components.isEmpty()) remove("components") else put("components", JSONObject(s.components))
         if (s.store.isEmpty()) { remove("store"); remove("storeId") } else { put("store", s.store); put("storeId", s.storeId) }
     }
@@ -171,6 +176,7 @@ object ShortcutStore {
             arch = j.optString("arch", "auto"), resolution = j.optString("resolution", ""),
             driver = j.optString("driver", ""), fex = j.optString("fex", ""), fpsLimit = j.optInt("fpsLimit", 0).takeIf { it in 1..1000 } ?: 0,
             audio = j.optString("audio", "").takeIf { a -> GameAudio.drivers.any { it.first == a } } ?: "", renderApi = RenderApi.norm(j.optString("renderApi", RenderApi.AUTO)), present = j.optString("present", ""), lastApi = j.optString("lastApi", ""),
+            gpu = ShownGpu.norm(ShownGpu.cardOptions, j.optString("gpu", "")), gpuMemory = ShownGpu.norm(ShownGpu.memoryOptions, j.optString("gpuMemory", "")),
             components = strings(j.optJSONObject("components")).filterValues { it.isNotEmpty() },
             icon = j.optString("icon", "auto"),
             created = j.optLong("created", 0), lastPlayed = j.optLong("lastPlayed", 0), playSec = j.optLong("playSec", 0),
@@ -281,7 +287,7 @@ object ShortcutStore {
 
     fun launchOptions(ctx: Context, s: Shortcut) = LaunchOptions(
         args = splitArgs(s.args), env = s.env, driverId = s.driver, fexMode = Box64Presets.modeFor(s), fpsLimit = s.fpsLimit,
-        audio = s.audio, renderApi = RenderApi.norm(s.renderApi), present = s.present, gameId = s.id, components = s.components
+        audio = s.audio, renderApi = RenderApi.norm(s.renderApi), present = s.present, gpu = s.gpu, gpuMemory = s.gpuMemory, gameId = s.id, components = s.components
     )
 
     /** Whitespace split honouring "double quotes". */

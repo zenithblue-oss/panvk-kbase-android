@@ -1079,6 +1079,7 @@ fun LauncherApp(
         "layouts" -> remember { TouchLayouts.options(context, null).toMap()[TouchLayouts.assignment(context, null)] }?.let { "For all games: $it" }
         "configs" -> remember { ControllerLibrary.user(context).size }.let { if (it == 0) "Templates only" else "$it of your own" }
         "display" -> displayRev.let { DisplayServer.describe(context) }.removePrefix("Display: ").replaceFirstChar { it.uppercase() }
+        "gpu" -> ShownGpu.choice(ShownGpu.card(context), ShownGpu.memory(context)).text
         "direct3d" -> "DXVK ${if (isDxvkEnabled) "on" else "off"}, vkd3d-proton ${if (isVkd3dEnabled) "on" else "off"}"
         "hud" -> if (DxvkHud.enabled(context)) "On: ${DxvkHud.params(context)}" else "Off"
         "mangohud" -> mango.let { if (MangoHudSettings.effective(context, null).enabled) "On" else "Off" } // read again when its page closes
@@ -1210,6 +1211,7 @@ fun LauncherApp(
                     },
                     onOpenScreen = { openScreen() }
                 )
+                "gpu" -> ShownGpuSettings()
                 "direct3d" -> Direct3dSettings(isDxvkEnabled, { toggleDxvk(it) }, isVkd3dEnabled, { toggleVkd3d(it) })
                 "hud" -> DxvkHudSettings()
                 "environment" -> WineEnvironment(isContainerSetup, isSettingUp, isWineRunning, running, installedComponents, selectedDriver, onStop = { stopWine() })

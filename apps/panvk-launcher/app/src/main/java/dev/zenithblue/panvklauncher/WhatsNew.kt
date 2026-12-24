@@ -31,6 +31,7 @@ object WhatsNew {
         "A new menu beside the game, with an FPS limit that works at once, and vibration of the phone for game rumble",
         "Comes with the driver Mesa PanVK 27.0.0-devel (git-fd636af89c)",
         "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
+        "Games are told that the graphics card is a GeForce GT 1030 with 2 GB, so that they do not choose settings that are too high. Change it in Settings, Graphics, or for one game",
         "Render API Auto now picks OpenGL for Ren'Py games",
         "Search and a list view on the Games page",
         "A clean page for each game with Play and its statistics. The settings of the game are on pages of their own",

@@ -1469,15 +1469,13 @@ object ContainerManager {
         val unity = exeFile.parentFile?.list()?.any { it.equals("UnityPlayer.dll", true) } == true
         // Fallout 4 gets the same cap (it sizes its texture budget from DXGI too) plus 2 shader compiler threads.
         val fo4 = exeFile.name.lowercase() in FO4_EXES
-        val opts = if ((unity || fo4) && opts?.env?.containsKey("DXVK_CONFIG") != true) (opts ?: LaunchOptions()).let {
-            it.copy(env = it.env + ("DXVK_CONFIG" to "dxvk.trackPipelineLifetime = False; dxgi.maxDeviceMemory = 2048; dxgi.maxSharedMemory = 1024" +
-                (if (fo4) "; dxvk.numCompilerThreads = 2" else "")))
-        } else opts
+        val cap = (unity || fo4) && opts?.env?.containsKey("DXVK_CONFIG") != true
+        val opts = withShownGpu(ctx, opts ?: LaunchOptions(), exeFile, gl && api != RenderApi.WINED3D, if (cap) 2048 else null,
+            if (cap && fo4) listOf("dxvk.numCompilerThreads = 2") else emptyList(), onLine)
         // AoE2 (age2_x2 / empires2): the intro-video startup path ends in "undetectable problem in loading the specified
         // device driver" under Wine; its own "nostartup" switch skips it and the menu + games run.
         val aoe = exeFile.name.lowercase() in setOf("age2_x2.exe", "empires2.exe", "age2_x1.exe")
-        val opts2 = if (aoe && opts?.args?.contains("nostartup") != true) (opts ?: LaunchOptions()).let { it.copy(args = it.args + "nostartup") } else opts
-        val o = opts2 ?: LaunchOptions()
+        val o = if (aoe && "nostartup" !in opts.args) opts.copy(args = opts.args + "nostartup") else opts
         // Burnout Paradise compiles its HLSL at runtime through d3dx9_37 -> d3dcompiler_43. Proton 11.0-2's bundled
         // vkd3d-shader 1.18 emits SM3 bytecode that renders the world black/garbage (same bytecode is wrong on desktop
         // RADV too); Wine 11.19's compiler (bundled in deps/x86) gives correct shaders.
@@ -1495,7 +1493,7 @@ object ContainerManager {
         // Appended in env(), after syncComponents: reading defaultDllOverrides here on a fresh install (dxvk_enabled
         // not yet set) dropped d3d9=n, so wined3d loaded and crashed on first launch (NFS MW, G925/G720).
         val glEnv = if (gl && mesa != null) mapOf(GL_LIB_KEY to File(mesa.dir, "lib").absolutePath) else emptyMap()
-        val args = (opts2?.args ?: emptyList()).let { a ->
+        val args = o.args.let { a ->
             if (a.any { it.startsWith("--rendering-driver") }) a else a + RenderApi.godotArgs(api, det)
         }
         launchOpts.set(o.copy(env = o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
@@ -1511,6 +1509,17 @@ object ContainerManager {
             val runLog = try { lastRun?.logFile?.takeIf { it.lastModified() >= t0 - 5000 }?.readText() ?: "" } catch (_: Exception) { "" }
             lastUsedApi = RenderApi.used(logs, runLog, gl, ddraw != null)
         }
+    }
+
+    /** [o] with the variables for "GPU shown to games", see [ShownGpu.env]. [exe]: what starts; for a game that starts through Steam its own program counts. */
+    private fun withShownGpu(ctx: Context, o: LaunchOptions, exe: File?, gl: Boolean, capMb: Int?, more: List<String>, onLine: (String) -> Unit): LaunchOptions {
+        val choice = ShownGpu.choice(ctx, o)
+        val game = if (exe != null && o.gameId.isNotEmpty() && SteamClient.isSteam(exe.path))
+            ShortcutStore.find(ctx, o.gameId)?.let { File(ShortcutStore.resolveExe(ctx, it.exe, it.components)) } ?: exe else exe
+        val conf = ShownGpu.conf(game?.parentFile, o.env["DXVK_CONFIG_FILE"].orEmpty(), File(prefixDir(ctx), ".wine/dosdevices"))
+        val add = ShownGpu.env(choice, o.env, conf, game?.let { ShownGpu.exes(it) } ?: emptyList(), gl, capMb, more)
+        if (choice.card != null || choice.gb != null) onLine("GPU shown to the game: ${choice.text}")
+        return o.copy(env = o.env + add)
     }
 
     private val FO4_EXES = setOf("fallout4.exe", "fallout4launcher.exe")
@@ -1605,7 +1614,12 @@ object ContainerManager {
     }
 
     fun runExplorer(ctx: Context, onLine: (String) -> Unit = {}): Int {
-        return run(ctx, listOf("explorer", "/desktop=shell,1280x720"), onLine = onLine, graphics = true)
+        launchOpts.set(withShownGpu(ctx, LaunchOptions(), null, false, null, emptyList(), onLine))
+        try {
+            return run(ctx, listOf("explorer", "/desktop=shell,1280x720"), onLine = onLine, graphics = true)
+        } finally {
+            launchOpts.remove()
+        }
     }
 
     /** .reg header check: "Windows Registry Editor Version 5.00" (UTF-16LE or UTF-8, optional BOM) or "REGEDIT4". */
