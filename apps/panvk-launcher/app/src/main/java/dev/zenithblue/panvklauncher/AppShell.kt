@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.History
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 enum class AppTab(val title: String, val icon: ImageVector) {
     Games("Games", Icons.Rounded.SportsEsports),
@@ -100,7 +102,8 @@ fun AppShell(
                             selected = tab == t,
                             onClick = { onTab(t) },
                             icon = { Icon(t.icon, contentDescription = null) },
-                            label = { Text(t.title) }
+                            // Five tabs: "Components" is wider than its place on a phone, so it gets smaller instead of a second line.
+                            label = { Text(t.title, maxLines = 1, autoSize = TextAutoSize.StepBased(5.sp, MaterialTheme.typography.labelMedium.fontSize)) }
                         )
                     }
                 }
