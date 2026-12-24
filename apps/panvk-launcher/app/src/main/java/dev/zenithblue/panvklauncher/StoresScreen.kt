@@ -34,7 +34,7 @@ fun storesEnabled(ctx: Context): Boolean =
 /** Full-screen page: sign in to a store, install, continue, check and uninstall games. A game is played from the Games tab. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StoresPage(onDismiss: () -> Unit) {
+fun StoresPage(steam: @Composable () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val task = StoreInstall.task
@@ -89,6 +89,7 @@ fun StoresPage(onDismiss: () -> Unit) {
             }) { pad ->
                 val rest = owned.orEmpty().filter { o -> local.none { it.id == o.id } }
                 PageList(Modifier.padding(pad)) {
+                    item { steam() }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             StoreApi.ALL.forEach { s -> FilterChip(selected = store.id == s.id, onClick = { store = s }, label = { Text(s.label) }) }

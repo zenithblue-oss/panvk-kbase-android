@@ -204,7 +204,7 @@ object HttpLoad {
         for (hop in 0..5) {
             if (onlyHttps && at.protocol != "https") throw SecurityException("Not an https address: $at")
             // Many files on GitHub have no checksum, so the address is their only protection.
-            if (onlyHttps && url.host == "github.com" && !isGitHub(at)) throw UserMessage("The download led to another website (${at.host}), so it was refused.")
+            if (onlyHttps && (url.host == "github.com" && !isGitHub(at) || SteamClient.isValve(url) && !SteamClient.isValve(at))) throw UserMessage("The download led to another website (${at.host}), so it was refused.")
             val c = at.openConnection() as HttpURLConnection
             open.set(c)
             try {
@@ -239,7 +239,7 @@ object HttpLoad {
                 } else {
                     val e = "HTTP error $code: ${c.responseMessage}"
                     throw if (code >= 500 || code == 408 || code == 429) IOException(e)
-                    else UserMessage("GitHub did not send the file. Try again later. ($e)")
+                    else UserMessage("${if (isGitHub(url)) "GitHub" else url.host} did not send the file. Try again later. ($e)")
                 }
                 if (total > MAX) throw SecurityException("larger than ${mib(MAX)}")
                 if (part.length() != have) throw PartGone()
