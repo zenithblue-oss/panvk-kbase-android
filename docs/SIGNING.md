@@ -1,21 +1,21 @@
 # Signing the release APKs
 
-PanPlay 1.3.1 and PanProbe 1.3.2 (build 122i) are built as **unsigned release APKs** and signed only by the holder of the release key.
+PanPlay 1.4.0 and PanProbe 1.4.0 are built as **unsigned release APKs** and signed only by the holder of the release key.
 The key never enters this repo or the build output. Android installs an update only when the new APK is signed with
 the same certificate as the installed one. The shipped 1.2.x releases use the certificate with SHA-256
-`8b10fde8c12eff4a29e99ae669ba88854e6003178d9c3ec299254fe87c76f3bf` ([RELEASE.md](RELEASE.md)), so 1.3.1/1.3.2 must be
+`8b10fde8c12eff4a29e99ae669ba88854e6003178d9c3ec299254fe87c76f3bf` ([RELEASE.md](RELEASE.md)), so 1.4.0 must be
 signed with that key. An APK signed with another key installs only after an uninstall, which deletes the app's data
 (PanPlay: containers and games).
 
 ## Inputs
 
-`/var/tmp/panvk/release-122i/` (build 122i driver, `Mesa 26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)`):
+`/var/tmp/panvk/release-1.4.0/`:
 
 | file | package | version |
 |---|---|---|
-| `PanPlay-1.3.1-unsigned.apk` | `dev.zenithblue.panvklauncher` | 1.3.1, versionCode 45 |
-| `PanProbe-1.3.2-unsigned.apk` | `dev.zenithblue.panvktest` | 1.3.2, versionCode 21 |
-| `Mesa-PanVK-Android-v26.3.1-795ca7ff.adpkg.zip` | driver package (not signed) | |
+| `PanPlay-1.4.0-unsigned.apk` | `dev.zenithblue.panvklauncher` | 1.4.0, versionCode 46 |
+| `PanProbe-1.4.0-unsigned.apk` | `dev.zenithblue.panvktest` | 1.4.0, versionCode 22 |
+| `Mesa-PanVK-Android-<version>-<sha>.adpkg.zip` | driver package (not signed) | |
 | `SHA256SUMS` | sha256 of the APKs, the adpkg and the screenshots | |
 
 They are `assembleRelease` outputs: release build type with the projects' release settings (neither app has a
@@ -31,12 +31,12 @@ checkout), or NDK headers that lack `VK_ATTACHMENT_LOAD_OP_NONE_KHR` fail the bu
 apksigner is `/opt/android-sdk/build-tools/36.1.0/apksigner`. It asks for the keystore and key passwords.
 
 ```sh
-cd /var/tmp/panvk/release-122i
+cd /var/tmp/panvk/release-1.4.0
 sha256sum -c SHA256SUMS
-apksigner sign --ks <keystore> --ks-key-alias <alias> --out PanPlay-1.3.1.apk PanPlay-1.3.1-unsigned.apk
-apksigner sign --ks <keystore> --ks-key-alias <alias> --out PanProbe-1.3.2.apk PanProbe-1.3.2-unsigned.apk
-apksigner verify --print-certs PanPlay-1.3.1.apk
-apksigner verify --print-certs PanProbe-1.3.2.apk
+apksigner sign --ks <keystore> --ks-key-alias <alias> --out PanPlay-1.4.0.apk PanPlay-1.4.0-unsigned.apk
+apksigner sign --ks <keystore> --ks-key-alias <alias> --out PanProbe-1.4.0.apk PanProbe-1.4.0-unsigned.apk
+apksigner verify --print-certs PanPlay-1.4.0.apk
+apksigner verify --print-certs PanProbe-1.4.0.apk
 ```
 
 Each `verify` must print

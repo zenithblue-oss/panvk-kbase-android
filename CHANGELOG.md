@@ -1,5 +1,39 @@
 # Changelog
 
+## PanPlay 1.4.0 and PanProbe 1.4.0
+
+### PanPlay 1.4.0 (versionCode 46)
+
+- **Component versions:** DXVK, vkd3d-proton, FEX, Box64 and Proton can be chosen for all games and per game. A page in Components
+  downloads other versions from their GitHub releases. PanPlay's own builds stay the default. Each chosen Proton version has its
+  own Windows files and shares the saves in the user folders.
+- **Damaged Windows files:** PanPlay offers to repair the Wine container in place, or to make new Windows files. Saves and settings
+  in Documents and AppData come along; the rest stays in a folder `old-N` of the container. PanPlay no longer deletes a used container.
+- **Bundled components:** DXVK 3.2.1-1 (was 3.1.1-5), FEX 2611.1 (was 2609.1), Box64 0.4.5-2 (was 0.4.5).
+- **Touch controls:** layouts can be edited, imported and exported, for all games and per game. Keyboard and mouse is the default.
+  The in-game menu is a panel beside the game, and game rumble can vibrate the phone.
+- **Bundled driver:** Mesa PanVK 27.0.0-devel (was 26.3.0-devel).
+- **Tests:** more D3D12 tests for 12_0, 12_1 and 12_2, and the Bindless Sponza test as a download.
+- **vkd3d-proton 3.0.1-452-2:** the same commit as before (22307558). The ARM64EC build uses coherent memory for readback heaps, so
+  that a program does not read old data from the CPU cache.
+- Fixed: clicks and keys that did not reach games with raw input or a clipped cursor.
+- Fixed: a black picture after Android recreated the game screen.
+- Fixed: deleting in Android's Files app followed links into Download and the shared storage.
+- **Picture:** the EGL present path uses three buffers per window and a GPU fence, to prevent shifted lines on some phones.
+
+### PanProbe 1.4.0 (versionCode 22)
+
+- 49 tests (1.3.2 had 41): new are `upstream_port`, `dx12_fl12_phase0`, `s0_gpu_sparse_gate`, `dx12_fl12_sparse_shadow`,
+  `fl12_0_exec`, `fl12_1_exec`, `sparse_alias` and `wait_latency`. A full game loop leaves out `wait_latency`.
+- **Quick run:** all tests with short budgets. The results are marked as quick.
+- Performance tests also report CPU and GPU time per frame, the present thread, temperature and clocks.
+- A bundled driver that is not the pinned release is shown with the version it reports itself, and as "not the pinned release". The
+  update check compares with that version, and the shared results say whether the driver matches the pin.
+- Fixed: `swapchain_lifecycle` kept the first driver when another one was chosen; logs of finished tests were lost when a game loop
+  run hung.
+- `tests/panprobe/verify_zip.py` checks a result zip against the app's own test list and the SHA-256 values in its manifest, and
+  can check for one driver (`--driver`).
+
 ## Unreleased (115)
 
 ### Changed
