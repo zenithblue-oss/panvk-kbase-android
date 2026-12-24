@@ -225,7 +225,7 @@ fun AboutCard() {
                     "and draws them with the bundled Vulkan driver Mesa PanVK.",
                 Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            InfoRow("Version", "${getAppVersion(ctx)} (${getAppVersionCode(ctx)})")
+            InfoRow("Version", "${getAppVersion(ctx)} (${getAppVersionCode(ctx)})", labelWidth = 124)
             InfoRow("Bundled driver", remember { DriverManager.bundledDriver(ctx).label }, labelWidth = 124)
         }
     }
