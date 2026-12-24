@@ -21,12 +21,12 @@ class StorePagesTest {
 
     @Test fun coversOnlyFromTheStores() {
         for (good in listOf("https://images-1.gog.com/ab.jpg", "https://images-4.gog-statics.com/ab.jpg", "https://cdn1.epicgames.com/offer/a/b?w=640&resize=1",
-            SteamGames.coverAddress("440"), "https://CDN1.epicgames.com:443/a")) assertTrue(good, coverAllowed(good))
+            SteamGames.coverAddresses("440")[0], SteamGames.coverAddresses("440")[1], "https://CDN1.epicgames.com:443/a")) assertTrue(good, coverAllowed(good))
         for (bad in listOf("", "x", "http://cdn1.epicgames.com/a", "file:///data/a", "https://evil.org/a", "https://epicgames.com/a", "https://a.cdn1.epicgames.com/a",
             "https://cdn1.epicgames.com.evil.org/a", "https://evilcdn1.epicgames.com/a", "https://cdn1.epicgames.com@evil.org/a", "https://u:p@cdn1.epicgames.com/a",
             "https://cdn1.epicgames.com:8443/a", "https://images-5.gog.com/a", "https://evil.org/cdn1.epicgames.com/a", "https://evil.org#@cdn1.epicgames.com/a"))
             assertFalse(bad, coverAllowed(bad))
-        for (bad in listOf("", "0", "../440", "440/../..", "44a", "12345678901")) assertEquals(bad, "", SteamGames.coverAddress(bad))
+        for (bad in listOf("", "0", "../440", "440/../..", "44a", "12345678901")) assertTrue(bad, SteamGames.coverAddresses(bad).isEmpty())
     }
 
     @Test fun coverSizes() {

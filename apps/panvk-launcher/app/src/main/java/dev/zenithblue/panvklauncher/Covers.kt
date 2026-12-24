@@ -60,8 +60,9 @@ object Covers {
     suspend fun load(ctx: Context, store: String, id: String, url: String = ""): ImageBitmap? = withContext(Dispatchers.IO) {
         val key = "$store/$id"
         cached(store, id) ?: limit.withPermit {
-            if (store == StoreBrand.STEAM.id) read(SteamGames.localCover(ctx, id)) ?: stored(ctx, key, SteamGames.coverAddress(id))
-            else stored(ctx, key, url)
+            stored(ctx, key, url) ?: if (store != StoreBrand.STEAM.id) null else SteamGames.coverAddresses(id).let { a ->
+                a.firstOrNull()?.let { stored(ctx, key, it) } ?: read(SteamGames.localCover(ctx, id)) ?: a.lastOrNull()?.let { stored(ctx, key, it) }
+            }
         }?.also { memory.put(key, it) }
     }
 

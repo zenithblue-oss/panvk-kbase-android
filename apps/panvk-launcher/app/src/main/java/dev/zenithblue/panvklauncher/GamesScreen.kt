@@ -398,9 +398,9 @@ private fun StoresCard(onOpen: () -> Unit) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Stores", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(StoreBrand.entries.joinToString { it.title }, style = MaterialTheme.typography.bodySmall)
+                Text("Get your games", style = MaterialTheme.typography.bodySmall)
             }
-            StoreBrand.entries.forEach { Icon(painterResource(it.icon), contentDescription = null, modifier = Modifier.size(26.dp)) }
+            StoreBrand.entries.forEach { Icon(painterResource(it.icon), contentDescription = it.title, modifier = Modifier.size(26.dp)) }
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
         }
     }

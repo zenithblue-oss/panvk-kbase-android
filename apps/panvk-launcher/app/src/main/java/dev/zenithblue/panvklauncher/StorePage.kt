@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -164,6 +165,8 @@ fun StorePage(
     val everything = remember(owned, local, client) { storeEntries(owned.orEmpty(), local.orEmpty(), GameFilter.ALL, "", client.orEmpty()) }
     val entries = remember(owned, local, client, filter, search) { storeEntries(owned.orEmpty(), local.orEmpty(), filter, search, client.orEmpty()) }
     val any = everything.isNotEmpty()
+    val grid = rememberLazyGridState()
+    LaunchedEffect(signedIn) { if (signedIn == false) grid.scrollToItem(0) } // the grid stays at the first game when something comes above it
 
     StoreScaffold(brand, onBack, actions = {
         if (signedIn == true || clientGames != null) IconButton(onClick = { reload++ }, enabled = !loading) { Icon(Icons.Rounded.Refresh, contentDescription = "Load again") }
@@ -179,19 +182,23 @@ fun StorePage(
     }) { m ->
         Column(m) {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            GameGrid {
-                task.error?.let { wide("task-error") { ErrorBanner(it, onDismiss = { task.error = null }) } }
-                error?.takeIf { any || signedIn != true }?.let { wide("error") { ErrorBanner(it, onDismiss = { error = null }) } }
+            // Not in the grid: there they would be above what the user has scrolled to.
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                task.error?.let { ErrorBanner(it, onDismiss = { task.error = null }) }
+                error?.takeIf { any || signedIn != true }?.let { ErrorBanner(it, onDismiss = { error = null }, Modifier.padding(top = 8.dp)) }
+            }
+            GameGrid(state = grid) {
                 if (header != null) wide("header") { header() }
                 if (signedIn == false && store != null) wide("sign-in") {
-                    EmptyState(ImageVector.vectorResource(brand.icon), "Your ${brand.title} games", "Sign in to see the games that you own and to install them on this device.") {
+                    EmptyState(ImageVector.vectorResource(brand.icon), "Sign in to ${brand.title}", "See the games that you own and install them on this device.") {
                         Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign in") }
                     }
                 }
                 if (any) {
-                    wide("search") { SearchField(search) { search = it } }
-                    wide("filter") {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    wide("search") {
+                        // One line on a tablet, two on a phone.
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                            SearchField(search) { search = it }
                             GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.label) }, modifier = Modifier.heightIn(min = 48.dp)) }
                         }
                     }
@@ -234,7 +241,7 @@ fun StorePage(
 
 @Composable
 private fun SearchField(text: String, onText: (String) -> Unit) = OutlinedTextField(
-    text, onText, Modifier.fillMaxWidth(), placeholder = { Text("Search your games") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+    text, onText, Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(end = 8.dp), placeholder = { Text("Search your games") }, singleLine = true, shape = MaterialTheme.shapes.medium,
     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
     trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear the search") } })
 )
@@ -328,7 +335,7 @@ private fun StoreSheet(
                     WifiSwitch()
                     BigButton("Continue", !busy, onInstall)
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (local.installed && !onTab) OutlinedButton(onClick = { onAddToTab(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add to Games") }
                     if (local.installed) OutlinedButton(onClick = { StoreInstall.check(ctx, local) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Check files") }
                     OutlinedButton(onClick = { onRemove(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (local.installed) "Uninstall" else "Delete") }
