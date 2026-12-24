@@ -1,8 +1,20 @@
 # D3D12 feature levels 12_0 and 12_1 on Bifrost (v6 and v7)
 
-State on 2026-12-23. "Device" below means a real Mali-G72 (v6) or Mali-G52 (v7).
+State on 2026-12-24. "Device" below means a real Mali-G72 (v6) or Mali-G52 (v7).
 
-Both feature levels pass our tests on both devices: `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46, with `patches/mesa-27` 0001 to 0006, 0008 and 0009. Both are on by default. These are direct Vulkan tests; on v6 and v7 no D3D12 application has been checked through vkd3d-proton. On v9 and v11 one Microsoft sample and three vkd3d-proton test groups have run, see `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`.
+Both feature levels pass our tests on both devices: `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46, with `patches/mesa-27` 0001 to 0006, 0008 and 0009. Both are on by default. These are direct Vulkan tests.
+
+Through vkd3d-proton 12_1 was wrong: with driver 27.0.0 as `git-f8db14390b` (`0001` to `0018`) rasterizer ordered views (ROV) gave wrong results on a Mali-G72 (v6) and a Mali-G52 (v7). The vkd3d-proton ROV test had 844 failures in 1599 checks, see `worklogs/g615-dxvk/device-runs/2026-12-24-26.3.1-vs-27.0.0/results.md`. The causes we found are repaired in `0020` to `0023`, see "ROV through vkd3d-proton" below.
+
+With `0001` to `0031` on a Galaxy A05 (v7), one run each, see `worklogs/g615-dxvk/device-runs/2026-12-24-driver-27-repairs/results.md`:
+
+- The vkd3d-proton ROV test passes: 1599 checks, 0 failures.
+- Our 12_1 scene passes with 7.3 fps, and all levels from 11_0 to 12_1 pass in `d3d12fl_all`.
+- The extended `fl12_1_exec` has 84 passes in 89 cases, 5 skipped (no `shaderOutputLayer`) and no failure.
+- Cost in `d3d12fl_all`: 17 % fewer frames than `git-f8db14390b` with all repairs, and 21 % for the wait of `0020` alone in an earlier test driver. The faster runs gave wrong results.
+- **Open:** v6 has not run with the repairs.
+
+On v9 and v11 one Microsoft sample and three vkd3d-proton test groups have run, see `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`.
 
 ## What vkd3d-proton asks for
 
@@ -27,7 +39,7 @@ v6 and v7 have the same answer in every row unless it says otherwise.
 | Sparse buffers and images, aliasing | 12_0 | page tables yes, no user interface for binding | Address arena, rebound with `KBASE_IOCTL_MEM_ALIAS` | Passes on both devices |
 | Non-resident reads return 0, writes are dropped | 12_0 | no | Separate read, write and resident slices of the arena; shaders send stores to the write slice | Passes on both devices |
 | Residency feedback | 12_0 | no | A second texture access to the resident slice | Passes on both devices |
-| Fragment shader interlock | 12_1 | the wait exists, used by framebuffer fetch | Clause dependencies on slots 6 and 7 | Passes on both devices (`0002`) |
+| Fragment shader interlock | 12_1 | the wait exists, used by framebuffer fetch | Clause dependencies on slots 6 and 7 | Direct tests pass on both devices (`0002`). Wrong through vkd3d-proton until `0020` to `0023`; with them it passes on v7, v6 is open |
 | Conservative rasterization, tier 1 | 12_1 | no, starts at v11 | Grown triangles from the compute job that emulates geometry shaders | Passes on both devices (`0003`, `0009`) |
 | Conservative rasterization, tiers 2 and 3 | not needed | no | Not attempted | Not advertised |
 
@@ -46,6 +58,15 @@ The last device run failed at the residency tests: job event 0x4 on v7 and a DAT
 The clause that starts the critical section now depends on slot 6 (eldest depth) and slot 7 (eldest colour). A thread passes when every older fragment of the same pixel went through ATEST and BLEND. In a shader with an interlock, ATEST and BLEND also wait for slot 0, which all memory accesses use, so the stores land before the next fragment starts.
 
 The wait covers samples that both fragments touch. Pixel interlock must also order two triangles that share a pixel but no sample, so `DRAW.primitive_barrier` is set for those shaders with MSAA. The CSF backend does the same.
+
+### ROV through vkd3d-proton (`0020` to `0023`)
+
+`fl12_1_exec` passed on both devices, but D3D12 applications got wrong ROV results. Its cases did not cover what vkd3d-proton does. There were two groups of causes:
+
+- **Order and layers.** In a short shader the first load of the critical section could move in front of the wait for older fragments (`0020`). vkd3d-proton also opens a pass without render targets with the largest framebuffer and all layers, and a draw that does not write `gl_Layer` ran once per layer, so its stores added up (`0021`). A geometry shader that writes `gl_Layer` drew into every layer (`0022`).
+- **Bindless stores.** vkd3d-proton writes ROV textures through bindless storage images. These stores did not count as a side effect, so without a color target the draw ran without its fragment shader and the texture stayed zero (`0023`).
+
+On a Mali-G52 (v7) the short ROV cases (`rov.straight`) fail without `0020`, the layered cases without a geometry shader fail without `0021`, and the bindless stores fail without `0023`. In D3D12 `0020` and `0021` alone left all 844 failures; with `0020` to `0031` there are none. The bindless stores (`0023`) are the most likely rest, but no D3D12 run shows that patch by patch.
 
 ## 12_1: conservative rasterization (patch 0178)
 
@@ -74,6 +95,8 @@ Firebase Test Lab, 2026-12-23, one run per device. Logs: `worklogs/g615-dxvk/dev
 | Galaxy S9 | Mali-G72, v6 | 50/50 | 46/46 |
 | Moto G20 | Mali-G52 r1, v7 | 50/50 | 46/46 |
 
+This run was before `0020` to `0023` and did not see the ROV faults. For the results with the repairs see `worklogs/g615-dxvk/device-runs/2026-12-24-driver-27-repairs/results.md`.
+
 Not covered: a draw without geometry emulation whose fragment shader reads `gl_PrimitiveID`. Tessellated draws without geometry emulation count triangles there, not patches.
 
 A float32 model of the hull was also compared with exact coverage for 5,519 triangles. No pixel was missed, drawn twice, or drawn too far away.
@@ -84,6 +107,6 @@ A float32 model of the hull was also compared with exact coverage for 5,519 tria
 
 ## Turning it off
 
-Both are on by default on v6 and v7 in the Mesa 27 driver. `PANVK_SPARSE_SHADOW=0` turns off 12_0, and with it 12_1. `PANVK_BIFROST_FL12_1=0` turns off only 12_1. If the kernel refuses the sparse arena, the driver starts without 12_0.
+Both are on by default on v6 and v7 in the Mesa 27 driver. `PANVK_SPARSE_SHADOW=0` turns off 12_0, and with it 12_1. `PANVK_FL12_1=0` turns off only 12_1; the old name `PANVK_BIFROST_FL12_1` still works. With `git-f8db14390b` that is the way to avoid the wrong ROV results; it was not tried on a device. If the kernel refuses the sparse arena, the driver starts without 12_0.
 
 Turning 12_1 on used to grow the triangles of the driver's own passthrough geometry shaders (viewport index from the vertex shader, for example), because they are compiled without pipeline state. `0004` fixes that: only a pipeline that asks for conservative rasterization gets grown triangles.
