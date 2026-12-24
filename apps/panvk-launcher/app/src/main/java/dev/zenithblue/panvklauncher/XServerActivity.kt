@@ -215,7 +215,9 @@ class XServerActivity : ComponentActivity() {
     private fun stopGame() {
         menuOpen = false
         val app = applicationContext
-        Thread({ ContainerManager.exitSession(app) }, "exit-session").start()
+        SessionFlow.closing(byUser = true)
+        // After the exit page is drawn: Wine closes its windows at once, and an empty screen would flash.
+        window.decorView.postDelayed({ Thread({ ContainerManager.exitSession(app) }, "exit-session").start() }, 100)
     }
 
     /** Releases everything the game holds, then shows the menu; the game keeps running behind it. */
