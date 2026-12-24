@@ -36,7 +36,7 @@ object WhatsNew {
         "Clicks and keys were lost in some games",
         "The picture went black when Android opened the game screen again, for example after a font size change",
         "Deleting a Wine folder in the Files app could also delete files in Download",
-        "Games should now start on Pixel phones with a Mali-G715 and Android 17, where PanPlay found no usable Vulkan driver",
+        "Games should now start on Pixel phones with a Mali-G715, where PanPlay found no usable Vulkan driver",
     )
 
     private const val KEY = "changelog_seen"
