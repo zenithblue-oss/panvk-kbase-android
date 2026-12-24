@@ -14,8 +14,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** [expiresAt]: end of [access] in milliseconds since 1970. */
-class Tokens(val access: String, val refresh: String, val expiresAt: Long, val userId: String)
+/** [expiresAt]: end of [access] in milliseconds since 1970. [name]: shown name of the account, "" if the store did not send it. */
+class Tokens(val access: String, val refresh: String, val expiresAt: Long, val userId: String, val name: String = "")
 
 /**
  * The sign-in tokens of the stores, encrypted with a key from the Android Keystore. In noBackupFilesDir: Android does not back
@@ -48,13 +48,13 @@ object StoreTokens {
         if (!f.isFile) return null
         return try {
             val j = JSONObject(String(open(key()!!, f.readBytes())))
-            Tokens(j.getString("access"), j.getString("refresh"), j.getLong("expiresAt"), j.getString("userId"))
+            Tokens(j.getString("access"), j.getString("refresh"), j.getLong("expiresAt"), j.getString("userId"), j.optString("name"))
         } catch (_: Exception) { f.delete(); null }
     }
 
     @Synchronized
     fun save(ctx: Context, store: String, t: Tokens) {
-        val plain = JSONObject().put("access", t.access).put("refresh", t.refresh).put("expiresAt", t.expiresAt).put("userId", t.userId)
+        val plain = JSONObject().put("access", t.access).put("refresh", t.refresh).put("expiresAt", t.expiresAt).put("userId", t.userId).put("name", t.name)
         val sealed = seal(key() ?: newKey(), plain.toString().toByteArray())
         dir(ctx).mkdirs()
         val f = file(ctx, store)
@@ -69,11 +69,11 @@ object StoreTokens {
         File(file(ctx, store).path + ".tmp").delete() // left when the app died in save()
     }
 
-    /** Tokens and account numbers of all stores, for [Redact]. Never throws: an error here must not stop the session report. */
+    /** Tokens and account numbers of all stores, and what the last game got from Epic, for [Redact]. Never throws: an error here must not stop the session report. */
     fun secrets(ctx: Context): List<String> = try {
         (dir(ctx).listFiles { f -> f.name.endsWith(".bin") } ?: emptyArray())
             .mapNotNull { load(ctx, it.name.removeSuffix(".bin")) }.flatMap { listOf(it.access, it.refresh, it.userId) }
-    } catch (_: Throwable) { emptyList() }
+    } catch (_: Throwable) { emptyList<String>() } + EpicStart.last
 
     /** 12 bytes IV, then the AES/GCM text. The Keystore wants to make the IV itself. */
     internal fun seal(key: SecretKey, plain: ByteArray): ByteArray {
