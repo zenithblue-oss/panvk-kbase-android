@@ -74,9 +74,9 @@ Fixed in git-b3879d113f:
 Tests of git-fd636af89c:
 
 <!-- START-TEST: put the line about the start test of git-fd636af89c on v9 and v11 here, and remove this comment -->
-- **Mali v7 (Mali-G52, Galaxy A05):** a test build with the same code ran there. Of the direct tests 82 passed, 5 were skipped and none
-  failed. The Direct3D 8 to 11 scenes, 12_0, 12_1, the feature levels and the vkd3d tests show only known failures. The 49 PanProbe
-  tests ran there with git-7ed9327b9b.
+- **Mali v7 (Mali-G52, Galaxy A05):** it ran the direct tests: 82 passed, 5 were skipped and none failed. The two `vkd3d_pass` cases pass
+  too. PanProbe (49 of 49) and PanPlay's tests ran there with a test build that has the same code: the 32-bit Direct3D 9 and 8 cubes
+  pass (54.4 and 51.3 fps), and the Direct3D 8 to 11 scenes, 12_0, 12_1 and the vkd3d tests show only known failures.
 
 For Mali v9 to v14 the code is the same as in git-7ed9327b9b, apart from the check of the old memory interface. Tests of git-7ed9327b9b:
 
@@ -108,6 +108,8 @@ Other changes since driver 26.3.1:
 - **Mali v6 and v7:** Programs that use rasterizer ordered views run somewhat slower with the repair.
 - **Stutter on Mali v12 and v13:** the 12_0 test scene stutters: the slowest frames fall to about 23 to 26 fps at an average of 168 to
   186. This is not new in this driver.
+- **Mali v7 (Mali-G52):** heavy tests are still slow: the Direct3D 12 cube runs at 1.7 fps and 12_0 at 2.3 fps, and the Direct3D 10
+  scene runs below 1 fps in its first second.
 - **Mali v6 and v10:** not tested on a device with this driver.
 
 ## Unreleased (115)
