@@ -142,13 +142,15 @@ The panel of `d3d8scene` shows no GPU time, because Direct3D 8 has no queries.
 
 | Check | Cause | Repair |
 |---|---|---|
-| `SECOND_SO_STREAM` | the outputs of the second stream miss their stream number | `second-stream-decorations.patch` |
 | `POINT_SPRITES_PS_2`, `POINT_SPRITES_PS_1.4` | the point coordinate replaces only registers of shader model 3 | `point-sprite-t-registers.patch` |
 | `10_BIT_VERTICES` | w is not 1 | `10-bit-vertices-w.patch` |
 | `BUMP_MAP_LUMINANCE`, `BUMP_MAP_MATRIX` | the luminance is lost, two matrix values change places | none |
 | `COLOR_FORMATS`, `TEXTURE_FORMATS` | X4R4G4B4 does not read alpha as 1 | none |
 | `STREAM_OUT_STRIDE_0`, `PIPELINE_STATISTICS` in `d3d10scene` | stride 0 is not handled, `GetData` wants the size of Direct3D 11 | none |
 | `PREDICATION`, `RESOURCE_MIN_LOD` | the functions are empty | none, shown as "not offered" |
+
+`SECOND_SO_STREAM` in `d3d11scene` fails too, but its cause is not proven: it can be in DXVK, in the driver or in the test.
+`second-stream-decorations.patch` is an attempt, not a proven repair.
 
 PanPlay 1.4.0 bundles DXVK 3.1.1, without these patches. They are for 3.2.1, are on the branch `panplay-dx-scenes`, and have not been built and
 tried yet.
