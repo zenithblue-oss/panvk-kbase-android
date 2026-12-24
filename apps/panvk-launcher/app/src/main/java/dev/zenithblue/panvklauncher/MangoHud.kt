@@ -150,6 +150,18 @@ object MangoHudSettings {
     )
     private val ALL = GROUPS.flatMap { it.second }
 
+    /** What does more than show something: it changes the game, or writes files. */
+    private val ACTS = GROUPS.filter { it.first in setOf("Texture filtering (Vulkan)", "Logging and FCAT") }.flatMap { it.second }.map { it.key } +
+        listOf("fps_limit", "fps_limit_method", "vsync", "vulkan_present_mode")
+
+    /** Off means loaded but hidden, so that the game menu can show it. This costs no FPS (0.3 % measured with 224 FPS on a Mali-G57). */
+    fun atStart(cfg: Cfg) = if (cfg.enabled) cfg else cfg.copy(values = cfg.values - ACTS.toSet() + ("no_display" to "1"))
+
+    /** What draws a line of its own. MangoHud's fps_only makes the box as narrow as the number but still draws all of them into it. */
+    private val LINES = GROUPS.filter { it.first in setOf("FPS", "Frame time graph", "GPU", "CPU", "Memory and I/O", "Info", "Battery, network, media") }
+        .flatMap { it.second }.filter { it.kind == 'b' }.map { it.key } - "fps_color_change" +
+        listOf("full", "preset", "fps_metrics", "graphs", "network", "custom_text_center", "custom_text", "exec")
+
     // Options with no data source inside an Android app (tested on Mali-G615 kbase, Android 14): shown greyed out.
     // The MangoHud build also forces the switches among them off (runtimes/mangohud/android-bionic.patch).
     private const val NO_GPU = "Not available on this device: Android blocks the Mali GPU clock and sensor files for apps"
@@ -205,11 +217,15 @@ object MangoHudSettings {
     /** From the stored texts, null = never saved: the game's own, else the global one, else the default (off). */
     fun effective(global: String?, game: String?): Cfg = parse(game) ?: parse(global) ?: Cfg()
 
-    /** MangoHud.conf text. Switches that are off by default are only written when on (some are not 0/1 parsers). */
+    /**
+     * MangoHud.conf text. Switches that are off by default are only written when on (some are not 0/1 parsers). With "FPS only"
+     * all other lines are off, whatever is stored for them.
+     */
     fun confText(cfg: Cfg): String = buildString {
+        val fpsOnly = cfg.values["fps_only"] == "1"
         append("# Written by PanPlay at launch (MangoHud page). Edits here are overwritten.\n")
         for (o in ALL) {
-            val v = cfg.get(o).replace('\n', ' ').replace('\r', ' ').trim()
+            val v = (if (fpsOnly && o.key in LINES) "" else cfg.get(o)).replace('\n', ' ').replace('\r', ' ').trim()
             val na = o.key in NOT_AVAILABLE
             when {
                 na -> if (o.kind == 'b' && o.def == "1") append(o.key).append("=0\n")
@@ -228,24 +244,23 @@ object MangoHudSettings {
      */
     class Live(private val conf: File, private val cfg: Cfg) {
         var shown by mutableStateOf(cfg.values["no_display"] != "1"); private set
-        var fpsOnly by mutableStateOf(cfg.values["fps_only"] == "1"); private set
+        var fpsOnly by mutableStateOf(false); private set // false: the stored settings
 
         fun set(shown: Boolean = this.shown, fpsOnly: Boolean = this.fpsOnly) {
             this.shown = shown; this.fpsOnly = fpsOnly
             fun s(on: Boolean) = if (on) "1" else "0"
-            val more = if (fpsOnly) mapOf("full" to "0", "fps_only" to "1", "preset" to "") else emptyMap()
+            val more = if (fpsOnly) mapOf("fps_only" to "1") else emptyMap()
             // In place: a new file under the old name would end the watch.
             try { conf.writeText(confText(cfg.copy(values = cfg.values + more + ("no_display" to s(!shown))))) } catch (_: java.io.IOException) {}
         }
     }
 
-    /** Null: the session started without MangoHud, which can only be loaded at the start. */
+    /** Null: the session runs without MangoHud. It can only be loaded at the start. */
     @Volatile var live: Live? = null
 
-    /** Env for the Wine process; empty when MangoHud is off for this game or the component is missing. */
+    /** Env for the Wine process; empty when the component is missing. DISABLE_MANGOHUD=1 in the variables of a game keeps it out. */
     fun env(c: Context, gameId: String?, containerDir: File): Map<String, String> {
-        val cfg = effective(c, gameId)
-        if (!cfg.enabled) return emptyMap()
+        val cfg = atStart(effective(c, gameId))
         val lib = ContentManager.current(c, TYPE)?.let { File(it.dir, "lib/libMangoHud.so") }?.takeIf { it.isFile } ?: return emptyMap()
         val dir = File(containerDir, "mangohud").apply { mkdirs() }
         val layerDir = File(dir, "layer").apply { mkdirs() }

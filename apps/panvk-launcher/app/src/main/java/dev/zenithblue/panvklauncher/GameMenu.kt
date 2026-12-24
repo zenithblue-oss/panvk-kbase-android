@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
-import android.content.Context
 import android.view.Gravity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -210,10 +209,10 @@ fun GameMenu(
                         key(page) { // each page starts at its top
                             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 when (page) {
-                                    MenuPage.QUICK -> QuickPage(id, hidden, onHide, onEditLayout, onKeyboard) { FpsLimit(fps, stored, ::setFps) }
+                                    MenuPage.QUICK -> QuickPage(hidden, onHide, onEditLayout, onKeyboard) { FpsLimit(fps, stored, ::setFps) }
                                     MenuPage.DISPLAY -> DisplayPage(onStretch) { FpsLimit(fps, stored, ::setFps) }
                                     MenuPage.CONTROLS -> ControlsPage(id, rev, hidden, onHide, onEditLayout, onControlsChanged, ::reload) { editing = true }
-                                    MenuPage.PERFORMANCE -> PerformancePage(id, game, perf)
+                                    MenuPage.PERFORMANCE -> PerformancePage(game, perf)
                                     MenuPage.SESSION -> SessionPage(game)
                                 }
                             }
@@ -229,14 +228,14 @@ fun GameMenu(
 // ---- pages ---------------------------------------------------------------------------------------------------------
 
 @Composable
-private fun QuickPage(id: String?, hidden: Boolean, onHide: (Boolean) -> Unit, onEditLayout: () -> Unit, onKeyboard: () -> Unit, fpsLimit: @Composable () -> Unit) {
+private fun QuickPage(hidden: Boolean, onHide: (Boolean) -> Unit, onEditLayout: () -> Unit, onKeyboard: () -> Unit, fpsLimit: @Composable () -> Unit) {
     fpsLimit()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Tile(Icons.Rounded.TouchApp, "Touch", if (hidden) "off" else "on", !hidden, if (hidden) "Show touch controls" else "Hide touch controls") { onHide(!hidden) }
         Tile(Icons.Rounded.Keyboard, "Keyboard", "show", false, "Show keyboard", onKeyboard)
         Tile(Icons.Rounded.Edit, "Layout", "edit", false, "Edit touch layout", onEditLayout)
     }
-    MenuCard { FpsOverlaySwitch(); MangoHudSwitch(id, level = false) }
+    MenuCard { FpsOverlaySwitch(); MangoHudSwitch(level = false) }
 }
 
 @Composable
@@ -291,7 +290,7 @@ private fun ControlsPage(
 }
 
 @Composable
-private fun PerformancePage(id: String?, game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMath.Frames>?) {
+private fun PerformancePage(game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMath.Frames>?) {
     val ctx = LocalContext.current
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Stat("FPS", perf?.first?.avgFps?.roundToInt()?.toString())
@@ -299,7 +298,7 @@ private fun PerformancePage(id: String?, game: Shortcut?, perf: Pair<PerfMath.Fr
         Stat("Frame, ms", perf?.first?.p50Ms?.let { "%.1f".format(it) })
     }
     MenuCard {
-        MangoHudSwitch(id, level = true)
+        MangoHudSwitch(level = true)
         InfoRow(
             "DXVK HUD", remember { DxvkHud.resolve(ctx, game?.env?.get("DXVK_HUD")) } ?: "off",
             "DXVK reads it when the game starts. Change it " + if (game != null && !BuiltinTests.isBuiltin(game)) "on the page of the game." else "in Settings, Graphics."
@@ -318,7 +317,9 @@ private fun SessionPage(game: Shortcut?) {
         InfoRow("Running for", time)
         InfoRow("Program", GameSession.exePath.substringAfterLast('/'))
         sessionLines(game).filter { it.startsWith("Graphics driver") }.forEach { SessionRow(it) }
-        remember { ContainerManager.lastComponents }.forEach { (type, version) -> if (version != "none") InfoRow(type, versionLabel(version)) }
+        remember { ContainerManager.lastComponents - ComponentChoice.DRIVER }.forEach { (type, version) ->
+            if (version != "none") InfoRow(ComponentChoice.title(type), versionLabel(version))
+        }
     }
     Box(Modifier.focusOutline(RoundedCornerShape(24.dp))) {
         FolderCard("Session logs", listOf("Of the runs before." + if (PerfRecorder.gamingMode(ctx)) "" else " The logs of this one come when the game ends."), Icons.Rounded.History) { SessionLogsActivity.open(ctx) }
@@ -366,9 +367,9 @@ private fun FpsLimit(fps: Int, stored: Boolean, onFps: (Int, Boolean) -> Unit) =
     }
     if (slider) {
         val max = maxOf(rate, 60).toFloat()
-        val now by rememberUpdatedState(fps)
         Slider(
-            if (fps == 0) max else fps.toFloat().coerceIn(10f, max), { onFps(it.roundToInt(), false) }, valueRange = 10f..max, onValueChangeFinished = { onFps(now, true) },
+            if (fps == 0) max else fps.toFloat().coerceIn(10f, max), { onFps(it.roundToInt(), false) }, valueRange = 10f..max,
+            onValueChangeFinished = { onFps(FramePacer.limit, true) }, // not [fps]: after a tap it is still the old one here
             modifier = Modifier.focusOutline().semantics { contentDescription = "FPS limit, any value" }
         )
     }
@@ -385,10 +386,9 @@ private fun FpsOverlaySwitch() {
     }
 }
 
-/** On and off are for the running session; the button for the next start changes the setting itself. */
+/** For the running session only. */
 @Composable
-private fun MangoHudSwitch(id: String?, level: Boolean) {
-    val ctx = LocalContext.current
+private fun MangoHudSwitch(level: Boolean) {
     val live = MangoHudSettings.live
     if (live != null) {
         SwitchRow("MangoHud", "More details, for this session", live.shown, { live.set(shown = it) })
@@ -398,17 +398,9 @@ private fun MangoHudSwitch(id: String?, level: Boolean) {
         }
         return
     }
-    var next by remember { mutableStateOf(mangoHudOn(ctx, id)) }
     MenuTitle("MangoHud")
-    if (remember { ContentManager.current(ctx, MangoHudSettings.TYPE) } == null) return Hint("Not installed. Install it in Settings, Components.")
-    Hint("More details than the FPS overlay. " + if (next) "On from the next start of the game." else "Can only be loaded when the game starts.")
-    if (!next) MenuButton(if (id != null) "Turn on for this game, from the next start" else "Turn on for all games, from the next start") {
-        MangoHudSettings.save(ctx, id, MangoHudSettings.effective(ctx, id).copy(enabled = true))
-        next = true
-    }
+    Hint("Not installed. Install it in Settings, Components.")
 }
-
-private fun mangoHudOn(ctx: Context, id: String?) = MangoHudSettings.effective(ctx, id).enabled
 
 /** [SettingsCard] with less space, for the low screen of a phone in landscape. */
 @Composable
