@@ -96,7 +96,7 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 ## Install
 
 1. Download **PanPlay** from its [releases page](https://github.com/zenithblue-oss/panplay/releases/latest). The driver is bundled. The device needs `mali_kbase` (most Android devices with Mali) and Vulkan.
-2. Optional: check your device with **PanProbe** from its [releases page](https://github.com/zenithblue-oss/panprobe/releases). A full pass is 49/49 with PanProbe 1.4.0 (reached on a Mali-G57 with the driver git-200662244a; on a Mali-G615 only `fl12_0_exec` and `fl12_1_exec` were run, and both pass), and 41/41 with 1.3.2.
+2. Optional: check your device with **PanProbe** from its [releases page](https://github.com/zenithblue-oss/panprobe/releases). A full pass is 49/49 with PanProbe 1.4.0 (reached on a Mali-G57 with the driver git-f8db14390b; also on a Mali-G615, with the earlier test build git-914110e46e), and 41/41 with 1.3.2.
 3. Other loaders that accept an alternate Vulkan ICD can use the [standalone driver packages](https://github.com/zenithblue-oss/panvk-kbase-android/releases) (Android 10 / API 29 or newer, arm64). Check the checksum in the release notes.
 
 ## Usage
