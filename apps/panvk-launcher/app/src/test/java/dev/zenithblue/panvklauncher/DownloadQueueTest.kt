@@ -82,6 +82,7 @@ class DownloadQueueTest {
     private class Version(val build: String, val files: StoreFiles)
     private val versions = HashMap<String, MutableList<Version>>() // by game, the last one is the newest
 
+    @Volatile private var signedOut = false
     private val store = object : StoreApi {
         override val id = "gog"
         override val label = "GOG"
@@ -89,9 +90,10 @@ class DownloadQueueTest {
         override suspend fun games(ctx: Context) = emptyList<StoreTitle>()
         override suspend fun signOut(ctx: Context) {}
         override suspend fun newest(ctx: Context, game: StoreTitle, language: String) =
-            StoreGame(id, game.id, game.title, versions.getValue(game.id).last().build, versions.getValue(game.id).last().build, "", language, false, emptyList())
+            if (signedOut) throw UserMessage(signInAgain) else StoreGame(id, game.id, game.title, versions.getValue(game.id).last().build, versions.getValue(game.id).last().build, "", language, false, emptyList())
         override suspend fun content(ctx: Context, game: StoreGame) = StoreContent(versions.getValue(game.id).first { it.build == game.buildId }.files, emptyList())
         override fun parts(ctx: Context, game: StoreGame): suspend (StoreChunk) -> ByteArray = { c ->
+            if (signedOut) throw UserMessage(signInAgain)
             coroutineScope {
                 val http = URL("http://127.0.0.1:${server.localPort}/${c.id}").openConnection() as HttpURLConnection
                 // Like the real stores: a pause ends a blocked read.
@@ -123,7 +125,9 @@ class DownloadQueueTest {
     /** Like a start of the app. */
     private fun queue(boot: Int = 1): DownloadQueue {
         val scope = CoroutineScope(SupervisorJob() + main).also { scopes += it }
-        val q = DownloadQueue(saved, scope, boot, delete = { StoreInstall.discard(ctx, it) }) { d, q -> StoreInstall.load(ctx, store, d, q, { network?.let { throw it } }) { free } }
+        val q = DownloadQueue(saved, scope, boot, delete = { StoreInstall.discard(ctx, it) }) { d, q ->
+            try { StoreInstall.load(ctx, store, d, q, { network?.let { throw it } }) { free } } catch (e: IOException) { throw StoreInstall.ended(e, store) }
+        }
         on { q.restore() }
         return q
     }
@@ -376,6 +380,40 @@ class DownloadQueueTest {
         assertEquals(LoadState.PAUSED, q2.state("11"))
         on { q2.resumeAuto() }
         assertEquals("only what the network had stopped", LoadState.PAUSED, q2.state("11"))
+    }
+
+    /** Parts as Steam and Epic have them: already unpacked, with a SHA-1 of their own or only one for the whole file. */
+    @Test fun partsOfTheOtherStores() {
+        val sha = { b: ByteArray -> MessageDigest.getInstance("SHA-1").digest(b).joinToString("") { "%02x".format(it) } }
+        for ((id, own) in listOf("20" to true, "21" to false)) {
+            val f = StoreFile("big", (1..5).map { n -> data(n).let { d -> StoreChunk("$id-$n", 1, null, d.size.toLong(), if (own) sha(d) else null).also { served[it.id] = d } } },
+                sha((1..5).map { data(it) }.reduce { a, b -> a + b }))
+            val q = queue()
+            q.loadUntil(game(id, f), f, part = 4, count = 4)
+            on { q.pause("gog/$id") }
+            Thread.sleep(100)
+            File(dir(id), "big.panplay-part").run { writeBytes(readBytes().also { it[25_000]++ }) }
+            freely()
+            on { q.resume("gog/$id") }
+            q.wait(id, LoadState.DONE)
+            have(id, f, 1, 2, 3, 4, 5)
+            if (own) assertEquals("only the damaged part and the missing one", ids(f, 1, 4), asked.toSet())
+        }
+    }
+
+    @Test fun expiredSignInPauses() {
+        val f = file("big.bin", 1, 2, 3, 4, 5, 6, 7, 8)
+        before = { if (it == f.chunks[2].id) signedOut = true; true }
+        val q = queue()
+        q.load(game("10", f))
+        q.wait("10", LoadState.PAUSED)
+        assertEquals("Sign in to GOG again. The loaded files are kept.", on { q.find("gog/10")!!.reason })
+        signedOut = false
+        freely()
+        on { q.resume("gog/10") }
+        q.wait("10", LoadState.DONE)
+        have("10", f, 1, 2, 3, 4, 5, 6, 7, 8)
+        assertFalse("the first part was there", f.chunks[0].id in asked)
     }
 
     @Test fun failureLetsTheNextOneStart() {

@@ -6,13 +6,15 @@ import dev.zenithblue.panvklauncher.GogApi.objects
 import dev.zenithblue.panvklauncher.GogApi.parse
 import dev.zenithblue.panvklauncher.GogApi.query
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -80,7 +82,7 @@ object EpicApi : StoreApi {
     // ---- requests ----------------------------------------------------------------------------------------------
 
     /** With [auth] a redirect is an error. The connection stays open for the next part: a new one for each MiB would be slow. */
-    private suspend fun request(url: String, what: String, auth: String? = null, form: String? = null, max: Int = MAX): ByteArray =
+    internal suspend fun request(url: String, what: String, auth: String? = null, form: String? = null, max: Int = MAX): ByteArray =
         withContext(Dispatchers.IO) {
             if (!url.startsWith("https://")) throw IOException("Not a safe address: $what")
             val c = URL(url).openConnection() as HttpURLConnection
@@ -89,14 +91,17 @@ object EpicApi : StoreApi {
             c.instanceFollowRedirects = auth == null
             c.setRequestProperty("User-Agent", "PanPlay")
             if (auth != null) c.setRequestProperty("Authorization", auth)
+            // A blocked read does not see a cancel: this closes the connection under it.
+            var done = false
+            val watch = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { if (!done) c.disconnect() } }
             try {
                 if (form != null) {
                     c.doOutput = true
                     c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                     c.outputStream.use { it.write(form.toByteArray()) }
                 }
-                GogApi.read(c, what, max)
-            } catch (t: Throwable) { c.disconnect(); throw t }
+                GogApi.read(c, what, max).also { done = true }
+            } catch (t: Throwable) { c.disconnect(); ensureActive(); throw t } finally { watch.cancel() }
         }
 
     private suspend fun signed(ctx: Context, url: String, what: String, form: String? = null): String =
@@ -120,7 +125,7 @@ object EpicApi : StoreApi {
         if (!path.startsWith(games)) return SecretArgs.NONE
         val root = File(games, path.relativeTo(games).path.substringBefore(File.separator))
         val game = StoreInstall.read(root) ?: return SecretArgs.NONE
-        root.walkTopDown().maxDepth(4).firstOrNull { it.isDirectory && it.name.lowercase() in ANTI_CHEAT }?.let {
+        antiCheat(root)?.let {
             say("This game has the anti-cheat program ${it.name}. That does not run in PanPlay, so the game may not start or not go online.")
         }
         say("Signing the game in to Epic")
@@ -128,6 +133,9 @@ object EpicApi : StoreApi {
         t.ownership?.let { ownershipFile(ctx).writeText(it) }
         return EpicStart.args(game, t, t.ownership?.let { ContainerManager.toWinPath(ctx, ownershipFile(ctx).path) })
     }
+
+    /** The folder of an anti-cheat program in the game folder [root], or null. */
+    internal fun antiCheat(root: File): File? = root.walkTopDown().maxDepth(4).firstOrNull { it.isDirectory && it.name.lowercase() in ANTI_CHEAT }
 
     /** The code last: it is only valid for some minutes. */
     private suspend fun ticket(ctx: Context, game: StoreGame): EpicTicket {
@@ -257,34 +265,22 @@ object EpicApi : StoreApi {
  * Loads the blocks of one game and cuts the parts out of them. Small files share a block, and one block can be used again later:
  * the last ones stay in memory. [ask] gets the servers, [load] one address.
  */
-internal class EpicParts(private val ask: suspend () -> List<Pair<String, String>>, private val load: suspend (url: String, max: Int) -> ByteArray) {
+internal class EpicParts(ask: suspend () -> List<Pair<String, String>>, private val load: suspend (url: String, max: Int) -> ByteArray) {
     companion object {
         private const val KEEP = 32L shl 20
         private const val HEADER = 64 shl 10 // more than the header of a block needs
     }
 
-    private val lock = Mutex() // for the servers
+    private val servers = StoreServers("Epic", ask)
     private val limit = Semaphore(5) // as many connections as Android keeps open for one server
-    private var servers = emptyList<Pair<String, String>>()
-    private var at = 0
 
     /** The least recently used first, with those that are still loading. Only used in synchronized(blocks). */
     private val blocks = LinkedHashMap<EpicChunk, CompletableDeferred<ByteArray>>(16, 0.75f, true)
 
-    private suspend fun server() = lock.withLock {
-        if (servers.isEmpty()) { servers = ask().ifEmpty { throw IOException("Epic sent no download address") }; at = 0 }
-        servers[at]
-    }
-
-    /** The next server gets its turn, after the last one with new addresses: a query is only valid for some time. */
-    private suspend fun failed(s: Pair<String, String>) = lock.withLock {
-        if (servers.getOrNull(at) === s && ++at == servers.size) servers = emptyList()
-    }
-
     private suspend fun block(c: EpicChunk): ByteArray = limit.withPermit {
-        val s = server()
+        val s = servers.next()
         val max = (if (c.packed > 0) c.packed.toInt() else c.window) + HEADER
-        try { EpicManifest.block(load("${s.first}/${c.path}${s.second}", max), c) } catch (e: UserMessage) { throw e } catch (e: IOException) { failed(s); throw e }
+        try { EpicManifest.block(load("${s.first}/${c.path}${s.second}", max), c) } catch (e: UserMessage) { throw e } catch (e: IOException) { servers.failed(s); throw e }
     }
 
     suspend fun part(p: EpicPart): ByteArray {

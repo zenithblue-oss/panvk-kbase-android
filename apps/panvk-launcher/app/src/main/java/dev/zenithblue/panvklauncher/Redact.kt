@@ -38,12 +38,18 @@ object Redact {
     private val KEY = Regex("""KeyEvent ?\{[^\}\n]*\}|KEYCODE_\w+|\b(?:key|scan)Code=\d+""")
     fun keys(s: String) = KEY.replace(s, GONE)
 
+    /** A signed token (JWT) without a name before it, and the link in Steam's QR code: whoever has it can take part in the sign-in. */
+    private val JWT = Regex("""\bey[A-Za-z0-9_\-]{8,}+\.[A-Za-z0-9_\-]{8,}+\.[A-Za-z0-9_\-]{8,}+""")
+    private val STEAM_LINK = Regex("""(?i)(\bs\.team(?:\\*/)++)$URL_CHARS++(?:\\+/$URL_CHARS*+)*+""")
+
     /** [secrets]: exact values to remove, besides everything that looks like a secret. */
     fun text(s: String, secrets: Collection<String> = emptyList()): String {
         var t = keys(s)
         for (x in secrets.filter { it.length >= MIN_SECRET }.sortedByDescending { it.length })
             t = t.replace(x, GONE).replace(x.replace("/", "\\/"), GONE)
         t = HEADER.replace(t) { m -> if (m.groupValues[3].length < MIN_SECRET) m.value else m.groupValues[1] + m.groupValues[2] + GONE }
+        t = JWT.replace(t, GONE)
+        t = STEAM_LINK.replace(t) { m -> m.groupValues[1] + GONE }
         t = QUERY.replace(t) { m -> m.groupValues[1] + "?" + GONE }
         t = NAMED.replace(t) { m ->
             val (name, close, sep, open, value) = m.destructured

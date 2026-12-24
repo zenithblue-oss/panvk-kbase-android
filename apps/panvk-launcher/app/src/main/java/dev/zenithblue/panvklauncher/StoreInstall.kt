@@ -111,7 +111,7 @@ object StoreInstall {
         val start = { StoreDownloadService.start(app) }
         if (StoreDemo.on) return@let StoreDemo.queue(scope, start).also { queue = it }
         val q = DownloadQueue(
-            File(app.filesDir, "store-downloads.json"), scope, Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0),
+            File(app.noBackupFilesDir, "store-downloads.json"), scope, Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0),
             delete = { discard(app, it) }, onStart = start
         ) { d, q -> work(app, d, q) }
         queue = q
@@ -154,6 +154,7 @@ object StoreInstall {
         val dir = root(ctx, game.store, game.id)
         if (dir.canonicalFile.parentFile != File(ctx.filesDir, "games/${game.store}").canonicalFile) return "This folder does not belong to the store."
         if (queue?.find("${game.store}/${game.id}")?.active == true) return "Pause the download first."
+        StoreApi.of(game.store).filesChanged(ctx, game.id)
         val trash = trash(ctx)
         val moved = ContainerManager.whenIdle(ctx.filesDir) { dir.renameTo(trash) } ?: return "Close the running game first."
         if (!moved) return "The game could not be deleted. Try again."
@@ -177,6 +178,7 @@ object StoreInstall {
     internal fun discard(ctx: Context, d: Download) {
         val dir = root(ctx, d.store, d.game.id)
         if (read(dir)?.installed != false) return partFiles(dir).forEach { it.delete() }
+        StoreApi.of(d.store).filesChanged(ctx, d.game.id)
         val trash = trash(ctx)
         if (!dir.renameTo(trash)) throw IOException(dir.name)
         try { ContentManager.deleteTree(trash) } catch (_: Exception) {} // the next start deletes the rest
@@ -212,8 +214,12 @@ object StoreInstall {
         // shortcut: PanPlay starts every program in its own folder. Add a folder to Shortcut when a game does not start because of it.
         if (folder.isNotEmpty()) Log.i("PanPlayDownload", "${game.store} ${game.id}: the store wants the working folder $folder")
         ShortcutStore.save(ctx, s)
+        ShortcutStore.list(ctx).filter { ofClient(it, game) }.forEach { ShortcutStore.delete(ctx, it) } // one game, one entry: PanPlay's own copy wins
         return null
     }
+
+    /** The entry that starts the copy of [game] that the store's own program has installed ([SteamGames.entry]). */
+    internal fun ofClient(s: Shortcut, game: StoreGame) = s.store == game.store && s.storeId == game.id && s.store == StoreBrand.STEAM.id && SteamClient.isSteam(s.exe)
 
     /** The shortcut for the start entry of the store, else for the most likely program, and the working folder that the store wants. */
     internal fun shortcutFor(dir: File, game: StoreGame, id: String): Pair<Shortcut, String>? {
@@ -243,9 +249,13 @@ object StoreInstall {
         catch (t: Throwable) {
             gate() // without a network this is no failure of the store
             Log.w("PanPlayDownload", "failed", t)
-            throw if (fullStorage(t) || needsSignIn(t, store)) LoadPaused(errorText(t, store), auto = false) else UserMessage(errorText(t, store))
+            throw ended(t, store)
         }
     }
+
+    /** What the user can put right is a pause and no failure. */
+    internal fun ended(t: Throwable, store: StoreApi): UserMessage =
+        t as? LoadPaused ?: errorText(t, store).let { if (fullStorage(t) || needsSignIn(t, store)) LoadPaused(it, auto = false) else UserMessage(it) }
 
     /** Asked again before every part, so that a download does not go on over mobile data. No network counts as metered. */
     private fun noNetwork(ctx: Context): LoadPaused? {
@@ -272,10 +282,10 @@ object StoreInstall {
             // On the device before anything of the new version is: finished files of the old one can have the right size.
             q.change(d.key) { copy(check = true, info = "${store.label} has a newer version of this game${game.version.let { if (it.isEmpty()) "" else " ($it)" }}. PanPlay loads that one and keeps the files that did not change.") }
             q.save()
-            val before = try { clean(store.content(ctx, old!!).files) } catch (_: IOException) { null } // the store may not have it any more
+            val before = try { clean(store.content(ctx, old).files) } catch (_: IOException) { null } // the store may not have it any more
             content = store.content(ctx, game)
             files = clean(content.files)
-            if (before != null) removeOld(root, before, files)
+            if (before != null) { store.filesChanged(ctx, game.id); removeOld(root, before, files) }
         } else {
             content = store.content(ctx, game)
             files = clean(content.files)
@@ -289,7 +299,11 @@ object StoreInstall {
         val left = missing(root, files, bad)
         if (free() < left + RESERVE) throw LoadPaused("Not enough free space: ${sizeText(left + RESERVE)} needed, ${sizeText(free())} free. Free some space, then tap Continue.", auto = false)
 
-        content.list?.let { root.mkdirs(); File(root, LIST).writeBytes(it) }
+        store.filesChanged(ctx, game.id)
+        content.list?.let { list ->
+            val f = File(root.apply { mkdirs() }, LIST)
+            if (!f.isFile || !f.readBytes().contentEquals(list)) f.writeBytes(list) // an installed game needs it to start, also after a kill right here
+        }
         // A check leaves an installed game installed: each wrong file is there until the right one takes its place.
         save(root, game.with(installed = repair, content.dependencies))
         var done = total - left

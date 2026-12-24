@@ -84,6 +84,7 @@ fun StorePage(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val queue = StoreInstall.queue(ctx)
+    val running by remember { derivedStateOf { queue.running?.key } } // the page does not draw again for every second
     val prefs = remember { ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
     var reload by remember { mutableIntStateOf(0) }
     var changed by remember { mutableIntStateOf(0) }
@@ -97,7 +98,7 @@ fun StorePage(
     val owned = ownedGames[brand.id]
 
     // Installed and paused games come from the device: they are there without a network and without a sign-in.
-    val local by produceState<List<StoreGame>?>(null, queue.revision, queue.running?.key, changed) {
+    val local by produceState<List<StoreGame>?>(null, queue.revision, running, changed) {
         value = withContext(Dispatchers.IO) { gamesHere(ctx, brand.id) }
     }
     val client by produceState<List<SteamGame>?>(if (clientGames == null) emptyList() else null, wineBusy, reload) {
@@ -260,14 +261,15 @@ private fun StoreTile(
     onPlay: (StoreGame) -> Unit, onPlayClient: (SteamGame) -> Unit
 ) {
     val queue = StoreInstall.queue(LocalContext.current)
-    val load = queue.find("${brand.id}/${e.id}")?.takeIf { it.state != LoadState.DONE }
-    val progress = if (load?.state == LoadState.RUNNING) queue.progress else null // only this card draws again every second
+    val load by remember(brand, e.id) { derivedStateOf { queue.find("${brand.id}/${e.id}")?.takeIf { it.state != LoadState.DONE } } }
+    val d = load
+    val progress = if (d?.state == LoadState.RUNNING) queue.progress else null // only this card draws again every second
     val wide = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     GameTile(
-        e.title, listOf(load?.let { loadText(it, progress) } ?: stateOf(e).let { if (e.size > 0 && '%' !in it) "$it, ${sizeText(e.size)}" else it }), onOpen, "Details of ${e.title}",
+        e.title, listOf(d?.let { loadText(it, progress) } ?: stateOf(e).let { if (e.size > 0 && '%' !in it) "$it, ${sizeText(e.size)}" else it }), onOpen, "Details of ${e.title}",
         cover = {
             Cover(e.title, brand.id, e.id, e.owned?.image.orEmpty())
-            if (load?.state == LoadState.RUNNING) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            if (d?.state == LoadState.RUNNING) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 val p = progress?.part
                 if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
             }
@@ -276,9 +278,9 @@ private fun StoreTile(
         val local = e.local
         val client = e.client
         when {
-            load?.active == true -> PauseButton(load, wide)
+            d?.active == true -> PauseButton(d, wide)
             local?.installed == true -> Button(onClick = { onPlay(local) }, enabled = !wineBusy, modifier = wide) { Text("Play") }
-            local != null -> Button(onClick = onContinue, modifier = wide) { Text(goOnText(load)) }
+            local != null -> Button(onClick = onContinue, modifier = wide) { Text(goOnText(d)) }
             client != null -> Button(onClick = { onPlayClient(client) }, enabled = !wineBusy, modifier = wide) { Text(if (client.ready) "Play" else "Continue") }
             // The sheet has the size and the free space, and asks there.
             e.owned?.blocked == true -> OutlinedButton(onClick = onOpen, modifier = wide) { Text("Why?") }

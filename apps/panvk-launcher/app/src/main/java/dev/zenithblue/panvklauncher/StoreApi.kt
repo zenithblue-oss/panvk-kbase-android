@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * A game that the account owns. [item]: what the store needs besides the [id] to find the game. [note]: a limit that the user
@@ -42,10 +43,12 @@ interface StoreApi {
     fun parts(ctx: Context, game: StoreGame): suspend (StoreChunk) -> ByteArray
     /** The start entry of the game in [dir], or null. */
     fun playTask(dir: File, id: String): PlayTask?
+    /** Called before PanPlay changes or deletes files of the game [id]. */
+    fun filesChanged(ctx: Context, id: String) {}
 
     companion object {
         /** Not a stored value: the objects need this interface while they are created. */
-        val ALL get() = listOf(GogApi, EpicApi)
+        val ALL get() = listOf(GogApi, EpicApi, SteamApi)
         fun of(id: String): StoreApi = ALL.first { it.id == id }
     }
 }
@@ -83,5 +86,22 @@ internal class StoreSession(private val store: StoreApi, private val renew: susp
             if (e.code != 401) throw e
             request(token(ctx, refused = t))
         }
+    }
+}
+
+/** The servers of one game, in turn. [ask] gets their addresses, each with its query. */
+internal class StoreServers(private val label: String, private val ask: suspend () -> List<Pair<String, String>>) {
+    private val lock = Mutex()
+    private var servers = emptyList<Pair<String, String>>()
+    private var at = 0
+
+    suspend fun next() = lock.withLock {
+        if (servers.isEmpty()) { servers = ask().ifEmpty { throw IOException("$label sent no download address") }; at = 0 }
+        servers[at]
+    }
+
+    /** The next server gets its turn, after the last one with new addresses: a query is only valid for some time. */
+    suspend fun failed(s: Pair<String, String>) = lock.withLock {
+        if (servers.getOrNull(at) === s && ++at == servers.size) servers = emptyList()
     }
 }

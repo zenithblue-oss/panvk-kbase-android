@@ -2,9 +2,12 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -132,7 +135,9 @@ object GogApi : StoreApi {
             c.instanceFollowRedirects = token == null && !secret
             c.setRequestProperty("User-Agent", "PanPlay")
             if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
-            try { read(c, what, max) } finally { c.disconnect() }
+            // A blocked read does not see a cancel: this closes the connection under it, as in EpicApi.
+            val watch = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { c.disconnect() } }
+            try { read(c, what, max) } catch (e: IOException) { ensureActive(); throw e } finally { watch.cancel() }
         }
 
     /** The code first: getInputStream() throws an exception that has the whole address. */

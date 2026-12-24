@@ -272,6 +272,15 @@ class StoreInstallTest {
         assertEquals(File(root, "a.exe").path, StoreInstall.shortcutFor(root, game, "g1")!!.first.exe)
     }
 
+    @Test fun entryOfTheClientGoesWhenPanPlayHasTheGame() {
+        val g = StoreGame("steam", "440", "Game", "b", "1", "", "en", true, emptyList())
+        val client = Shortcut(id = "s1", name = "Game", exe = "C:\\Program Files (x86)\\Steam\\steam.exe", args = "-applaunch 440", store = "steam", storeId = "440")
+        assertTrue(StoreInstall.ofClient(client, g))
+        assertFalse("Steam itself", StoreInstall.ofClient(client.copy(storeId = ""), g))
+        assertFalse("another game", StoreInstall.ofClient(client.copy(storeId = "570"), g))
+        assertFalse("PanPlay's own copy", StoreInstall.ofClient(client.copy(exe = "/data/files/games/steam/440/game.exe"), g))
+    }
+
     @Test fun uninstallTakesOnlyItsOwnShortcut() {
         val own = Shortcut(id = "g1", name = "My Game", exe = File(root, "a.exe").path, store = "gog", storeId = "10")
         assertTrue(StoreInstall.ours(own, game, root))

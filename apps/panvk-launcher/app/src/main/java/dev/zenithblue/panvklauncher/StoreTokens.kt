@@ -69,10 +69,10 @@ object StoreTokens {
         File(file(ctx, store).path + ".tmp").delete() // left when the app died in save()
     }
 
-    /** Tokens and account numbers of all stores, and what the last game got from Epic, for [Redact]. Never throws: an error here must not stop the session report. */
+    /** Tokens, account numbers and names of all stores, and what the last game got from Epic, for [Redact]. Never throws: an error here must not stop the session report. */
     fun secrets(ctx: Context): List<String> = try {
         (dir(ctx).listFiles { f -> f.name.endsWith(".bin") } ?: emptyArray())
-            .mapNotNull { load(ctx, it.name.removeSuffix(".bin")) }.flatMap { listOf(it.access, it.refresh, it.userId) }
+            .mapNotNull { load(ctx, it.name.removeSuffix(".bin")) }.flatMap { listOf(it.access, it.refresh, it.userId, it.name) }
     } catch (_: Throwable) { emptyList<String>() } + EpicStart.last
 
     /** 12 bytes IV, then the AES/GCM text. The Keystore wants to make the IV itself. */

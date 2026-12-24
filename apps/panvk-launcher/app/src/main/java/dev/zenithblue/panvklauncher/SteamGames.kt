@@ -22,7 +22,10 @@ object SteamGames {
     private val ID = Regex("[1-9][0-9]{0,9}")
     private val COVERS = listOf("library_header.jpg", "header.jpg", "library_hero.jpg", "library_600x900.jpg")
 
-    fun list(ctx: Context): List<SteamGame> = if (StoreDemo.on) StoreDemo.steam else SteamClient.installed(ctx)?.parentFile?.let { list(it) }.orEmpty()
+    fun list(ctx: Context): List<SteamGame> = if (StoreDemo.on) StoreDemo.steam else SteamClient.installed(ctx)?.parentFile?.let { steam ->
+        val ours = StoreInstall.list(ctx, StoreBrand.STEAM.id).mapTo(HashSet()) { it.id } // handed to the client by SteamStart, so it lists them too
+        list(steam).filter { it.id !in ours }
+    }.orEmpty()
 
     internal fun list(steam: File): List<SteamGame> = steam.listFiles { f -> f.name.equals("steamapps", true) }.orEmpty()
         .flatMap { it.listFiles().orEmpty().toList() }.mapNotNull(::read).distinctBy { it.id }.sortedBy { it.name.lowercase() }

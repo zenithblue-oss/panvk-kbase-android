@@ -45,7 +45,7 @@ object DownloadsView {
 @Composable
 fun DownloadsIcon() {
     val queue = StoreInstall.queue(LocalContext.current)
-    val n = queue.all.count { it.state != LoadState.DONE }
+    val n by remember { derivedStateOf { queue.all.count { it.state != LoadState.DONE } } }
     IconButton(onClick = { DownloadsView.open = true }) {
         BadgedBox(badge = { if (n > 0) Badge { Text("$n") } }) { Icon(Icons.Rounded.Download, contentDescription = if (n > 0) "Downloads, $n not finished" else "Downloads") }
     }
