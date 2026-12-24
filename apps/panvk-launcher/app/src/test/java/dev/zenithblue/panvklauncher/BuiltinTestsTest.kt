@@ -86,4 +86,26 @@ class BuiltinTestsTest {
         assertTrue(all.any { it.id == "builtin-d3d9scene-i686" })
         assertTrue(BuiltinTests.TESTS.map { it.api }.containsAll(scenes))
     }
+
+    @Test fun theLastResultLineGivesTheNumbers() {
+        val line = "DXSCENE: FAIL api=d3d11 level=11_0 reason=a,b features=49 pass=43 fail=1 known=2 not_offered=3 checks=900 driver=\"x pass=9\""
+        assertEquals("43 passed, 1 failed, 2 known deviations, 3 not offered", BuiltinTests.checks("start\r\n$line\r\nwine: end\r\n"))
+        assertEquals("45 passed", BuiltinTests.checks("$line\nDXSCENE: PASS api=d3d11 features=45 pass=45 fail=0 not_offered=0"))
+        assertEquals("44 passed, 1 known deviation", BuiltinTests.checks("X: PASS pass=44 fail=0 known=1"))
+        // Lines of the tests that are there today, and of single checks.
+        for (l in listOf("", "CUBE: PASS api=d3d11 frames=9 (check pixels)", "D3DFL: level 11_0 PASS pass=9 fail=0 unsupported=0", "X: FAIL one new=1 known=0"))
+            assertEquals(l, null, BuiltinTests.checks(l))
+    }
+
+    @Test fun theExitReasonStaysUnlessTheChecksExplainIt() {
+        fun result(exit: Int?, checks: String?, lost: Boolean = false) = BuiltinTests.result(
+            JSONObject().put("reason", "R").put("exit", exit ?: JSONObject.NULL).put("deviceLost", lost).apply { checks?.let { put("checks", it) } })
+        assertEquals("R", result(0, null))
+        assertEquals("45 passed", result(0, "45 passed"))
+        assertEquals("44 passed, 1 failed", result(1, "44 passed, 1 failed"))
+        assertEquals("45 passed. R", result(1, "45 passed"))
+        assertEquals("45 passed. R", result(139, "45 passed"))
+        assertEquals("45 passed. R", result(null, "45 passed"))
+        assertEquals("45 passed. R", result(0, "45 passed", lost = true))
+    }
 }

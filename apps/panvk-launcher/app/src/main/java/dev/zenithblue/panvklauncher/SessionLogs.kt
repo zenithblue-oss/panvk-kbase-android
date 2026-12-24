@@ -157,6 +157,7 @@ object SessionLogs {
             put("time", now); put("startMs", run?.startMs ?: startMs); put("durationSec", dur)
             put("perfId", PerfRecorder.lastId ?: JSONObject.NULL)
             put("game", sc?.name ?: exeFile.name); put("exe", exePath); put("reason", reason)
+            if (sc != null && BuiltinTests.isBuiltin(sc)) BuiltinTests.checks(wineLog)?.let { put("checks", it) }
             put("exit", if (exit == Int.MIN_VALUE) JSONObject.NULL else exit)
             put("userStopped", ContainerManager.userStopped); put("crash", crash || deviceLost)
             put("deviceLost", deviceLost); put("tombstone", tomb ?: JSONObject.NULL)

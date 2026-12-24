@@ -187,7 +187,7 @@ fun GamesScreen(
                                 menuOpen = false, onOpenMenu = {}, onCloseMenu = {},
                                 onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { launching = ShortcutStore.find(ctx, g.id) ?: g }, onEdit = {}, onDuplicate = {}, onDelete = {},
                                 readOnly = true,
-                                status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${it.optString("reason")}" } ?: "No result stored"
+                                status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${BuiltinTests.result(it)}" } ?: "No result stored"
                             )
                         }
                         if (test.api == BuiltinTests.BINDLESS) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
