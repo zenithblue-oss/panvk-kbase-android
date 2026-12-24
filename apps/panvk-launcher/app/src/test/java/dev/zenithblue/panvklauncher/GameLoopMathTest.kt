@@ -17,7 +17,7 @@ class GameLoopMathTest {
 
     @Test fun shippedConfigScenarios() {
         val c = cfg()
-        assertEquals((1..11).toList(), c.scenarios.keys.sorted())
+        assertEquals((1..12).toList(), c.scenarios.keys.sorted())
         assertEquals(20, c.warmupSec); assertEquals(60, c.measureSec); assertEquals(88, c.testSecs)
         assertEquals("bundled", c.driver)
         fun labels(n: Int) = GameLoopMath.passes(c, n).map { it.label }

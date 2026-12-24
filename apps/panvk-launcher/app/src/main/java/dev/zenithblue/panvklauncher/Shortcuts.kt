@@ -475,13 +475,13 @@ object BuiltinTests {
     // (D3DFL_LEVEL picks one); they print "D3DFL: feature ...", "D3DFL: level ...", "D3DFL: PASS|FAIL|UNSUPPORTED|DONE".
     val TESTS = listOf(
         BuiltinTest("d3d8", 8, "Cube · D3D8", "dxcube8", "", "Four turning blocks drawn with Direct3D 8, as a quick check that a picture appears."),
-        BuiltinTest("d3d8scene", 8, "D3D8 · 3D scene", "d3d8scene", "", "A 3D scene that uses the features of Direct3D 8 and shows the results on screen. \"Known\" is a known limit of the driver."),
+        BuiltinTest("d3d8scene", 8, "D3D8 · 3D scene", "d3d8scene", "", "Checks 36 features of Direct3D 8, from fixed lighting to pixel shader 1.4. \"Known\" is a known limit of the driver."),
         BuiltinTest("d3d9", 9, "Cube · D3D9", "dxcube", "d3d9", "Four turning blocks drawn with Direct3D 9, as a quick check that a picture appears."),
-        BuiltinTest("d3d9scene", 9, "D3D9 · 3D scene", "d3d9scene", "", "A 3D scene that uses the features of Direct3D 9 and shows the results on screen. \"Known\" is a known limit of the driver."),
+        BuiltinTest("d3d9scene", 9, "D3D9 · 3D scene", "d3d9scene", "", "Checks 37 features of Direct3D 9, with shader models 2 and 3. \"Known\" is a known limit of the driver."),
         BuiltinTest("d3d10", 10, "Cube · D3D10", "dxcube", "d3d10", "Four turning blocks drawn with Direct3D 10, as a quick check that a picture appears."),
-        BuiltinTest("d3d10scene", 10, "D3D10 · 3D scene", "d3d10scene", "", "A 3D scene that uses the features of Direct3D 10 and shows the results on screen. \"Known\" is a known limit of the driver."),
+        BuiltinTest("d3d10scene", 10, "D3D10 · 3D scene", "d3d10scene", "", "Checks 46 features of Direct3D 10 and 10.1, with geometry shaders and stream output. \"Known\" is a known limit of the driver."),
         BuiltinTest("d3d11", 11, "Cube · D3D11", "dxcube", "d3d11", "Four turning blocks drawn with Direct3D 11, as a quick check that a picture appears."),
-        BuiltinTest("d3d11scene", 11, "D3D11 · 3D scene", "d3d11scene", "", "A 3D scene that uses the features of Direct3D 11 and shows the results on screen. \"Known\" is a known limit of the driver."),
+        BuiltinTest("d3d11scene", 11, "D3D11 · 3D scene", "d3d11scene", "", "Checks 50 features of Direct3D 11 and 11.1, with tessellation and compute shaders. \"Known\" is a known limit of the driver."),
         BuiltinTest("d3d11fl", 11, "D3D11 · Feature levels", "d3d11fl", "", "Checks the features of Direct3D 11 levels 10_0 to 11_1, one level after the other."),
         BuiltinTest("d3d12", 12, "D3D12 · SquidRoom", "d3d12-multithreading", "", "Microsoft's sample of a room with textures and shadows, drawn by several CPU threads."),
         BuiltinTest("d3d12gears", 12, "D3D12 · Gears", "vkd3d-gears", "", "Three turning gears. Starts fast, so it is a good first check of Direct3D 12."),

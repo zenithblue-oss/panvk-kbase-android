@@ -379,6 +379,39 @@
       "okPattern": "^CUBE: PASS",
       "failPattern": "^CUBE: FAIL"
     },
+    "#scenes": "3D scenes that check the features of one Direct3D version (tests/dxscenes). FAIL is expected where DXVK or the driver has a known fault; the names stand behind reason=.",
+    "d3d8scene": {
+      "title": "D3D8 3D scene (ARM64EC)",
+      "shortcut": "builtin-d3d8scene-arm64ec",
+      "secsEnv": "DXSCENE_SECS",
+      "firstFramePattern": "^DXSCENE: Present frame=",
+      "okPattern": "^DXSCENE: PASS",
+      "failPattern": "^DXSCENE: FAIL"
+    },
+    "d3d9scene": {
+      "title": "D3D9 3D scene (ARM64EC)",
+      "shortcut": "builtin-d3d9scene-arm64ec",
+      "secsEnv": "DXSCENE_SECS",
+      "firstFramePattern": "^DXSCENE: Present frame=",
+      "okPattern": "^DXSCENE: PASS",
+      "failPattern": "^DXSCENE: FAIL"
+    },
+    "d3d10scene": {
+      "title": "D3D10 3D scene (ARM64EC)",
+      "shortcut": "builtin-d3d10scene-arm64ec",
+      "secsEnv": "DXSCENE_SECS",
+      "firstFramePattern": "^DXSCENE: Present frame=",
+      "okPattern": "^DXSCENE: PASS",
+      "failPattern": "^DXSCENE: FAIL"
+    },
+    "d3d11scene": {
+      "title": "D3D11 3D scene (ARM64EC)",
+      "shortcut": "builtin-d3d11scene-arm64ec",
+      "secsEnv": "DXSCENE_SECS",
+      "firstFramePattern": "^DXSCENE: Present frame=",
+      "okPattern": "^DXSCENE: PASS",
+      "failPattern": "^DXSCENE: FAIL"
+    },
     "d3d9_uncapped": {
       "title": "D3D9 cube uncapped (i686, WoW64)",
       "shortcut": "builtin-d3d9-i686",
@@ -486,6 +519,15 @@
         "ab-116",
         "default",
         "ab-116"
+      ]
+    },
+    "12": {
+      "name": "scenes",
+      "tasks": [
+        "d3d8scene",
+        "d3d9scene",
+        "d3d10scene",
+        "d3d11scene"
       ]
     }
   }
