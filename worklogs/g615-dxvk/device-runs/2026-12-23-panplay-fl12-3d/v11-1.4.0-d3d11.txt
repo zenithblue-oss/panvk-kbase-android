@@ -1,0 +1,35 @@
+| Test | Driver | Result | fps | 1 % low | Battery C |
+|---|---|---|---|---|---|
+| d3d11 | 0015 | OK | 256.6 | 94.7 | 27.3 |
+| d3d11 | old | OK | 260.2 | 93.9 | 26.0 |
+| d3d11 | old | OK | 260.5 | 93.6 | 26.0 |
+| d3d11 | 0015 | OK | 259.1 | 96.4 | 26.0 |
+| d3d11 | 0015 | OK | 258.0 | 97.2 | 26.2 |
+| d3d11 | old | OK | 255.1 | 87.9 | 26.2 |
+| d3d11 | old | OK | 258.3 | 86.5 | 26.4 |
+| d3d11 | 0015 | OK | 258.0 | 90.5 | 26.4 |
+| d3d11 | 0015 | OK | 257.2 | 106.0 | 26.5 |
+| d3d11 | old | OK | 260.3 | 94.8 | 26.5 |
+| d3d11 | 26.3.1 | OK | 206.4 | 71.4 | 26.4 |
+| d3d11 | 26.3.1 | OK | 209.3 | 68.8 | 26.4 |
+d3d11: driver switches of the first pass: MESA_SHADER_CACHE_DIR=/data/user/0/dev.zenithblue.panvklauncher.cm/files, MESA_SHADER_CACHE_DISABLE=false, MESA_SHADER_CACHE_MAX_SIZE=1G, MESA_VK_X11_SW_REFRESH_HZ=120, PANVK_FPS_LOG=/data/user/0/dev.zenithblue.panvklauncher.cm/files/gameloop/<run>, PANVK_FPS_LOG_MS=1000, PANVK_PAD_SHM=/data/user/0/dev.zenithblue.panvklauncher.cm/files/gamepad_shm/gamepad.mem
+PASS d3d11-c1 01-d3d11-cmp-0015: 0015, average 256.6, 1 % low 94.7, before it battery 267 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-c1 02-d3d11-cmp-b5401628: old, average 260.2, 1 % low 93.9, before it battery 263 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-c2 01-d3d11-cmp-b5401628: old, average 260.5, 1 % low 93.6, before it battery 260 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-c2 02-d3d11-cmp-0015: 0015, average 259.1, 1 % low 96.4, before it battery 260 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-c3 01-d3d11-cmp-0015: 0015, average 258.0, 1 % low 97.2, before it battery 260 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-c3 02-d3d11-cmp-b5401628: old, average 255.1, 1 % low 87.9, before it battery 262 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-c4 01-d3d11-cmp-b5401628: old, average 258.3, 1 % low 86.5, before it battery 264 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-c4 02-d3d11-cmp-0015: 0015, average 258.0, 1 % low 90.5, before it battery 264 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-c5 01-d3d11-cmp-0015: 0015, average 257.2, 1 % low 106.0, before it battery 265 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-c5 02-d3d11-cmp-b5401628: old, average 260.3, 1 % low 94.8, before it battery 265 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-cref 01-d3d11-cmp-2631: 26.3.1, average 206.4, 1 % low 71.4, before it battery 264 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+PASS d3d11-cref 02-d3d11-cmp-2631: 26.3.1, average 209.3, 1 % low 68.8, before it battery 264 (0.1 C), thermal status 0, display 1280x720, EGL (AHardwareBuffer + EGLImage) sync TWO, valid
+eglSync and xScreen of the fps runs: TWO None 
+d3d11 pair 1: 0015 / old = 0.986, 1 % low 1.008
+d3d11 pair 2: 0015 / old = 0.995, 1 % low 1.030
+d3d11 pair 3: 0015 / old = 1.011, 1 % low 1.106
+d3d11 pair 4: 0015 / old = 0.999, 1 % low 1.046
+d3d11 pair 5: 0015 / old = 0.988, 1 % low 1.118
+JUDGE valid_pairs=5 average: 0015 257.8 old 258.9 diff -0.4% spread 2.1%; low: 0015 96.9 old 91.3 diff +6.1% spread 16.1%; more=yes
+d3d11 mean: 0015 257.8, old 258.9, ratio 0.996, 26.3.1 207.9

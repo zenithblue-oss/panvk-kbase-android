@@ -211,15 +211,31 @@ The control without ordering showed the race in every `fl12_1` run, so `rov` cou
 
 - PanProbe 1.4.0, 08:21, bundled driver built on 2026-12-24: `fl12_0_exec` 60 of 60 and `fl12_1_exec` 46 of 46, one run each. Its
   logs do not have the hash of the driver.
-- **The D3D11 cube does not compare the drivers.** `85a9d4f4` had 255.8 and 250.8 fps (1 % low 112.6 and 106.9), `b5401628` 227.7 and
-  227.1 (83.4 and 86.6). But the environment set of the old driver was called `old`, and PanPlay merged it with its own set of that
-  name. So the old driver also ran with 20 switches at older values, for example `PANVK_KBASE_ZERO_ALL=1` and
-  `PANVK_CSF_DESC_DIRTY=0`. The new driver ran without them.
-- Not run: D3D9, the control with `PANVK_CSF_DRAW_AREA=0`, and D3D11 against v26.3.1.
+- Not run: D3D9 and the control with `PANVK_CSF_DRAW_AREA=0`.
 - The passes fit old CPU cache lines in the readback, but do not prove it: 1.4.0 differs from the APK that failed in more than
   the DLL, and `rov` had failed only once.
 
-Logs: `v11-1.4.0-table.txt` is the table of the test script, `v11-1.4.0-checks.txt` has the result lines of all runs.
+Logs: `v11-1.4.0-table.txt` is the table of the test script, `v11-1.4.0-checks.txt` has the result lines of all runs. Ignore the
+`d3d11` rows of that table: the old driver also ran with 20 switches at older values, because its environment set was called `old`
+and PanPlay merged it with its own set of that name. The next section replaces them.
+
+### D3D11 cube, drivers compared
+
+2026-12-24, 08:49 to 08:56, same phone and APK, default switches for all drivers, 1280x720, EGL display path with sync `two`, 14 s
+measured per pass. Five pairs, the order changes from pair to pair. All passes are valid, thermal status 0.
+
+| Driver | Passes | Average fps | 1 % low |
+|---|---|---|---|
+| `85a9d4f4` | 5 | 257.8 (256.6 to 259.1) | 96.9 (90.5 to 106.0) |
+| `b5401628` | 5 | 258.9 (255.1 to 260.5) | 91.3 (86.5 to 94.8) |
+| v26.3.1 (`62c2b3f9`) | 2 | 207.9 (206.4, 209.3) | 70.1 (71.4, 68.8) |
+
+- No loss against `b5401628`: -0.4 % on average, and the pairs differ by 2.1 % among themselves. The 1 % low is 6.1 % higher, but
+  those pairs differ by 16.1 %, so that is no proven gain.
+- About 1.24x of v26.3.1, from one scene and two reference passes. An older note says 0.78x. The repository does not record its
+  app version and switches, so the reason for the difference is unknown.
+
+Log: `v11-1.4.0-d3d11.txt`.
 
 ## v9: Bindless Sponza
 
@@ -258,4 +274,4 @@ The highest created level is 12_1. The same list is on the screen (`v9-fl12_2-1.
 ## Open points
 
 - The cause of the old failures of `fl12_0` and `fl12_1`: probably old CPU cache lines, not proven. All runs with 1.4.0 pass.
-- D3D11 speed of `85a9d4f4` against `b5401628` with equal switches, and D3D9.
+- D3D9 speed of `85a9d4f4` against `b5401628`.

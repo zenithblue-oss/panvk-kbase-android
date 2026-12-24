@@ -138,10 +138,10 @@ from the APK that failed in more than the DLL, `rov` had failed only once, and n
 
 1. Proof of the cause: the same APK with the old and the patched DLL in turn, or `12_1 stale` and `12_0 stale` with `stale3`.
 2. The control with `PANVK_CSF_DRAW_AREA=0` and the patched DLL on v11.
-3. D3D11 and D3D9 speed of `85a9d4f4` against `b5401628`. The D3D11 pairs of 08:18 do not count: the environment set `old`
-   also put 20 switches at older values for the old driver, see the worklog. D3D9 was not run.
+3. D3D9 speed of `85a9d4f4` against `b5401628`. D3D11 is measured: no loss, see the worklog.
 4. 0014 on v10 and v12 to v14, 0015 on v6, v7, v10 and v12 to v14.
-5. D3D11 against v26.3.1 again (0.78x in the older test).
+5. D3D11 against v26.3.1 in more than one scene. The cube is faster now (257.8 against 207.9 fps, two reference passes), an older
+   note says 0.78x without its conditions.
 
 ### G57 (v9), done on 2026-12-24 with `drv-all-0015.so`
 

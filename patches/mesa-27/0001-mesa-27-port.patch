@@ -1,24 +1,3 @@
-diff --git a/bin/git_sha1_gen.py b/bin/git_sha1_gen.py
-index a457b310d48085dcb9367df54bacc1974a064248..56939116954458b054eaab37ae6f264cdb1b1bbf 100644
---- a/bin/git_sha1_gen.py
-+++ b/bin/git_sha1_gen.py
-@@ -45,6 +45,15 @@ args = parser.parse_args()
- 
- git_sha1 = os.environ.get('MESA_GIT_SHA1_OVERRIDE', get_git_sha1())[:10]
- if git_sha1:
--    write_if_different('#define MESA_GIT_SHA1 " (git-' + git_sha1 + ')"')
-+    # PanVK-kbase: last applied jm-v7-wip patch (written by prepare-rc5-tree.sh) and build date
-+    import datetime
-+    extra = ''
-+    try:
-+        with open(os.path.join(os.path.dirname(sys.argv[0]), '..', '.panvk-patchlevel')) as f:
-+            extra = ', ' + f.read().strip()
-+    except OSError:
-+        pass
-+    extra += ', ' + datetime.date.today().isoformat()
-+    write_if_different('#define MESA_GIT_SHA1 " (git-' + git_sha1 + extra + ')"')
- else:
-     write_if_different('#define MESA_GIT_SHA1 ""')
 diff --git a/meson.build b/meson.build
 index b786bb174357268397b15d1f5a295c9bd3a66b59..e3cd25405cd86ee6abe4fc48b299bb9771e115ce 100644
 --- a/meson.build
