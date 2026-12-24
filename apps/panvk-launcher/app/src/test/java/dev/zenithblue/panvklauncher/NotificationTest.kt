@@ -33,6 +33,17 @@ class NotificationTest {
         assertFalse("Wine Explorer or a test loop runs", logsMayOpen(starts = 0, running = true))
     }
 
+    @Test fun logsOfTheNextGameStay() {
+        val dir = java.nio.file.Files.createTempDirectory("gfx").toFile()
+        try {
+            for ((name, time) in listOf("old_d3d11.log" to 1_000_000L, "last_dxgi.log" to 2_000_000L, "next_d3d11.log" to 2_001_000L))
+                java.io.File(dir, name).apply { writeText("x"); assertTrue(setLastModified(time)) }
+            java.io.File(dir, "folder").apply { mkdir(); setLastModified(1_000_000L) }
+            assertEquals(setOf("old_d3d11.log", "last_dxgi.log"), SessionLogs.filesUntil(dir, 2_000_000L).map { it.name }.toSet())
+            assertEquals("no such folder", 0, SessionLogs.filesUntil(java.io.File(dir, "none"), 2_000_000L).size)
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun blockedNotifications() {
         assertTrue("for the app", notificationsBlocked(false, NotificationManager.IMPORTANCE_LOW))
         assertTrue("for the downloads", notificationsBlocked(true, NotificationManager.IMPORTANCE_NONE))

@@ -65,8 +65,12 @@ object SessionLogs {
         9 to "SIGKILL", 11 to "SIGSEGV", 13 to "SIGPIPE", 15 to "SIGTERM"
     )[n] ?: "signal $n"
 
+    /** The files in [dir] from before [endMs]. A game that was started since then writes its own ones there. */
+    internal fun filesUntil(dir: File?, endMs: Long): List<File> = dir?.listFiles { f -> f.isFile && f.lastModified() <= endMs }?.toList().orEmpty()
+
+    /** [endMs]: when the session was over. The next game may run already. */
     fun collect(
-        ctx: Context, sc: Shortcut?, exePath: String, startMs: Long, launcherLog: String, ok: Boolean
+        ctx: Context, sc: Shortcut?, exePath: String, startMs: Long, launcherLog: String, ok: Boolean, endMs: Long = System.currentTimeMillis()
     ): File {
         val now = System.currentTimeMillis()
         val userStopped = ContainerManager.userStopped // the next start resets it
@@ -95,12 +99,12 @@ object SessionLogs {
 
         // DXVK (d3d8/9/10/11, dxgi) and vkd3d logs: DXVK_LOG_PATH / VKD3D_LOG_FILE dir (moved here), else next to the exe.
         val exeFile = File(exePath)
-        gfxLogDir(ctx).listFiles { f -> f.isFile }?.forEach {
+        filesUntil(gfxLogDir(ctx), endMs).forEach {
             if (it.lastModified() >= startMs - 5000) save("dxvk-${it.name}".replace("dxvk-vkd3d", "vkd3d"), cap(it, it.name))
             it.delete()
         }
-        exeFile.parentFile?.listFiles { f -> f.isFile && f.name.endsWith(".log") && (f.name.contains("_d3d") || f.name.contains("_dxgi")) }
-            ?.filter { it.lastModified() >= startMs - 5000 }?.forEach { save("dxvk-${it.name}", cap(it, it.name)) }
+        filesUntil(exeFile.parentFile, endMs).filter { f -> f.name.endsWith(".log") && (f.name.contains("_d3d") || f.name.contains("_dxgi")) }
+            .filter { it.lastModified() >= startMs - 5000 }.forEach { save("dxvk-${it.name}", cap(it, it.name)) }
 
         // Unity Player.log (AppData/LocalLow/<company>/<product>/Player.log) inside the prefix.
         val users = File(ctx.filesDir, "container/.wine/drive_c/users")

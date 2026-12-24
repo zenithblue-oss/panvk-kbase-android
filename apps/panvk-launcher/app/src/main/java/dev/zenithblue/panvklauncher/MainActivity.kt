@@ -475,6 +475,7 @@ fun LauncherApp(
             } finally {
                 PerfRecorder.finish(context)
                 DisplayServer.launchOverride = null
+                val endMs = System.currentTimeMillis() // no other game can start before the next line
                 GameSession.starts.decrementAndGet() // after what the next start sets again
                 if (exePath == SteamClient.setup(context).path) SteamClient.entry(context)
                 // Render API the run really used (DXVK/vkd3d logs, GL loads), shown on the next launch card.
@@ -487,7 +488,7 @@ fun LauncherApp(
                 UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show() } }
                 // Game returned (exit, crash or driver failure): collect every log and show the Session logs screen.
                 if (!gaming && !refused && !ContainerProblem.open && !GameService.swiped) try { // not over the dialog
-                    val dir = SessionLogs.collect(context, sc, exePath, startMs, launcherLog.toString(), launched)
+                    val dir = SessionLogs.collect(context, sc, exePath, startMs, launcherLog.toString(), launched, endMs)
                     mainHandler.post {
                         if (logsMayOpen(GameSession.starts.get(), ContainerManager.isRunning() && !ContainerManager.isSettingUp())) SessionLogsActivity.open(context, dir.name)
                         else addLog("Saved the session logs ${dir.name}. They do not open over the running game.")
