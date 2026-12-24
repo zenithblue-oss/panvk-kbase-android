@@ -76,7 +76,13 @@ object GameSession {
     fun set(sc: Shortcut?, exe: String) {
         shortcutId = sc?.id; name = sc?.name ?: File(exe).nameWithoutExtension; exePath = exe; launchFps = sc?.fpsLimit ?: 0
     }
+
+    /** Starts from the launcher that have not ended, also while [ContainerManager] is not running yet. */
+    val starts = java.util.concurrent.atomic.AtomicInteger()
 }
+
+/** Whether the logs page of an ended session may open: never over a game that was started since. [starts]: [GameSession.starts]. */
+internal fun logsMayOpen(starts: Int, running: Boolean) = starts == 0 && !running
 
 private const val PAD_RESTART = "Restart the game to apply gamepad changes."
 /** libpadshim is LD_PRELOADed at launch only when the config or touch layout then used the Xbox pad. */
@@ -159,7 +165,7 @@ class XServerActivity : ComponentActivity() {
         pad.requestFocus()
         // Back opens the in-game menu; leaving the display only happens by stopping the game.
         onBackPressedDispatcher.addCallback(this) { openMenu() }
-        BuiltinXServer.attach(this)
+        BuiltinXServer.attach(this, xs)
         current = java.lang.ref.WeakReference(this)
         hideSystemBars()
         stopFromNotification(intent)

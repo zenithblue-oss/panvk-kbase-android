@@ -69,6 +69,7 @@ object SessionLogs {
         ctx: Context, sc: Shortcut?, exePath: String, startMs: Long, launcherLog: String, ok: Boolean
     ): File {
         val now = System.currentTimeMillis()
+        val userStopped = ContainerManager.userStopped // the next start resets it
         val label = (sc?.name ?: File(exePath).nameWithoutExtension).replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)
         val dir = File(root(ctx), SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now)) + "_" + label).apply { mkdirs() }
         val run = ContainerManager.lastRun?.takeIf { it.startMs >= startMs - 1000 }
@@ -136,7 +137,7 @@ object SessionLogs {
         val finished = if (exit == 1 && !deviceLost) BuiltinTests.finished(checks) else null
         val reason = when {
             run == null -> if (ok) "No Wine run recorded" else "Launch failed before Wine started"
-            ContainerManager.userStopped -> "User exit (overlay EXIT or Stop)"
+            userStopped -> "User exit (overlay EXIT or Stop)"
             exit == 0 -> "Game exited normally (exit 0)"
             finished != null -> finished
             exit > 128 -> { crash = true; "Crash: Wine killed by ${sig(exit - 128)} (exit $exit)" }
@@ -162,7 +163,7 @@ object SessionLogs {
             put("game", sc?.name ?: exeFile.name); put("exe", exePath); put("reason", reason)
             checks?.let { put("checks", it) }
             put("exit", if (exit == Int.MIN_VALUE) JSONObject.NULL else exit)
-            put("userStopped", ContainerManager.userStopped); put("crash", crash || deviceLost)
+            put("userStopped", userStopped); put("crash", crash || deviceLost)
             put("deviceLost", deviceLost); put("tombstone", tomb ?: JSONObject.NULL)
             put("errorCount", uniq.size); put("errors", JSONArray(uniq.take(60)))
             put("files", JSONArray((dir.listFiles() ?: emptyArray()).map { it.name }.sorted()))
