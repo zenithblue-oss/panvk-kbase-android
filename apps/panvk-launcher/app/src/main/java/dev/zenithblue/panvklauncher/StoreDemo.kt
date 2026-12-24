@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+package dev.zenithblue.panvklauncher
+
+import android.content.Context
+import kotlinx.coroutines.delay
+import java.net.UnknownHostException
+
+/**
+ * Made-up games for the store pages, to look at their design without an account. Only in a build with -Pstores=demo, which is
+ * never given to users. "Load again" shows the next state: the list, no network, an empty account.
+ */
+object StoreDemo {
+    /** Set by [storesEnabled]. */
+    var on = false
+    private val signedOut = HashSet<String>()
+    private var round = 0
+    // Public images of GOG's shop.
+    private val images = listOf(
+        "51ea7e3c7030f97e04e9a9b37afcb1c53a60537f2f496d3982fad21b44121b5d",
+        "15f19704c3495db826f3879def3acfcecc587e469b28bbf5df99ef368267fa73",
+        "e77e66d6c881c9d93d2190c77af33dcd2b028c0747d8949bb19bdfa9ecc11d33",
+        "7f92348005ac8bfeb1eecebd0f41889f011a217668369692f855063e6eada255"
+    )
+    private val names = listOf(
+        "Lantern Bay", "The Last Orchard of Queen Ysolde: Complete Anniversary Edition", "Rust & Rain", "Hollow Meridian", "Tiny Harbour",
+        "Starfall Courier II", "Under a Paper Moon", "Ironwood", "Zephyr", "A Quiet Kingdom", "Night Shift at Pier 9"
+    )
+
+    fun signedIn(id: String) = id !in signedOut
+
+    fun owned(id: String) = List(500) { i ->
+        StoreTitle("demo$i", names[i % names.size] + if (i < names.size) "" else " ${i / names.size + 1}", blocked = i == 5,
+            note = if (i == 5) "This game is installed by another program (made-up), so PanPlay cannot install it." else if (id == EpicApi.STORE) EpicApi.NEEDS_SIGN_IN else "",
+            image = if (i % 7 == 3) "" else "https://images-1.gog-statics.com/${images[i % images.size]}_product_card_v2_mobile_slider_639.jpg",
+            size = if (i % 2 == 0) (i % 40 + 1) * 700_000_000L else 0)
+    }
+
+    fun local(id: String) = owned(id).take(4).mapIndexed { i, t ->
+        StoreGame(id, t.id, t.title, "", "1", "", "en", i != 2, if (i == 1) listOf("MSVC2019") else emptyList(), t.note)
+    }
+
+    val steam = listOf(440 to "Lantern Bay", 570 to "Hollow Meridian", 1245620 to "The Last Orchard of Queen Ysolde: Complete Anniversary Edition", 999999999 to "Ironwood")
+        .mapIndexed { i, (id, name) -> SteamGame(id.toString(), name, (i + 1) * 7_300_000_000, i != 1, if (i == 1) 0.42f else null) }
+
+    /** Never stored: neither the type nor the icon is "auto". */
+    fun shortcuts() = if (!on) emptyList() else listOf(GogApi.STORE, EpicApi.STORE).flatMap { s ->
+        local(s).filter { it.installed }.map { Shortcut("demo-$s-${it.id}", it.title, "C:\\made-up.exe", arch = "x86_64", icon = "none", created = 0, store = s, storeId = it.id) }
+    }
+
+    fun load(id: String, title: String) = StoreInstall.task.start("Preparing $title…") {
+        StoreInstall.loading = id
+        try {
+            delay(3000)
+            for (i in 0..100) { StoreInstall.task.progress = "Downloading $title: ${i * 90} MiB of 9000 MiB" to i / 100f; delay(500) }
+        } finally { StoreInstall.loading = null }
+    }
+
+    /** [real] with a made-up account. */
+    class Api(private val real: StoreApi) : StoreApi by real {
+        override suspend fun games(ctx: Context): List<StoreTitle> {
+            delay(2500)
+            return when (round++ % 3) { 0 -> owned(id); 1 -> throw UnknownHostException(); else -> emptyList() }
+        }
+        override suspend fun signOut(ctx: Context) { signedOut += id }
+        override suspend fun newest(ctx: Context, game: StoreTitle, language: String) = StoreGame(id, game.id, game.title, "", "1", "", language, false, emptyList())
+        override suspend fun content(ctx: Context, game: StoreGame): StoreContent {
+            delay(1500)
+            return StoreContent(StoreFiles(listOf(StoreFile("game.exe", List(9) { StoreChunk("", 0, null, 1L shl 30) })), emptyList()), emptyList())
+        }
+    }
+}

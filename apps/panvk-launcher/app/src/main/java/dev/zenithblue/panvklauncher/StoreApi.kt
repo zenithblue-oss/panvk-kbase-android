@@ -13,11 +13,11 @@ import java.io.File
  * A game that the account owns. [item]: what the store needs besides the [id] to find the game. [note]: a limit that the user
  * should know before the installation. [blocked]: PanPlay cannot install it, for the reason in [note]. [offline]: it can start
  * without the store's sign-in. [ownership]: it wants a file from the store that proves the purchase at every start.
- * [image]: address of the cover, unchecked ([coverAllowed]), or "".
+ * [image]: address of the cover, unchecked ([coverAllowed]), or "". [size]: in bytes, 0 if the list does not have it.
  */
 class StoreTitle(
     val id: String, val title: String, val item: String = "", val note: String = "", val blocked: Boolean = false,
-    val offline: Boolean = true, val ownership: Boolean = false, val image: String = ""
+    val offline: Boolean = true, val ownership: Boolean = false, val image: String = "", val size: Long = 0
 )
 
 /** [list]: the store's own file list, if it must stay in the game folder because the store does not keep old ones. */

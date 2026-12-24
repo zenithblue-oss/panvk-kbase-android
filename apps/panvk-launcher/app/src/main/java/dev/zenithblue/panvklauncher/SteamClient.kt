@@ -2,7 +2,29 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.net.URL
@@ -54,7 +76,7 @@ object SteamClient {
     /** The entry on the Games tab, made if it is not there. Null: Steam is not installed. */
     fun entry(ctx: Context): Shortcut? {
         val exe = "C:\\" + FOLDER.replace('/', '\\') + "\\" + (installed(ctx) ?: return null).name
-        val old = ShortcutStore.list(ctx).filter { it.exe.equals(exe, true) && it.store.isEmpty() }.minByOrNull { it.created }
+        val old = ShortcutStore.list(ctx).filter { it.exe.equals(exe, true) }.minByOrNull { it.created }
         if (old?.exe == exe) return old
         return (old?.copy(exe = exe) ?: Shortcut(id = ShortcutStore.newId(), name = "Steam", exe = exe)).also { ShortcutStore.save(ctx, it) }
     }
@@ -68,4 +90,59 @@ object SteamClient {
         val name = p.substringAfterLast('/')
         return "/${FOLDER.lowercase()}/" in p || "/steamapps/" in p || name == "steam.exe" || name.startsWith("steamsetup")
     }
+}
+
+/** Steam on the Stores page. [onRun] runs the installer, [onStart] starts the entry of the Games tab. */
+@Composable
+fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val task = SteamClient.task
+    val progress = task.progress
+    val prefs = remember { ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
+    var asking by remember { mutableStateOf(false) }
+    var wanted by rememberSaveable { mutableStateOf(false) } // not in the task: nothing starts when the user has left the page
+    val installed by produceState<Boolean?>(null, busy) { value = withContext(Dispatchers.IO) { SteamClient.installed(ctx) != null } }
+    LaunchedEffect(task.revision) {
+        val setup = SteamClient.setup(ctx)
+        if (wanted && setup.isFile) { wanted = false; onRun(setup.path) }
+    }
+    fun go() {
+        if (installed == true) scope.launch { withContext(Dispatchers.IO) { SteamClient.entry(ctx) }?.let(onStart) }
+        else { wanted = true; SteamClient.download(ctx) }
+    }
+
+    PlainCard {
+        Text("Steam", style = MaterialTheme.typography.titleMedium)
+        task.error?.let { ErrorBanner(it, onDismiss = { task.error = null }) }
+        if (progress != null) {
+            BusyCard(progress.first, progress.second)
+            OutlinedButton(onClick = { task.cancel() }) { Text("Cancel") }
+        } else {
+            Text(
+                if (installed == true) "Installed. Steam is also on the Games tab, where you can change its arguments."
+                else "PanPlay downloads Valve's installer (about 2 MiB) and opens it. Steam then loads the rest itself, also over mobile data.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(onClick = { if (prefs.getBoolean(SteamClient.ACCEPTED, false)) go() else asking = true }, enabled = !busy && installed != null) {
+                Text(if (installed == true) "Start Steam" else "Install Steam")
+            }
+        }
+    }
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text("Before you use Steam") },
+        text = {
+            Text(
+                "PanPlay is not made or approved by Valve. It runs Valve's own Steam program for Windows, unchanged. " +
+                    "Steam may not work here, and Valve could limit your account. PanPlay cannot help you with that.\n\n" +
+                    "Online games with anti-cheat may refuse to run and could ban you.\n\n" +
+                    "You sign in inside Steam. PanPlay never asks for your password. " +
+                    "Steam keeps its own sign-in data in PanPlay's Windows folder on this device. PanPlay makes no session report for Steam.",
+                Modifier.verticalScroll(rememberScrollState())
+            )
+        },
+        confirmButton = { TextButton(onClick = { asking = false; prefs.edit().putBoolean(SteamClient.ACCEPTED, true).apply(); go() }) { Text("I accept") } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } }
+    )
 }

@@ -32,8 +32,8 @@ enum class StoreBrand(val id: String, val title: String, @param:DrawableRes val 
     GOG(GogApi.STORE, "GOG", R.drawable.ic_store_gog),
     EPIC(EpicApi.STORE, "Epic Games", R.drawable.ic_store_epic);
 
-    /** Null: Valve's own client does the work. */
-    val api: StoreApi? get() = if (this == STEAM) null else StoreApi.of(id)
+    /** Null: no sign-in inside PanPlay, only the store's own program. */
+    val api: StoreApi? get() = StoreApi.ALL.firstOrNull { it.id == id }?.let { if (StoreDemo.on) StoreDemo.Api(it) else it }
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }

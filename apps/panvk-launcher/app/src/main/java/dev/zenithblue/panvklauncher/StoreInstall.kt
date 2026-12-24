@@ -93,7 +93,7 @@ object StoreInstall {
 
     val task = DownloadTask() // one game at a time
     /** The ID of the game that [task] works on. */
-    var loading by mutableStateOf<String?>(null); private set
+    var loading by mutableStateOf<String?>(null); internal set
 
     /** The ID becomes a folder name. */
     fun root(ctx: Context, store: String, id: String): File {

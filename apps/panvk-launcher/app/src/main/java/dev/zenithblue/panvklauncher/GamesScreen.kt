@@ -112,15 +112,15 @@ fun GamesScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var games by remember { mutableStateOf(ShortcutStore.list(ctx)) }
+    val stores = remember { storesEnabled(ctx) }
+    var games by remember { mutableStateOf(ShortcutStore.list(ctx) + StoreDemo.shortcuts()) }
     var editing by remember { mutableStateOf<Shortcut?>(null) }
     var editingIsNew by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<Shortcut?>(null) }
     var launching by remember { mutableStateOf<Shortcut?>(null) }
 
-    fun refresh() { games = ShortcutStore.list(ctx) }
-    val stores = remember { storesEnabled(ctx) }
+    fun refresh() { games = ShortcutStore.list(ctx) + StoreDemo.shortcuts() }
     var showStores by remember { mutableStateOf(false) }
     LaunchedEffect(StoreInstall.task.revision, busy) { refresh() } // an installed game, or the end of the Steam installer, has made a shortcut
 
@@ -159,7 +159,7 @@ fun GamesScreen(
     var showMissing by remember { mutableStateOf(false) }
     LaunchedEffect(games) {
         missing = withContext(Dispatchers.IO) {
-            if (!StorageAccess.granted(ctx)) emptySet()
+            if (!StorageAccess.granted(ctx) || StoreDemo.on) emptySet()
             else games.filter { !java.io.File(ShortcutStore.resolveExe(ctx, it.exe, it.components)).isFile }.map { it.id }.toSet()
         }
     }

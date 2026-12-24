@@ -25,17 +25,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Only in a build with -Pstores=true, until a real sign-in and a real download have worked (build.gradle.kts). */
-fun storesEnabled(ctx: Context): Boolean =
-    ctx.packageManager.getApplicationInfo(ctx.packageName, PackageManager.GET_META_DATA).metaData?.getBoolean("stores") == true
+@Suppress("DEPRECATION") // get(): the value is a boolean or a text
+fun storesEnabled(ctx: Context): Boolean {
+    val value = ctx.packageManager.getApplicationInfo(ctx.packageName, PackageManager.GET_META_DATA).metaData?.get("stores")
+    StoreDemo.on = value == "demo"
+    return value == true || StoreDemo.on
+}
+
+internal fun signedIn(ctx: Context, store: String) = if (StoreDemo.on) StoreDemo.signedIn(store) else StoreTokens.load(ctx, store) != null
+internal fun gamesHere(ctx: Context, store: String) = if (StoreDemo.on) StoreDemo.local(store) else StoreInstall.list(ctx, store)
+internal fun steamInstalled(ctx: Context) = StoreDemo.on || SteamClient.installed(ctx) != null
 
 /** Preferences "launcher": how many games the account had when its list was last loaded. */
 internal fun countKey(store: String) = "stores_count_$store"
 
-/** The line under the name of a store. [games] below zero: not known. */
-internal fun storeState(brand: StoreBrand, ready: Boolean, games: Int): String {
-    val count = if (games < 0) "" else ", $games ${if (games == 1) "game" else "games"}"
-    return if (brand == StoreBrand.STEAM) if (ready) "Steam installed$count" else "Steam not installed"
-    else if (ready) "Signed in$count" else "Not signed in"
+/**
+ * The line under the name of a store. [signedIn]: null if PanPlay has no sign-in for it. [games] of the account, below zero: not
+ * known. [client]: games of the store's own program, null if that is not installed.
+ */
+internal fun storeState(signedIn: Boolean?, games: Int, client: Int?): String {
+    fun count(n: Int) = if (n < 0) "" else ", $n ${if (n == 1) "game" else "games"}"
+    return if (signedIn == true) "Signed in" + count(games) else if (client != null) "Steam installed" + count(client)
+    else if (signedIn == null) "Steam not installed" else "Not signed in"
 }
 
 /**
@@ -49,11 +60,10 @@ fun StoresPage(busy: Boolean, onRunExe: (String) -> Unit, onLaunch: (Shortcut) -
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             val brand = open
-            val api = brand?.api
-            when {
-                brand == null -> StoreList(back) { open = it }
-                api == null -> SteamPage(busy, onRunExe, onLaunch, back)
-                else -> StorePage(brand, api, busy, onLaunch, back)
+            when (brand) {
+                null -> StoreList(back) { open = it }
+                StoreBrand.STEAM -> StorePage(brand, busy, onLaunch, back, clientGames = SteamGames::list) { SteamSection(busy, onRunExe, onLaunch) }
+                else -> StorePage(brand, busy, onLaunch, back)
             }
         }
     }
@@ -84,8 +94,7 @@ private fun StoreList(onBack: () -> Unit, onOpen: (StoreBrand) -> Unit) {
         value = withContext(Dispatchers.IO) {
             val prefs = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
             StoreBrand.entries.associateWith { b ->
-                val ready = if (b.api == null) SteamClient.installed(ctx) != null else StoreTokens.load(ctx, b.id) != null
-                storeState(b, ready, if (b.api == null) SteamGames.list(ctx).size else prefs.getInt(countKey(b.id), -1))
+                storeState(b.api?.let { signedIn(ctx, b.id) }, prefs.getInt(countKey(b.id), -1), if (b == StoreBrand.STEAM && steamInstalled(ctx)) SteamGames.list(ctx).size else null)
             }
         }
     }
