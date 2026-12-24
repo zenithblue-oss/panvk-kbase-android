@@ -164,7 +164,7 @@ fun LaunchSheet(
                         onSelect = { renderApi = it }
                     )
                     Text(
-                        "Detected: ${detected?.text ?: "scanning…"}" + if (game.lastApi.isNotEmpty()) ". Last run used: ${game.lastApi}." else ".",
+                        (detected?.let { if (renderApi == RenderApi.AUTO) it.auto else "Detected: ${it.text}" } ?: "Detected: scanning…") + if (game.lastApi.isNotEmpty()) ". Last run used: ${game.lastApi}." else ".",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (apiWarn != null) Text(apiWarn, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

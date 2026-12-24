@@ -24,6 +24,7 @@
 - **Running game:** a notification shows the game, its running time, the container, the graphics driver and the DirectX versions, with
   "Return to game" and "Stop game". It also keeps the game alive in the background. Swiping PanPlay away stops the game.
 - **Backup:** logs and session reports are no longer part of Android's backup.
+- Fixed: with Render API "Auto", Ren'Py games and games that use OpenGL through their own DLLs did not start. They now get OpenGL.
 - Fixed: games with the Xbox pad layout sometimes hung at the start and never appeared.
 - Fixed: clicks and keys that did not reach games with raw input or a clipped cursor.
 - Fixed: a black picture after Android recreated the game screen.
