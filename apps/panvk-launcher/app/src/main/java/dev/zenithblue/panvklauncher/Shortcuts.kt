@@ -50,7 +50,8 @@ data class LaunchOptions(
     val renderApi: String = RenderApi.AUTO,
     val present: String = "",
     val gameId: String = "", // shortcut id: per-game MangoHud settings
-    val components: Map<String, String> = emptyMap() // see Shortcut.components
+    val components: Map<String, String> = emptyMap(), // see Shortcut.components
+    val signIn: Boolean = true // false: start a game of Epic without its sign-in
 )
 
 /** FEX emulation presets, applied as FEX_* env on the Wine process (FEX also reads them in libwow64fex.dll). */

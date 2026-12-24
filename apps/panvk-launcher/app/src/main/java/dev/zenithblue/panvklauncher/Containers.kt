@@ -41,7 +41,7 @@ object ContainerManager {
     private var currentProcess: Process? = null
 
     /** Last real (non-registry) Wine run: log file, env, exit code. Read by [SessionLogs] after the run returns. */
-    class RunInfo(val logFile: File, val startMs: Long, val command: List<String>, val env: Map<String, String>) {
+    class RunInfo(val logFile: File, val startMs: Long, val command: List<String>, val env: Map<String, String>) { // command: as shown, see SecretArgs
         @Volatile var exit: Int = Int.MIN_VALUE
         @Volatile var endMs: Long = 0
     }
@@ -904,7 +904,7 @@ object ContainerManager {
      */
     private const val DEPS_REV = "4"
     /** Internal launch-opts env key: per-game DLL overrides appended to WINEDLLOVERRIDES in env(). */
-    private const val EXTRA_DLL_OVERRIDES = "PANPLAY_EXTRA_DLLOVERRIDES"
+    internal const val EXTRA_DLL_OVERRIDES = "PANPLAY_EXTRA_DLLOVERRIDES"
     /** Internal launch-opts env key: Mesa-Zink lib dir; env() adds it to LD_LIBRARY_PATH and sets the Zink/EGL env (RenderApi). */
     private const val GL_LIB_KEY = "PANPLAY_GL_LIB"
     /** API the last runExe() actually used (RenderApi.used), read by the UI after the run. */
@@ -1156,7 +1156,8 @@ object ContainerManager {
         args: List<String>,
         workingDirectory: File,
         onLine: (String) -> Unit,
-        extraEnv: Map<String, String>? = null
+        extraEnv: Map<String, String>? = null,
+        secret: SecretArgs = SecretArgs.NONE
     ): Int {
         val config = getContainerConfig(ctx)
         val wineDir = config?.first ?: run {
@@ -1185,29 +1186,19 @@ object ContainerManager {
         val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val logFile = File(logsDir, "run-$timestamp.log")
 
-        val cmdStr = "$ " + command.joinToString(" ")
-        try { logFile.appendText(cmdStr + "\n") } catch (_: Exception) {}
-        onLine(cmdStr)
-
-        val pb = ProcessBuilder(command)
-        pb.directory(workingDirectory)
         val runEnv = env(ctx, extraEnv)
-        pb.environment().putAll(runEnv)
-        if (extraEnv == null || !extraEnv.containsKey("DISPLAY")) {
-            pb.environment().remove("DISPLAY")
-        }
-        pb.redirectErrorStream(true)
-        val info = RunInfo(logFile, System.currentTimeMillis(), command, runEnv)
+        val info = RunInfo(logFile, System.currentTimeMillis(), command + secret.shown, runEnv)
         if (args.firstOrNull() != "reg") lastRun = info
 
-        val process = try {
-            pb.start()
-        } catch (e: Exception) {
-            val errMsg = e.message ?: e.toString()
-            try { logFile.appendText(errMsg + "\n") } catch (_: Exception) {}
-            onLine(errMsg)
-            return -1
-        }
+        val process = secret.start(command, { s ->
+            try { logFile.appendText(s + "\n") } catch (_: Exception) {}
+            onLine(s)
+        }) {
+            directory(workingDirectory)
+            environment().putAll(runEnv)
+            if (extraEnv == null || !extraEnv.containsKey("DISPLAY")) environment().remove("DISPLAY")
+            redirectErrorStream(true)
+        } ?: return -1
 
         val aborted = synchronized(lifecycleLock) {
             if (LaunchGate.cancelled(stopRequested, state == State.STOPPING)) {
@@ -1241,7 +1232,7 @@ object ContainerManager {
             process.inputStream.bufferedReader().use { reader ->
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
-                    val l = line!!
+                    val l = secret.clean(line!!)
                     log(l)
                     onLine(l)
                 }
@@ -1387,7 +1378,8 @@ object ContainerManager {
             setX11Driver(ctx, onLine)
             audioEnv.set(GameAudio.start(ctx, GameAudio.resolve(ctx, launchOpts.get()?.audio),
                 File(containerDir, ".wine").absolutePath, onLine))
-            val code = runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env)
+            val secret = if (opts.signIn) EpicApi.startArgs(ctx, File(args.first()), onLine) else SecretArgs.NONE
+            val code = runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env, secret)
             // The started exe can exit while the game it spawned keeps running (Fallout4Launcher, start.exe), and a
             // finished game can leave Wine processes behind that hold its memory into the next launch. Wait until
             // wineserver is gone (EXIT's "wineserver -k" ends this wait), then kill whatever is left.
@@ -1395,6 +1387,7 @@ object ContainerManager {
             killPrefixProcesses(ctx)
             return code
         } finally {
+            EpicApi.forgetStart(ctx)
             if (audioEnv.get() != null) { GameAudio.stop(ctx); audioEnv.remove() }
             if (session != null) DisplayServer.close(session)
             synchronized(lifecycleLock) {
@@ -1492,7 +1485,7 @@ object ContainerManager {
         val args = (opts2?.args ?: emptyList()).let { a ->
             if (a.any { it.startsWith("--rendering-driver") }) a else a + RenderApi.godotArgs(api, det)
         }
-        launchOpts.set(o.copy(env = o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to extraOvr)), args = args))
+        launchOpts.set(o.copy(env = o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
         lastUsedApi = ""
         val t0 = System.currentTimeMillis()
         try {
@@ -1511,7 +1504,7 @@ object ContainerManager {
     private const val FO4_KEY = """HKLM\SOFTWARE\Wow6432Node\Bethesda Softworks\Fallout4"""
 
     /** Android path -> Windows path through the prefix drive links (c: prefix, d: Download, e: shared storage, else z:). */
-    private fun toWinPath(ctx: Context, p: String): String {
+    internal fun toWinPath(ctx: Context, p: String): String {
         val c = File(prefixDir(ctx), ".wine/drive_c").path + "/"
         val (drive, rest) = when {
             p.startsWith(c) -> "C" to p.removePrefix(c)

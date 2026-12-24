@@ -43,23 +43,25 @@ class StoreFiles(val files: List<StoreFile>, val folders: List<String>)
 
 /**
  * A game folder, from the [StoreInstall.STATE] file in it. [installed] is false from the first byte until every file is there.
- * [note]: see [StoreTitle].
+ * [note], [offline], [ownership]: see [StoreTitle].
  */
 class StoreGame(
     val store: String, val id: String, val title: String, val buildId: String, val version: String, val link: String,
-    val language: String, val installed: Boolean, val dependencies: List<String>, val note: String = ""
+    val language: String, val installed: Boolean, val dependencies: List<String>, val note: String = "",
+    val offline: Boolean = true, val ownership: Boolean = false
 ) {
     fun with(installed: Boolean, dependencies: List<String>) =
-        StoreGame(store, id, title, buildId, version, link, language, installed, dependencies, note)
+        StoreGame(store, id, title, buildId, version, link, language, installed, dependencies, note, offline, ownership)
 
     fun toJson(): JSONObject = JSONObject().put("store", store).put("id", id).put("title", title).put("buildId", buildId)
         .put("version", version).put("link", link).put("language", language).put("installed", installed).put("dependencies", JSONArray(dependencies))
-        .put("note", note)
+        .put("note", note).put("offline", offline).put("ownership", ownership)
 
     companion object {
         fun fromJson(j: JSONObject) = StoreGame(
             j.getString("store"), j.getString("id"), j.getString("title"), j.getString("buildId"), j.getString("version"), j.getString("link"),
-            j.getString("language"), j.getBoolean("installed"), j.getJSONArray("dependencies").let { a -> List(a.length()) { a.getString(it) } }, j.optString("note")
+            j.getString("language"), j.getBoolean("installed"), j.getJSONArray("dependencies").let { a -> List(a.length()) { a.getString(it) } }, j.optString("note"),
+            j.optBoolean("offline", true), j.optBoolean("ownership")
         )
     }
 }
