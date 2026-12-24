@@ -72,4 +72,11 @@ class SteamClientTest {
             assertTrue(p, SteamClient.isSteam(p))
         for (p in listOf("/data/games/gog/10/game.exe", "/storage/emulated/0/Steamworld/steamworld.exe")) assertFalse(p, SteamClient.isSteam(p))
     }
+
+    @Test fun aSteamGameIsNotSteam() {
+        val exe = "C:\\Program Files (x86)\\Steam\\steam.exe"
+        val game = Shortcut("g", "Game", exe, args = "-applaunch 440", created = 1, store = "steam", storeId = "440")
+        assertNull("the user has deleted the entry of Steam", SteamClient.own(listOf(game), exe))
+        assertEquals("s", SteamClient.own(listOf(game, Shortcut("t", "Steam", exe, created = 3), Shortcut("s", "Steam", exe.uppercase(), created = 2)), exe)!!.id)
+    }
 }

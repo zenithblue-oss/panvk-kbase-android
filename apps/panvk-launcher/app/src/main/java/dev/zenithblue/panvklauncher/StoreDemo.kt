@@ -7,7 +7,7 @@ import java.net.UnknownHostException
 
 /**
  * Made-up games for the store pages, to look at their design without an account. Only in a build with -Pstores=demo, which is
- * never given to users. "Load again" shows the next state: the list, no network, an empty account.
+ * never given to users, and nothing of it is stored: the normal app uses the same data afterwards. "Load again" shows the next state: the list, no network, an empty account.
  */
 object StoreDemo {
     /** Set by [storesEnabled]. */

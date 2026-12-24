@@ -97,9 +97,12 @@ object SteamClient {
     /** The entry on the Games tab, made if it is not there, or with [save] false only what it would be. Null: Steam is not installed. */
     fun entry(ctx: Context, save: Boolean = true): Shortcut? {
         val exe = "C:\\" + FOLDER.replace('/', '\\') + "\\" + (installed(ctx) ?: return null).name
-        val old = ShortcutStore.list(ctx).filter { it.exe.equals(exe, true) }.minByOrNull { it.created }
+        val old = own(ShortcutStore.list(ctx), exe)
         return entry(old, exe).also { if (save && it != old) save(ctx, it) }
     }
+
+    /** The entry of Steam itself, not one of [SteamGames], which starts a game with the same program. */
+    internal fun own(all: List<Shortcut>, exe: String) = all.filter { it.exe.equals(exe, true) && it.store.isEmpty() }.minByOrNull { it.created }
 
     /** With the on-screen gamepad, if the user has chosen no touch layout: the automatic one would type letters into Steam. */
     fun save(ctx: Context, s: Shortcut) {

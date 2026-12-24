@@ -117,7 +117,7 @@ fun StorePage(
         try {
             val all = store.games(ctx)
             ownedGames[brand.id] = all
-            prefs.edit().putInt(countKey(brand.id), all.size).apply()
+            if (!StoreDemo.on) prefs.edit().putInt(countKey(brand.id), all.size).apply()
         } catch (e: CancellationException) { throw e }
         catch (t: Throwable) {
             error = listError(t, brand.title)
@@ -133,6 +133,7 @@ fun StorePage(
         scope.launch {
             withContext(Dispatchers.IO) {
                 store?.signOut(ctx)
+                if (StoreDemo.on) return@withContext
                 prefs.edit().remove(countKey(brand.id)).apply()
                 Covers.forget(ctx, brand.id, gamesHere(ctx, brand.id).map { it.id }.toSet())
             }
@@ -145,6 +146,7 @@ fun StorePage(
         if (StoreDemo.on) StoreDemo.load(e.id, e.title) else StoreInstall.start(ctx, store, game)
     }
     fun play(g: StoreGame) {
+        if (StoreDemo.on) return
         scope.launch {
             val (entry, why) = withContext(Dispatchers.IO) {
                 fun find() = ShortcutStore.list(ctx).firstOrNull { StoreInstall.ours(it, g, StoreInstall.root(ctx, g.store, g.id)) }
@@ -154,6 +156,7 @@ fun StorePage(
         }
     }
     fun playClient(g: SteamGame) {
+        if (StoreDemo.on) return
         if (!prefs.getBoolean(SteamClient.ACCEPTED, false)) return refuse("Start ${brand.title} once with the button on this page. It shows what you should know first.")
         scope.launch { withContext(Dispatchers.IO) { SteamGames.entry(ctx, g) }?.let(onLaunch) }
     }

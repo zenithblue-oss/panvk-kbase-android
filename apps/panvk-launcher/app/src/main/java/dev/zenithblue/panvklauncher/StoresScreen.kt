@@ -94,7 +94,7 @@ private fun StoreList(onBack: () -> Unit, onOpen: (StoreBrand) -> Unit) {
         value = withContext(Dispatchers.IO) {
             val prefs = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
             StoreBrand.entries.associateWith { b ->
-                storeState(b.api?.let { signedIn(ctx, b.id) }, prefs.getInt(countKey(b.id), -1), if (b == StoreBrand.STEAM && steamInstalled(ctx)) SteamGames.list(ctx).size else null)
+                storeState(b.api?.let { signedIn(ctx, b.id) }, if (StoreDemo.on) 500 else prefs.getInt(countKey(b.id), -1), if (b == StoreBrand.STEAM && steamInstalled(ctx)) SteamGames.list(ctx).size else null)
             }
         }
     }

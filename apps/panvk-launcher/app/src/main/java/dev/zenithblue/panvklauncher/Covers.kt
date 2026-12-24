@@ -74,7 +74,7 @@ object Covers {
         if (!coverAllowed(address) || address in missing) return old
         return try {
             val data = fetch(address)
-            decode(data)?.also { save(ctx, f, data); addresses(ctx).edit().putString(key, address).apply() } ?: old
+            decode(data)?.also { save(ctx, f, data); if (!StoreDemo.on) addresses(ctx).edit().putString(key, address).apply() } ?: old
         } catch (e: IOException) {
             if (e is HttpFail) missing += address
             old
@@ -91,6 +91,7 @@ object Covers {
     }
 
     private fun save(ctx: Context, f: File, data: ByteArray) {
+        if (StoreDemo.on) return
         f.parentFile?.mkdirs()
         val tmp = File(f.path + ".tmp")
         tmp.writeBytes(data)
