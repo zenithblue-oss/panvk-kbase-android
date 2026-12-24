@@ -1,0 +1,93 @@
+Subject: [PATCH] panvk/jm: run the geometry shader of a layered draw once on v9
+
+v9 records a layered draw once per layer. For a draw with a geometry shader
+every copy ran the lowered vertex shader and the geometry shader again, and
+wrote the same records and indices into the arena. A cube map drawn with one
+geometry shader for its six faces paid for six runs, each with the output for
+all six faces.
+
+The records hold gl_Layer, and only the passthrough vertex shader compares it
+with the drawn layer. So run the kernels once, for each chunk of the draw, and
+repeat only the raster draw per layer. Draws with tessellation or several
+viewports keep the old loop. Other archs are unchanged.
+
+The raster draw still reads the vertices of all layers for each layer.
+
+Tested GPU: Mali-G57 MC2 (v9). Our Direct3D 10 test scene runs at 27.8 instead
+of 14.1 fps, with 32.6 instead of 77.6 ms of GPU time. The same checks pass and
+the picture is the same.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 4ff7793..5145599 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -5718,9 +5718,12 @@ v9_prerast_draw_generated(struct panvk_cmd_buffer *cmdbuf,
+       generated.instance.base = 0;
+       generated.instance.count = 1;
+    }
+-   gfx_state_set_dirty(cmdbuf, VS);
+-   gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
+-   v9_cmd_draw_layer(cmdbuf, &generated);
++   for (uint32_t i = 0; i < MAX2(src->gs_layers, 1); i++) {
++      generated.layer_id = src->layer_id + i;
++      gfx_state_set_dirty(cmdbuf, VS);
++      gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
++      v9_cmd_draw_layer(cmdbuf, &generated);
++   }
+    gfx_state_set_dirty(cmdbuf, VS);
+    gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
+ }
+@@ -6009,8 +6012,10 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+    if (!cmdbuf->cur_batch)
+       panvk_per_arch(cmd_open_batch)(cmdbuf);
+ 
+-   /* Patch, producer, capture, draw patch and draw jobs. */
+-   if (cmdbuf->cur_batch->vtc_jc.job_index + 16 >= UINT16_MAX) {
++   /* Patch, producer, capture, draw patch and draw jobs, the last two for
++    * each layer. */
++   if (cmdbuf->cur_batch->vtc_jc.job_index + 16 + 2 * src->gs_layers >=
++       UINT16_MAX) {
+       panvk_per_arch(cmd_close_batch)(cmdbuf);
+       panvk_per_arch(cmd_open_batch)(cmdbuf);
+    }
+@@ -7236,7 +7241,7 @@ v9_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+    if (!info->pstats_counted)
+       v9_count_draw_queries(cmdbuf, info);
+ 
+-   /* A layered draw re-runs the GS and tessellation kernels per layer: only
++   /* A layered draw may re-run the GS and tessellation kernels per layer: only
+     * the first run counts into the queries. Views count, as on CSF. */
+    const bool layered = !view_mask && layer_count > 1;
+    const struct panvk_pstats_query_state pstats =
+@@ -7244,6 +7249,15 @@ v9_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+    const uint64_t prims_generated =
+       cmdbuf->state.gfx.prims_generated_query.ptr;
+ 
++   /* The GS records hold gl_Layer and only the passthrough VS looks at the
++    * drawn layer: run the kernels once and repeat the raster draw alone. */
++   info->gs_layers = 0;
++   if (layered && cmdbuf->state.gfx.gs.shader &&
++       info->prim != MESA_PRIM_PATCHES && !v9_multi_viewport(cmdbuf)) {
++      info->gs_layers = layer_count;
++      layer_count = 1;
++   }
++
+    for (uint32_t i = 0; i < MAX2(layer_count, 1); i++) {
+       info->layer_id = view_mask ? u_bit_scan(&view_mask) : i;
+       if (layered && i == 1) {
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index f6f2a06..1e71495 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -881,6 +881,9 @@ struct panvk_draw_info {
+    /* An indirect gpu_prerast draw known to fit the arena (a tessellation
+     * output range): lowered as is, without GPU chunks. */
+    bool fits_arena;
++   /* A layered GS draw: what the GS wrote is drawn into this many layers.
++    * 0: into layer_id only. */
++   uint32_t gs_layers;
+ #endif
+ };
+ 
