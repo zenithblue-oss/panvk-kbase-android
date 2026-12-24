@@ -31,7 +31,7 @@ class HttpFail(val code: Int, what: String) : IOException("HTTP $code: $what")
 
 /**
  * The part of GOG's interface that is needed to list and load owned games. Source: the unofficial documentation at
- * https://gogapidocs.readthedocs.io (docs/plans/panplay-stores.md, 14.4). GOG can change it at any time.
+ * https://gogapidocs.readthedocs.io. GOG can change it at any time.
  */
 object GogApi : StoreApi {
     const val STORE = "gog"
