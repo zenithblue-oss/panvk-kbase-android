@@ -95,6 +95,7 @@ fun GamesScreen(
     busy: Boolean,
     runningName: String?,
     onStop: () -> Unit,
+    onRunExe: (String) -> Unit,
     onLaunch: (Shortcut) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -109,7 +110,7 @@ fun GamesScreen(
     fun refresh() { games = ShortcutStore.list(ctx) }
     val stores = remember { storesEnabled(ctx) }
     var showStores by remember { mutableStateOf(false) }
-    LaunchedEffect(StoreInstall.task.revision) { refresh() } // an installed game has made its shortcut
+    LaunchedEffect(StoreInstall.task.revision, busy) { refresh() } // an installed game, or the end of the Steam installer, has made a shortcut
 
     // Read-only own test programs bundled in the APK, extracted to files/games/builtin on first run.
     var builtin by remember { mutableStateOf(emptyList<Shortcut>()) }
@@ -241,7 +242,9 @@ fun GamesScreen(
         )
     }
 
-    if (showStores) StoresPage { showStores = false; refresh() }
+    if (showStores) StoresPage(
+        steam = { SteamSection(busy, onRun = { showStores = false; onRunExe(it) }, onStart = { showStores = false; refresh(); onLaunch(it) }) }
+    ) { showStores = false; refresh() }
 
     val storeGame = remember(deleting) { deleting?.takeIf { it.store.isNotEmpty() }?.let { g -> StoreInstall.list(ctx, g.store).firstOrNull { it.id == g.storeId } } }
     if (storeGame != null) UninstallDialog(
