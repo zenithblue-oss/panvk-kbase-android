@@ -2,8 +2,8 @@
 # package-launcher-zips.sh — build the six Android launcher driver zips from a validated .so
 # (adrenotools, winlator, bannerlator, cmod, ludashi, gamehub). Layouts reproduce the RC4 zips.
 # Names follow the driverInfo the .so reports (scripts/driver_identity.py): builds that report it like upstream
-# Mesa ("Mesa 26.3.0-devel (git-6a5d4e2756)") get meta name "Mesa-PanVK-26.3.0-devel-6a5d4e27", that driverInfo
-# as driverVersion and Mesa-PanVK-Android-<version>-<git sha8>-<launcher>.zip; older "PanVK-kbase <release>"
+# Mesa ("Mesa 26.3.0-devel (git-6a5d4e2756)") get meta name "Mesa-PanVK-26.3.0-devel-6a5d4e2756", that driverInfo
+# as driverVersion and Mesa-PanVK-Android-<version>-<git sha>-<launcher>.zip; older "PanVK-kbase <release>"
 # builds keep the RC4 names (PanVK-kbase-<label>, PanVK-Kbase-Android-<version>-<mesa8>-<launcher>.zip).
 # Usage: ./scripts/package-launcher-zips.sh --so path/libvulkan_panfrost.so [--version v0.1.0-rc4]
 #        [--label RC4] [--tag g615-v11-csf] [--mesa-sha 5a07217f (or 10+ chars to set the driverVersion git id)] [--outdir dist]
@@ -43,7 +43,7 @@ if upstream:
     drvver = ident["driverInfo"]
     title = f"{ident['displayName']} (git-{ident['gitSha']})"
     base = f"{title}: Vulkan driver for Mali GPUs on the mali_kbase kernel driver, package {pkgver}."
-    zipstem = f"Mesa-PanVK-Android-{ver}-{ident['sha8']}"
+    zipstem = f"Mesa-PanVK-Android-{ver}-{ident['gitSha']}"
 else:
     name = f"PanVK-kbase-{label}"
     drvver = f"PanVK-kbase {label} (Mesa 26.3.0-devel git-{mesa10})"
