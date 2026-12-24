@@ -8,6 +8,9 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
 
 import com.winlator.math.Mathf;
@@ -49,6 +52,14 @@ public class TouchpadView extends View {
         setFocusable(true);
         setFocusableInTouchMode(false);
         updateXform(context.getResources().getDisplayMetrics().widthPixels, context.getResources().getDisplayMetrics().heightPixels, xServer.screenInfo.width, xServer.screenInfo.height);
+    }
+
+    // panvk: the on-screen keyboard sends plain key events (TYPE_NULL: no suggestions, nothing learned) and does not cover the game.
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo info) {
+        info.inputType = EditorInfo.TYPE_NULL;
+        info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        return new BaseInputConnection(this, false);
     }
 
     @Override

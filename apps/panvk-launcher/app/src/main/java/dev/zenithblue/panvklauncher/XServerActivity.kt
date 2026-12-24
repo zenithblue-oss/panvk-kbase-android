@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
@@ -101,6 +102,7 @@ class XServerActivity : ComponentActivity() {
     private var xView: XServerView? = null
     private var overlay: TouchOverlayView? = null
     private var menuOpen by mutableStateOf(false)
+    private var keyboardWanted = false // shown when the menu has given the window focus back
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -138,6 +140,7 @@ class XServerActivity : ComponentActivity() {
                         hidden, { overlay.hidden = it; hidden = it },
                         onControlsChanged = { overlay.reload() },
                         onEditLayout = { menuOpen = false; editLayout() },
+                        onKeyboard = { menuOpen = false; pad.requestFocus(); keyboardWanted = true },
                         onStop = { stopGame() },
                         onDismiss = { menuOpen = false; pad.requestFocus() }
                     )
@@ -230,6 +233,10 @@ class XServerActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) hideSystemBars() else releaseInput()
+        if (hasFocus && keyboardWanted) touchpad?.let { pad ->
+            keyboardWanted = false
+            pad.post { getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(pad, 0) }
+        }
         GamepadBridge.rumbleOn = hasFocus && OverlayPrefs.gameRumble(this)
     }
 
@@ -258,7 +265,8 @@ class XServerActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.repeatCount == 0) XLog.log("android key ${KeyEvent.keyCodeToString(event.keyCode)} action=${event.action} src=0x${Integer.toHexString(event.source)} dev=${event.deviceId}")
+        // Not for Steam: this would write a typed password into the log.
+        if (event.repeatCount == 0 && !SteamClient.isSteam(GameSession.exePath)) XLog.log("android key ${KeyEvent.keyCodeToString(event.keyCode)} action=${event.action} src=0x${Integer.toHexString(event.source)} dev=${event.deviceId}")
         val xs = BuiltinXServer.xServer ?: return super.dispatchKeyEvent(event)
         if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
         if (GamepadBridge.onKeyEvent(event)) {
@@ -291,7 +299,7 @@ class XServerActivity : ComponentActivity() {
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsChanged: () -> Unit, onEditLayout: () -> Unit, onStop: () -> Unit, onDismiss: () -> Unit) {
+private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsChanged: () -> Unit, onEditLayout: () -> Unit, onKeyboard: () -> Unit, onStop: () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val id = GameSession.shortcutId
     var rev by remember { mutableStateOf(0) }
@@ -369,14 +377,15 @@ private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsCha
                             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                         }
                     }
-                    // Two rows when large text would not fit into a quarter of the panel.
+                    // Two in a row when large text would not fit into a third of the panel.
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-                        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 2 else 4
+                        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 2 else 3
                     ) {
                         MenuTile(Icons.Rounded.PlayArrow, "Resume", onDismiss, Modifier.weight(1f).focusRequester(first), cs.primaryContainer, cs.onPrimaryContainer)
                         MenuTile(if (hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (hidden) "Show" else "Hide", { onHide(!hidden) }, Modifier.weight(1f), desc = if (hidden) "Show touch controls" else "Hide touch controls")
                         MenuTile(Icons.Rounded.Edit, "Edit", onEditLayout, Modifier.weight(1f), desc = "Edit touch layout")
+                        MenuTile(Icons.Rounded.Keyboard, "Keyboard", onKeyboard, Modifier.weight(1f), desc = "Show keyboard")
                         MenuTile(Icons.Rounded.Stop, "Stop", { confirmStop = true }, Modifier.weight(1f), content = cs.error, desc = "Stop game")
                     }
 

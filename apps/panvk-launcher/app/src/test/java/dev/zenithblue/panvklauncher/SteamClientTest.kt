@@ -36,6 +36,36 @@ class SteamClientTest {
         assertNull("uninstalled", SteamClient.installed(dirs))
     }
 
+    @Test fun startArgumentsPerMode() {
+        val exe = "C:\\Program Files (x86)\\Steam\\steam.exe"
+        fun args(m: SteamMode) = ShortcutStore.splitArgs(m.on(SteamClient.entry(null, exe)).args)
+        val lean = listOf("-nofriendsui", "-nochatui", "-nointro", "-tcp")
+        assertEquals(listOf("-gamepadui"), args(SteamMode.AUTO))
+        assertEquals(listOf("-gamepadui") + lean, args(SteamMode.COMPATIBLE))
+        assertEquals(listOf("-gamepadui") + lean + "-cef-disable-gpu", args(SteamMode.NO_GPU))
+        assertEquals(listOf("-gamepadui") + lean, args(SteamMode.NETWORK))
+        assertEquals(listOf("-nobigpicture"), args(SteamMode.WINDOWS))
+        // Each mode is recognised again, also after another one, and the user's other environment stays.
+        var s = Shortcut(id = "g1", name = "Steam", exe = exe, env = mapOf("DXVK_HUD" to "0"))
+        for (m in SteamMode.entries + SteamMode.entries.reversed()) {
+            s = m.on(s)
+            assertEquals(m, SteamMode.of(s))
+            assertEquals(if (m == SteamMode.NETWORK) ";nsiproxy.sys=b" else null, s.env[ContainerManager.EXTRA_DLL_OVERRIDES])
+            assertEquals("0", s.env["DXVK_HUD"])
+            assertTrue("no report in mode $m", SteamClient.isSteam(s.exe))
+        }
+    }
+
+    @Test fun entryKeepsTheUsersArguments() {
+        val new = SteamClient.entry(null, "C:\\a\\steam.exe")
+        assertEquals(SteamMode.AUTO, SteamMode.of(new))
+        assertEquals("an entry from before the modes", SteamMode.AUTO.args, SteamClient.entry(new.copy(args = ""), new.exe).args)
+        val own = new.copy(args = "-silent")
+        assertEquals(own, SteamClient.entry(own, own.exe))
+        assertNull(SteamMode.of(own))
+        assertEquals("C:\\a\\Steam.exe", SteamClient.entry(own, "C:\\a\\Steam.exe").exe)
+    }
+
     @Test fun noReportForSteam() {
         for (p in listOf("C:\\Program Files (x86)\\Steam\\steam.exe", "/data/c/.wine/drive_c/Program Files (x86)/Steam/Steam.exe",
             "/data/cache/steam/SteamSetup.exe", "/storage/emulated/0/Download/SteamSetup (1).exe", "/storage/emulated/0/lib/steamapps/common/Game/game.exe"))
