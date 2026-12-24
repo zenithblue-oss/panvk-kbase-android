@@ -398,7 +398,7 @@ fun LauncherApp(
             val startMs = System.currentTimeMillis()
             val launcherLog = StringBuffer()
             var launched = false
-            val gaming = PerfRecorder.gamingMode(context) // skips session report; wine run log still written
+            val gaming = PerfRecorder.gamingMode(context) || SteamClient.isSteam(exePath) // skips session report; wine run log still written
             try {
                 // PanVK drives Mali kbase only; warn (not block, an imported driver may differ) when no Mali node exists.
                 if (!File("/dev/mali0").exists() && !File("/dev/mali").exists()) {
@@ -433,6 +433,7 @@ fun LauncherApp(
             } finally {
                 PerfRecorder.finish(context)
                 DisplayServer.launchOverride = null
+                if (exePath == SteamClient.setup(context).path) SteamClient.entry(context)
                 // Render API the run really used (DXVK/vkd3d logs, GL loads), shown on the next launch card.
                 if (sc != null && launched && !BuiltinTests.isBuiltin(sc) && ContainerManager.lastUsedApi.isNotEmpty())
                     ShortcutStore.find(context, sc.id)?.let { ShortcutStore.save(context, it.copy(lastApi = ContainerManager.lastUsedApi)) }
@@ -989,6 +990,7 @@ fun LauncherApp(
                 busy = wineBusy,
                 runningName = if (isSettingUp) "Setting up container" else updateText ?: runningName,
                 onStop = { stopWine() },
+                onRunExe = { runExeWithPermission(it) },
                 onLaunch = { runShortcut(it) }
             )
             AppTab.Controls -> ControlsScreen(onLog = { addLog(it) })

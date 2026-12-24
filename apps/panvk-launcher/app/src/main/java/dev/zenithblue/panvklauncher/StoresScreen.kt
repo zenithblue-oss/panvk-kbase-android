@@ -34,7 +34,7 @@ fun storesEnabled(ctx: Context): Boolean =
 /** Full-screen page: sign in to GOG, install, continue, check and uninstall games. A game is played from the Games tab. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StoresPage(onDismiss: () -> Unit) {
+fun StoresPage(steam: @Composable () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val task = StoreInstall.task
@@ -75,18 +75,19 @@ fun StoresPage(onDismiss: () -> Unit) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Scaffold(topBar = {
                 TopAppBar(
-                    title = { Text("GOG") },
+                    title = { Text("Stores") },
                     navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
                     actions = {
                         if (signedIn == true) {
                             IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "Load again") }
-                            TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { GogApi.signOut(ctx) }; reload++ } }) { Text("Sign out") }
+                            TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { GogApi.signOut(ctx) }; reload++ } }) { Text("Sign out of GOG") }
                         }
                     }
                 )
             }) { pad ->
                 val rest = owned.orEmpty().filter { o -> local.none { it.id == o.id } }
                 PageList(Modifier.padding(pad)) {
+                    item { steam() }
                     task.error?.let { item { ErrorBanner(it, onDismiss = { task.error = null }) } }
                     error?.let { item { ErrorBanner(it, onDismiss = { error = null }) } }
                     if (signedIn == false) item {

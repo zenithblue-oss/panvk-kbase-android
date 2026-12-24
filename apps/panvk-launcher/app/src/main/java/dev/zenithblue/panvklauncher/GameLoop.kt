@@ -329,6 +329,7 @@ object GameLoop {
         val sc = stored.copy(driver = pdrv.id, components = GameLoopMath.passComponents(cfg, p))
         val exePath = ShortcutStore.resolveExe(ctx, sc.exe, sc.components)
         r.put("shortcut", sc.id).put("exe", exePath)
+        if (SteamClient.isSteam(exePath)) return r.put("status", "fail").put("reason", "Steam is not tested automatically: its logs can name the account")
 
         val recording = PerfRecorder.recording(ctx)
         val ownStats = File(wdir, "dxvk-stats.csv")
