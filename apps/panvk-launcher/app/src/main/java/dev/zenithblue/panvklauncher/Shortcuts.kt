@@ -515,23 +515,26 @@ object BuiltinTests {
 
     /**
      * "43 passed, 1 failed, 2 known deviations, 3 not offered" from the last result line in the log of a test with several checks:
-     * "<WORD>: PASS|FAIL ... pass=43 fail=1 known=2 not_offered=3 ...". Null without such a line.
+     * "<WORD>: PASS|FAIL ... pass=43 fail=1 known=2 not_offered=3 ...". A test that hangs or loses the device prints only
+     * "<WORD>: FAIL ... reason=hang during=...": "Failed: hang during=...". Null without such a line.
      */
-    fun checks(log: String): String? = RESULT.findAll(log).mapNotNull { line ->
-        fun n(key: String) = Regex(" $key=(\\d+)").find(line.value)?.groupValues?.get(1)?.toIntOrNull()
+    fun checks(log: String): String? {
+        val line = RESULT.findAll(log).lastOrNull()?.value ?: return null
+        fun n(key: String) = Regex(" $key=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull()
         val pass = n("pass"); val fail = n("fail"); val known = n("known") ?: 0; val missing = n("not_offered") ?: 0
-        if (pass == null || fail == null) null else listOfNotNull(
+        if (pass == null || fail == null) return line.substringAfter(" reason=", "").ifEmpty { null }?.let { "Failed: $it" }
+        return listOfNotNull(
             "$pass passed", "$fail failed".takeIf { fail > 0 },
             (if (known == 1) "1 known deviation" else "$known known deviations").takeIf { known > 0 },
             "$missing not offered".takeIf { missing > 0 }
         ).joinToString()
-    }.lastOrNull()
+    }
 
     /** The result of a stored session. The exit reason stays unless the checks explain it: these tests exit with 1 when a check failed. */
     fun result(session: JSONObject): String {
         val checks = session.optString("checks"); val reason = session.optString("reason")
         val exit = if (session.isNull("exit")) -1 else session.optInt("exit", -1)
-        val explained = !session.optBoolean("deviceLost") && (exit == 0 || exit == 1 && " failed" in checks)
+        val explained = !session.optBoolean("deviceLost") && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true))
         return if (checks.isEmpty()) reason else if (explained) checks else "$checks. $reason"
     }
 

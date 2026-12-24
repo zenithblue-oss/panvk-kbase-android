@@ -92,6 +92,8 @@ class BuiltinTestsTest {
         assertEquals("43 passed, 1 failed, 2 known deviations, 3 not offered", BuiltinTests.checks("start\r\n$line\r\nwine: end\r\n"))
         assertEquals("45 passed", BuiltinTests.checks("$line\nDXSCENE: PASS api=d3d11 features=45 pass=45 fail=0 not_offered=0"))
         assertEquals("44 passed, 1 known deviation", BuiltinTests.checks("X: PASS pass=44 fail=0 known=1"))
+        // A hang after an earlier result: no old numbers.
+        assertEquals("Failed: hang during=GEOMETRY SHADER", BuiltinTests.checks("$line\nDXSCENE: FAIL api=d3d11 level=11_1 reason=hang during=GEOMETRY SHADER\r\n"))
         // Lines of the tests that are there today, and of single checks.
         for (l in listOf("", "CUBE: PASS api=d3d11 frames=9 (check pixels)", "D3DFL: level 11_0 PASS pass=9 fail=0 unsupported=0", "X: FAIL one new=1 known=0"))
             assertEquals(l, null, BuiltinTests.checks(l))
@@ -103,6 +105,7 @@ class BuiltinTestsTest {
         assertEquals("R", result(0, null))
         assertEquals("45 passed", result(0, "45 passed"))
         assertEquals("44 passed, 1 failed", result(1, "44 passed, 1 failed"))
+        assertEquals("Failed: hang", result(1, "Failed: hang"))
         assertEquals("45 passed. R", result(1, "45 passed"))
         assertEquals("45 passed. R", result(139, "45 passed"))
         assertEquals("45 passed. R", result(null, "45 passed"))
