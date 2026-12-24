@@ -22,15 +22,29 @@ class GlassPageTest {
     @Test
     fun menuStaysReadableOverAnyGame() {
         val cs = DarkScheme
-        for (blur in listOf(true, false)) for (text in listOf(cs.onSurface, cs.onSurfaceVariant, cs.primary, cs.error)) for (game in listOf(Color.White, Color.Black)) {
-            val b = cs.surface.copy(alpha = windowTint(blur)).compositeOver(game).luminance() + 0.05f
-            assertTrue("$text over $game, blur $blur", (text.luminance() + 0.05f) / b >= 4.5f)
+        for (way in Glass.entries) for (text in listOf(cs.onSurface, cs.onSurfaceVariant, cs.primary, cs.error)) for (game in listOf(Color.White, Color.Black)) {
+            val b = cs.surface.copy(alpha = windowTint(way)).compositeOver(game).luminance() + 0.05f
+            assertTrue("$text over $game, $way", (text.luminance() + 0.05f) / b >= 4.5f)
         }
     }
 
     @Test
-    fun withoutBlurTheMenuHidesMore() {
-        assertEquals(GLASS_TINT, windowTint(true))
-        assertTrue(windowTint(false) > 0.9f)
+    fun theSystemBlursOnlyWhenItCanAndMay() {
+        assertEquals(Glass.SYSTEM, glassWay(supported = true, on = true, picture = false))
+        assertEquals(Glass.PICTURE, glassWay(supported = false, on = true, picture = true)) // Lenovo TB336FU
+        assertEquals(Glass.PICTURE, glassWay(supported = true, on = false, picture = true)) // battery saver
+        assertEquals(Glass.DARK, glassWay(supported = false, on = true, picture = false))
+        assertEquals(GLASS_TINT, windowTint(Glass.PICTURE))
+        assertTrue(windowTint(Glass.DARK) > 0.9f)
+    }
+
+    @Test
+    fun theBlurSpreadsAPointAndKeepsAPlainPicture() {
+        val plain = IntArray(35) { 0x00336699 } // a surface may have no alpha
+        boxBlur(plain, 7, 5, 2)
+        assertTrue(plain.all { it == 0xFF336699.toInt() })
+        val point = IntArray(35).also { it[2 * 7 + 3] = 0xFFFFFF }
+        boxBlur(point, 7, 5, 1)
+        for (y in 0 until 5) for (x in 0 until 7) assertEquals(if (y in 1..3 && x in 2..4) 28 else 0, point[y * 7 + x] and 255) // 255 / 3 / 3
     }
 }

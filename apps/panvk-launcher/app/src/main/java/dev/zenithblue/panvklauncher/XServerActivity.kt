@@ -1,6 +1,7 @@
 package dev.zenithblue.panvklauncher
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
@@ -116,8 +117,10 @@ class XServerActivity : ComponentActivity() {
         root.addView(ComposeView(ContextThemeWrapper(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)).apply {
             setContent {
                 if (menuOpen) PanvkTheme(mode = "dark", dynamic = UiPrefs.dynamic(this@XServerActivity)) {
+                    // Once each time the menu opens; the game goes on behind it.
+                    val picture by produceState<Bitmap?>(null) { if (!systemBlurs(this@XServerActivity)) value = glassPicture(view) }
                     var hidden by remember { mutableStateOf(overlay.hidden) }
-                    GameMenu(
+                    CompositionLocalProvider(LocalGlassPicture provides picture) { GameMenu(
                         hidden, { overlay.hidden = it; hidden = it },
                         onStretch = { Stretch.on = it; view.renderer.setFullscreen(it); pad.updateXform() },
                         onControlsChanged = { overlay.reload() },
@@ -126,7 +129,7 @@ class XServerActivity : ComponentActivity() {
                         askStop = askStop, onAskStop = { askStop = it },
                         onStop = { stopGame() },
                         onDismiss = { menuOpen = false; pad.requestFocus() }
-                    )
+                    ) }
                 }
             }
         }, FrameLayout.LayoutParams(0, 0))

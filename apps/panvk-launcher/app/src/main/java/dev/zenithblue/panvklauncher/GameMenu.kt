@@ -155,7 +155,7 @@ fun GameMenu(
                     y = if (wide) 0 else 8.dp.roundToPx()
                 }
             }
-            window?.setDimAmount(0.2f); window?.hideSystemBars()
+            window?.setDimAmount(DIM); window?.hideSystemBars()
         }
         GlassWindow(24.dp)
         val first = remember { FocusRequester() }

@@ -13,7 +13,7 @@
 - **Touch controls:** layouts can be edited, imported and exported, for all games and per game. Keyboard and mouse is the default.
   Game rumble can vibrate the phone.
 - **In-game menu:** a new panel beside the game with the pages Quick, Display, Controls, Performance and Session. It shows the live FPS,
-  can show and hide MangoHud, and can fill the screen. It is frosted glass over the game on phones whose Android can blur behind windows.
+  can show and hide MangoHud, and can fill the screen. It is frosted glass over the game.
   Its switch "FPS overlay" shows one small line with the FPS and the battery temperature, for every game and graphics API, at once.
 - **Up to four players:** each controller is an Xbox controller of its own in the game, with its own vibration. Settings > Controller shows
   the four players, and there you can assign, swap and remove controllers and the touch controls. The in-game menu shows the players too.
