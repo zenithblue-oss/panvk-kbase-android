@@ -168,12 +168,12 @@ class StoreInstallTest {
     @Test fun errorTexts() {
         val kept = "The loaded files are kept."
         for (t in listOf(PartFailed(IOException("x")), java.net.UnknownHostException("host"), HttpFail(503, "part")))
-            StoreInstall.errorText(t).let { assertTrue(it, it.startsWith("The connection to GOG failed. $kept Tap Continue")) }
-        assertTrue(StoreInstall.errorText(PartFailed(HttpFail(404, "part"))).endsWith("(HTTP 404: part)"))
-        assertTrue(StoreInstall.errorText(IOException("write failed: ENOSPC (No space left on device)")).startsWith("The device ran out of free space. $kept"))
-        assertEquals("GOG sent a damaged file. Try again later.", StoreInstall.errorText(DamagedPart()))
-        assertEquals("Sign in to GOG again. $kept", StoreInstall.errorText(UserMessage(GogApi.SIGN_IN_AGAIN)))
-        assertEquals("as it is", StoreInstall.errorText(UserMessage("as it is")))
+            StoreInstall.errorText(t, GogApi).let { assertTrue(it, it.startsWith("The connection to GOG failed. $kept Tap Continue")) }
+        assertTrue(StoreInstall.errorText(PartFailed(HttpFail(404, "part")), GogApi).endsWith("(HTTP 404: part)"))
+        assertTrue(StoreInstall.errorText(IOException("write failed: ENOSPC (No space left on device)"), GogApi).startsWith("The device ran out of free space. $kept"))
+        assertEquals("GOG sent a damaged file. Try again later.", StoreInstall.errorText(DamagedPart(), GogApi))
+        assertEquals("Sign in to GOG again. $kept", StoreInstall.errorText(UserMessage(GogApi.signInAgain), GogApi))
+        assertEquals("as it is", StoreInstall.errorText(UserMessage("as it is"), GogApi))
     }
 
     // ---- paths from the internet ----

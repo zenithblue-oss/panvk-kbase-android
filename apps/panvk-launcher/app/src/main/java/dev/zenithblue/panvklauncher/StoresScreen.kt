@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 fun storesEnabled(ctx: Context): Boolean =
     ctx.packageManager.getApplicationInfo(ctx.packageName, PackageManager.GET_META_DATA).metaData?.getBoolean("stores") == true
 
-/** Full-screen page: sign in to GOG, install, continue, check and uninstall games. A game is played from the Games tab. */
+/** Full-screen page: sign in to a store, install, continue, check and uninstall games. A game is played from the Games tab. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StoresPage(steam: @Composable () -> Unit, onDismiss: () -> Unit) {
@@ -39,34 +39,36 @@ fun StoresPage(steam: @Composable () -> Unit, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val task = StoreInstall.task
     val busy = task.progress
+    var store by remember { mutableStateOf(StoreApi.ALL.first()) }
     var reload by remember { mutableIntStateOf(0) }
     var changed by remember { mutableIntStateOf(0) }
-    var signedIn by remember { mutableStateOf<Boolean?>(null) } // null: not known yet
-    var owned by remember { mutableStateOf<List<GogGame>?>(null) } // null: loading, or not loaded
-    var error by remember { mutableStateOf<String?>(null) }
-    var search by remember { mutableStateOf("") }
-    var asking by remember { mutableStateOf<GogGame?>(null) }
+    var signedIn by remember(store) { mutableStateOf<Boolean?>(null) } // null: not known yet
+    var owned by remember(store) { mutableStateOf<List<StoreTitle>?>(null) } // null: loading, or not loaded
+    var error by remember(store) { mutableStateOf<String?>(null) }
+    var search by remember(store) { mutableStateOf("") }
+    var asking by remember { mutableStateOf<StoreTitle?>(null) }
     var removing by remember { mutableStateOf<StoreGame?>(null) }
     val prefs = remember { ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
     var wifiOnly by remember { mutableStateOf(prefs.getBoolean(StoreInstall.WIFI_ONLY, true)) }
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
 
     // Installed and paused games come from the device: they are there without a network and without a sign-in.
-    val local by produceState(emptyList<StoreGame>(), task.revision, StoreInstall.loading, changed) {
-        value = withContext(Dispatchers.IO) { StoreInstall.list(ctx, GogApi.STORE) }
+    val folders by produceState(emptyList<StoreGame>(), task.revision, StoreInstall.loading, changed) {
+        value = withContext(Dispatchers.IO) { StoreApi.ALL.flatMap { StoreInstall.list(ctx, it.id) } }
     }
+    val local = folders.filter { it.store == store.id }
     val onTab by produceState(emptySet<String>(), task.revision, changed) {
-        value = withContext(Dispatchers.IO) { ShortcutStore.list(ctx).filter { it.store == GogApi.STORE }.map { it.storeId }.toSet() }
+        value = withContext(Dispatchers.IO) { ShortcutStore.list(ctx).filter { it.store.isNotEmpty() }.map { it.storeId }.toSet() }
     }
-    LaunchedEffect(reload) {
+    LaunchedEffect(reload, store) {
         owned = null
         error = null
-        signedIn = withContext(Dispatchers.IO) { StoreTokens.load(ctx, GogApi.STORE) != null }
-        if (signedIn == true) try { owned = GogApi.games(ctx) }
+        signedIn = withContext(Dispatchers.IO) { StoreTokens.load(ctx, store.id) != null }
+        if (signedIn == true) try { owned = store.games(ctx) }
         catch (e: CancellationException) { throw e }
         catch (t: Throwable) {
-            error = StoreInstall.errorText(t)
-            signedIn = withContext(Dispatchers.IO) { StoreTokens.load(ctx, GogApi.STORE) != null } // GOG may have refused the tokens
+            error = StoreInstall.errorText(t, store)
+            signedIn = withContext(Dispatchers.IO) { StoreTokens.load(ctx, store.id) != null } // the store may have refused the tokens
         }
     }
     val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == Activity.RESULT_OK) reload++ }
@@ -80,7 +82,7 @@ fun StoresPage(steam: @Composable () -> Unit, onDismiss: () -> Unit) {
                     actions = {
                         if (signedIn == true) {
                             IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "Load again") }
-                            TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { GogApi.signOut(ctx) }; reload++ } }) { Text("Sign out of GOG") }
+                            TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { store.signOut(ctx) }; reload++ } }) { Text("Sign out of ${store.label}") }
                         }
                     }
                 )
@@ -88,12 +90,17 @@ fun StoresPage(steam: @Composable () -> Unit, onDismiss: () -> Unit) {
                 val rest = owned.orEmpty().filter { o -> local.none { it.id == o.id } }
                 PageList(Modifier.padding(pad)) {
                     item { steam() }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StoreApi.ALL.forEach { s -> FilterChip(selected = store.id == s.id, onClick = { store = s }, label = { Text(s.label) }) }
+                        }
+                    }
                     task.error?.let { item { ErrorBanner(it, onDismiss = { task.error = null }) } }
                     error?.let { item { ErrorBanner(it, onDismiss = { error = null }) } }
                     if (signedIn == false) item {
                         PlainCard {
-                            Text("Sign in to see your GOG games and to install them.")
-                            Button(onClick = { signIn.launch(Intent(ctx, GogSignInActivity::class.java)) }) { Text("Sign in to GOG") }
+                            Text("Sign in to see your ${store.label} games and to install them.")
+                            Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }) { Text("Sign in to ${store.label}") }
                         }
                     }
                     item {
@@ -120,6 +127,7 @@ fun StoresPage(steam: @Composable () -> Unit, onDismiss: () -> Unit) {
                                 PauseButton()
                             } else if (g.installed) {
                                 Text(if (g.id in onTab) "Installed. Play it from the Games tab." else "Installed, but not on the Games tab.", color = dim)
+                                if (g.note.isNotEmpty()) Text(g.note, color = dim)
                                 if (g.dependencies.isNotEmpty()) Text("This game may need: ${g.dependencies.joinToString()}. PanPlay does not install them.", color = dim)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (g.id !in onTab) OutlinedButton(onClick = {
@@ -131,7 +139,7 @@ fun StoresPage(steam: @Composable () -> Unit, onDismiss: () -> Unit) {
                             } else {
                                 Text("Not finished. The loaded files are kept.", color = dim)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { StoreInstall.start(ctx, GogGame(g.id, g.title)) }, enabled = busy == null) { Text("Continue") }
+                                    Button(onClick = { StoreInstall.start(ctx, store, StoreTitle(g.id, g.title)) }, enabled = busy == null) { Text("Continue") }
                                     OutlinedButton(onClick = { removing = g }) { Text("Delete") }
                                 }
                             }
@@ -141,14 +149,17 @@ fun StoresPage(steam: @Composable () -> Unit, onDismiss: () -> Unit) {
                     if (owned != null) item { Text(if (rest.isEmpty()) "No other Windows games in this account." else "Not installed: ${rest.size}", color = dim) }
                     items(rest.filter { it.title.contains(search, true) }, key = { "o" + it.id }) { g ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(g.title, Modifier.weight(1f))
-                            OutlinedButton(onClick = { asking = g }, enabled = busy == null) { Text("Install") }
+                            Column(Modifier.weight(1f)) {
+                                Text(g.title)
+                                if (g.blocked) Text(g.note, color = dim)
+                            }
+                            if (!g.blocked) OutlinedButton(onClick = { asking = g }, enabled = busy == null) { Text("Install") }
                         }
                     }
                 }
             }
         }
-        asking?.let { InstallDialog(it) { asking = null } }
+        asking?.let { InstallDialog(store, it) { asking = null } }
         removing?.let { UninstallDialog(it, onShortcutOnly = null) { removing = null; changed++ } }
     }
 }
@@ -158,10 +169,10 @@ private fun PauseButton() = OutlinedButton(onClick = { StoreInstall.task.cancel(
 
 /** Reads the file list first, so that the question has the size. */
 @Composable
-private fun InstallDialog(g: GogGame, onClose: () -> Unit) {
+private fun InstallDialog(store: StoreApi, g: StoreTitle, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val size by produceState<Result<Long>?>(null) {
-        value = try { Result.success(withContext(Dispatchers.IO) { StoreInstall.size(ctx, g) }) }
+        value = try { Result.success(withContext(Dispatchers.IO) { StoreInstall.size(ctx, store, g) }) }
         catch (e: CancellationException) { throw e }
         catch (t: Throwable) { Result.failure(t) }
     }
@@ -172,11 +183,12 @@ private fun InstallDialog(g: GogGame, onClose: () -> Unit) {
             val s = size
             when {
                 s == null -> BusyCard("Reading the file list…")
-                s.isFailure -> Text(StoreInstall.errorText(s.exceptionOrNull()!!))
-                else -> Text("Size: ${mib(s.getOrThrow())}. Free space: ${mib(ctx.filesDir.usableSpace)}.\n\nRemoving PanPlay also removes this game.")
+                s.isFailure -> Text(StoreInstall.errorText(s.exceptionOrNull()!!, store))
+                else -> Text("Size: ${mib(s.getOrThrow())}. Free space: ${mib(ctx.filesDir.usableSpace)}.\n\nRemoving PanPlay also removes this game." +
+                    if (g.note.isEmpty()) "" else "\n\n${g.note}")
             }
         },
-        confirmButton = { TextButton(onClick = { onClose(); StoreInstall.start(ctx, g) }, enabled = size?.isSuccess == true) { Text("Install") } },
+        confirmButton = { TextButton(onClick = { onClose(); StoreInstall.start(ctx, store, g) }, enabled = size?.isSuccess == true) { Text("Install") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }
     )
 }
