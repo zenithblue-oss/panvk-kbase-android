@@ -91,22 +91,37 @@ ID; `sources.lock` still pins the 26.3 series.
   On v6/v7 `maxPerStageDescriptorSampledImages` goes from 176 to 160. The
   `vertex_input` cases pass on v7, v9 and v11.
 - `0027-…`: `textureGrad()` uses the LOD bias of the sampler on v9 to v11.
-  `sampler.grad_bias` passes on v9 and v11. v12 and later are unchanged, because
-  we do not know where they add the bias.
+  `sampler.grad_bias` passes on v9 and v11. For v12 and later see `0032`.
 - `0028-…`: a draw with logic op NOOP or write mask 0 no longer removes older
   fragments of a target that it leaves alone. The `keep` cases pass on v9 and
   v11.
 - `0029-…`: v9: the same for a target that the fragment shader has no output
   for. `keep.no_output` passes on v9.
 - `0030-…`: a render pass that loads and resolves a target loads every tile,
-  also without a draw. **Works on v7 and v11, not on v9:** without a draw
-  (`resolve.no_draw`) the Mali-G57 still resolves nothing, as before this patch.
-  There is no proven cause yet. With a draw in one tile (`resolve.one_tile`) all
-  three pass.
+  also without a draw. Works on v7, v9 and v11. On v9 the case without a draw
+  (`resolve.no_draw`) also needs `0036` when it is the first work of a process.
 - `0031-…`: v9 and later keep 3 x 16 GiB of addresses for sparse resources
   instead of 3 x 32 GiB, so `sparseAddressSpaceSize` is 16 GiB. A test with 28
   D3D11 devices in one process had run out of addresses on a Mali-G615. That it
   now works with 30 devices is **not proven**.
+- `0032-…`: `textureGrad()` uses the LOD bias of the sampler on v12 and later
+  too. `sampler.grad_bias` passes on a Mali-G925 (v13). Without the patch it
+  failed on v14. Not run on v12 and v14 with it.
+- `0033-…`: v9 and later: `textureGrad()` keeps to `minLod` and `maxLod` of the
+  sampler, in Direct3D 9 `MAXMIPLEVEL`. The `SAMPLERS` check of our D3D9 test
+  scene passes on a Mali-G57 (v9), where it failed before, and on a Mali-G925
+  (v13). Not run on v10, v11, v12 and v14.
+- `0034-…`: v9: points have the size that the vertex shader writes, not one
+  pixel. `POINT_SPRITES` of our D3D8 and D3D9 test scenes passes on a Mali-G57,
+  where it failed before.
+- `0035-…`: v9: a geometry shader that draws into several layers runs once, not
+  once per layer. Our D3D10 test scene runs at 27.8 instead of 14.1 fps on a
+  Mali-G57, GPU time 32.6 instead of 77.6 ms, with the same picture. Draws with
+  tessellation or several viewports still run it once per layer.
+- `0036-…`: v6, v7 and v9: the first job chain of a queue waits for earlier work
+  of that queue. Before, a copy could read a resolve target too early.
+  `resolve.no_draw` alone in its process passes 5 of 5 times on a Mali-G57 and
+  failed 5 of 5 times before. Not run on v6 and v7.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -132,19 +147,26 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-b3879d113f)`, sha256 `5b43af64`, with `0001` to `0031`.
+The driver is `Mesa 27.0.0-devel (git-7ed9327b9b)`, sha256 `fc25e68d`, with `0001` to `0036`. A test driver with the same code and
+data and another name (`TEST150C01`, sha256 `96d09101`) ran the direct Vulkan cases on a Mali-G57 (v9) on 2026-12-24: 82 of 87
+pass, 5 are skipped (no `shaderOutputLayer`), none fails. A Mali-G925 (v13) passed all 89 cases with an earlier test driver
+(`TEST150A01`), which has `0032` to `0035`, not `0036` (no code for v13), and one more test patch that only changes v9. The two
+`vkd3d_pass` cases ran on v9 with that earlier one only, and pass.
+**Open:** v6, v7, v10, v11, v12 and v14 have not run with `0032` to `0036`.
+
+The driver before it was `Mesa 27.0.0-devel (git-b3879d113f)`, sha256 `5b43af64`, with `0001` to `0031`.
 A test driver with the same code and data and another name (`TESTCAND02`, sha256 `af0f612e`) ran the direct Vulkan cases of
 the extended `fl12_1_exec` on 2026-12-24, see `worklogs/g615-dxvk/device-runs/2026-12-24-driver-27-repairs/results.md`:
 
 - Mali-G615 (v11): 87 of 87 pass.
-- Mali-G57 (v9): 83 of 89 pass, 5 are skipped (no `shaderOutputLayer`), 1 fails: `resolve.no_draw`, see `0030`.
+- Mali-G57 (v9): 83 of 89 pass, 5 are skipped (no `shaderOutputLayer`), 1 fails: `resolve.no_draw`, repaired by `0036`.
 - Mali-G52 (v7): 84 of 89 pass, 5 are skipped (no `shaderOutputLayer`). In PanPlay with vkd3d-proton 22307558, one run each:
   vkd3d-tests `rov` passes (1599 checks, 844 failures before), our 12_1 scene passes with 7.3 fps, and `d3d12fl_all` passes 11_0 to 12_1
   with 202.5 fps. The driver before had 245.2 fps there, with wrong ordered views.
 - v9 and v7 have two cases more than v11.
-- **Open:** v6 has not run with `0020` to `0023`. v10 and v12 to v14 have not run with `0019` to `0031`.
+- **Open:** v6 has not run with `0020` to `0023`. v10, v12 and v14 have not run with `0019` to `0031`.
 
-The driver before it was `Mesa 27.0.0-devel (git-f8db14390b)`, sha256 `8a4511b6`, with `0001` to `0018`. The results from here on are
+The one before that was `Mesa 27.0.0-devel (git-f8db14390b)`, sha256 `8a4511b6`, with `0001` to `0018`. The results from here on are
 older than `0019`. It ran on 2026-12-24 in the final 1.4.0 test apps:
 
 - Mali-G57 (v9): PanProbe 49 of 49. Need for Speed, main menu, one pass: blocks in 0 of 16 pictures, 30.3 fps. Our 12_1 scene passed.
