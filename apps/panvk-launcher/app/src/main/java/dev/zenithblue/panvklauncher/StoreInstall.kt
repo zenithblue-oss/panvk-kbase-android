@@ -112,7 +112,7 @@ object StoreInstall {
         if (StoreDemo.on) return@let StoreDemo.queue(scope, start).also { queue = it }
         val q = DownloadQueue(
             File(app.noBackupFilesDir, "store-downloads.json"), scope, Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0),
-            delete = { discard(app, it) }, onStart = start
+            delete = { discard(app, it); StoreDownloadService.forgetEnded(app) }, onStart = start
         ) { d, q -> work(app, d, q) }
         queue = q
         // Started before there was a queue, or the queue was lost. Nobody knows what is in the files, so they are compared.

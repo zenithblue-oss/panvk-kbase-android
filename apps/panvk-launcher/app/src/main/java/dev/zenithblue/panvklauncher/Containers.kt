@@ -1327,6 +1327,7 @@ object ContainerManager {
             if (graphics) {
                 lastComponents = ComponentChoice.used(ctx, opts, GL_LIB_KEY in opts.env) + ("Proton" to (getContainerConfig(ctx)?.first?.name ?: "none"))
                 onLine("Components: " + lastComponents.entries.joinToString { "${it.key} ${it.value}" })
+                GameService.start(ctx, opts)
             }
             if (graphics) {
                 session = DisplayServer.prepare(ctx, onLine, launchOpts.get()?.let { it.env["PANPLAY_PRESENT"] ?: it.present } ?: "")
@@ -1387,6 +1388,7 @@ object ContainerManager {
             killPrefixProcesses(ctx)
             return code
         } finally {
+            if (graphics) GameService.stop(ctx) // before IDLE below, so that it never ends the next session's one
             EpicApi.forgetStart(ctx)
             if (audioEnv.get() != null) { GameAudio.stop(ctx); audioEnv.remove() }
             if (session != null) DisplayServer.close(session)
