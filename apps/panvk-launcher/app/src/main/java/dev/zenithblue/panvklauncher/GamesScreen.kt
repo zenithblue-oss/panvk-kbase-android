@@ -120,10 +120,13 @@ fun GamesScreen(
     var builtin by remember { mutableStateOf(emptyList<Shortcut>()) }
     var builtinRev by remember { mutableStateOf(0) }
     LaunchedEffect(BindlessTest.revision, builtinRev) { builtin = withContext(Dispatchers.IO) { BuiltinTests.extract(ctx); BuiltinTests.list(ctx) } }
-    val folders = remember(builtin) { BuiltinTests.folders(builtin) }
+    val versions = remember(builtin) { BuiltinTests.versions(builtin) }
+    var openDx by remember { mutableStateOf<Int?>(null) }
     var openTest by remember { mutableStateOf<String?>(null) }
-    val folder = folders.firstOrNull { it.first.api == openTest }
-    BackHandler(enabled = folder != null) { openTest = null }
+    val tests = versions[openDx]
+    val folder = tests?.firstOrNull { it.first.api == openTest }
+    val goUp: () -> Unit = { if (folder != null) openTest = null else openDx = null }
+    BackHandler(enabled = tests != null) { goUp() }
     // Newest kept session of each test, by name. Read again when the user comes back from a run or its session logs.
     var sessions by remember { mutableStateOf(emptyMap<String, JSONObject>()) }
     val focused = LocalWindowInfo.current.isWindowFocused
@@ -131,7 +134,8 @@ fun GamesScreen(
         if (focused) sessions = withContext(Dispatchers.IO) { SessionLogs.list(ctx).reversed().map { SessionLogs.summary(it) }.associateBy { it.optString("game") } }
     }
     val listState = rememberLazyGridState()
-    val folderState = key(openTest) { rememberLazyGridState() }
+    val dxState = key(openDx) { rememberLazyGridState() }
+    val testState = key(openTest) { rememberLazyGridState() }
 
     // Shortcuts written over adb have arch/icon = auto: resolve them here.
     LaunchedEffect(games) {
@@ -166,7 +170,7 @@ fun GamesScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 400.dp),
                     modifier = Modifier.fillMaxSize(),
-                    state = if (folder == null) listState else folderState,
+                    state = if (folder != null) testState else if (tests != null) dxState else listState,
                     // Bottom padding keeps the last row clear of the FAB.
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -174,7 +178,9 @@ fun GamesScreen(
                 ) {
                     if (folder != null) {
                         val (test, variants) = folder
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { TestFolderHeader(test) { openTest = null } }
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            FolderHeader(listOf("Built-in tests", "DirectX $openDx"), test.title, test.about, goUp)
+                        }
                         items(variants, key = { it.id }) { g ->
                             GameCard(
                                 g = g.copy(name = BuiltinTests.variantName(g)), busy = busy, defaultResolution = defaultResolution,
@@ -185,6 +191,13 @@ fun GamesScreen(
                             )
                         }
                         if (test.api == BuiltinTests.BINDLESS) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
+                        return@LazyVerticalGrid
+                    }
+                    if (tests != null) {
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { FolderHeader(listOf("Built-in tests"), "DirectX $openDx", null, goUp) }
+                        items(tests, key = { "test-${it.first.api}" }) { (test, variants) ->
+                            FolderCard(test.title, listOf(test.about, variants.joinToString { BuiltinTests.variantName(it) }.ifEmpty { "Not installed" })) { openTest = test.api }
+                        }
                         return@LazyVerticalGrid
                     }
                     if (games.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
@@ -223,12 +236,15 @@ fun GamesScreen(
                             Text("Built-in tests", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
                         }
-                        items(folders, key = { "test-${it.first.api}" }) { (test, variants) -> TestFolderCard(test, variants) { openTest = test.api } }
+                        items(versions.keys.toList(), key = { "dx-$it" }) { dx ->
+                            val n = versions.getValue(dx).size
+                            FolderCard("DirectX $dx", listOf(if (n == 1) "1 test" else "$n tests")) { openDx = dx }
+                        }
                     }
                 }
             }
         }
-        if (folder == null) {
+        if (tests == null) {
             ExtendedFloatingActionButton(
                 onClick = {
                     editingIsNew = true
@@ -315,12 +331,12 @@ private fun RunningBanner(name: String?, onStop: () -> Unit) {
 
 private fun ago(ms: Long) = DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
 
-/** One built-in test in the list: what it tests and which variants it has. */
+/** A folder of the built-in tests: a DirectX version or one test. */
 @Composable
-private fun TestFolderCard(test: BuiltinTest, variants: List<Shortcut>, onOpen: () -> Unit) {
+private fun FolderCard(title: String, lines: List<String>, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${test.label}", onClick = onOpen),
+        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open $title", onClick = onOpen),
         colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
         shape = MaterialTheme.shapes.large
     ) {
@@ -328,23 +344,26 @@ private fun TestFolderCard(test: BuiltinTest, variants: List<Shortcut>, onOpen: 
             Icon(Icons.Rounded.Folder, contentDescription = null, tint = cs.primary, modifier = Modifier.size(40.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(test.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(test.about, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                Text(variants.joinToString { BuiltinTests.variantName(it) }.ifEmpty { "Not installed" }, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
             }
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = cs.onSurfaceVariant)
         }
     }
 }
 
+/** Top of an open folder: the way back, the folders around it and its name. */
 @Composable
-private fun TestFolderHeader(test: BuiltinTest, onBack: () -> Unit) {
+private fun FolderHeader(parents: List<String>, title: String, about: String?, onBack: () -> Unit) {
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
         Spacer(Modifier.width(8.dp))
         Column {
-            Text(test.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
-            Text(test.about, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(parents.joinToString("") { "$it  ›  " }, style = MaterialTheme.typography.labelMedium, color = dim,
+                modifier = Modifier.semantics { contentDescription = "In " + parents.joinToString() })
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+            about?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = dim) }
         }
     }
 }

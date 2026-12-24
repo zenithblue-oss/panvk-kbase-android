@@ -29,10 +29,10 @@ class BuiltinTestsTest {
     @Test fun idsNamesAndArgumentsAreUnchanged() {
         val all = shortcuts()
         assertEquals(
-            listOf("d3d8", "d3d9", "d3d10", "d3d11").flatMap { t -> withX86.map { "builtin-$t-$it" } } +
+            (listOf("d3d8", "d3d9", "d3d10", "d3d11").flatMap { t -> withX86.map { "builtin-$t-$it" } } +
                 listOf("d3d12", "d3d12gears", "d3d12fl", "d3d11fl", "d3d12tiled", "vkd3dtiled", "vkd3drov", "vkd3dcons", "fl12_0", "fl12_1", "fl12_2")
-                    .flatMap { t -> only64.map { "builtin-$t-$it" } },
-            all.map { it.id }
+                    .flatMap { t -> only64.map { "builtin-$t-$it" } }).sorted(),
+            all.map { it.id }.sorted()
         )
         fun of(id: String) = all.first { it.id == id }.let { listOf(it.name, File(it.exe).name, it.args, it.arch) }
         assertEquals(listOf("Cube · D3D9 · x86", "dxcube-i686.exe", "d3d9", "i386"), of("builtin-d3d9-i686"))
@@ -52,17 +52,34 @@ class BuiltinTestsTest {
 
     @Test fun everyVariantIsInExactlyOneFolder() {
         val all = shortcuts() + bindless
-        val folders = BuiltinTests.folders(all)
-        assertEquals(all, folders.flatMap { it.second })
+        val folders = BuiltinTests.versions(all).values.flatten()
+        assertEquals(all.map { it.id }.sorted(), folders.flatMap { it.second }.map { it.id }.sorted())
         assertEquals(16, folders.size)
         assertEquals(listOf("32-bit", "64-bit (x86-64)", "ARM64EC"), folders.first { it.first.api == "d3d9" }.second.map { BuiltinTests.variantName(it) })
         // Without the download the folder stays, because the download is in it.
         assertEquals(emptyList<Shortcut>(), BuiltinTests.folders(shortcuts()).single { it.first.api == "bindless" }.second)
     }
 
+    @Test fun everyTestIsInTheFolderOfItsDirectXVersion() {
+        val versions = BuiltinTests.versions(shortcuts() + bindless).mapValues { (_, tests) -> tests.map { it.first.title } }
+        assertEquals(listOf(8, 9, 10, 11, 12), versions.keys.toList())
+        for (dx in 8..10) assertEquals(listOf("Cube"), versions[dx])
+        assertEquals(listOf("Cube", "Feature levels"), versions[11])
+        assertEquals(
+            listOf(
+                "SquidRoom", "Gears", "Feature levels", "Reserved resources (12_0)", "Tiled tests (12_0)", "3D island, tiled (12_0)", "Bindless Sponza (12_0)",
+                "ROV tests (12_1)", "Conservative raster tests (12_1)", "3D glass and voxels (12_1)", "3D Ultimate test (12_2)"
+            ),
+            versions[12]
+        )
+        // The version of the table is the one in the name, so no title says a version of its own.
+        for (t in BuiltinTests.TESTS) assertTrue(t.label, "D3D${t.dx}" in t.label && "D3D" !in t.title)
+        assertEquals(BuiltinTests.TESTS.size, BuiltinTests.TESTS.map { it.api }.toSet().size)
+    }
+
     @Test fun aTestShowsUpWhenItsExeIsThere() {
         val scenes = listOf("d3d8scene", "d3d9scene", "d3d10scene", "d3d11scene")
-        fun shown(all: List<Shortcut>) = BuiltinTests.folders(all).map { it.first.api }.filter { it in scenes }
+        fun shown(all: List<Shortcut>) = BuiltinTests.versions(all).flatMap { (dx, tests) -> tests.map { it.first.api }.filter { it in scenes && it == "d3d${dx}scene" } }
         assertEquals(emptyList<String>(), shown(shortcuts()))
         val all = shortcuts("d3d9scene-i686.exe")
         assertEquals(listOf("d3d9scene"), shown(all))

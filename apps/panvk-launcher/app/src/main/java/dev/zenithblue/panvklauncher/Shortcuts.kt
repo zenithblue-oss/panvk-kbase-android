@@ -449,49 +449,52 @@ object PeInfo {
 }
 
 /**
- * One built-in test: a folder in the Games tab, with one variant per CPU type. [api] is part of the shortcut ids, which the
+ * One built-in test: a folder in the folder of its DirectX version [dx], with one variant per CPU type. [api] is part of the shortcut ids, which the
  * game loop and the saved choices use, and [label] of the names in the session logs: do not change them.
  */
 class BuiltinTest(
-    val api: String, val label: String, val exe: String, val arg: String,
+    val api: String, val dx: Int, val label: String, val exe: String, val arg: String,
     /** One sentence for the folder. */
     val about: String,
     /** First Mesa version whose PanVK has what the test needs (feature levels 12_0 and 12_1), 0 = any. */
     val needsMesa: Int = 0
-)
+) {
+    /** Name on the screen, where the folder around it already says the version. */
+    val title get() = label.removePrefix("D3D$dx · ").removeSuffix(" · D3D$dx")
+}
 
 /** Own test programs (built from tests/dxcube.c) shipped in assets/builtin; read-only shortcuts, never stored in files/shortcuts. */
 object BuiltinTests {
     private val ARCHES = listOf(Triple("i686", "i386", "x86"), Triple("x86_64", "x86_64", "x64"), Triple("arm64ec", "arm64ec", "ARM64EC"))
     // To add a test, add one entry here and put <exe>-<i686|x86_64|arm64ec>.exe in assets/builtin. A variant without its exe is
-    // left out, and so is a test without any variant. The shortcut name is the label with " · <arch>" appended.
+    // left out, and so is a test without any variant. The folders show the tests in this order. The shortcut name is the label with " · <arch>" appended.
     // D3D12 (vkd3d-proton, 64-bit only, so no i686 exe): the Microsoft D3D12 Multithreading sample (SquidRoom
     // scene; SquidRoom.bin and the two .cso files sit next to the exe) and vkd3d-proton's gears demo. Sources,
     // patches and build scripts: tests/dx12. Both print "DX12: Present frame=", "DX12: fps=", "DX12: PASS|FAIL".
     // Feature levels (tests/dfl, own code): D3D12 11_0-12_2 and D3D11 10_0-11_1, every level by default
     // (D3DFL_LEVEL picks one); they print "D3DFL: feature ...", "D3DFL: level ...", "D3DFL: PASS|FAIL|UNSUPPORTED|DONE".
     val TESTS = listOf(
-        BuiltinTest("d3d8", "Cube · D3D8", "dxcube8", "", "Four turning blocks drawn with Direct3D 8, as a quick check that a picture appears."),
-        BuiltinTest("d3d9", "Cube · D3D9", "dxcube", "d3d9", "Four turning blocks drawn with Direct3D 9, as a quick check that a picture appears."),
-        BuiltinTest("d3d10", "Cube · D3D10", "dxcube", "d3d10", "Four turning blocks drawn with Direct3D 10, as a quick check that a picture appears."),
-        BuiltinTest("d3d11", "Cube · D3D11", "dxcube", "d3d11", "Four turning blocks drawn with Direct3D 11, as a quick check that a picture appears."),
-        BuiltinTest("d3d8scene", "D3D8 · 3D scene", "d3d8scene", "", "A 3D scene that uses the features of Direct3D 8 and shows the results on screen."),
-        BuiltinTest("d3d9scene", "D3D9 · 3D scene", "d3d9scene", "", "A 3D scene that uses the features of Direct3D 9 and shows the results on screen."),
-        BuiltinTest("d3d10scene", "D3D10 · 3D scene", "d3d10scene", "", "A 3D scene that uses the features of Direct3D 10 and shows the results on screen."),
-        BuiltinTest("d3d11scene", "D3D11 · 3D scene", "d3d11scene", "", "A 3D scene that uses the features of Direct3D 11 and shows the results on screen."),
-        BuiltinTest("d3d12", "D3D12 · SquidRoom", "d3d12-multithreading", "", "Microsoft's sample of a room with textures and shadows, drawn by several CPU threads."),
-        BuiltinTest("d3d12gears", "D3D12 · Gears", "vkd3d-gears", "", "Three turning gears. Starts fast, so it is a good first check of Direct3D 12."),
-        BuiltinTest("d3d12fl", "D3D12 · Feature levels", "d3d12fl", "", "Checks the features of Direct3D 12 levels 11_0 to 12_2, one level after the other."),
-        BuiltinTest("d3d11fl", "D3D11 · Feature levels", "d3d11fl", "", "Checks the features of Direct3D 11 levels 10_0 to 11_1, one level after the other."),
-        BuiltinTest("d3d12tiled", "D3D12 · Reserved resources (12_0)", "d3d12-reserved-resources", "", "Microsoft's sample of a texture that is only partly in memory.", 27),
-        BuiltinTest("vkd3dtiled", "D3D12 · Tiled tests (12_0)", "vkd3d-tests", "tiled", "vkd3d-proton's own checks of tiled resources. Shows no picture.", 27),
-        BuiltinTest("vkd3drov", "D3D12 · ROV tests (12_1)", "vkd3d-tests", "rov", "vkd3d-proton's own checks of rasterizer ordered views. Shows no picture.", 27),
-        BuiltinTest("vkd3dcons", "D3D12 · Conservative raster tests (12_1)", "vkd3d-tests", "conservative", "vkd3d-proton's own checks of conservative rasterization. Shows no picture.", 27),
-        BuiltinTest("fl12_0", "D3D12 · 3D island, tiled (12_0)", "fl12-3d", "12_0", "An island with one very large texture, loaded in tiles as the camera moves.", 27),
-        BuiltinTest("fl12_1", "D3D12 · 3D glass and voxels (12_1)", "fl12-3d", "12_1", "Overlapping glass with rasterizer ordered views, and a knot made of voxels with conservative rasterization.", 27),
-        BuiltinTest("fl12_2", "D3D12 · 3D Ultimate test (12_2)", "fl12-3d", "12_2", "Mesh shaders, ray tracing, variable rate shading and sampler feedback in one scene."),
+        BuiltinTest("d3d8", 8, "Cube · D3D8", "dxcube8", "", "Four turning blocks drawn with Direct3D 8, as a quick check that a picture appears."),
+        BuiltinTest("d3d8scene", 8, "D3D8 · 3D scene", "d3d8scene", "", "A 3D scene that uses the features of Direct3D 8 and shows the results on screen."),
+        BuiltinTest("d3d9", 9, "Cube · D3D9", "dxcube", "d3d9", "Four turning blocks drawn with Direct3D 9, as a quick check that a picture appears."),
+        BuiltinTest("d3d9scene", 9, "D3D9 · 3D scene", "d3d9scene", "", "A 3D scene that uses the features of Direct3D 9 and shows the results on screen."),
+        BuiltinTest("d3d10", 10, "Cube · D3D10", "dxcube", "d3d10", "Four turning blocks drawn with Direct3D 10, as a quick check that a picture appears."),
+        BuiltinTest("d3d10scene", 10, "D3D10 · 3D scene", "d3d10scene", "", "A 3D scene that uses the features of Direct3D 10 and shows the results on screen."),
+        BuiltinTest("d3d11", 11, "Cube · D3D11", "dxcube", "d3d11", "Four turning blocks drawn with Direct3D 11, as a quick check that a picture appears."),
+        BuiltinTest("d3d11scene", 11, "D3D11 · 3D scene", "d3d11scene", "", "A 3D scene that uses the features of Direct3D 11 and shows the results on screen."),
+        BuiltinTest("d3d11fl", 11, "D3D11 · Feature levels", "d3d11fl", "", "Checks the features of Direct3D 11 levels 10_0 to 11_1, one level after the other."),
+        BuiltinTest("d3d12", 12, "D3D12 · SquidRoom", "d3d12-multithreading", "", "Microsoft's sample of a room with textures and shadows, drawn by several CPU threads."),
+        BuiltinTest("d3d12gears", 12, "D3D12 · Gears", "vkd3d-gears", "", "Three turning gears. Starts fast, so it is a good first check of Direct3D 12."),
+        BuiltinTest("d3d12fl", 12, "D3D12 · Feature levels", "d3d12fl", "", "Checks the features of Direct3D 12 levels 11_0 to 12_2, one level after the other."),
+        BuiltinTest("d3d12tiled", 12, "D3D12 · Reserved resources (12_0)", "d3d12-reserved-resources", "", "Microsoft's sample of a texture that is only partly in memory.", 27),
+        BuiltinTest("vkd3dtiled", 12, "D3D12 · Tiled tests (12_0)", "vkd3d-tests", "tiled", "vkd3d-proton's own checks of tiled resources. Shows no picture.", 27),
+        BuiltinTest("fl12_0", 12, "D3D12 · 3D island, tiled (12_0)", "fl12-3d", "12_0", "An island with one very large texture, loaded in tiles as the camera moves.", 27),
         // Its exe is a download, see BindlessTest.shortcut.
-        BuiltinTest(BINDLESS, BindlessTest.NAME, "", "", "The Sponza scene with bindless textures. An optional download.", 27)
+        BuiltinTest(BINDLESS, 12, BindlessTest.NAME, "", "", "The Sponza scene with bindless textures. An optional download.", 27),
+        BuiltinTest("vkd3drov", 12, "D3D12 · ROV tests (12_1)", "vkd3d-tests", "rov", "vkd3d-proton's own checks of rasterizer ordered views. Shows no picture.", 27),
+        BuiltinTest("vkd3dcons", 12, "D3D12 · Conservative raster tests (12_1)", "vkd3d-tests", "conservative", "vkd3d-proton's own checks of conservative rasterization. Shows no picture.", 27),
+        BuiltinTest("fl12_1", 12, "D3D12 · 3D glass and voxels (12_1)", "fl12-3d", "12_1", "Overlapping glass with rasterizer ordered views, and a knot made of voxels with conservative rasterization.", 27),
+        BuiltinTest("fl12_2", 12, "D3D12 · 3D Ultimate test (12_2)", "fl12-3d", "12_2", "Mesh shaders, ray tracing, variable rate shading and sampler feedback in one scene.")
     )
     const val BINDLESS = "bindless"
 
@@ -501,6 +504,9 @@ object BuiltinTests {
     /** One folder per test, with its variants from [all]. Bindless is there without a variant too: its folder has the download. */
     fun folders(all: List<Shortcut>): List<Pair<BuiltinTest, List<Shortcut>>> =
         TESTS.map { t -> t to all.filter { test(it) === t } }.filter { (t, variants) -> variants.isNotEmpty() || t.api == BINDLESS }
+
+    /** The same folders by DirectX version. */
+    fun versions(all: List<Shortcut>) = folders(all).groupBy { it.first.dx }
 
     /** Name of a variant inside its folder. */
     fun variantName(s: Shortcut) = when (s.arch) { "i386" -> "32-bit"; "x86_64" -> "64-bit (x86-64)"; else -> "ARM64EC" }

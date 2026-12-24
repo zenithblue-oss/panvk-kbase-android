@@ -24,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -140,7 +139,6 @@ fun BindlessTestCard(running: Boolean) {
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(BindlessTest.NAME, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(
                 if (installed) "Installed. Play it from the list above. It runs until you stop it."
                 else "Optional 3D test, not part of the app. Shows the Sponza scene. Needs Direct3D feature level 12_0; without it, " +
