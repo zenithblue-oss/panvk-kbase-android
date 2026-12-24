@@ -403,7 +403,7 @@ object GameLoop {
         watchdog.start()
         com.winlator.core.XTiming.on = env["PANPLAY_XTIMING"] == "1"
         try {
-            // EGL present path: old, fence, two or two_rebind (BufferTurn.Mode). A wrong name fails the pass.
+            // EGL present path: old, fence, two, two_rebind or three (BufferTurn.Mode). A wrong name fails the pass.
             env["PANPLAY_EGL_SYNC"]?.let { com.winlator.xserver.Drawable.ahbMode = com.winlator.xserver.BufferTurn.Mode.valueOf(it.uppercase()) }
             r.put("eglSync", com.winlator.xserver.Drawable.ahbMode.name)
             PerfRecorder.start(ctx, sc, exePath)
@@ -421,7 +421,7 @@ object GameLoop {
             r.put("error", t.toString())
         } finally {
             com.winlator.core.XTiming.on = false
-            com.winlator.xserver.Drawable.ahbMode = com.winlator.xserver.BufferTurn.Mode.TWO
+            com.winlator.xserver.Drawable.ahbMode = com.winlator.xserver.BufferTurn.Mode.THREE
             done.set(true)
             watchdog.interrupt()
             try { watchdog.join(5000) } catch (_: Exception) {}

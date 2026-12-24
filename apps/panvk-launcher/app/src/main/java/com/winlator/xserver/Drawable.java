@@ -64,7 +64,7 @@ public class Drawable extends XResource {
     public static volatile boolean eglPresent = false;
     private static final java.util.Set<Drawable> ahbDrawables = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     /** For windows created from now on; the game loop sets it for each pass (PANPLAY_EGL_SYNC). */
-    public static volatile BufferTurn.Mode ahbMode = BufferTurn.Mode.TWO;
+    public static volatile BufferTurn.Mode ahbMode = BufferTurn.Mode.THREE;
     // All under renderLock. data is always the mapping with the newest content.
     private long[] ahbs;
     private ByteBuffer[] ahbMaps;
@@ -107,8 +107,8 @@ public class Drawable extends XResource {
             maps[n++] = map.order(ByteOrder.LITTLE_ENDIAN);
         }
         if (n == 0) return;
-        if (n < b.length) { // no memory for the second one: every write waits instead
-            m = BufferTurn.Mode.FENCE;
+        if (n < b.length) { // no memory for all of them: a write waits more often, with one buffer always
+            m = n == 1 ? BufferTurn.Mode.FENCE : BufferTurn.Mode.TWO;
             b = java.util.Arrays.copyOf(b, n);
             maps = java.util.Arrays.copyOf(maps, n);
         }

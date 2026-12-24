@@ -14,7 +14,12 @@ public final class BufferTurn {
         /** Two buffers in turn; a write waits only when the GPU is still busy with the older picture. */
         TWO(2),
         /** TWO, and the EGLImage is bound to its texture again at each turn (drops what the GPU may have cached). */
-        TWO_REBIND(2);
+        TWO_REBIND(2),
+        /**
+         * Three buffers in turn: the next write goes to the one that was shown longest ago. With two, a game faster than
+         * the display waits at nearly every turn (5 ms on a Mali-G615 at 120 Hz).
+         */
+        THREE(3);
 
         public final int buffers;
 
@@ -23,12 +28,14 @@ public final class BufferTurn {
         }
     }
 
+    private final int buffers;
     private int write;
     private int shown = 0;
     private boolean current = true; // the write buffer holds the newest content (at the start both are zero)
     private boolean dirty = false;  // written since the last take()
 
     public BufferTurn(int buffers) {
+        this.buffers = buffers;
         write = buffers - 1;
     }
 
@@ -53,9 +60,8 @@ public final class BufferTurn {
     /** The compositor takes the newest content: the buffer to sample from now on. */
     public int take() {
         if (dirty && write != shown) {
-            int old = shown;
             shown = write;
-            write = old;
+            write = (write + 1) % buffers;
             current = false;
         }
         dirty = false;
