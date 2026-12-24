@@ -240,7 +240,7 @@ private fun DriverCard(driver: Driver, selected: Boolean, onSelect: () -> Unit, 
                     modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (driver.driverVersion.isNotEmpty()) LabeledValue("Mesa", driver.driverVersion)
+                    if (driver.driverVersion.isNotEmpty()) LabeledValue("Mesa", withoutBuildDate(driver.driverVersion))
                     if (driver.description.isNotEmpty()) LabeledValue("Description", driver.description, maxLines = 4)
                     LabeledValue("Author", driver.author)
                     driver.source?.let {

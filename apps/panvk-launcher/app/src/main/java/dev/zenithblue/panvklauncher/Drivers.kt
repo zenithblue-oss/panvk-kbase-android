@@ -28,6 +28,12 @@ data class Driver(
     val label: String get() = if (version.isEmpty()) name else "$name — $version"
 }
 
+/**
+ * "Mesa 27.0.0-devel (git-0123456789, 2026-12-24)" without what follows the commit: a build date, and in older drivers a patch level.
+ * Only for the screen. Result files and logs keep the driver's own text.
+ */
+fun withoutBuildDate(driver: String): String = driver.replace(Regex("""(\(git-[0-9a-f]+), [^)]*\)"""), "$1)")
+
 object DriverManager {
 
     /** Id used before the pinned beta.9 driver was bundled; mapped to the current bundled id. */
@@ -59,7 +65,7 @@ object DriverManager {
             name = m.optString("name", "PanVK"),
             description = m.optString("description", ""),
             author = m.optString("author", "abhay-byte"),
-            version = m.optString("displayVersion", m.optString("packageVersion", "")),
+            version = withoutBuildDate(m.optString("displayVersion", m.optString("packageVersion", ""))),
             libPath = lib,
             bundled = true,
             buildId = build,
@@ -138,7 +144,7 @@ object DriverManager {
                     val author = json.optString("author", "Unknown")
                     val pkgVer = json.optString("packageVersion", "")
                     val drvVer = json.optString("driverVersion", "")
-                    val version = if (pkgVer.isNotEmpty()) pkgVer else drvVer.ifEmpty { "unknown" }
+                    val version = pkgVer.ifEmpty { withoutBuildDate(drvVer) }.ifEmpty { "unknown" }
 
                     list.add(
                         Driver(
@@ -284,7 +290,7 @@ object DriverManager {
             val author = metaJson.optString("author", "Unknown")
             val pkgVer = metaJson.optString("packageVersion", "")
             val drvVer = metaJson.optString("driverVersion", "")
-            val version = if (pkgVer.isNotEmpty()) pkgVer else drvVer.ifEmpty { "unknown" }
+            val version = pkgVer.ifEmpty { withoutBuildDate(drvVer) }.ifEmpty { "unknown" }
 
             val driver = Driver(
                 id = targetDir.name,

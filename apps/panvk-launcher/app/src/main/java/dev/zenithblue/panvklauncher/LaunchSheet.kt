@@ -131,7 +131,7 @@ fun LaunchSheet(
                         listOf(info.rootfs, info.wine, info.fex, dxvk, info.controller).forEach { r ->
                             InfoRow(r.label, r.name, r.version, subIsError = r.missing)
                         }
-                        if (chosenDriver != null) InfoRow("PanVK driver", chosenDriver.label, chosenDriver.buildId.ifEmpty { chosenDriver.driverVersion })
+                        if (chosenDriver != null) InfoRow("PanVK driver", chosenDriver.label, chosenDriver.buildId.ifEmpty { withoutBuildDate(chosenDriver.driverVersion) })
                         else InfoRow("PanVK driver", driverId.ifEmpty { DriverManager.getSelectedDriverId(ctx) }, "not installed", subIsError = true)
                         InfoRow(if (box) "Box64 mode" else "FEX mode", emuMode)
                         InfoRow(audioInfo.label, audioInfo.name, audioInfo.version, subIsError = audioInfo.missing)

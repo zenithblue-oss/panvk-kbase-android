@@ -164,6 +164,7 @@ class ComponentManagerTest {
 
     private val FORMER_IDS = ("0146a719f6 07132536df 15fd70c7c4 3506474d17 62ba524b64 6a5d4e2756 795ca7ff3e 8e8e6b5813 94af3802af 9dde9e7a18 " +
         "a0412457ab ad5cd69141 b04b8ee36d e2f5118e2a e7d836d5a6 f7e78953ac").split(' ').map { "mesa-panvk-26.3.0-devel-git-$it" } +
+        listOf("mesa-panvk-27.0.0-devel-git-3d8cf514ed") +
         listOf("rc2", "rc3", "rc3-lowmem", "rc5-universal-110", "rc5-universal-111", "rc5-universal-112", "rc5-universal-113", "rc5-universal-114")
             .map { "panvk-kbase-0.1.0-$it" } +
         listOf("9", "10", "11", "12", "13", "14", "15", "17", "18-dev-bcperf", "18-rc1").map { "panvk-kbase-g615-0.1.0-beta.$it" }
@@ -183,6 +184,13 @@ class ComponentManagerTest {
         val list = ComponentChoice.driverOptions("Default", all, "my-own-driver")
         assertEquals("my-own-driver", list.last().first)
         assertEquals(3, ComponentChoice.driverOptions("Default", all, users.id).size)
+    }
+
+    @Test fun shownDriverHasTheCommitButNoDate() {
+        assertEquals("Mesa 27.0.0-devel (git-0123456789)", withoutBuildDate("Mesa 27.0.0-devel (git-0123456789, 2026-12-24)"))
+        assertEquals("26.3.0-devel (git-795ca7ff3e)", withoutBuildDate("26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)"))
+        for (same in listOf("", "Mesa 27.0.0-devel (git-0123456789)", "PanVK-kbase RC4 (Mesa 26.3.0-devel (git-5a07217f03))", "26.3.1", "my driver, 2026-12-24"))
+            assertEquals(same, withoutBuildDate(same))
     }
 
     @Test fun builtInTestSaysWhenTheDriverIsTooOld() {

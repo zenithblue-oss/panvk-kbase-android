@@ -540,7 +540,7 @@ object GameLoop {
         val d = res.optJSONObject("device")
         appendLine("PanPlay game loop, scenario ${res.opt("scenario")} (${res.optString("scenarioName")}), run ${res.optString("runId")}")
         if (d != null) appendLine("Device: ${d.optString("manufacturer")} ${d.optString("model")} (${d.optString("device")}), SDK ${d.opt("sdk")}, SoC ${d.optString("socModel", "?")}")
-        res.optJSONObject("driver")?.let { appendLine("Driver: ${res.optString("driverInfo", it.optString("name"))}, sha256 ${it.optString("sha256").take(16)}") }
+        res.optJSONObject("driver")?.let { appendLine("Driver: ${withoutBuildDate(res.optString("driverInfo", it.optString("name")))}, sha256 ${it.optString("sha256").take(16)}") }
         res.optJSONObject("app")?.let { appendLine("App: ${it.optString("package")} ${it.optString("versionName")} (${it.opt("versionCode")})") }
         res.optJSONObject("window")?.let { appendLine("Window: ${it.opt("warmupSec")} s warm-up, ${it.opt("measureSec")} s measured, from the first frame") }
         res.optString("error").takeIf { it.isNotEmpty() }?.let { appendLine("ERROR: $it") }
