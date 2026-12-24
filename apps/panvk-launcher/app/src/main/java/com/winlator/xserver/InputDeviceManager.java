@@ -215,7 +215,7 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
     @Override
     public void onKeyPress(byte keycode, int keysym) {
         Window focusedWindow = xServer.windowManager.getFocusedWindow();
-        if (focusedWindow == null) { if (DEBUG) com.winlator.core.XLog.log("KeyPress " + (keycode & 0xff) + " dropped: focus None"); return; }
+        if (focusedWindow == null) { if (DEBUG) com.winlator.core.XLog.log("KeyPress dropped: focus None"); return; }
         updatePointWindow();
 
         Window eventWindow = null;
@@ -225,12 +225,12 @@ public class InputDeviceManager implements Pointer.OnPointerMotionListener, Keyb
             child = eventWindow != null && eventWindow.isAncestorOf(pointWindow) ? pointWindow : null;
         }
         if (eventWindow == null) {
-            if (!focusedWindow.hasEventListenerFor(Event.KEY_PRESS)) { if (DEBUG) com.winlator.core.XLog.log("KeyPress " + (keycode & 0xff) + " dropped: focus " + focusedWindow.id + " has no listener"); return; }
+            if (!focusedWindow.hasEventListenerFor(Event.KEY_PRESS)) { if (DEBUG) com.winlator.core.XLog.log("KeyPress dropped: focus " + focusedWindow.id + " has no listener"); return; }
             eventWindow = focusedWindow;
         }
 
         if (!eventWindow.attributes.isEnabled()) return;
-        if (DEBUG) com.winlator.core.XLog.log("KeyPress " + (keycode & 0xff) + " sym=0x" + Integer.toHexString(keysym) + " -> " + eventWindow.id + " (focus " + focusedWindow.id + ", point " + pointWindow.id + ")");
+        if (DEBUG) com.winlator.core.XLog.log("KeyPress -> " + eventWindow.id + " (focus " + focusedWindow.id + ", point " + pointWindow.id + ")");
 
         Bitmask keyButMask = getKeyButMask();
         short x = xServer.pointer.getX();
