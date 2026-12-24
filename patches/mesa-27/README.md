@@ -77,9 +77,9 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-PanPlay and PanProbe 1.4.0 have the driver `Mesa 27.0.0-devel (git-200662244a)`, sha256 `606a8c03`. Only its name differs from the
-driver with `0001` to `0015` below (`85a9d4f4`). It passed short checks on v9 and v11, but no real game has run with it yet. The
-other archs have only run older builds.
+The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-914110e46e)`, sha256 `2b8c3e54`, with `0001` to `0017`. This
+file has not run on a device yet. `0017` ran on v9 in a test driver, `0016` through a switch that hides the extension. On v10 to
+v14 only the name differs from the driver with `0001` to `0015` (`85a9d4f4`, or `606a8c03` with another name).
 
 The `fl12_*` results on v9 and v11 and our 3D scenes on v11 are from the driver
 with `0001` to `0015`, the other v9 results from the one without `0015`,
