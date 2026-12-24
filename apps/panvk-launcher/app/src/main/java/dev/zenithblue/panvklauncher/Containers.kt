@@ -904,7 +904,7 @@ object ContainerManager {
      */
     private const val DEPS_REV = "4"
     /** Internal launch-opts env key: per-game DLL overrides appended to WINEDLLOVERRIDES in env(). */
-    private const val EXTRA_DLL_OVERRIDES = "PANPLAY_EXTRA_DLLOVERRIDES"
+    internal const val EXTRA_DLL_OVERRIDES = "PANPLAY_EXTRA_DLLOVERRIDES"
     /** Internal launch-opts env key: Mesa-Zink lib dir; env() adds it to LD_LIBRARY_PATH and sets the Zink/EGL env (RenderApi). */
     private const val GL_LIB_KEY = "PANPLAY_GL_LIB"
     /** API the last runExe() actually used (RenderApi.used), read by the UI after the run. */
@@ -1485,7 +1485,7 @@ object ContainerManager {
         val args = (opts2?.args ?: emptyList()).let { a ->
             if (a.any { it.startsWith("--rendering-driver") }) a else a + RenderApi.godotArgs(api, det)
         }
-        launchOpts.set(o.copy(env = o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to extraOvr)), args = args))
+        launchOpts.set(o.copy(env = o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
         lastUsedApi = ""
         val t0 = System.currentTimeMillis()
         try {

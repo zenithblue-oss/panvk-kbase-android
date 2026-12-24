@@ -29,6 +29,27 @@ import java.io.File
 import java.io.IOException
 import java.net.URL
 
+/**
+ * How the entry of the Games tab starts Steam. The mode is not stored: it is what the entry's own arguments and environment say.
+ * "-gamepadui" starts the full-screen interface of the Steam Deck: https://store.steampowered.com/oldnews/166019
+ */
+enum class SteamMode(val label: String, val hint: String, val args: String, internal val dlls: String = "") {
+    AUTO("Automatic", "Steam's full-screen interface, as on the Steam Deck.", "-gamepadui"),
+    COMPATIBLE("Compatible", "For a start that hangs: without friends, chat and intro, and with another connection type.", "-gamepadui $LEAN"),
+    NO_GPU("Without graphics acceleration", "For a black window. Steam's menus are slower, games are not.", "-gamepadui $LEAN -cef-disable-gpu"),
+    NETWORK("Other network driver", "For \"no connection\". Steam can also hang with it.", "-gamepadui $LEAN", ";nsiproxy.sys=b"),
+    WINDOWS("Desktop windows", "Steam's normal windows, as on a PC. Best with a mouse.", "-nobigpicture");
+
+    fun on(s: Shortcut) = s.copy(args = args, env = s.env - DLLS + (if (dlls.isEmpty()) emptyMap() else mapOf(DLLS to dlls)))
+
+    companion object {
+        /** Null: the user has written other arguments. */
+        fun of(s: Shortcut) = entries.firstOrNull { it.args == s.args.trim() && it.dlls == s.env[DLLS].orEmpty() }
+    }
+}
+private const val LEAN = "-nofriendsui -nochatui -nointro -tcp"
+private const val DLLS = ContainerManager.EXTRA_DLL_OVERRIDES
+
 /** Valve's own Windows client, unchanged: PanPlay loads the installer, runs it, and starts steam.exe like any other game. */
 object SteamClient {
     /** The button "Install Steam" on https://store.steampowered.com/about/ has this address. */
@@ -73,12 +94,23 @@ object SteamClient {
 
     fun installed(ctx: Context) = installed(ContainerManager.prefixesOf(ctx, emptyMap()))
 
-    /** The entry on the Games tab, made if it is not there. Null: Steam is not installed. */
-    fun entry(ctx: Context): Shortcut? {
+    /** The entry on the Games tab, made if it is not there, or with [save] false only what it would be. Null: Steam is not installed. */
+    fun entry(ctx: Context, save: Boolean = true): Shortcut? {
         val exe = "C:\\" + FOLDER.replace('/', '\\') + "\\" + (installed(ctx) ?: return null).name
         val old = ShortcutStore.list(ctx).filter { it.exe.equals(exe, true) }.minByOrNull { it.created }
-        if (old?.exe == exe) return old
-        return (old?.copy(exe = exe) ?: Shortcut(id = ShortcutStore.newId(), name = "Steam", exe = exe)).also { ShortcutStore.save(ctx, it) }
+        return entry(old, exe).also { if (save && it != old) save(ctx, it) }
+    }
+
+    /** With the on-screen gamepad, if the user has chosen no touch layout: the automatic one would type letters into Steam. */
+    fun save(ctx: Context, s: Shortcut) {
+        if (TouchLayouts.assignment(ctx, s.id).isEmpty()) TouchLayouts.assign(ctx, s.id, TouchLayouts.padRef(ctx))
+        ShortcutStore.save(ctx, s)
+    }
+
+    /** No arguments at all: an entry from before there were modes, or a new one. */
+    internal fun entry(old: Shortcut?, exe: String): Shortcut {
+        val s = old?.copy(exe = exe) ?: Shortcut(id = ShortcutStore.newId(), name = "Steam", exe = exe)
+        return if (s.args.isBlank()) SteamMode.AUTO.on(s) else s
     }
 
     /**
@@ -103,12 +135,14 @@ fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> 
     var asking by remember { mutableStateOf(false) }
     var wanted by rememberSaveable { mutableStateOf(false) } // not in the task: nothing starts when the user has left the page
     val installed by produceState<Boolean?>(null, busy) { value = withContext(Dispatchers.IO) { SteamClient.installed(ctx) != null } }
+    var entry by remember { mutableStateOf<Shortcut?>(null) }
+    LaunchedEffect(installed) { entry = if (installed == true) withContext(Dispatchers.IO) { SteamClient.entry(ctx, save = false) } else null }
     LaunchedEffect(task.revision) {
         val setup = SteamClient.setup(ctx)
         if (wanted && setup.isFile) { wanted = false; onRun(setup.path) }
     }
     fun go() {
-        if (installed == true) scope.launch { withContext(Dispatchers.IO) { SteamClient.entry(ctx) }?.let(onStart) }
+        if (installed == true) entry?.let { scope.launch { withContext(Dispatchers.IO) { SteamClient.save(ctx, it) }; onStart(it) } }
         else { wanted = true; SteamClient.download(ctx) }
     }
 
@@ -120,12 +154,26 @@ fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> 
             OutlinedButton(onClick = { task.cancel() }) { Text("Cancel") }
         } else {
             Text(
-                if (installed == true) "Installed. Steam is also on the Games tab, where you can change its arguments."
+                if (installed == true) "Sign in, install games and start them in Steam's own interface. Steam is also on the Games tab. " +
+                    "To type, press Back and choose Keyboard. To leave, exit Steam in its own menu, or press Back and choose Stop."
                 else "PanPlay downloads Valve's installer (about 2 MiB) and opens it. Steam then loads the rest itself, also over mobile data.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Button(onClick = { if (prefs.getBoolean(SteamClient.ACCEPTED, false)) go() else asking = true }, enabled = !busy && installed != null) {
-                Text(if (installed == true) "Start Steam" else "Install Steam")
+            Button(onClick = { if (prefs.getBoolean(SteamClient.ACCEPTED, false)) go() else asking = true }, enabled = !busy && installed != null && (installed == false || entry != null)) {
+                Text(if (installed == true) "Open Steam" else "Install Steam")
+            }
+            entry?.let { e ->
+                val mode = SteamMode.of(e)
+                DropdownField("Steam start mode", SteamMode.entries.map { it.name to it.label }, mode?.name ?: "Your own arguments", { name ->
+                    val new = SteamMode.valueOf(name).on(e)
+                    entry = new
+                    scope.launch(Dispatchers.IO) { SteamClient.save(ctx, new) }
+                }, enabled = !busy)
+                Text(mode?.hint ?: e.args, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (android.os.Build.VERSION.SDK_INT >= 34) Text(
+                    "If Steam closes by itself, turn on \"Disable child process restrictions\" in Android's developer options.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
