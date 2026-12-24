@@ -1,0 +1,38 @@
+Subject: [PATCH] pan/nir: apply the sampler's LOD range to explicit gradients on v9 and later
+
+TEX_GRADIENT was told not to clamp the LOD, and TEX_SINGLE does not clamp the
+LOD of a gradient descriptor: textureGrad() ignored VkSamplerCreateInfo::
+minLod. Seen with Direct3D 9 (D3DSAMP_MAXMIPLEVEL 5 and tex2Dgrad: level 0,
+want 5) on a v9 and a v11 GPU, with the sampler bias already right. Without
+explicit gradients the same sampler is right.
+
+Let TEX_GRADIENT clamp, after it has added the bias. This also applies
+maxLod. v12 and later use the same instruction with the same bits, but there
+the fault has not been seen on its own. v6 and v7 are unchanged.
+
+Tested GPU: Mali-G57 MC2 (v9). The SAMPLERS check of the Direct3D 9 test scene
+(MAXMIPLEVEL and tex2Dgrad) passes, without this patch it fails. The check
+also passes on a Mali-G925-Immortalis MC12 (v13) with this patch and the one
+for the LOD bias; before, it failed there with the LOD bias. Not run on v10,
+v11, v12 and v14 with this patch.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/compiler/pan_nir_lower_tex.c b/src/panfrost/compiler/pan_nir_lower_tex.c
+--- a/src/panfrost/compiler/pan_nir_lower_tex.c
++++ b/src/panfrost/compiler/pan_nir_lower_tex.c
+@@ -796,10 +796,11 @@
+       .wide_indices = tex_h->num_components > 1,
+       .derivative_enable = true,
+       .force_delta_enable = false,
+-      .lod_clamp_disable = true,
+-      /* TEX_SINGLE clamps the LOD of a gradient descriptor but does not add
+-       * the sampler's bias, so it has to be in the descriptor.
++      /* TEX_SINGLE takes the LOD of a gradient descriptor as it is: the
++       * sampler's bias and its minimum and maximum LOD have to be in the
++       * descriptor.
+        */
++      .lod_clamp_disable = false,
+       .lod_bias_disable = false,
+    };
+ 
