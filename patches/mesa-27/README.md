@@ -86,9 +86,10 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-914110e46e)`, sha256 `2b8c3e54`, with `0001` to `0017`. It
+The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-f8db14390b)`, sha256 `8a4511b6`, with `0001` to `0018`. It
+has not run on a device yet. On v6, v7 and v9 only its name differs from the one before it, `2b8c3e54` with `0001` to `0017`. That one
 passed on 2026-12-24: PanProbe 49 of 49 on a Mali-G615, and Need for Speed twice on a Mali-G57 with blocks in 0 of 32 pictures,
-30.4 and 30.0 fps, level with 26.3.1. The driver with `0018` has not run yet. On v10 to v14 only the name of `2b8c3e54` differs
+30.4 and 30.0 fps, level with 26.3.1. On v10 to v14 only the name of `2b8c3e54` differs
 from the driver with `0001` to `0015` (`85a9d4f4`, or `606a8c03` with another name).
 
 The `fl12_*` results on v9 and v11 and our 3D scenes on v11 are from the driver

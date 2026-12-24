@@ -143,7 +143,9 @@ from the APK that failed in more than the DLL, `rov` had failed only once, and n
 5. D3D11 against v26.3.1 in more than one scene. The cube is faster now (257.8 against 207.9 fps, two reference passes), an older
    note says 0.78x without its conditions.
 6. fl12-3d 12_1 on v11 is about 4 % slower than at 08:11 on 2026-12-24, with `85a9d4f4` too: the APK or the state of the phone.
-7. Need for Speed on v9 with the final driver of 1.4.0, `2b8c3e54` (`git-914110e46e`), which has 0016 and 0017.
+7. The final driver of 1.4.0, `8a4511b6` (`git-f8db14390b`): a short check on v11 below uAPI 1.34, and any run on a Mali-G715 with
+   uAPI 1.38, where 0018 must make `vkCreateDevice` work. Then the better repair instead of 0018: from issue 46, the queues of a
+   group share their input and output pages there, each with its fields 16 bytes further.
 8. A test that reads a color attachment and writes a storage image inside one pass, as DXVK does with `VK_KHR_maintenance10`, for
    v6, v7 and v10 to v14. The fault that 0017 repairs was only seen in a game, on v9.
 
