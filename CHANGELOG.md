@@ -87,7 +87,8 @@ Fixed in git-b3879d113f:
 
 Tests of git-fd636af89c:
 
-<!-- START-TEST: put the line about the start test of git-fd636af89c on v9 and v11 here, and remove this comment -->
+- **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** git-fd636af89c itself ran 12 tests of Direct3D 8 to 12, 32-bit and 64-bit, with the same
+  results as git-7ed9327b9b.
 - **Mali v7 (Mali-G52, Galaxy A05):** it ran the direct tests: 82 passed, 5 were skipped and none failed. The two `vkd3d_pass` cases pass
   too. PanProbe (49 of 49) and PanPlay's tests ran there with a test build that has the same code: the 32-bit Direct3D 9 and 8 cubes
   pass (54.4 and 51.3 fps), and the Direct3D 8 to 11 scenes, 12_0, 12_1 and the vkd3d tests show only known failures.
