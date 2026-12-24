@@ -166,7 +166,7 @@ class GogApiTest {
         assertEquals(listOf("empty\\folder"), f.folders)
         assertEquals(listOf("bin\\game.exe" to 2, "zero.txt" to 0), f.files.map { it.path to it.chunks.size })
         val c = f.files[0].chunks[0]
-        assertEquals(listOf<Any>(hash, 5L, "m", 9L), listOf<Any>(c.id, c.packedSize, c.md5, c.size))
+        assertEquals(listOf<Any>(hash, 5L, "m", 9L), listOf<Any>(c.id, c.packedSize, c.md5!!, c.size))
         val e = assertThrows(UserMessage::class.java) { GogApi.parseFiles(items("""{"type":"DepotLink","path":"a","target":"b"}""")) }
         assertTrue(e.text, "not supported yet" in e.text)
     }

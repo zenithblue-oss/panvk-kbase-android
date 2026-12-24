@@ -3,7 +3,6 @@ package dev.zenithblue.panvklauncher
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -13,6 +12,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -21,7 +21,6 @@ import java.net.URLEncoder
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 
-class GogGame(val id: String, val title: String)
 class GogBuild(val id: String, val version: String, val link: String)
 class GogRepo(val baseId: String, val depots: List<GogDepot>, val dependencies: List<String>)
 class GogDepot(val productId: String, val manifest: String, val languages: List<String>, val bits: List<String>)
@@ -34,8 +33,11 @@ class HttpFail(val code: Int, what: String) : IOException("HTTP $code: $what")
  * The part of GOG's interface that is needed to list and load owned games. Source: the unofficial documentation at
  * https://gogapidocs.readthedocs.io (docs/plans/panplay-stores.md, 14.4). GOG can change it at any time.
  */
-object GogApi {
+object GogApi : StoreApi {
     const val STORE = "gog"
+    override val id get() = STORE
+    override val label get() = "GOG"
+    override val signInPage get() = GogSignInActivity::class.java
     /** GOG's page after the sign-in; the address has the one-time code. */
     const val SIGNED_IN = "https://embed.gog.com/on_login_success"
     // GOG Galaxy's own values, public in the documentation above. GOG offers no way to register other programs.
@@ -45,7 +47,6 @@ object GogApi {
     private const val CONTENT = "https://content-system.gog.com/products"
     private const val META = "https://gog-cdn-fastly.gog.com/content-system/v2/meta"
     private const val MAX = 64 shl 20 // bytes of one answer
-    internal const val SIGN_IN_AGAIN = "Sign in to GOG again."
     private const val OLD_FORMAT = "This game uses an older GOG format that PanPlay does not support yet. " +
         "You can download the offline installer from gog.com and start it with Add game."
     private val HASH = Regex("[0-9a-f]{32}")
@@ -55,8 +56,7 @@ object GogApi {
     /** The two texts for a missing field: Android's JSON, and the one of the unit tests. */
     private val MISSING = Regex("""^No value for (\w+)$|^JSONObject\["(\w+)"\] not found""")
 
-    /** Held while tokens are renewed, stored or deleted, so that two parts do not renew at the same time. */
-    private val lock = Mutex()
+    private val session = StoreSession(this) { requestTokens("refresh_token", "refresh_token" to it) }
 
     // ---- sign-in -----------------------------------------------------------------------------------------------
 
@@ -71,38 +71,20 @@ object GogApi {
         return if (q["state"] != state) null else q["code"]?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }?.ifEmpty { null }
     }
 
-    suspend fun signIn(ctx: Context, code: String) = lock.withLock {
-        StoreTokens.save(ctx, STORE, requestTokens("authorization_code", "code" to code, "redirect_uri" to REDIRECT))
-    }
+    suspend fun signIn(ctx: Context, code: String) =
+        session.signIn(ctx) { requestTokens("authorization_code", "code" to code, "redirect_uri" to REDIRECT) }
 
-    /** Waits for a running renewal, which would store the tokens again. */
-    suspend fun signOut(ctx: Context) = lock.withLock { StoreTokens.delete(ctx, STORE) }
+    override suspend fun signOut(ctx: Context) = session.signOut(ctx)
 
     private suspend fun requestTokens(type: String, vararg more: Pair<String, String>): Tokens {
         val q = query("client_id" to CLIENT_ID, "client_secret" to CLIENT_SECRET, "grant_type" to type, *more)
         return parseTokens(String(get("https://auth.gog.com/token?$q", "sign-in", secret = true)), System.currentTimeMillis())
     }
 
-    /** A valid access token. [refused]: the one that GOG just answered with 401. */
-    private suspend fun token(ctx: Context, refused: String? = null): String = lock.withLock {
-        val t = StoreTokens.load(ctx, STORE) ?: throw UserMessage(SIGN_IN_AGAIN)
-        if (t.access != refused && t.expiresAt - System.currentTimeMillis() > 60_000) return@withLock t.access
-        // Not cancellable: the old refresh token may be worthless as soon as GOG has answered.
-        withContext(NonCancellable) {
-            val new = try { requestTokens("refresh_token", "refresh_token" to t.refresh) } catch (e: HttpFail) {
-                if (e.code != 400 && e.code != 401) throw e
-                StoreTokens.delete(ctx, STORE)
-                throw UserMessage(SIGN_IN_AGAIN)
-            }
-            StoreTokens.save(ctx, STORE, new)
-            new.access
-        }
-    }
-
     // ---- requests ----------------------------------------------------------------------------------------------
 
-    suspend fun games(ctx: Context): List<GogGame> {
-        val all = ArrayList<GogGame>()
+    override suspend fun games(ctx: Context): List<StoreTitle> {
+        val all = ArrayList<StoreTitle>()
         var page = 1
         do {
             val (games, pages) = parseGames(signed(ctx, "https://embed.gog.com/account/getFilteredProducts?mediaType=1&page=$page", "list of games"))
@@ -111,20 +93,26 @@ object GogApi {
         return all.distinctBy { it.id }
     }
 
-    suspend fun build(ctx: Context, id: String): GogBuild =
+    override suspend fun newest(ctx: Context, game: StoreTitle, language: String): StoreGame = build(ctx, game.id).let {
+        StoreGame(STORE, game.id, game.title, it.id, it.version, it.link, language, false, emptyList())
+    }
+
+    override suspend fun content(ctx: Context, game: StoreGame): StoreContent =
+        files(game.link, game.language).let { (repo, files) -> StoreContent(files, repo.dependencies) }
+
+    private suspend fun build(ctx: Context, id: String): GogBuild =
         pickBuild(signed(ctx, "$CONTENT/${digits(id)}/os/windows/builds?generation=2", "list of builds")) ?: throw UserMessage(OLD_FORMAT)
 
     /** [language]: a tag like "de" or "pt-BR". */
-    suspend fun files(link: String, language: String): Pair<GogRepo, StoreFiles> {
+    private suspend fun files(link: String, language: String): Pair<GogRepo, StoreFiles> {
         val repo = parseRepo(json(link, "build"))
         val lists = pickDepots(repo, language).map { parseFiles(json("$META/${hashPath(it.manifest)}", "list of files")) }
         return repo to StoreFiles(lists.flatMap { it.files }, lists.flatMap { it.folders })
     }
 
-    /** Loads the parts of one game: one try per call, the caller repeats it. */
-    fun parts(ctx: Context, id: String): suspend (StoreChunk) -> ByteArray {
+    override fun parts(ctx: Context, game: StoreGame): suspend (StoreChunk) -> ByteArray {
         val links = GogLinks(
-            ask = { parseLinks(signed(ctx, "$CONTENT/${digits(id)}/secure_link?generation=2&_version=2&path=/", "download addresses")) },
+            ask = { parseLinks(signed(ctx, "$CONTENT/${digits(game.id)}/secure_link?generation=2&_version=2&path=/", "download addresses")) },
             load = { url, max -> get(url, "part of the game", max = max) }
         )
         return { links.part(it) }
@@ -132,13 +120,7 @@ object GogApi {
 
     private suspend fun json(url: String, what: String) = String(unzlib(get(url, what), MAX))
 
-    private suspend fun signed(ctx: Context, url: String, what: String): String {
-        val t = token(ctx)
-        return String(try { get(url, what, t) } catch (e: HttpFail) {
-            if (e.code != 401) throw e
-            get(url, what, token(ctx, refused = t))
-        })
-    }
+    private suspend fun signed(ctx: Context, url: String, what: String): String = session.signed(ctx) { String(get(url, what, it)) }
 
     /** [secret]: the address itself holds secrets. Then, and with a [token], a redirect is an error. */
     private suspend fun get(url: String, what: String, token: String? = null, secret: Boolean = false, max: Int = MAX): ByteArray =
@@ -173,7 +155,7 @@ object GogApi {
 
     // ---- pure functions ----------------------------------------------------------------------------------------
 
-    private fun query(vararg p: Pair<String, String>) = p.joinToString("&") { (k, v) -> k + "=" + URLEncoder.encode(v, "UTF-8") }
+    internal fun query(vararg p: Pair<String, String>) = p.joinToString("&") { (k, v) -> k + "=" + URLEncoder.encode(v, "UTF-8") }
 
     private fun digits(id: String) = id.also { require(ID.matches(it)) { "Not a product number" } }
 
@@ -187,17 +169,17 @@ object GogApi {
      * Android's JSONException quotes the text that it could not read, and that can be a token: never pass it on. The user can
      * read the error to us, so it tells the form of the answer: names of fields and kinds of values, never a value.
      */
-    private inline fun <T> parse(what: String, json: String, block: (JSONObject) -> T): T {
+    internal inline fun <T> parse(what: String, json: String, who: String = "GOG", block: (JSONObject) -> T): T {
         val j = try { JSONObject(json) } catch (_: JSONException) {
-            throw unknown(what, if (json.isBlank()) "empty" else if (json.trimStart().startsWith("<")) "a web page" else "no JSON, ${json.length} characters")
+            throw unknown(what, if (json.isBlank()) "empty" else if (json.trimStart().startsWith("<")) "a web page" else "no JSON, ${json.length} characters", who)
         }
         return try { block(j) } catch (e: JSONException) {
             val field = MISSING.find(e.message.orEmpty())?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
-            throw unknown(what, (if (field == null) "" else "no ${name(field)}; ") + form(j))
+            throw unknown(what, (if (field == null) "" else "no ${name(field)}; ") + form(j), who)
         }
     }
 
-    private fun unknown(what: String, form: String) = UserMessage("GOG sent an answer that PanPlay does not know. Please send us this text: $what: ${form.take(600)}")
+    internal fun unknown(what: String, form: String, who: String = "GOG") = UserMessage("$who sent an answer that PanPlay does not know. Please send us this text: $what: ${form.take(600)}")
 
     /** A field name as it is, but nothing that could be a number, an address or an account. */
     private fun name(key: String) = if (FIELD.matches(key)) key else "?"
@@ -211,7 +193,7 @@ object GogApi {
         else -> "nothing"
     }
 
-    private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
+    internal fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
     private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { get(it).toString() }
 
     internal fun parseTokens(json: String, now: Long): Tokens = parse("sign-in", json) { j ->
@@ -219,10 +201,10 @@ object GogApi {
     }
 
     /** The Windows games of one page, and the number of pages. */
-    internal fun parseGames(json: String): Pair<List<GogGame>, Int> = parse("list of games", json) { j ->
+    internal fun parseGames(json: String): Pair<List<StoreTitle>, Int> = parse("list of games", json) { j ->
         j.getJSONArray("products").objects()
             .filter { it.optBoolean("isGame") && it.optJSONObject("worksOn")?.optBoolean("Windows") == true }
-            .map { GogGame(it.get("id").toString(), it.getString("title")) } to j.optInt("totalPages", 1)
+            .map { StoreTitle(it.get("id").toString(), it.getString("title")) } to j.optInt("totalPages", 1)
     }
 
     internal fun pickBuild(json: String): GogBuild? = parse("list of builds", json) { j ->
@@ -316,6 +298,9 @@ object GogApi {
         } catch (_: DataFormatException) { throw IOException("GOG sent a damaged answer") }
         finally { inf.end() }
     }
+
+    override fun playTask(dir: File, id: String): PlayTask? =
+        StoreInstall.find(dir, "goggame-$id.info")?.let { try { playTask(it.readText()) } catch (_: IOException) { null } }
 
     /** The start entry of goggame-<id>.info, or null if there is none that starts a file. */
     internal fun playTask(infoJson: String): PlayTask? = try {

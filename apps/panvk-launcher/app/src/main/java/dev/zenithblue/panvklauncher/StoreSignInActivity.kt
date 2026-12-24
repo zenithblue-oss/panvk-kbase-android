@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -28,20 +29,50 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.json.JSONException
+import org.json.JSONTokener
 import java.security.SecureRandom
 
+/** PanPlay reads the one-time code from the address of GOG's last page. */
+class GogSignInActivity : StoreSignInActivity("GOG") {
+    private val state = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+    override fun startUrl() = GogApi.signInUrl(state)
+    override fun isLast(url: String) = url.startsWith(GogApi.SIGNED_IN)
+    override fun last(url: String) = finish(GogApi.loginCode(url, state)) { GogApi.signIn(this, it) }
+}
+
+/** Epic's last page is a JSON text with the one-time code: it loads, but the user does not see it. */
+class EpicSignInActivity : StoreSignInActivity("Epic") {
+    override fun startUrl() = EpicApi.signInUrl()
+    override fun isLast(url: String) = false
+    override fun started(url: String) { web?.visibility = if (url.startsWith(EpicApi.SIGNED_IN)) View.INVISIBLE else View.VISIBLE }
+    override fun finished(url: String) {
+        if (url.startsWith(EpicApi.SIGNED_IN)) web?.evaluateJavascript("document.documentElement.textContent") { text ->
+            val page = try { JSONTokener(text).nextValue().toString() } catch (_: JSONException) { "" }
+            finish(EpicApi.loginCode(page)) { EpicApi.signIn(this, it) }
+        }
+    }
+}
+
 /**
- * GOG's own sign-in page in a WebView, after a warning that the user must accept. PanPlay only reads the one-time code from
- * the address of GOG's last page; it never sees the password. RESULT_OK: signed in.
+ * The store's own sign-in page in a WebView, after a warning that the user must accept. PanPlay only reads the one-time code from
+ * the last page; it never sees the password. RESULT_OK: signed in.
  */
-class GogSignInActivity : ComponentActivity() {
+abstract class StoreSignInActivity(private val label: String) : ComponentActivity() {
     private enum class Step { WARNING, PAGE, BUSY, FAILED }
 
-    private val state = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    protected abstract fun startUrl(): String
+    /** The last page does not load: its address is enough, and [last] gets it. */
+    protected abstract fun isLast(url: String): Boolean
+    protected open fun last(url: String) {}
+    protected open fun started(url: String) {}
+    protected open fun finished(url: String) {}
+
     private var step by mutableStateOf(Step.WARNING)
     private var host by mutableStateOf("")
     private var error by mutableStateOf("")
-    private var web: WebView? = null
+    protected var web: WebView? = null; private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,7 +94,7 @@ class GogSignInActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    @SuppressLint("SetJavaScriptEnabled") // GOG's page needs it; there is no JavaScript interface to the app
+    @SuppressLint("SetJavaScriptEnabled") // the page needs it; there is no JavaScript interface to the app
     private fun openPage() {
         val w = try {
             // PanPlay ships a debuggable app: without this, the page could be read over USB.
@@ -85,32 +116,34 @@ class GogSignInActivity : ComponentActivity() {
 
             // Also here: Android does not ask above for every kind of load.
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                if (!finishPage(url)) host = Uri.parse(url).host.orEmpty()
+                if (!finishPage(url)) { host = Uri.parse(url).host.orEmpty(); started(url) }
             }
+
+            override fun onPageFinished(view: WebView, url: String) { if (step == Step.PAGE) finished(url) }
         }
         // Without this, messages of the page go to logcat together with its address.
         w.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage) = true
         }
         // Left when the app died on this page. Load only after that, or the new cookies could be deleted too.
-        forgetPage { w.loadUrl(GogApi.signInUrl(state)) }
+        forgetPage { w.loadUrl(startUrl()) }
         step = Step.PAGE
     }
 
-    /** True if [url] is GOG's page after the sign-in. Takes the code from it once. */
-    private fun finishPage(url: String): Boolean {
-        if (!url.startsWith(GogApi.SIGNED_IN)) return false
-        if (step != Step.PAGE) return true
+    /** True if [url] is the store's page after the sign-in. */
+    private fun finishPage(url: String): Boolean = isLast(url).also { if (it) last(url) }
+
+    /** Only the first call counts. [code]: null if the page did not have it. */
+    protected fun finish(code: String?, signIn: suspend (String) -> Unit) {
+        if (step != Step.PAGE) return
         web?.stopLoading()
         forgetPage()
-        val code = GogApi.loginCode(url, state)
-        if (code == null) fail("GOG did not send the expected answer. Try again.")
+        if (code == null) fail("$label did not send the expected answer. Try again.")
         else work {
-            GogApi.signIn(this, code)
+            signIn(code)
             setResult(RESULT_OK)
             finish()
         }
-        return true
     }
 
     /** The tokens are enough: nothing of the page stays. */
@@ -126,7 +159,7 @@ class GogSignInActivity : ComponentActivity() {
         lifecycleScope.launch {
             try { block() }
             catch (e: CancellationException) { throw e }
-            catch (t: Throwable) { fail((t as? UserMessage)?.text ?: "The connection to GOG failed. (${t.message ?: t.javaClass.simpleName})") }
+            catch (t: Throwable) { fail((t as? UserMessage)?.text ?: "The connection to $label failed. (${t.message ?: t.javaClass.simpleName})") }
         }
     }
 
@@ -135,7 +168,7 @@ class GogSignInActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (step == Step.PAGE) host else "Sign in to GOG", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    if (step == Step.PAGE) host else "Sign in to $label", maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 8.dp)
                 )
                 TextButton(onClick = { finish() }) { Text("Close") }
@@ -143,7 +176,7 @@ class GogSignInActivity : ComponentActivity() {
             when (step) {
                 Step.WARNING -> Warning()
                 Step.PAGE -> web?.let { w -> AndroidView(factory = { w }, modifier = Modifier.fillMaxSize()) }
-                Step.BUSY -> BusyCard("Connecting to GOG…", modifier = Modifier.padding(16.dp))
+                Step.BUSY -> BusyCard("Connecting to $label…", modifier = Modifier.padding(16.dp))
                 Step.FAILED -> ErrorBanner(error, modifier = Modifier.padding(16.dp))
             }
         }
@@ -152,14 +185,14 @@ class GogSignInActivity : ComponentActivity() {
     @Composable
     private fun Warning() = AlertDialog(
         onDismissRequest = { finish() },
-        title = { Text("Before you sign in to GOG") },
+        title = { Text("Before you sign in to $label") },
         text = {
             Text(
-                "PanPlay is not made or approved by GOG. GOG offers no official way for other apps to download your games. " +
-                    "PanPlay uses the same connection as GOG's own program.\n\n" +
-                    "GOG's terms do not allow every program to do this. GOG could block the sign-in or limit your account. " +
+                "PanPlay is not made or approved by $label. $label offers no official way for other apps to download your games. " +
+                    "PanPlay uses the same connection as $label's own program.\n\n" +
+                    "$label's terms do not allow every program to do this. $label could block the sign-in or limit your account. " +
                     "PanPlay cannot help you with that.\n\n" +
-                    "You sign in on GOG's own page. PanPlay never sees or stores your password. " +
+                    "You sign in on $label's own page. PanPlay never sees or stores your password. " +
                     "It stores a sign-in key, encrypted, on this device only.",
                 Modifier.verticalScroll(rememberScrollState())
             )
