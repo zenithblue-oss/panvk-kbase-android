@@ -284,12 +284,33 @@ static void *worker(void *arg)
     return NULL;
 }
 
-EXPORT_CTOR static void padshim_init(void)
+/* Only winedevice.exe loads winebus.so: it is a kernel driver, and services.exe starts those there. Elsewhere the thread
+ * can hold the linker's lock during a fork. wineserver's child then waited for it for ever, and the game never started.
+ * Unclear arguments: the thread starts, so that another Wine cannot lose the pad silently. Returns NULL for "start". */
+static const char *no_thread(int argc, char **argv)
+{
+    char self[512];
+    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    self[n > 0 ? n : 0] = 0;
+    const char *base = strrchr(self, '/');
+    if (base && !strncmp(base + 1, "wineserver", 10)) return "wineserver";
+    int exe = 0;
+    for (int i = 1; i < argc && argv[i]; i++) {
+        if (strcasestr(argv[i], "winedevice.exe")) return NULL;
+        exe |= strcasestr(argv[i], ".exe") != NULL;
+    }
+    return exe ? "not winedevice.exe" : NULL;
+}
+
+EXPORT_CTOR static void padshim_init(int argc, char **argv)
 {
     const char *path = getenv("PANVK_PAD_SHM");
     if (!path || !*path) return;
     const char *dbg = getenv("PANVK_PAD_DEBUG");
     g_debug = dbg && *dbg && *dbg != '0';
+    const char *why = no_thread(argc, argv);
+    LOGI("pad thread %s%s", why ? "left out: " : "started", why ? why : "");
+    if (why) return;
     int fd = open(path, O_RDWR | O_CLOEXEC);
     if (fd < 0) return;
     struct stat st;

@@ -32,6 +32,7 @@ object WhatsNew {
     )
     val fixed = listOf(
         "When Windows files were damaged, PanPlay could delete the Wine container with its saves",
+        "Games with the Xbox pad layout sometimes did not start",
         "Clicks and keys were lost in some games",
         "The picture went black when Android opened the game screen again, for example after a font size change",
         "Deleting a Wine folder in the Files app could also delete files in Download",
