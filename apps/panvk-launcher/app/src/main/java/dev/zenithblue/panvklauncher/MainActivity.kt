@@ -387,7 +387,7 @@ fun LauncherApp(
         whenUsable(null, null, { importReg(uri, anyway) }) { startImportReg(uri) }
     }
 
-    fun startWineExe(exePath: String, sc: Shortcut?) {
+    fun startWineExe(exePath: String, sc: Shortcut?, signIn: Boolean = true) {
         sc?.let { BuiltinTests.driverWarning(it, DriverManager.chosen(context, drivers, it.driver) ?: selectedDriver) }?.let {
             addLog(it)
             android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
@@ -398,6 +398,7 @@ fun LauncherApp(
             val startMs = System.currentTimeMillis()
             val launcherLog = StringBuffer()
             var launched = false
+            var refused = false
             val gaming = PerfRecorder.gamingMode(context) || SteamClient.isSteam(exePath) // skips session report; wine run log still written
             try {
                 // PanVK drives Mali kbase only; warn (not block, an imported driver may differ) when no Mali node exists.
@@ -426,7 +427,16 @@ fun LauncherApp(
                 ContainerManager.runExe(context, exePath, { line ->
                     if (!gaming) launcherLog.append(line).append('\n')
                     postLog(line)
-                }, sc?.let { ShortcutStore.launchOptions(context, it) })
+                }, (sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()).copy(signIn = signIn))
+            } catch (e: SignInNeeded) {
+                refused = true
+                mainHandler.post {
+                    question = StartQuestion("Epic did not sign the game in",
+                        "${e.message}\n\nEpic signs this game in at every start. Without that it may not start, or run without its online functions.",
+                        if (e.signedOut) "Sign in" else "Try again",
+                        onYes = { if (e.signedOut) context.startActivity(Intent(context, EpicApi.signInPage)) else if (wineIdle()) startWineExe(exePath, sc) },
+                        onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
+                }
             } catch (t: Throwable) {
                 launcherLog.append("Run error: ${t.message}\n")
                 mainHandler.post { addLog("Run error: ${t.message}") }
@@ -443,7 +453,7 @@ fun LauncherApp(
                 }
                 UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show() } }
                 // Game returned (exit, crash or driver failure): collect every log and show the Session logs screen.
-                if (!gaming && !ContainerProblem.open) try { // not over the dialog
+                if (!gaming && !refused && !ContainerProblem.open) try { // not over the dialog
                     val dir = SessionLogs.collect(context, sc, exePath, startMs, launcherLog.toString(), launched)
                     mainHandler.post { SessionLogsActivity.open(context, dir.name) }
                 } catch (t: Throwable) {
