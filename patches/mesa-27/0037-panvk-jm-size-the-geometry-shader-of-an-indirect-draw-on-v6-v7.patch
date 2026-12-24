@@ -1,0 +1,192 @@
+Subject: [PATCH] panvk/jm: size the geometry shader of an indirect draw on v6/v7
+
+The geometry shader emulation of a draw whose count only the GPU knows was
+dispatched for a cap of 4 million output vertices, so for up to a million
+primitives. Each invocation past the real count still filled its part of the
+index buffer and wrote a position, and with transform feedback one thread
+walked a million counters. Direct3D 10 DrawAuto takes this path: two such
+draws of 4096 points per frame in our Direct3D 10 test scene.
+
+Let a small job read the draw command and patch the size of the emulation
+job, as the tessellation control job already does it. The transform feedback
+scan bounds its loop the same way. A primitive needs at least one vertex, so
+vertices times instances is a safe bound for every topology. Tessellated draws
+and draws whose count the CPU knows are unchanged, and so are v9 and later.
+
+Tested GPU: Mali-G52 MC2 (v7), together with the next patch. Our Direct3D 10
+test scene runs at 6.1 instead of 2.7 fps, with 168 instead of 681 ms of GPU
+time, and no check fails that passed before. Of the 87 direct Vulkan cases 82
+pass, 5 are skipped and none fails. Not run on v6.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
+--- a/src/panfrost/libpan/draw_helper.cl
++++ b/src/panfrost/libpan/draw_helper.cl
+@@ -1651,6 +1651,18 @@
+       tiler_job);
+ }
+ 
++/* Geometry emulation invocations an indirect draw can need, at most cap. A
++ * topology never has more primitives than vertices, and both commands start
++ * with the vertex or index count and the instance count.
++ */
++static inline uint32_t
++gs_invocations(global uint32_t *cmd, uint32_t scale, uint32_t cap)
++{
++   uint64_t n = (uint64_t)cmd[0] * cmd[1];
++
++   return n >= cap ? cap : min(n * scale, (uint64_t)cap);
++}
++
+ /* Transform feedback from the geometry shader emulation. Per invocation it
+  * left how many complete primitives it emitted and a staging record for
+  * every vertex slot. Capture order is draw order, which is invocation order:
+@@ -1667,6 +1679,12 @@
+    global uint32_t *off_in = (global uint32_t *)d->offsets_in;
+    global uint32_t *off_out = (global uint32_t *)d->offsets_out;
+ 
++   const uint32_t n =
++      d->cmd ? gs_invocations((global uint32_t *)d->cmd, d->cmd_scale,
++                              d->invocations)
++             : d->invocations;
++   d->used = n;
++
+    /* Conditional rendering failed (jm-v7 074): the emulation did not run,
+     * so its counts are garbage. Capture nothing, keep the offsets.
+     */
+@@ -1682,7 +1700,7 @@
+    }
+ 
+    uint32_t total = 0;
+-   for (uint32_t i = 0; i < d->invocations; i++) {
++   for (uint32_t i = 0; i < n; i++) {
+       first[i] = total;
+       total += counts[i];
+    }
+@@ -1721,7 +1739,7 @@
+ panlib_xfb_copy(global struct libpan_xfb_draw *d)
+ {
+    const uint32_t inv = cl_global_id.x;
+-   if (inv >= d->invocations)
++   if (inv >= d->used)
+       return;
+ 
+    const uint32_t p0 = ((global uint32_t *)d->first)[inv];
+@@ -1776,6 +1794,23 @@
+    }
+ }
+ 
++/* Size the geometry emulation job of an indirect draw by its real command. It
++ * was recorded for cap invocations. One workgroup is always left: invocation 0
++ * writes the index count of the tiler job.
++ */
++KERNEL(1)
++panlib_v7_gs_setup(global uint32_t *cmd, global uint8_t *gs_job, uint32_t scale,
++                   uint32_t cap, uint32_t local_size)
++{
++   const uint32_t n = max(gs_invocations(cmd, scale, cap), 1u);
++
++   pan_pack_work_groups_compute(
++      (global struct mali_invocation_packed *)(gs_job +
++                                               pan_section_offset(COMPUTE_JOB,
++                                                                  INVOCATION)),
++      DIV_ROUND_UP(n, local_size), 1, 1, local_size, 1, 1, false, false);
++}
++
+ /* Tessellation (jm-v7 014), see struct panlib_v7_tess. src_draw is the
+  * Vk[Indexed]DrawIndirectCommand of the API draw: the patches are whole
+  * instances when they fit max_patches, else the first max_patches patches of
+diff --git a/src/panfrost/libpan/draw_helper.h b/src/panfrost/libpan/draw_helper.h
+--- a/src/panfrost/libpan/draw_helper.h
++++ b/src/panfrost/libpan/draw_helper.h
+@@ -81,7 +81,13 @@
+      */
+     uint64_t cond;
+     uint32_t cond_inverted;
+-    uint32_t cond_pad;
++    uint32_t used;           /* scan: invocations that can have a primitive */
++    /* The draw command of an indirect draw, 0 for a direct one, and the
++     * emulation invocations per input primitive.
++     */
++    uint64_t cmd;
++    uint32_t cmd_scale;
++    uint32_t cmd_pad;
+ };
+ 
+ /* Tessellation, one per tessellated draw (jm-v7 014). The draw path fills
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -141,6 +141,10 @@
+     */
+    uint32_t tess_phase;
+    uint32_t gs_max_prims;
++   /* The command the emulation job is sized by on the GPU, see emit_gs_job().
++    * 0 when the CPU knows the count.
++    */
++   uint64_t gs_cmd;
+    /* Per-viewport tiler jobs (jm-v7 031, panvk_gs_vp_split()): how many
+     * (0: one tiler job), the ones with a non-empty scissor box, and the
+     * emulation's per-vertex viewport indices.
+@@ -2808,6 +2812,23 @@
+ 
+    util_dynarray_append(&batch->jobs, job.cpu);
+ 
++   /* in_prims of a count only the GPU knows is a cap, up to a million: size
++    * the job by the command. A barrier: the command may come from earlier
++    * jobs. It patches the job after it, which must not be prefetched.
++    */
++   draw->gs_cmd = indirect_cmd && !draw->cpu_count && !draw->tess_phase
++                     ? indirect_cmd
++                     : 0;
++   if (draw->gs_cmd) {
++      struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
++      panlib_v7_gs_setup(&ctx, panlib_1d(1),
++                         (enum panlib_barrier)(PANLIB_BARRIER_JM_BARRIER |
++                                               PANLIB_BARRIER_JM_SUPPRESS_PREFETCH),
++                         draw->gs_cmd, job.gpu, MAX2(gs->gs.invocations, 1),
++                         in_prims * gs->gs.invocations,
++                         PANVK_GS_WORKGROUP_SIZE);
++   }
++
+    /* barrier: the vertex job's varying writes must be visible to this one.
+     * suppress_prefetch: the tiler descriptor after it may be patched here.
+     */
+@@ -2823,7 +2844,8 @@
+  * write offsets the previous one left in its own slot.
+  */
+ static void
+-emit_xfb_jobs(struct panvk_cmd_buffer *cmdbuf, unsigned dep_job_id)
++emit_xfb_jobs(struct panvk_cmd_buffer *cmdbuf,
++              const struct panvk_draw_data *draw, unsigned dep_job_id)
+ {
+    struct panvk_batch *batch = cmdbuf->cur_batch;
+    const struct panvk_shader_variant *gs =
+@@ -2880,6 +2902,8 @@
+                     ? cmdbuf->state.cond_render.addr
+                     : 0,
+          .cond_inverted = cmdbuf->state.cond_render.inverted,
++         .cmd = draw->gs_cmd,
++         .cmd_scale = MAX2(gs->gs.invocations, 1),
+       };
+       for (unsigned b = 0; b < 4; b++) {
+          d->buffer[b] = cmdbuf->state.gfx.xfb.buffers[b].addr;
+@@ -3358,7 +3382,7 @@
+             if (!vjob_id)
+                return;
+             if (cmdbuf->state.gfx.gs.xfb_counts)
+-               emit_xfb_jobs(cmdbuf, vjob_id);
++               emit_xfb_jobs(cmdbuf, draw, vjob_id);
+          }
+ 
+          if (draw->jobs.tiler.gpu != 0)
+@@ -3736,7 +3760,7 @@
+             if (!vjob_id)
+                return;
+             if (cmdbuf->state.gfx.gs.xfb_counts)
+-               emit_xfb_jobs(cmdbuf, vjob_id);
++               emit_xfb_jobs(cmdbuf, draw, vjob_id);
+          }
+ 
+          if (draw->jobs.tiler.gpu != 0)
