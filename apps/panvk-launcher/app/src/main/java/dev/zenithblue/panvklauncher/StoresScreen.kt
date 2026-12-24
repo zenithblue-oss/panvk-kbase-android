@@ -61,11 +61,15 @@ internal fun storeState(signedIn: Boolean?, games: Int, client: Int?): String {
 fun StoresPage(busy: Boolean, onRunExe: (String) -> Unit, onLaunch: (Shortcut) -> Unit, onDismiss: () -> Unit) {
     var open by rememberSaveable { mutableStateOf<StoreBrand?>(null) }
     val pages = rememberSaveableStateHolder() // the page below the downloads keeps its search and its filter
-    val back = { if (DownloadsView.open) DownloadsView.open = false else if (open == null) onDismiss() else open = null }
+    var onlyDownloads by remember { mutableStateOf(DownloadsView.open) } // opened from the games: Back goes there and not to the stores
+    val back = {
+        if (DownloadsView.open && !onlyDownloads) DownloadsView.open = false
+        else if (open == null) { DownloadsView.open = false; onDismiss() } else open = null
+    }
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             val brand = open
-            if (DownloadsView.open) DownloadsPage(busy, onLaunch, onStores = { DownloadsView.open = false; open = null }, back)
+            if (DownloadsView.open) DownloadsPage(busy, onLaunch, onStores = { onlyDownloads = false; DownloadsView.open = false; open = null }, back)
             else pages.SaveableStateProvider(brand?.id ?: "") {
                 when (brand) {
                     null -> StoreList(back) { open = it }

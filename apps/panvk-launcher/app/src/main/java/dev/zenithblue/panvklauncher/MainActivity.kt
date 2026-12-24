@@ -1043,9 +1043,9 @@ fun LauncherApp(
             isContainerSetup -> "Container ready"
             else -> "Container not set up"
         }
-        "recent" -> if (recentExes.isEmpty()) "No recent executables" else recentExes.joinToString { File(it).name }
+        "recent" -> if (recentExes.isEmpty()) "No recent executables" else recentExes.take(3).joinToString { File(it).name }
         "log" -> if (logs.isEmpty()) "No log entries yet" else "${logs.size} lines"
-        "recording" -> if (PerfRecorder.gamingMode(context)) "Gaming mode on" else if (PerfRecorder.enabled(context)) "Records performance" else "Off"
+        "recording" -> if (PerfRecorder.gamingMode(context)) "Gaming mode on" else if (PerfRecorder.enabled(context)) "Performance recording on" else "Off"
         else -> ContentManager.CATALOG.firstOrNull { id == COMPONENT + it.type }?.let { e ->
             val st = remember(installedComponents) { ContentManager.stateFor(e, installedComponents) }
             when (st.status) {
@@ -1074,11 +1074,12 @@ fun LauncherApp(
         } else SettingsPages(
             running = wineBusy,
             state = { stateOf(it) },
-            top = mapOf(
-                SettingsTab.COMPONENTS to { ComponentsState(isComponentBusy, updateText ?: componentProgressText, componentError) { componentError = null } },
-                SettingsTab.CONTROLLER to { PadCard() },
-                SettingsTab.ABOUT to { AboutCard() }
-            ),
+            top = buildMap {
+                if (hasComponentsState(updateText ?: componentProgressText, componentError))
+                    put(SettingsTab.COMPONENTS) { ComponentsState(isComponentBusy, updateText ?: componentProgressText, componentError) { componentError = null } }
+                put(SettingsTab.CONTROLLER) { PadCard() }
+                put(SettingsTab.ABOUT) { AboutCard() }
+            },
             actions = mapOf(
                 "mangohud" to { mango = true },
                 "sessions" to { SessionLogsActivity.open(context) },

@@ -21,7 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
@@ -171,7 +171,7 @@ fun InfoRow(label: String, value: String, sub: String = "", subIsError: Boolean 
             label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             // With a larger system font, "vkd3d-proton" is wider than the column: it gets smaller instead of a second line.
             maxLines = 1, autoSize = TextAutoSize.StepBased(5.sp, MaterialTheme.typography.labelLarge.fontSize),
-            modifier = Modifier.widthIn(min = labelWidth.dp, max = labelWidth.dp)
+            modifier = Modifier.width(labelWidth.dp).padding(end = 8.dp)
         )
         Column(Modifier.weight(1f)) {
             Text(value, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -74,8 +74,9 @@ fun ComponentsScreen(
     val catalogTypes = remember(catalog) { catalog.map { it.type }.toSet() }
     val others = remember(installedList, catalogTypes) { installedList.filter { it.type !in catalogTypes } }
 
+    val news = hasComponentsState(progressText, errorText)
     PageList {
-        item { ComponentsState(busy, progressText, errorText, onDismissError) }
+        if (news) item { ComponentsState(busy, progressText, errorText, onDismissError) }
 
         items(states.filter { page == COMPONENT + it.entry.type }, key = { it.entry.type }) { st ->
             ComponentCard(
@@ -150,6 +151,13 @@ fun ComponentsScreen(
         )
     }
     versionsOf?.let { type -> ComponentVersionsPage(type, running) { versionsOf = null } }
+}
+
+/** Whether [ComponentsState] has something to show. */
+@Composable
+fun hasComponentsState(progressText: String?, errorText: String?): Boolean {
+    val ctx = LocalContext.current
+    return progressText != null || errorText != null || remember(ComponentInstall.task.revision, ComponentInstall.task.progress != null) { HttpLoad.parts(ctx.cacheDir).isNotEmpty() }
 }
 
 /** What is being installed, what went wrong, and downloads that stopped half way. */

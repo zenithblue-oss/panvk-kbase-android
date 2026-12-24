@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -89,6 +90,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -350,7 +352,7 @@ fun GamesScreen(
     }
 }
 
-/** Name of the app, search, list switch, downloads and settings. On a phone in portrait the search opens over the name. */
+/** Logo, search, list switch, downloads and settings. On a phone in portrait the search opens in place of the logo and the switch. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GamesBar(search: String, onSearch: (String) -> Unit, canSearch: Boolean, stores: Boolean, onSettings: () -> Unit) {
@@ -363,21 +365,28 @@ private fun GamesBar(search: String, onSearch: (String) -> Unit, canSearch: Bool
     TopAppBar(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                if (!onlyField) Text("PanPlay", maxLines = 1)
-                if (field) SearchRow(search, onSearch, focus = open)
+                if (!onlyField) Logo()
+                if (onlyField) SearchField(search, onSearch, SEARCH_GAMES, Modifier.fillMaxWidth(), focus = open)
+                else if (field) SearchRow(search, onSearch)
             }
         },
         navigationIcon = { if (onlyField) IconButton(onClick = close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close the search") } },
         actions = {
-            if (onlyField) return@TopAppBar
             if (canSearch && !field) {
-                IconButton(onClick = { open = true }) { Icon(Icons.Rounded.Search, contentDescription = "Search your games") }
+                IconButton(onClick = { open = true }) { Icon(Icons.Rounded.Search, contentDescription = SEARCH_GAMES) }
                 ListSwitch()
             }
-            if (stores) DownloadsIcon(always = false)
+            if (stores) DownloadsIcon()
             IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, contentDescription = "Settings") }
-        }
+        },
+        expandedHeight = searchBarHeight()
     )
+}
+
+/** The launcher icon. Its picture has a wide border for the masks of Android, which is cut off here. */
+@Composable
+private fun Logo() = Box(Modifier.size(32.dp).clip(MaterialTheme.shapes.small).background(colorResource(R.color.ic_launcher_background)), contentAlignment = Alignment.Center) {
+    Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = "PanPlay", modifier = Modifier.requiredSize(54.dp))
 }
 
 /** Shown on top of the library while Wine runs: which game, and a Stop button (EXIT in-game does the same). */
@@ -457,7 +466,6 @@ private fun StoresCard(onOpen: () -> Unit) {
                 Text("Stores", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("Get your games", style = MaterialTheme.typography.bodySmall)
             }
-            DownloadsIcon(always = false)
             StoreBrand.entries.forEach { Icon(painterResource(it.icon), contentDescription = it.title, modifier = Modifier.size(26.dp)) }
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
         }

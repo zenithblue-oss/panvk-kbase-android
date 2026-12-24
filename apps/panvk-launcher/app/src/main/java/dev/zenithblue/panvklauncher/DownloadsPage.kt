@@ -52,12 +52,12 @@ object DownloadsView {
     }
 }
 
-/** The way to the page, with the number of games that are not finished. [always]: also when there are none. */
+/** The way to the page, with the number of games that are not finished. */
 @Composable
-fun DownloadsIcon(always: Boolean = true) {
+fun DownloadsIcon() {
     val queue = StoreInstall.queue(LocalContext.current)
     val n by remember { derivedStateOf { queue.all.count { it.state != LoadState.DONE } } }
-    if (always || n > 0) Box {
+    Box {
         IconButton(onClick = { DownloadsView.open = true }) { Icon(Icons.Rounded.Download, contentDescription = if (n > 0) "Downloads, $n not finished" else "Downloads") }
         // Not a BadgedBox: it covers half of the icon, and the button cuts off what is outside its circle.
         if (n > 0) Badge(Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 2.dp).clearAndSetSemantics {}) { Text("$n") }

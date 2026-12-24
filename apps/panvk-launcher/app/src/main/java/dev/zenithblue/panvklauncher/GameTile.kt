@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.text.Normalizer
 import kotlin.math.ceil
 
@@ -97,6 +98,12 @@ fun SearchField(text: String, onText: (String) -> Unit, hint: String, modifier: 
     )
 }
 
+const val SEARCH_GAMES = "Search your games"
+
+/** Height of a top bar that can hold a [SearchField]: that one grows with the system font. */
+@Composable
+fun searchBarHeight() = with(LocalDensity.current) { 40.dp + 24.sp.toDp() }.coerceAtLeast(64.dp)
+
 /** The switch between grid and list. */
 @Composable
 fun ListSwitch() {
@@ -109,9 +116,9 @@ fun ListSwitch() {
 }
 
 @Composable
-fun SearchRow(text: String, onText: (String) -> Unit, enabled: Boolean = true, focus: Boolean = false) {
+fun SearchRow(text: String, onText: (String) -> Unit, enabled: Boolean = true) {
     Row(Modifier.widthIn(max = 528.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        SearchField(text, onText, "Search your games", Modifier.weight(1f), enabled, focus)
+        SearchField(text, onText, SEARCH_GAMES, Modifier.weight(1f), enabled)
         ListSwitch()
     }
 }

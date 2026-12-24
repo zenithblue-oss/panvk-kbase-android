@@ -153,7 +153,7 @@ fun SettingsPages(
             TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackButton { view.back() } },
-                actions = { if (running) StatusPill("Running", Tone.Accent, Modifier.padding(end = 4.dp)); bar(page) }
+                actions = { if (running) StatusPill("Running", Tone.Accent, Modifier.padding(end = 12.dp)); bar(page) }
             )
         }, containerColor = MaterialTheme.colorScheme.surface) { inner ->
             Box(Modifier.fillMaxSize().padding(inner)) { if (page.startsWith(LICENSE)) LicenseText(licenseOf(ctx, page)) else content(page) }
@@ -166,7 +166,8 @@ fun SettingsPages(
         TopAppBar(
             title = { if (short) SettingsSearch(Modifier.padding(end = 8.dp)) else Text("Settings") },
             navigationIcon = { BackButton { view.close() } },
-            actions = { if (running) StatusPill("Running", Tone.Accent, Modifier.padding(end = 12.dp)) }
+            actions = { if (running) StatusPill("Running", Tone.Accent, Modifier.padding(end = 12.dp)) },
+            expandedHeight = if (short) searchBarHeight() else TopAppBarDefaults.TopAppBarExpandedHeight
         )
     }, containerColor = MaterialTheme.colorScheme.surface) { inner ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(inner)) {
@@ -175,7 +176,7 @@ fun SettingsPages(
                 if (!short) SettingsSearch(Modifier.padding(horizontal = side).padding(bottom = 4.dp))
                 PrimaryScrollableTabRow(view.tab.ordinal, scrollState = tabScroll, edgePadding = side, containerColor = MaterialTheme.colorScheme.surface) {
                     SettingsTab.entries.forEach { t ->
-                        Tab(view.tab == t, { focus.clearFocus(); view.show(t) }, text = { Text(t.title, maxLines = 1) })
+                        Tab(view.tab == t, { focus.clearFocus(); view.show(t) }, text = { Text(t.title, maxLines = 1) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (view.search.isNotBlank()) SearchResults { open(it) }
@@ -225,7 +226,7 @@ fun AboutCard() {
                 Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             InfoRow("Version", "${getAppVersion(ctx)} (${getAppVersionCode(ctx)})")
-            InfoRow("Bundled driver", remember { DriverManager.bundledDriver(ctx).label })
+            InfoRow("Bundled driver", remember { DriverManager.bundledDriver(ctx).label }, labelWidth = 124)
         }
     }
 }
