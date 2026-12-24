@@ -1,6 +1,5 @@
 package dev.zenithblue.panvklauncher
 
-import android.app.Activity
 import android.content.Context
 import com.winlator.sysvshm.SysVSHMConnectionHandler
 import com.winlator.sysvshm.SysVSHMRequestHandler
@@ -65,7 +64,7 @@ object BuiltinXServer {
     private var xConnector: XConnectorEpoll? = null
     private var shmConnector: XConnectorEpoll? = null
     private var shm: SysVSharedMemory? = null
-    private var activity: WeakReference<Activity>? = null
+    private var activity: WeakReference<XServerActivity>? = null
     /** Open once the running server has a screen, and when it stops. */
     @Volatile private var screen = CountDownLatch(1)
 
@@ -91,6 +90,7 @@ object BuiltinXServer {
                 onLine("Built-in X server init failed: $t")
                 return null
             }
+            xs.windowManager.addOnWindowModificationListener(PictureWatch()) // no client yet: nobody calls the listeners
             com.winlator.core.XLog.open(File(ctx.filesDir, "xserver.log"))
             val env = linkedMapOf<String, String>()
             try {
@@ -159,7 +159,15 @@ object BuiltinXServer {
         xServer?.cursorLocker?.stop()
         if (xServer != null) { GamepadBridge.stop(); ControllerInput.stop() }
         xServer = null
-        a?.runOnUiThread { a.finish() }
+        a?.runOnUiThread { a.serverStopped() }
+    }
+
+    /** Whether a Windows program has a window on the screen. */
+    fun hasWindow(): Boolean {
+        val xs = xServer ?: return false
+        return xs.lock(XServer.Lockable.WINDOW_MANAGER).use {
+            xs.windowManager.rootWindow.children.any { it.attributes.isMapped && it.isInputOutput && it.width > 1 && it.height > 1 }
+        }
     }
 
     /** Window tree + pixel stats, for debugging blank displays. adb: run-as ... cat files/xdump.txt */
@@ -204,7 +212,7 @@ object BuiltinXServer {
     }
 
     /** [xs]: the server that [a] shows. It may have ended while the activity was created. */
-    fun attach(a: Activity, xs: XServer) = synchronized(lock) {
+    fun attach(a: XServerActivity, xs: XServer) = synchronized(lock) {
         if (xServer !== xs) a.finish() else { activity = WeakReference(a); screen.countDown() }
     }
 
@@ -214,7 +222,7 @@ object BuiltinXServer {
      */
     fun awaitScreen(seconds: Long): Boolean = screen.await(seconds, TimeUnit.SECONDS)
 
-    fun detach(a: Activity) = synchronized(lock) {
+    fun detach(a: XServerActivity) = synchronized(lock) {
         if (activity?.get() === a) activity = null
     }
 }

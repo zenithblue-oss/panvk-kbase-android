@@ -2,6 +2,9 @@
 package dev.zenithblue.panvklauncher
 
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -99,6 +102,17 @@ fun GlassPage(bar: @Composable ColumnScope.() -> Unit, fab: @Composable () -> Un
         ) {
             CompositionLocalProvider(LocalBarHeight provides top, LocalBringIntoViewSpec provides spec) { content() }
         }
+    }
+}
+
+/** The page goes behind the bars of the system, whose icons fit the theme. */
+@Composable
+fun ComponentActivity.EdgeToEdge() {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    DisposableEffect(dark) {
+        val bars = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x66000000)
+        enableEdgeToEdge(bars, bars)
+        onDispose {}
     }
 }
 

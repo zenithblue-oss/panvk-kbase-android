@@ -96,6 +96,7 @@ object DisplayServer {
             ctx.startActivity(
                 Intent(ctx, XServerActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .addFlags(if (SessionFlow.waits) Intent.FLAG_ACTIVITY_NO_ANIMATION else 0) // the same page is on both screens
             )
             null
         } catch (t: Throwable) {

@@ -168,6 +168,7 @@ class XServerActivity : ComponentActivity() {
                 }
             }
         }, FrameLayout.LayoutParams(0, 0))
+        root.addView(sessionPages(this) { pad.requestFocus() }, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         xView = view
         touchpad = pad
@@ -194,7 +195,7 @@ class XServerActivity : ComponentActivity() {
         if (!intent.getBooleanExtra(STOP, false)) return
         intent.removeExtra(STOP)
         openMenu()
-        askStop = true
+        askStop = menuOpen
     }
 
     companion object {
@@ -231,7 +232,15 @@ class XServerActivity : ComponentActivity() {
         }
     }
 
-    /** Stops Wine + wineserver, then the X server; that finishes this activity and the run thread opens the session logs. */
+    /** The X server has stopped. The exit page stays on this screen until the session is over, see [sessionPages]. */
+    fun serverStopped() {
+        menuOpen = false
+        if (SessionFlow.view.value == null) return finish()
+        xView?.let { (it.parent as android.view.ViewGroup).removeView(it) } // nothing to draw any more
+        xView = null
+    }
+
+    /** Stops Wine + wineserver, then the X server. The exit page follows, and what comes after it: [afterSession]. */
     private fun stopGame() {
         menuOpen = false
         val app = applicationContext
@@ -240,7 +249,7 @@ class XServerActivity : ComponentActivity() {
 
     /** Releases everything the game holds, then shows the menu; the game keeps running behind it. */
     private fun openMenu() {
-        if (menuOpen) return
+        if (menuOpen || BuiltinXServer.xServer == null || SessionFlow.stopped) return
         releaseInput()
         menuOpen = true
     }
@@ -305,7 +314,7 @@ class XServerActivity : ComponentActivity() {
         // Never which key: a report with this log would contain typed passwords.
         if (event.repeatCount == 0) XLog.log("android key event action=${event.action} src=0x${Integer.toHexString(event.source)} dev=${event.deviceId}")
         val xs = BuiltinXServer.xServer ?: return super.dispatchKeyEvent(event)
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
+        if (event.keyCode == KeyEvent.KEYCODE_BACK || SessionFlow.covers) return super.dispatchKeyEvent(event)
         if (GamepadBridge.onKeyEvent(event)) {
             // Start + Select on a physical pad opens the menu.
             val both = (1 shl GamepadBridge.BTN_START) or (1 shl GamepadBridge.BTN_BACK)
@@ -325,6 +334,7 @@ class XServerActivity : ComponentActivity() {
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         val a = event.actionMasked
         if (a != MotionEvent.ACTION_HOVER_MOVE && a != MotionEvent.ACTION_MOVE) XLog.log("android generic ${MotionEvent.actionToString(event.action)} src=0x${Integer.toHexString(event.source)} btn=${event.actionButton}")
+        if (SessionFlow.covers) return super.dispatchGenericMotionEvent(event)
         return GamepadBridge.onMotionEvent(event) || touchpad?.onExternalMouseEvent(event) == true ||
             super.dispatchGenericMotionEvent(event)
     }

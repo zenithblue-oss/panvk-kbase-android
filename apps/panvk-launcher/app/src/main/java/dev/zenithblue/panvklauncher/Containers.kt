@@ -1207,6 +1207,7 @@ object ContainerManager {
                 false
             }
         }
+        if (!aborted && args.firstOrNull() !in setOf("reg", "wineboot")) SessionFlow.step(LoadStep.GAME)
         if (aborted) {
             try {
                 process.destroyForcibly()
@@ -1304,8 +1305,8 @@ object ContainerManager {
                 return -1
             }
             state = State.RUNNING
-            stopRequested = false
-            userStopped = false
+            stopRequested = SessionFlow.stopped // cancelled while the start was still being prepared: stop() had nothing to stop
+            userStopped = stopRequested
             currentProcess = null
             runningPrefix = launchPrefix.get()
         }
@@ -1315,6 +1316,7 @@ object ContainerManager {
         var session: DisplayServer.Session? = null
         try {
             lastPrefix = containerDir
+            if (synchronized(lifecycleLock) { stopRequested }) return -1
             stopOtherPrefixes(ctx)
             val opts = launchOpts.get() ?: LaunchOptions()
             if (graphics) {
@@ -1329,6 +1331,7 @@ object ContainerManager {
                 GameService.start(ctx, opts)
             }
             if (graphics) {
+                SessionFlow.step(LoadStep.WINE)
                 session = DisplayServer.prepare(ctx, onLine, launchOpts.get()?.let { it.env["PANPLAY_PRESENT"] ?: it.present } ?: "")
                 if (session == null || synchronized(lifecycleLock) {
                         LaunchGate.cancelled(stopRequested, state == State.STOPPING)
@@ -1336,6 +1339,7 @@ object ContainerManager {
                 ) {
                     return -1
                 }
+                if (DisplayServer.mode(ctx) != DisplayServer.Mode.BUILTIN) SessionFlow.picture() // that app does not tell
                 if (!x11Marker.isFile) {
                     val regArgs = listOf(
                         "reg", "add", """HKCU\Software\Wine\Drivers""",
@@ -1383,10 +1387,15 @@ object ContainerManager {
             // The started exe can exit while the game it spawned keeps running (Fallout4Launcher, start.exe), and a
             // finished game can leave Wine processes behind that hold its memory into the next launch. Wait until
             // wineserver is gone (EXIT's "wineserver -k" ends this wait), then kill whatever is left.
-            if (!synchronized(lifecycleLock) { stopRequested }) wineserver(ctx, "-w", 0)
+            if (!synchronized(lifecycleLock) { stopRequested }) {
+                val watch = if (SessionFlow.view.value != null) watchEnd(ctx) else null
+                wineserver(ctx, "-w", 0)
+                watch?.interrupt()
+            }
             killPrefixProcesses(ctx)
             return code
         } finally {
+            SessionFlow.closing()
             if (graphics) GameService.stop(ctx) // before IDLE below, so that it never ends the next session's one
             EpicApi.forgetStart(ctx)
             if (audioEnv.get() != null) { GameAudio.stop(ctx); audioEnv.remove() }
@@ -1641,7 +1650,12 @@ object ContainerManager {
         return n
     }
 
-    fun stop(ctx: Context) = synchronized(lifecycleLock) {
+    fun stop(ctx: Context) {
+        SessionFlow.closing(byUser = true)
+        stopNow(ctx)
+    }
+
+    private fun stopNow(ctx: Context) = synchronized(lifecycleLock) {
         if (creating) { // setupHere() sees it and deletes the half-made prefix; boot() kills again what starts meanwhile
             stopRequested = true
             userStopped = true
@@ -1761,6 +1775,35 @@ object ContainerManager {
             }
         } catch (_: Exception) {}
         return pids
+    }
+
+    /**
+     * After the started exe is back: shows the exit page once no game is left, and ends Wine's own programs when they do not end by
+     * themselves. A launcher that has started the game is back early too, so this looks for windows first and then for processes.
+     */
+    private fun watchEnd(ctx: Context) = Thread({
+        var quiet = 0
+        try {
+            while (true) {
+                Thread.sleep(500)
+                quiet = if (!BuiltinXServer.hasWindow() && prefixPids(ctx.filesDir).keys.none { isGame(commandLine(it)) }) quiet + 1 else 0
+                if (quiet == 2) SessionFlow.closing()
+                if (quiet == 30) wineserver(ctx, "-k", 10)
+            }
+        } catch (_: InterruptedException) {}
+    }, "session-end").apply { isDaemon = true; start() }
+
+    private fun commandLine(pid: Int) = try { File("/proc/$pid/cmdline").readText() } catch (_: IOException) { "" }
+
+    private val EXE = Regex("""[^\\/\u0000]+\.exe""", RegexOption.IGNORE_CASE)
+    private val WINE_OWN = setOf(
+        "services.exe", "explorer.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "conhost.exe", "tabtip.exe", "wineboot.exe"
+    )
+
+    /** Whether the process with this /proc command line can be a game. An unknown one can; one without a line has ended. */
+    internal fun isGame(cmdline: String): Boolean {
+        val exe = EXE.find(cmdline)?.value?.lowercase() ?: return cmdline.isNotEmpty() && "wineserver" !in cmdline
+        return exe !in WINE_OWN
     }
 
     private fun killPrefixProcesses(ctx: Context) {
