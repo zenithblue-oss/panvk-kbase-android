@@ -11,11 +11,12 @@ class NotificationTest {
     @Test fun gameDetails() {
         val used = mapOf("Proton" to "11.0-2-arm64ec", "DXVK" to "3.1.1-5", "VKD3D" to "3.0.1", "FEXCore" to "2611.1")
         fun lines(api: String) = gameLines(used, "Mesa PanVK — 27.0.0", api)
-        val rest = listOf("Container: Proton v11.0-2-arm64ec", "Graphics driver: Mesa PanVK — 27.0.0")
-        assertEquals(listOf("DXVK v3.1.1-5, vkd3d-proton v3.0.1") + rest, lines(RenderApi.AUTO))
-        assertEquals(listOf("DXVK v3.1.1-5") + rest, lines(RenderApi.DXVK))
-        assertEquals(listOf("vkd3d-proton v3.0.1") + rest, lines(RenderApi.VKD3D))
-        assertEquals("the game uses neither", rest, lines(RenderApi.VULKAN))
+        val driver = listOf("Graphics driver: Mesa PanVK — 27.0.0")
+        val proton = listOf("Container: Proton v11.0-2-arm64ec")
+        assertEquals(driver + "DXVK v3.1.1-5, vkd3d-proton v3.0.1" + proton, lines(RenderApi.AUTO))
+        assertEquals(driver + "DXVK v3.1.1-5" + proton, lines(RenderApi.DXVK))
+        assertEquals(driver + "vkd3d-proton v3.0.1" + proton, lines(RenderApi.VKD3D))
+        assertEquals("the game uses neither", driver + proton, lines(RenderApi.VULKAN))
         assertEquals("switched off, missing or not known", emptyList<String>(), gameLines(mapOf("Proton" to "none", "DXVK" to "none"), "", RenderApi.AUTO))
     }
 

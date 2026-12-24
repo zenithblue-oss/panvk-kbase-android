@@ -116,5 +116,6 @@ internal fun gameLines(used: Map<String, String>, driver: String, api: String): 
         version("DXVK")?.takeIf { api == RenderApi.AUTO || api == RenderApi.DXVK }?.let { "DXVK $it" },
         version("VKD3D")?.takeIf { api == RenderApi.AUTO || api == RenderApi.VKD3D }?.let { "vkd3d-proton $it" }
     ).joinToString(", ")
-    return listOf(dx, version("Proton")?.let { "Container: Proton $it" }.orEmpty(), if (driver.isEmpty()) "" else "Graphics driver: $driver").filter { it.isNotEmpty() }
+    // The driver first: the closed notification has room for about one of them.
+    return listOf(if (driver.isEmpty()) "" else "Graphics driver: $driver", dx, version("Proton")?.let { "Container: Proton $it" }.orEmpty()).filter { it.isNotEmpty() }
 }

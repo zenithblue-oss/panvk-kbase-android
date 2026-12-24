@@ -1036,7 +1036,7 @@ fun LauncherApp(
                 activeDriver = selectedDriver,
                 defaultResolution = displayRes,
                 busy = wineBusy,
-                runningName = if (isSettingUp) "Setting up container" else updateText ?: runningName,
+                runningName = if (isSettingUp) "Setting up container" else updateText ?: runningName ?: GameSession.name.ifEmpty { null }, // this activity may be newer than the game
                 onStop = { stopWine() },
                 onRunExe = { runExeWithPermission(it) },
                 onLaunch = { runShortcut(it) }

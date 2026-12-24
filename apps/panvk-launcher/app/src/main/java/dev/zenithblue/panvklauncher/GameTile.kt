@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.Normalizer
+import kotlin.math.ceil
 
 /** [id]: folder name and name in shortcuts, for GOG and Epic the one of their [StoreApi]. */
 enum class StoreBrand(val id: String, val title: String, @param:DrawableRes val icon: Int) {
@@ -159,9 +161,9 @@ fun Cover(title: String, store: String, id: String, url: String = "", blank: @Co
     }
 }
 
-/** One game in a list, or a small card: [lines] of state beside the picture. */
+/** One game in a list, or a small card: [lines] of state beside the picture. [titleLines]: keeps room for so many, where rows stand side by side. */
 @Composable
-fun GameRow(title: String, lines: List<String>, modifier: Modifier = Modifier, cover: @Composable () -> Unit, buttons: @Composable RowScope.() -> Unit) {
+fun GameRow(title: String, lines: List<String>, modifier: Modifier = Modifier, titleLines: Int = 1, cover: @Composable () -> Unit, buttons: @Composable RowScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
     Card(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(modifier),
@@ -169,7 +171,10 @@ fun GameRow(title: String, lines: List<String>, modifier: Modifier = Modifier, c
     ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.width(96.dp).aspectRatio(16f / 9).clip(MaterialTheme.shapes.small)) { cover() }
-            Column(Modifier.weight(1f)) {
+            val type = MaterialTheme.typography
+            // Whole pixels for each line, as Text has them.
+            val height = with(LocalDensity.current) { (ceil(type.titleSmall.lineHeight.toPx()) * titleLines + ceil(type.bodySmall.lineHeight.toPx()) * lines.size).toDp() }
+            Column(Modifier.weight(1f).heightIn(min = height), verticalArrangement = Arrangement.Center) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
@@ -186,7 +191,7 @@ fun GameTile(
 ) {
     val cs = MaterialTheme.colorScheme
     val open = Modifier.clickable(enabled = enabled, onClickLabel = openLabel, onClick = onOpen)
-    if (gamesAsList()) return GameRow(title, lines, open, cover, buttons)
+    if (gamesAsList()) return GameRow(title, lines, open, titleLines = 2, cover, buttons)
     Card(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(open),
         colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow), shape = MaterialTheme.shapes.medium

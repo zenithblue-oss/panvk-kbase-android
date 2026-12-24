@@ -99,8 +99,11 @@ class StoreDownloadService : Service() {
         super.onDestroy()
     }
 
+    /** Brings the activity that is there to the front, also from behind a game. */
     private fun open(stop: String = "") = PendingIntent.getActivity(
-        this, if (stop.isEmpty()) 0 else 1, Intent(this, MainActivity::class.java).putExtra(DownloadsView.EXTRA, stop), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        this, if (stop.isEmpty()) 0 else 1,
+        Intent(this, MainActivity::class.java).putExtra(DownloadsView.EXTRA, stop).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
     private fun action(text: String, intent: PendingIntent) = Notification.Action.Builder(null as Icon?, text, intent).build()
@@ -128,7 +131,7 @@ class StoreDownloadService : Service() {
     }
 
     private fun ended(d: Download): Notification {
-        val text = "${loadText(d, null)}. ${d.reason}".trim()
+        val text = listOf(loadText(d, null), d.reason).filter { it.isNotEmpty() }.joinToString(". ")
         val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(d.game.title).setSubText(StoreBrand.of(d.store)?.title)
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open()).setAutoCancel(true)
         if (d.state == LoadState.DONE) return b.build()
