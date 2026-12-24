@@ -144,3 +144,7 @@ By the source it behaves the same below kbase uAPI 1.34, and this phone has 1.21
 
 Driving in the game, other games, other GPUs, the two corrected drivers with this game on the Mali-G615, and any driver of 1.4.0 on a
 Mali-G715 with kbase uAPI 1.38.
+
+Added later: the final driver has now run on one Pixel 9 (Mali-G715, Android 16, kbase uAPI 1.38), in PanProbe only. It creates the Vulkan device
+and passes 49 of 49 tests. In the same run, `vkCreateDevice` failed with 26.3.1 (`VK_ERROR_INITIALIZATION_FAILED`). PanPlay and games have not run on
+a Pixel with this driver.

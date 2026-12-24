@@ -15,8 +15,9 @@
 - **Bundled driver:** Mesa PanVK 27.0.0-devel (was 26.3.0-devel). It offers `VK_KHR_maintenance10` only on Mali v10 and later: with it,
   a D3D9 game on DXVK 3.2.1 had small black blocks in the picture on a Mali-G57 (v9).
 - **Mali-G715:** games should now start on Pixel phones with this GPU and kernel interface (kbase uAPI) 1.38, where driver 26.3.1
-  could not create a Vulkan device. We have not tested this on such a phone, and heavy scenes can be much slower there. A better
-  repair is planned for a later driver.
+  could not create a Vulkan device. Tested on one Pixel 9 with Android 16, in PanProbe only: 27.0.0 passes all 49 tests there, and
+  26.3.1 cannot create the device. PanPlay and games have not run on a Pixel with this driver. Heavy scenes can be much slower there,
+  or fail when the GPU runs out of tiler memory. A better repair is planned for a later driver.
 - **Tests:** more D3D12 tests for 12_0, 12_1 and 12_2, and the Bindless Sponza test as a download.
 - **vkd3d-proton 3.0.1-452-2:** the same commit as before (22307558). The ARM64EC build uses coherent memory for readback heaps, so
   that a program does not read old data from the CPU cache.
