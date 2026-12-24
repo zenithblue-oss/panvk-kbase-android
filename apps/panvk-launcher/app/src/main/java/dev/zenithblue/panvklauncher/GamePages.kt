@@ -102,7 +102,7 @@ internal fun graphicsLine(g: Shortcut, detected: RenderApi.Detected?, defaultRes
 
 /** [mode]: see [Box64Presets]. */
 internal fun compatibilityLine(g: Shortcut, wine: LaunchItem, mode: String) = listOfNotNull(
-    wine.text(), if (Box64Presets.isBox(mode)) mode else "FEX $mode", "own arguments".takeIf { g.args.isNotEmpty() },
+    if (Box64Presets.isBox(mode)) mode else "FEX $mode", wine.text(), "own arguments".takeIf { g.args.isNotEmpty() && !BuiltinTests.isBuiltin(g) },
     if (g.env.isEmpty()) null else if (g.env.size == 1) "1 variable" else "${g.env.size} variables"
 ).joinToString("  ·  ")
 
@@ -288,7 +288,7 @@ fun GamePages(
                     item {
                         FolderCard("Last session performance", listOf("FPS, frame times, load and temperatures"), Icons.Rounded.Speed) { PerfReportActivity.open(ctx, game = g.name) }
                     }
-                    item { InUse { InfoRow("Executable", info.exePath, if (info.exeExists) "" else "not found", subIsError = true) } }
+                    item { SettingsCard { LabeledValue(if (info.exeExists) "Executable" else "Executable, not found", info.exePath, maxLines = 10) } }
                 }
                 GamePage.MANAGE -> PageList {
                     item { FolderCard("Name and program", listOf(g.name), Icons.Rounded.Edit) { onEdit(g) } }
@@ -316,7 +316,7 @@ private fun LaunchPage(
         if (g.store.isNotEmpty()) value = withContext(Dispatchers.IO) { StoreInstall.list(ctx, g.store).firstOrNull { it.id == g.storeId }?.let { StoreInstall.used(ctx, it) } }
     }
     val played = when {
-        BuiltinTests.isBuiltin(g) -> session?.let { ago(it.optLong("time")).toString() } ?: "No result stored"
+        BuiltinTests.isBuiltin(g) -> (session?.optLong("time") ?: report?.optLong("startMs"))?.let { ago(it).toString() } ?: "Not known"
         g.lastPlayed > 0 -> ago(g.lastPlayed).toString()
         else -> "Not played yet"
     }

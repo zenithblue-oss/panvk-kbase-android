@@ -22,9 +22,15 @@ class GamePagesTest {
 
     @Test fun compatibility() {
         val wine = LaunchItem("Wine", "Proton Wine", "v11.0-2")
-        assertEquals("Proton Wine v11.0-2  ·  FEX Intermediate", compatibilityLine(g, wine, "Intermediate"))
-        assertEquals("Proton Wine v11.0-2  ·  Box64 Default  ·  own arguments  ·  1 variable", compatibilityLine(g.copy(args = "-w", env = mapOf("A" to "1")), wine, "Box64 Default"))
+        assertEquals("FEX Intermediate  ·  Proton Wine v11.0-2", compatibilityLine(g, wine, "Intermediate"))
+        assertEquals("Box64 Default  ·  Proton Wine v11.0-2  ·  own arguments  ·  1 variable", compatibilityLine(g.copy(args = "-w", env = mapOf("A" to "1")), wine, "Box64 Default"))
     }
+
+    @Test fun argumentsOfABuiltinTestAreNotTheUsers() = assertEquals(
+        "FEX Intermediate  ·  Wine v1", compatibilityLine(g.copy(id = "builtin-d3d11-dxcube", args = "-x"), LaunchItem("Wine", "Wine", "v1"), "Intermediate")
+    )
+
+    @Test fun lessThanAMinuteAgo() = assertEquals(listOf("just now", "just now"), listOf(100_000L, 40_001).map { ago(it, now = 100_000) })
 
     @Test fun audio() {
         val alsa = LaunchItem("Audio", "ALSA", "v1")
