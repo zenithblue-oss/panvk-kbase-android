@@ -1519,7 +1519,11 @@ object ContainerManager {
         val conf = ShownGpu.conf(game?.parentFile, o.env["DXVK_CONFIG_FILE"].orEmpty(), File(prefixDir(ctx), ".wine/dosdevices"))
         val add = ShownGpu.env(choice, o.env, conf, game?.let { ShownGpu.exes(it) } ?: emptyList(), gl, capMb, more)
         if (choice.card != null || choice.gb != null) onLine("GPU shown to the game: ${choice.text}")
-        return o.copy(env = o.env + add)
+        val settings = add["DXVK_CONFIG"] ?: return o.copy(env = o.env + add)
+        // A DXVK_CONFIG of the user stays a variable, which wins over the file.
+        // shortcut: a dxvk.conf in another folder than the game's is not read, look for it if a game ships one there.
+        val file = File(prefixDir(ctx), "dxvk.conf").apply { writeText(ShownGpu.file(settings, conf)) }
+        return o.copy(env = o.env + (add - "DXVK_CONFIG") + ("DXVK_CONFIG_FILE" to toWinPath(ctx, file.path)))
     }
 
     private val FO4_EXES = setOf("fallout4.exe", "fallout4launcher.exe")

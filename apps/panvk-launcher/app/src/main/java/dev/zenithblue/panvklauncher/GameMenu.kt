@@ -205,7 +205,7 @@ fun GameMenu(
                     }
                     VerticalDivider(color = cs.outlineVariant)
                     // The glass shows through the cards too.
-                    MaterialTheme(cs.copy(surfaceContainerLow = cs.surfaceContainerLow.copy(alpha = 0.5f))) {
+                    MaterialTheme(cs.copy(surfaceContainerLow = cs.surfaceContainerLow.copy(alpha = 0.35f))) {
                         key(page) { // each page starts at its top
                             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 when (page) {

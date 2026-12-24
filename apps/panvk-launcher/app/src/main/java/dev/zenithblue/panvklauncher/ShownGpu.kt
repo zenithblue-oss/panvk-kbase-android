@@ -131,6 +131,12 @@ object ShownGpu {
         return try { if (f.isFile && f.length() < 1 shl 20) f.readText() else "" } catch (_: Exception) { "" }
     }
 
+    /**
+     * The file for DXVK_CONFIG_FILE: [settings], a text for DXVK_CONFIG, then [conf], the file that it replaces. DXVK ignores a DXVK_CONFIG
+     * of 260 characters or more (getEnvVar in src/util/util_env.cpp), and one card is already more.
+     */
+    internal fun file(settings: String, conf: String) = settings.split(';').joinToString("\n", postfix = "\n") { it.trim() } + conf
+
     /** What the page of a game says, or null without a choice of its own. */
     fun line(gameCard: String, gameMemory: String): String? {
         val parts = listOfNotNull(if (gameCard == OWN) "own GPU" else cards.firstOrNull { it.id == gameCard }?.label, gameMemory.toIntOrNull()?.let { "$it GB" })

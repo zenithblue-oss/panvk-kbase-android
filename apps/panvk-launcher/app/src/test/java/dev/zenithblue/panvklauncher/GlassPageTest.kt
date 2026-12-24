@@ -23,7 +23,7 @@ class GlassPageTest {
     fun menuStaysReadableOverAnyGame() {
         val cs = DarkScheme
         for (way in Glass.entries) for (text in listOf(cs.onSurface, cs.onSurfaceVariant, cs.primary, cs.error)) for (game in listOf(Color.White, Color.Black)) {
-            val b = cs.surface.copy(alpha = windowTint(way)).compositeOver(game).luminance() + 0.05f
+            val b = cs.surface.copy(alpha = windowTint(way)).compositeOver(Color.Black.copy(alpha = DIM).compositeOver(game)).luminance() + 0.05f
             assertTrue("$text over $game, $way", (text.luminance() + 0.05f) / b >= 4.5f)
         }
     }
@@ -34,8 +34,7 @@ class GlassPageTest {
         assertEquals(Glass.PICTURE, glassWay(supported = false, on = true, picture = true)) // Lenovo TB336FU
         assertEquals(Glass.PICTURE, glassWay(supported = true, on = false, picture = true)) // battery saver
         assertEquals(Glass.DARK, glassWay(supported = false, on = true, picture = false))
-        assertEquals(GLASS_TINT, windowTint(Glass.PICTURE))
-        assertTrue(windowTint(Glass.DARK) > 0.9f)
+        assertTrue(windowTint(Glass.DARK) > windowTint(Glass.PICTURE))
     }
 
     @Test

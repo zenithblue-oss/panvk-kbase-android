@@ -96,6 +96,15 @@ class ShownGpuTest {
     @Test fun testsSeeTheOwnGpu() =
         assertEquals(listOf(true, true, false), listOf(ShownGpu.isTest("builtin-d3d11-dxcube", false), ShownGpu.isTest("g1", true), ShownGpu.isTest("g1", false)))
 
+    @Test fun theSettingsAreAFile() {
+        val settings = ShownGpu.env(gt1030).dxvk()
+        assertTrue(settings.length >= 260) // DXVK would ignore it as a variable
+        val lines = ShownGpu.file(settings, "d3d9.maxFrameRate = 30\n").lines()
+        assertEquals("dxvk.trackPipelineLifetime = False", lines.first())
+        assertTrue("dxgi.customDeviceDesc = \"NVIDIA GeForce GT 1030\"" in lines && "d3d9.customVendorId = 10de" in lines)
+        assertEquals(listOf("d3d9.maxAvailableMemory = 2047", "d3d9.maxFrameRate = 30", ""), lines.takeLast(3))
+    }
+
     @Test fun theFileOfDxvk() {
         val dir = Files.createTempDirectory("conf").toFile()
         try {
