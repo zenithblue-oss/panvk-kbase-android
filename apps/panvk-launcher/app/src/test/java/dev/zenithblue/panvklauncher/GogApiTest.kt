@@ -62,6 +62,23 @@ class GogApiTest {
         }
     }
 
+    @Test fun unknownAnswersCanBeReadOut() {
+        fun text(block: () -> Unit) = assertThrows(UserMessage::class.java) { block() }.text.substringAfter("this text: ")
+        assertEquals("list of games: a web page", text { GogApi.parseGames("\n<html>made-up</html>") })
+        assertEquals("list of games: empty", text { GogApi.parseGames("") })
+        assertEquals("sign-in: no JSON, 7 characters", text { GogApi.parseTokens("made-up", 0) })
+        assertEquals("download addresses: no urls; {links: list of 2 text}", text { GogApi.parseLinks("""{"links":["https://made-up.example.com","b"]}""") })
+        assertEquals("download addresses: no server for format 2; {urls: list of 1 {supports_generation: list of 1 number}}",
+            text { GogApi.parseLinks("""{"urls":[{"supports_generation":[1]}]}""") })
+        val odd = JSONObject("""{"url_format":"{base_url}{path}{extra}","parameters":{"base_url":"https://made-up.example.com","path":"/made-up","token":"made-up","48123":null}}""")
+        assertEquals("download address: uses base_url, path, extra; {parameters: {?: nothing, base_url: text, path: text, token: text}, url_format: text}",
+            text { GogApi.partUrl(odd, hash) })
+        assertEquals("download address: uses no names; {url: text}", text { GogApi.partUrl(JSONObject("""{"url":"https://made-up.example.com"}"""), hash) })
+        assertEquals("download address: uses no names; {url: text}", text { GogApi.parseLinks("""{"urls":[{"url":"https://made-up.example.com"}]}""") })
+        assertEquals("one usable server is enough", 1, GogApi.parseLinks(JSONObject().put("urls", JSONArray(listOf(odd, server("a")))).toString()).size)
+        assertTrue("not endless", text { GogApi.parseRepo(JSONObject((1..500).associate { "field" + "x".repeat(it % 25) + it % 97 to 1 }).toString()) }.length < 700)
+    }
+
     // ---- requests ----
 
     private class Answer(private val status: Int, private val body: ByteArray) : HttpURLConnection(URL("https://example.com/token?refresh_token=made-up")) {

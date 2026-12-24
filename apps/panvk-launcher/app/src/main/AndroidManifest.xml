@@ -25,6 +25,8 @@
         android:requestLegacyExternalStorage="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- Shows the Stores page (build.gradle.kts). -->
+        <meta-data android:name="stores" android:value="${stores}" />
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTop"
@@ -67,11 +69,10 @@
         <service
             android:name=".StoreDownloadService"
             android:exported="false" />
-        <!-- Not exported, except in a test build with -PgogCheck=true (build.gradle.kts). -->
         <activity
             android:name=".GogSignInActivity"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout|smallestScreenSize|uiMode|density"
-            android:exported="${gogCheck}" />
+            android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

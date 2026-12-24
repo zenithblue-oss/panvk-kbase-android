@@ -51,6 +51,9 @@ object GogApi {
     private val HASH = Regex("[0-9a-f]{32}")
     private val ID = Regex("[0-9]+")
     private val PLACEHOLDER = Regex("""\{(\w+)\}""")
+    private val FIELD = Regex("[A-Za-z_]{1,30}[0-9]{0,2}")
+    /** The two texts for a missing field: Android's JSON, and the one of the unit tests. */
+    private val MISSING = Regex("""^No value for (\w+)$|^JSONObject\["(\w+)"\] not found""")
 
     /** Held while tokens are renewed, stored or deleted, so that two parts do not renew at the same time. */
     private val lock = Mutex()
@@ -180,34 +183,55 @@ object GogApi {
         return "${hash.take(2)}/${hash.substring(2, 4)}/$hash"
     }
 
-    /** Android's JSONException quotes the text that it could not read, and that can be a token: never pass it on. */
-    private inline fun <T> parse(what: String, block: () -> T): T =
-        try { block() } catch (_: JSONException) { throw IOException("GOG sent an unknown answer: $what") }
+    /**
+     * Android's JSONException quotes the text that it could not read, and that can be a token: never pass it on. The user can
+     * read the error to us, so it tells the form of the answer: names of fields and kinds of values, never a value.
+     */
+    private inline fun <T> parse(what: String, json: String, block: (JSONObject) -> T): T {
+        val j = try { JSONObject(json) } catch (_: JSONException) {
+            throw unknown(what, if (json.isBlank()) "empty" else if (json.trimStart().startsWith("<")) "a web page" else "no JSON, ${json.length} characters")
+        }
+        return try { block(j) } catch (e: JSONException) {
+            val field = MISSING.find(e.message.orEmpty())?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
+            throw unknown(what, (if (field == null) "" else "no ${name(field)}; ") + form(j))
+        }
+    }
+
+    private fun unknown(what: String, form: String) = UserMessage("GOG sent an answer that PanPlay does not know. Please send us this text: $what: ${form.take(600)}")
+
+    /** A field name as it is, but nothing that could be a number, an address or an account. */
+    private fun name(key: String) = if (FIELD.matches(key)) key else "?"
+
+    internal fun form(v: Any?, depth: Int = 0): String = when (v) {
+        is JSONObject -> if (depth > 3) "{…}" else v.keys().asSequence().toList().sorted().joinToString(prefix = "{", postfix = "}") { "${name(it)}: ${form(v.opt(it), depth + 1)}" }
+        is JSONArray -> "list of ${v.length()}" + if (v.length() == 0) "" else " " + form(v.opt(0), depth + 1)
+        is String -> if (v.isEmpty()) "empty text" else "text"
+        is Number -> "number"
+        is Boolean -> "yes/no"
+        else -> "nothing"
+    }
 
     private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
     private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { get(it).toString() }
 
-    internal fun parseTokens(json: String, now: Long): Tokens = parse("sign-in") {
-        val j = JSONObject(json)
+    internal fun parseTokens(json: String, now: Long): Tokens = parse("sign-in", json) { j ->
         Tokens(j.getString("access_token"), j.getString("refresh_token"), now + j.getLong("expires_in") * 1000, j.get("user_id").toString())
     }
 
     /** The Windows games of one page, and the number of pages. */
-    internal fun parseGames(json: String): Pair<List<GogGame>, Int> = parse("list of games") {
-        val j = JSONObject(json)
+    internal fun parseGames(json: String): Pair<List<GogGame>, Int> = parse("list of games", json) { j ->
         j.getJSONArray("products").objects()
             .filter { it.optBoolean("isGame") && it.optJSONObject("worksOn")?.optBoolean("Windows") == true }
             .map { GogGame(it.get("id").toString(), it.getString("title")) } to j.optInt("totalPages", 1)
     }
 
-    internal fun pickBuild(json: String): GogBuild? = parse("list of builds") {
-        JSONObject(json).getJSONArray("items").objects()
+    internal fun pickBuild(json: String): GogBuild? = parse("list of builds", json) { j ->
+        j.getJSONArray("items").objects()
             .firstOrNull { it.optInt("generation") == 2 && it.optBoolean("public") && (it.isNull("branch") || it.optString("branch").isEmpty()) }
             ?.let { GogBuild(it.get("build_id").toString(), it.optString("version_name"), it.getString("link")) }
     }
 
-    internal fun parseRepo(json: String): GogRepo = parse("build") {
-        val j = JSONObject(json)
+    internal fun parseRepo(json: String): GogRepo = parse("build", json) { j ->
         GogRepo(
             j.get("baseProductId").toString(),
             j.getJSONArray("depots").objects().map {
@@ -230,10 +254,10 @@ object GogApi {
         return own.filter { "*" in it.languages || tag in it.languages }
     }
 
-    internal fun parseFiles(json: String): StoreFiles = parse("list of files") {
+    internal fun parseFiles(json: String): StoreFiles = parse("list of files", json) { j ->
         val files = ArrayList<StoreFile>()
         val folders = ArrayList<String>()
-        for (i in JSONObject(json).getJSONObject("depot").getJSONArray("items").objects()) when (i.getString("type")) {
+        for (i in j.getJSONObject("depot").getJSONArray("items").objects()) when (i.getString("type")) {
             "DepotFile" -> if ("support" !in i.optJSONArray("flags").strings()) // those belong to GOG's own installer
                 files += StoreFile(i.getString("path"), i.getJSONArray("chunks").objects().map {
                     StoreChunk(it.getString("compressedMd5"), it.getLong("compressedSize"), it.getString("md5"), it.getLong("size"))
@@ -245,15 +269,30 @@ object GogApi {
         StoreFiles(files, folders)
     }
 
-    /** The servers for format 2, in GOG's order: the documentation does not say which end of "priority" is the better one. */
-    internal fun parseLinks(json: String): List<JSONObject> = parse("download addresses") {
-        JSONObject(json).getJSONArray("urls").objects()
-            .filter { val g = it.optJSONArray("supports_generation"); g == null || "2" in g.strings() }
+    /**
+     * The servers for format 2 whose addresses PanPlay can build, in GOG's order: the documentation does not say which end of
+     * "priority" is the better one.
+     */
+    internal fun parseLinks(json: String): List<JSONObject> = parse("download addresses", json) { j ->
+        val all = j.getJSONArray("urls").objects().filter { val g = it.optJSONArray("supports_generation"); g == null || "2" in g.strings() }
+        if (all.isEmpty()) throw unknown("download addresses", "no server for format 2; ${form(j)}")
+        all.filter { wanted(it) != null }.ifEmpty { throw unknownAddress(all[0]) }
     }
 
-    internal fun partUrl(endpoint: JSONObject, compressedMd5: String): String = parse("download addresses") {
-        val p = endpoint.getJSONObject("parameters")
-        PLACEHOLDER.replace(endpoint.getString("url_format")) { m ->
+    private fun names(endpoint: JSONObject) = PLACEHOLDER.findAll(endpoint.optString("url_format")).map { it.groupValues[1] }.toList()
+
+    /** The values for the address, or null if the path or one of them is missing. */
+    private fun wanted(endpoint: JSONObject): JSONObject? {
+        val names = names(endpoint)
+        return endpoint.optJSONObject("parameters")?.takeIf { p -> "path" in names && names.none { p.isNull(it) } }
+    }
+
+    private fun unknownAddress(endpoint: JSONObject) =
+        unknown("download address", "uses ${names(endpoint).joinToString { name(it) }.ifEmpty { "no names" }}; ${form(endpoint)}")
+
+    internal fun partUrl(endpoint: JSONObject, compressedMd5: String): String {
+        val p = wanted(endpoint) ?: throw unknownAddress(endpoint)
+        return PLACEHOLDER.replace(endpoint.getString("url_format")) { m ->
             val name = m.groupValues[1]
             p.get(name).toString() + if (name == "path") "/" + hashPath(compressedMd5) else ""
         }

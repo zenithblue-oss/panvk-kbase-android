@@ -34,7 +34,9 @@ data class Shortcut(
     val needsMesa: Int = 0, // built-in tests only, never stored: first Mesa version whose driver can pass
     val icon: String = "auto",
     val created: Long = System.currentTimeMillis(),
-    val lastPlayed: Long = 0
+    val lastPlayed: Long = 0,
+    val store: String = "", // "" = made by the user, else the store that installed the game (StoreInstall)
+    val storeId: String = ""
 )
 
 /** Per-launch overrides threaded into ContainerManager.env() / runExe(). */
@@ -148,6 +150,7 @@ object ShortcutStore {
         put("driver", s.driver); put("fex", s.fex); put("fpsLimit", s.fpsLimit); put("audio", s.audio); put("renderApi", s.renderApi); put("present", s.present);put("lastApi", s.lastApi); put("icon", s.icon); put("created", s.created)
         put("lastPlayed", s.lastPlayed); put("hudV", 1)
         if (s.components.isEmpty()) remove("components") else put("components", JSONObject(s.components))
+        if (s.store.isEmpty()) { remove("store"); remove("storeId") } else { put("store", s.store); put("storeId", s.storeId) }
     }
 
     private fun strings(o: JSONObject?): MutableMap<String, String> =
@@ -165,7 +168,8 @@ object ShortcutStore {
             audio = j.optString("audio", "").takeIf { a -> GameAudio.drivers.any { it.first == a } } ?: "", renderApi = RenderApi.norm(j.optString("renderApi", RenderApi.AUTO)), present = j.optString("present", ""), lastApi = j.optString("lastApi", ""),
             components = strings(j.optJSONObject("components")).filterValues { it.isNotEmpty() },
             icon = j.optString("icon", "auto"),
-            created = j.optLong("created", 0), lastPlayed = j.optLong("lastPlayed", 0)
+            created = j.optLong("created", 0), lastPlayed = j.optLong("lastPlayed", 0),
+            store = j.optString("store", ""), storeId = j.optString("storeId", "")
         )
     }
 
@@ -198,6 +202,11 @@ object ShortcutStore {
         TouchLayouts.assign(ctx, s.id, "")
     }
 
+    /** Without the store: the copy belongs to the user, so uninstalling the game does not delete it. */
+    internal fun copyOf(s: Shortcut, id: String, icon: String) = s.copy(
+        id = id, name = s.name + " (copy)", icon = icon, created = System.currentTimeMillis(), lastPlayed = 0, store = "", storeId = ""
+    )
+
     fun duplicate(ctx: Context, s: Shortcut): Shortcut {
         val id = newId()
         var icon = s.icon
@@ -209,7 +218,7 @@ object ShortcutStore {
         ControllerConfig.file(ctx, s.id).takeIf { it.isFile }?.copyTo(ControllerConfig.file(ctx, id), overwrite = true)
         TouchLayouts.assign(ctx, id, TouchLayouts.assignment(ctx, s.id))
         File(dir(ctx), "${s.id}.json").takeIf { it.isFile }?.copyTo(File(dir(ctx), "$id.json")) // save() keeps the unknown fields
-        val copy = s.copy(id = id, name = s.name + " (copy)", icon = icon, created = System.currentTimeMillis(), lastPlayed = 0)
+        val copy = copyOf(s, id, icon)
         save(ctx, copy)
         return copy
     }

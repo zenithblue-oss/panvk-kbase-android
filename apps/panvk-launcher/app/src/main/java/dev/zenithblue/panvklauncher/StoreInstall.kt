@@ -3,6 +3,10 @@ package dev.zenithblue.panvklauncher
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -18,6 +22,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.DataFormatException
@@ -75,7 +81,7 @@ object StoreInstall {
 
     val task = DownloadTask() // one game at a time
     /** The ID of the game that [task] works on. */
-    @Volatile private var loading: String? = null
+    var loading by mutableStateOf<String?>(null); private set
 
     /** The ID becomes a folder name. */
     fun root(ctx: Context, store: String, id: String): File {
@@ -87,19 +93,25 @@ object StoreInstall {
     fun list(ctx: Context, store: String): List<StoreGame> = (File(ctx.filesDir, "games/$store").listFiles() ?: emptyArray())
         .mapNotNull { d -> read(d)?.takeIf { it.store == store && it.id == d.name && ID.matches(it.id) } }.sortedBy { it.title.lowercase() }
 
+    /** Unpacked bytes of [game], for the question before the installation. */
+    suspend fun size(ctx: Context, game: GogGame): Long =
+        clean(GogApi.files(GogApi.build(ctx, game.id).link, language()).second).files.sumOf { it.size }
+
+    private fun language() = Locale.getDefault().toLanguageTag()
+
     /** Installs [game], or continues it with the version that it was started with. */
     fun start(ctx: Context, game: GogGame) = work(ctx, game.id, game.title) { app ->
         val old = read(root(app, GogApi.STORE, game.id))
         if (old?.installed == true) return@work
         load(app, old ?: GogApi.build(app, game.id).let {
-            StoreGame(GogApi.STORE, game.id, game.title, it.id, it.version, it.link, Locale.getDefault().toLanguageTag(), false, emptyList())
+            StoreGame(GogApi.STORE, game.id, game.title, it.id, it.version, it.link, language(), false, emptyList())
         }, check = false)
     }
 
     /** Compares every file with the file list, then loads what is missing or different. */
     fun check(ctx: Context, game: StoreGame) = work(ctx, game.id, game.title) { app -> load(app, game, check = true) }
 
-    /** Null, or the reason why not. Blocking: not on the main thread. */
+    /** Deletes the game and its shortcut, not the ones that the user made. Null, or the reason why not. Blocking: not on the main thread. */
     fun uninstall(ctx: Context, game: StoreGame): String? {
         val dir = root(ctx, game.store, game.id)
         if (dir.canonicalFile.parentFile != File(ctx.filesDir, "games/${game.store}").canonicalFile) return "This folder does not belong to the store."
@@ -109,8 +121,50 @@ object StoreInstall {
         val moved = ContainerManager.whenIdle(ctx.filesDir) { trash.parentFile?.mkdirs(); dir.renameTo(trash) }
             ?: return "Close the running game first."
         if (!moved) return "The game could not be deleted. Try again."
+        ShortcutStore.list(ctx).filter { ours(it, game, dir) }.forEach { ShortcutStore.delete(ctx, it) }
         try { ContentManager.deleteTree(trash) } catch (_: Exception) {} // the next start deletes the rest
         return null
+    }
+
+    /** Made by [addShortcut] and still for a program in the folder [dir] of [game]: the user may have changed it to another one. */
+    internal fun ours(s: Shortcut, game: StoreGame, dir: File) =
+        s.store == game.store && s.storeId == game.id && s.exe.startsWith(dir.path + File.separator)
+
+    /** Bytes on the device, with everything that the game itself has written. */
+    fun used(ctx: Context, game: StoreGame): Long = try {
+        Files.walk(root(ctx, game.store, game.id).toPath()).use { all ->
+            all.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.mapToLong { Files.size(it) }.sum()
+        }
+    } catch (_: Exception) { 0L }
+
+    /** Puts [game] on the Games tab, once. Null, or the reason why not. */
+    fun addShortcut(ctx: Context, game: StoreGame): String? {
+        val dir = root(ctx, game.store, game.id)
+        if (ShortcutStore.list(ctx).any { ours(it, game, dir) }) return null
+        val (s, folder) = shortcutFor(dir, game, ShortcutStore.newId()) ?: return "Installed, but PanPlay did not find the program to start. Use Add game."
+        // shortcut: PanPlay starts every program in its own folder. Add a folder to Shortcut when a game does not start because of it.
+        if (folder.isNotEmpty()) Log.i("PanPlayDownload", "${game.store} ${game.id}: the store wants the working folder $folder")
+        ShortcutStore.save(ctx, s)
+        return null
+    }
+
+    /** The shortcut for the start entry of the store, else for the most likely program, and the working folder that the store wants. */
+    internal fun shortcutFor(dir: File, game: StoreGame, id: String): Pair<Shortcut, String>? {
+        val task = find(dir, "goggame-${game.id}.info")?.let { try { GogApi.playTask(it.readText()) } catch (_: IOException) { null } }
+        val exe = task?.let { find(dir, it.path) }?.takeIf { it.name.endsWith(".exe", true) }
+        val path = exe?.path ?: ShortcutStore.findExeIn(dir.path) ?: return null
+        return Shortcut(id = id, name = game.title, exe = path, args = if (exe != null) task.arguments else "", store = game.store, storeId = game.id) to
+            if (exe != null) task.workingDir else ""
+    }
+
+    /** The file [path] in [dir], whatever its upper and lower case, or null. The path comes from a file of the store: it must stay inside. */
+    private fun find(dir: File, path: String): File? {
+        var f = dir
+        for (p in path.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }) {
+            if (p == "..") return null
+            f = File(f, p).takeIf { it.exists() } ?: f.listFiles()?.firstOrNull { it.name.equals(p, true) } ?: return null
+        }
+        return f.takeIf { it.isFile && it.canonicalPath.startsWith(dir.canonicalPath + File.separator) }
     }
 
     private fun work(ctx: Context, id: String, title: String, block: suspend (Context) -> Unit) {
@@ -158,6 +212,7 @@ object StoreInstall {
             }
         })
         save(root, game.with(installed = true, repo.dependencies))
+        if (!game.installed) addShortcut(ctx, game)?.let { throw UserMessage(it) } // not after a check: the user may have removed it
     }
 
     internal fun errorText(t: Throwable): String = when {

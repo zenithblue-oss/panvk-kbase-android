@@ -235,4 +235,51 @@ class StoreInstallTest {
         File(root, StoreInstall.STATE).writeText("{\"store\":\"gog\",\"installed\":true}")
         assertNull("damaged: never counts as installed", StoreInstall.read(root))
     }
+
+    // ---- shortcut ----
+
+    private val game = StoreGame("gog", "10", "My Game", "b1", "1.0", "https://cdn.example.com/x", "en", true, emptyList())
+    private fun put(path: String, text: String = "MZ") = File(root, path).apply { parentFile!!.mkdirs(); writeText(text) }
+    private fun info(task: String) = put("GOGGAME-10.info", """{"playTasks":[{"type":"FileTask","isPrimary":true,$task}]}""")
+
+    @Test fun shortcutFromTheStartEntry() {
+        put("Bin/Game.exe"); put("big.exe", "x".repeat(100))
+        info(""" "path":"bin\\game.EXE","arguments":"-a \"b c\"","workingDir":"data" """)
+        val (s, folder) = StoreInstall.shortcutFor(root, game, "g1")!!
+        assertEquals(listOf("g1", "My Game", File(root, "Bin/Game.exe").path, "-a \"b c\"", "gog", "10", "data"), listOf(s.id, s.name, s.exe, s.args, s.store, s.storeId, folder))
+        assertTrue("no HUD for store games", s.env.isEmpty())
+    }
+
+    @Test fun shortcutWithoutAUsableStartEntry() {
+        put("bin/a.exe"); File(tmp.root, "outside.exe").writeText("MZ")
+        for (path in listOf("gone.exe", "../outside.exe", "", "bin", "readme.txt")) {
+            put("readme.txt")
+            info(""" "path":"$path","arguments":"-x" """)
+            val s = StoreInstall.shortcutFor(root, game, "g1")!!.first
+            assertEquals(path, File(root, "bin/a.exe").path to "", s.exe to s.args)
+        }
+        File(root, "GOGGAME-10.info").delete()
+        assertEquals("no info file", File(root, "bin/a.exe").path, StoreInstall.shortcutFor(root, game, "g1")!!.first.exe)
+        File(root, "bin/a.exe").delete()
+        assertNull("no program at all", StoreInstall.shortcutFor(root, game, "g1"))
+    }
+
+    @Test fun startEntryBehindALinkIsNotUsed() {
+        val outside = tmp.newFolder("outside").also { File(it, "x.exe").writeText("MZ") }
+        root.mkdirs()
+        Files.createSymbolicLink(File(root, "link").toPath(), outside.toPath())
+        put("a.exe"); info(""" "path":"link/x.exe" """)
+        assertEquals(File(root, "a.exe").path, StoreInstall.shortcutFor(root, game, "g1")!!.first.exe)
+    }
+
+    @Test fun uninstallTakesOnlyItsOwnShortcut() {
+        val own = Shortcut(id = "g1", name = "My Game", exe = File(root, "a.exe").path, store = "gog", storeId = "10")
+        assertTrue(StoreInstall.ours(own, game, root))
+        assertTrue("another name and program of the same game", StoreInstall.ours(own.copy(name = "x", exe = File(root, "b/c.exe").path), game, root))
+        for ((why, s) in listOf(
+            "made by the user" to own.copy(store = "", storeId = ""), "a copy" to ShortcutStore.copyOf(own, "g2", "none"), "another game" to own.copy(storeId = "11"),
+            "another store" to own.copy(store = "epic"), "changed to another program" to own.copy(exe = "/sdcard/other.exe"),
+            "a folder with a longer name" to own.copy(exe = root.path + "0/a.exe")
+        )) assertFalse(why, StoreInstall.ours(s, game, root))
+    }
 }

@@ -16,8 +16,6 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -31,19 +29,13 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
-import java.util.Locale
 
 /**
  * GOG's own sign-in page in a WebView, after a warning that the user must accept. PanPlay only reads the one-time code from
  * the address of GOG's last page; it never sees the password. RESULT_OK: signed in.
  */
 class GogSignInActivity : ComponentActivity() {
-    companion object {
-        /** Boolean: show the numbers of the check with a real account (docs/plans/panplay-stores.md, 14.5) after the sign-in. */
-        const val EXTRA_CHECK = "gogCheck"
-    }
-
-    private enum class Step { WARNING, PAGE, BUSY, FAILED, CHECK }
+    private enum class Step { WARNING, PAGE, BUSY, FAILED }
 
     private val state = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private var step by mutableStateOf(Step.WARNING)
@@ -51,14 +43,8 @@ class GogSignInActivity : ComponentActivity() {
     private var error by mutableStateOf("")
     private var web: WebView? = null
 
-    // For EXTRA_CHECK only.
-    private var games by mutableStateOf(emptyList<GogGame>())
-    private var numbers by mutableStateOf("")
-    private val check get() = intent.getBooleanExtra(EXTRA_CHECK, false)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (check && StoreTokens.load(this, GogApi.STORE) != null) listGames()
         setContent {
             PanvkTheme(mode = UiPrefs.theme(this), dynamic = UiPrefs.dynamic(this)) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screen() }
@@ -122,7 +108,7 @@ class GogSignInActivity : ComponentActivity() {
         else work {
             GogApi.signIn(this, code)
             setResult(RESULT_OK)
-            if (check) listGames() else finish()
+            finish()
         }
         return true
     }
@@ -159,7 +145,6 @@ class GogSignInActivity : ComponentActivity() {
                 Step.PAGE -> web?.let { w -> AndroidView(factory = { w }, modifier = Modifier.fillMaxSize()) }
                 Step.BUSY -> BusyCard("Connecting to GOG…", modifier = Modifier.padding(16.dp))
                 Step.FAILED -> ErrorBanner(error, modifier = Modifier.padding(16.dp))
-                Step.CHECK -> Check()
             }
         }
     }
@@ -182,22 +167,4 @@ class GogSignInActivity : ComponentActivity() {
         confirmButton = { TextButton(onClick = { openPage() }) { Text("I accept, continue") } },
         dismissButton = { TextButton(onClick = { finish() }) { Text("Cancel") } }
     )
-
-    // ---- check with a real account -----------------------------------------------------------------------------
-    // shortcut: only numbers. Remove it when the Stores page exists (step 7). In a build with -PgogCheck=true:
-    // adb shell am start -n dev.zenithblue.panvklauncher/.GogSignInActivity --ez gogCheck true
-
-    private fun listGames() = work { games = GogApi.games(this); step = Step.CHECK }
-
-    private fun countFiles(g: GogGame) = work {
-        val files = GogApi.files(GogApi.build(this, g.id).link, Locale.getDefault().toLanguageTag()).second.files
-        numbers = "Files: ${files.size}, bytes: ${files.sumOf { f -> f.chunks.sumOf { it.size } }}"
-        step = Step.CHECK
-    }
-
-    @Composable
-    private fun Check() = LazyColumn(Modifier.fillMaxSize().padding(16.dp)) {
-        item { Text("Windows games: ${games.size}. Tap a small one to read its file list.\n$numbers") }
-        items(games) { g -> TextButton(onClick = { countFiles(g) }) { Text(g.title) } }
-    }
 }
