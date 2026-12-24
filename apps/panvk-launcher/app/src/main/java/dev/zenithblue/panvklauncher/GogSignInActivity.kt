@@ -85,7 +85,8 @@ class GogSignInActivity : ComponentActivity() {
             WebView(this)
         } catch (_: Throwable) { fail("Android System WebView is missing."); return }
         web = w
-        forgetPage() // left when the app died on this page
+        // Compose would take "wrap content". The page then gets a window of height 0 and stays white.
+        w.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -105,7 +106,8 @@ class GogSignInActivity : ComponentActivity() {
         w.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage) = true
         }
-        w.loadUrl(GogApi.signInUrl(state))
+        // Left when the app died on this page. Load only after that, or the new cookies could be deleted too.
+        forgetPage { w.loadUrl(GogApi.signInUrl(state)) }
         step = Step.PAGE
     }
 
@@ -126,8 +128,8 @@ class GogSignInActivity : ComponentActivity() {
     }
 
     /** The tokens are enough: nothing of the page stays. */
-    private fun forgetPage() {
-        CookieManager.getInstance().apply { removeAllCookies { flush() } }
+    private fun forgetPage(then: () -> Unit = {}) {
+        CookieManager.getInstance().apply { removeAllCookies { flush(); then() } }
         WebStorage.getInstance().deleteAllData()
     }
 
