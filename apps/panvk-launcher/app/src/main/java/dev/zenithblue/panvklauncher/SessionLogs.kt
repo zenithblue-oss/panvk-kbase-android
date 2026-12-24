@@ -165,6 +165,7 @@ object SessionLogs {
             put("time", now); put("startMs", run?.startMs ?: startMs); put("durationSec", dur)
             put("perfId", PerfRecorder.lastId ?: JSONObject.NULL)
             put("game", sc?.name ?: exeFile.name); put("exe", exePath); put("reason", reason)
+            put("api", ContainerManager.lastUsedApi)
             checks?.let { put("checks", it) }
             put("exit", if (exit == Int.MIN_VALUE) JSONObject.NULL else exit)
             put("userStopped", userStopped); put("crash", crash || deviceLost)
@@ -242,13 +243,15 @@ object SessionLogs {
     } catch (_: Throwable) { null }
 
     private fun prune(ctx: Context) {
-        val zips = zipDir(ctx)
-        list(ctx).drop(KEEP).forEach { d ->
-            d.deleteRecursively()
-            zips.listFiles()?.forEach { f ->
-                if (f.isFile && (f.name == "${d.name}.zip" || f.name.startsWith("${d.name}-"))) {
-                    f.delete()
-                }
+        list(ctx).drop(KEEP).forEach { delete(ctx, it) }
+    }
+
+    /** The session [d], and the ZIP files made of it. */
+    fun delete(ctx: Context, d: File) {
+        d.deleteRecursively()
+        zipDir(ctx).listFiles()?.forEach { f ->
+            if (f.isFile && (f.name == "${d.name}.zip" || f.name.startsWith("${d.name}-"))) {
+                f.delete()
             }
         }
     }

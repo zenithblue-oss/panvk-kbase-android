@@ -27,6 +27,7 @@ object WhatsNew {
         "Newer FEX 2611.1 and Box64 0.4.5-2",
         "New touch controls: edit, import and export layouts, for all games or for one game",
         "Changed how the picture reaches the screen, to prevent shifted lines on some phones",
+        "A page while a game starts and one while it ends, and session logs with a summary, a list of the problems and a search",
         "A new menu beside the game, and vibration of the phone for game rumble",
         "Comes with the driver Mesa PanVK 27.0.0-devel (git-7ed9327b9b)",
         "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
