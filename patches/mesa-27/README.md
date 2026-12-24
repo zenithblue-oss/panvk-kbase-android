@@ -66,13 +66,59 @@ ID; `sources.lock` still pins the 26.3 series.
   changes. `PANVK_KBASE_TILER_IR=1` brings the one group back, `=0` turns it
   off on every version.
 
+- `0019-…`: v9: clears, blits and resolves of layered targets reach all layers
+  again, not only layer 0. All four `layered.clear` cases pass on a Mali-G57;
+  they failed with `0001` to `0018`. v9 does not offer `shaderOutputLayer`, so
+  applications cannot write `gl_Layer` in a vertex shader there.
+- `0020-…`, `0021-…`: v6/v7, two causes of wrong rasterizer ordered views. The
+  start of an interlock could move behind the first load (`0020`), and a draw
+  that does not write `gl_Layer` ran once per layer (`0021`). On a Mali-G52 (v7)
+  `0020` repairs the `rov.straight` cases and `0021` the `layered.none` cases.
+  In D3D12 these two alone did not change the result.
+- `0022-…`: v6/v7: a geometry shader that writes `gl_Layer` draws into that
+  layer only, not into all layers. The 8 cases for it pass on a Mali-G52 (v7).
+  Not run on v6 yet.
+- `0023-…`: v6/v7: a fragment shader that only writes bindless storage images
+  also runs without a color target. vkd3d-proton uses such images for rasterizer
+  ordered textures. The `store_only.bindless` cases pass with it on a Mali-G52.
+- `0024-…`: v9: fragment shaders from pipeline libraries, and shaders with more
+  than 256 bytes of varyings, get their varying descriptors. The four `library`
+  cases pass on a Mali-G57.
+- `0025-…`: the same descriptors no longer overlap the dummy sampler and the
+  dynamic buffers on v10 and later. Needs `0024`.
+- `0026-…`: 32 vertex buffers and 32 vertex attributes instead of 16. DXVK binds
+  that many, and with 16 it wrote over other state and lost the device on v9.
+  On v6/v7 `maxPerStageDescriptorSampledImages` goes from 176 to 160. The
+  `vertex_input` cases pass on v7, v9 and v11.
+- `0027-…`: `textureGrad()` uses the LOD bias of the sampler on v9 to v11.
+  `sampler.grad_bias` passes on v9 and v11. v12 and later are unchanged, because
+  we do not know where they add the bias.
+- `0028-…`: a draw with logic op NOOP or write mask 0 no longer removes older
+  fragments of a target that it leaves alone. The `keep` cases pass on v9 and
+  v11.
+- `0029-…`: v9: the same for a target that the fragment shader has no output
+  for. `keep.no_output` passes on v9.
+- `0030-…`: a render pass that loads and resolves a target loads every tile,
+  also without a draw. **Works on v7 and v11, not on v9:** without a draw
+  (`resolve.no_draw`) the Mali-G57 still resolves nothing, as before this patch.
+  There is no proven cause yet. With a draw in one tile (`resolve.one_tile`) all
+  three pass.
+- `0031-…`: v9 and later keep 3 x 16 GiB of addresses for sparse resources
+  instead of 3 x 32 GiB, so `sparseAddressSpaceSize` is 16 GiB. A test with 28
+  D3D11 devices in one process had run out of addresses on a Mali-G615. That it
+  now works with 30 devices is **not proven**.
+
+`0019` to `0031` were tested together, see the state below. The headers of these
+patches still say "Tested GPU: none yet", because a change there would change the
+name of the driver.
+
 There is no `0013`: it was a draft that `0011` made unnecessary.
 
 ## Apply
 
 ```sh
 git checkout 3d8cf514edb55209111fbda3dbc6d6cb48717af0
-git apply /path/to/patches/mesa-27/00[01][0-9]-*.patch
+git apply /path/to/patches/mesa-27/00[0-3][0-9]-*.patch
 ```
 
 The driver reports `Mesa 27.0.0-devel (git-<commit>)`, without a date. `<commit>` is
@@ -81,13 +127,25 @@ Mesa commit. It has 10 characters, the limit of `bin/git_sha1_gen.py`; with 8 it
 like a date. Set it for the build, or Mesa puts its own commit there:
 
 ```sh
-export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[01][0-9]-*.patch' | cut -c1-10)
+export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[0-3][0-9]-*.patch' | cut -c1-10)
 ```
 
 ## State per arch
 
-The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-f8db14390b)`, sha256 `8a4511b6`, with `0001` to `0018`. It ran on
-2026-12-24 in the final 1.4.0 test apps:
+The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-b3879d113f)`, sha256 `5b43af64`, with `0001` to `0031`.
+A test driver with the same code and data and another name (`TESTCAND02`, sha256 `af0f612e`) ran the direct Vulkan cases of
+the extended `fl12_1_exec` on 2026-12-24, see `worklogs/g615-dxvk/device-runs/2026-12-24-driver-27-repairs/results.md`:
+
+- Mali-G615 (v11): 87 of 87 pass.
+- Mali-G57 (v9): 83 of 89 pass, 5 are skipped (no `shaderOutputLayer`), 1 fails: `resolve.no_draw`, see `0030`.
+- Mali-G52 (v7): 84 of 89 pass, 5 are skipped (no `shaderOutputLayer`). In PanPlay with vkd3d-proton 22307558, one run each:
+  vkd3d-tests `rov` passes (1599 checks, 844 failures before), our 12_1 scene passes with 7.3 fps, and `d3d12fl_all` passes 11_0 to 12_1
+  with 202.5 fps. The driver before had 245.2 fps there, with wrong ordered views.
+- v9 and v7 have two cases more than v11.
+- **Open:** v6 has not run with `0020` to `0023`. v10 and v12 to v14 have not run with `0019` to `0031`.
+
+The driver before it was `Mesa 27.0.0-devel (git-f8db14390b)`, sha256 `8a4511b6`, with `0001` to `0018`. The results from here on are
+older than `0019`. It ran on 2026-12-24 in the final 1.4.0 test apps:
 
 - Mali-G57 (v9): PanProbe 49 of 49. Need for Speed, main menu, one pass: blocks in 0 of 16 pictures, 30.3 fps. Our 12_1 scene passed.
 - Mali-G615 (v11), one pass each: our 12_1 scene 101.5 fps, 12_0 118.6 fps, D3D9 cube 119.8 fps. The queue layout is unchanged
@@ -108,7 +166,7 @@ run them too.
 
 | Arch | State |
 |------|-------|
-| v6, v7 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G72 (v6) and a Mali-G52 (v7). See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-fl12-run3/`. |
+| v6, v7 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G72 (v6) and a Mali-G52 (v7). See `worklogs/g615-dxvk/device-runs/2026-12-23-ftl-fl12-run3/`. Through vkd3d-proton, rasterizer ordered views gave wrong results on both with `0001` to `0018`; with `0001` to `0031` they pass on the Mali-G52. **Open:** v6 has not run with the repairs. |
 | v9 | `fl12_0_exec` 60/60 and `fl12_1_exec` 46/46 on a Mali-G57. Without `0015`, `no_attachments.empty_scissor` fails, because a scissor of size 0 draws one pixel. No waits near 20 ms in `wait_latency` (without `0010`). In PanPlay with vkd3d-proton 22307558: 12_0 and 12_1 devices are created, and vkd3d-tests `tiled` (19049 checks), `rov` (1599) and our 3D scene for 12_1 pass, the scene with 17.5 fps. The 12_0 scene failed at times (`typed_uav_load`), also with `0010` alone. In PanPlay 1.4.0, which has the vkd3d-proton readback patch, it passed in our one run and in 5 of 5 finished runs reported by another session. Cause probably old CPU cache lines in the readback, not proven, see `pending/NEXT.md`. Without `0010`, Microsoft's reserved resources sample and `conservative` (53 checks) pass too, and `tiled` has 4 failures. See `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/results.md` and `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`. |
 | v10 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G710. |
 | v12 | `fl12_0_exec` 50/50 and `fl12_1_exec` 44/44 on a Mali-G720. |
