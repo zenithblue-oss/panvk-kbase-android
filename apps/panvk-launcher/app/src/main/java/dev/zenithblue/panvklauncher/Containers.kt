@@ -539,7 +539,7 @@ object ContainerManager {
     private const val STOPPED = "Stopped. The next start creates the Windows files again."
     const val UPDATE_FAILED = "PanPlay could not update the Windows files last time.\n\n\"Try again\" can take up to 20 minutes.\n\n" +
         "\"Start anyway\" skips the update; games may not work correctly."
-    const val NO_PROTON = "Wine (Proton) is missing or damaged. Install it again in Components; games and saves stay."
+    const val NO_PROTON = "Wine (Proton) is missing or damaged. Install it again in Settings, Components; games and saves stay."
     const val NO_SPACE = "PanPlay has to update Windows files first and needs 300 MB of free storage. Free some space, then start again."
     private const val UPDATE_BYTES = 300L shl 20
     /** container.json: whose Proton the container uses, [ContentManager.PANPLAY] or the exact version of another one. */
@@ -869,7 +869,7 @@ object ContainerManager {
         val fex = ContentManager.current(ctx, "FEXCore", game)
         val hasFex = File(prefixOf(ctx, game).dir, ".wine/drive_c/windows/system32/libwow64fex.dll").isFile ||
             (fex != null && "system32/libwow64fex.dll" in ComponentPrefix.files("FEXCore", fex.dir))
-        if (!hasFex) return "32-bit games need FEXCore with libwow64fex.dll. Install FEXCore in Components."
+        if (!hasFex) return "32-bit games need FEXCore with libwow64fex.dll. Install FEXCore in Settings, Components."
         return null
     }
 

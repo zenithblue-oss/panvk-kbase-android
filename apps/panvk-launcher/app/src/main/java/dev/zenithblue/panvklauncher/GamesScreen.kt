@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.FilledIconButton
@@ -63,9 +65,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +86,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -111,7 +116,8 @@ fun GamesScreen(
     runningName: String?,
     onStop: () -> Unit,
     onRunExe: (String) -> Unit,
-    onLaunch: (Shortcut) -> Unit
+    onLaunch: (Shortcut) -> Unit,
+    onSettings: () -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -134,8 +140,8 @@ fun GamesScreen(
     var builtinRev by remember { mutableStateOf(0) }
     LaunchedEffect(BindlessTest.revision, builtinRev) { builtin = withContext(Dispatchers.IO) { BuiltinTests.extract(ctx); BuiltinTests.list(ctx) } }
     val versions = remember(builtin) { BuiltinTests.versions(builtin) }
-    var openDx by remember { mutableStateOf<Int?>(null) }
-    var openTest by remember { mutableStateOf<String?>(null) }
+    var openDx by rememberSaveable { mutableStateOf<Int?>(null) }
+    var openTest by rememberSaveable { mutableStateOf<String?>(null) }
     val tests = versions[openDx]
     val folder = tests?.firstOrNull { it.first.api == openTest }
     val goUp: () -> Unit = { if (folder != null) openTest = null else openDx = null }
@@ -175,7 +181,7 @@ fun GamesScreen(
         (if (showMissing) games.sortedBy { it.id in missing } else games.filter { it.id !in missing }).filter { found(search, it.name) }
     }
     val foundTests = if (search.isBlank()) emptyList() else remember(builtin, search) { builtin.filter { found(search, it.name) } }
-    BackHandler(enabled = search.isNotEmpty()) { search = "" }
+    LaunchedEffect(search) { if (search.isNotEmpty()) listState.scrollToItem(0) }
 
     // Games whose exe matches a controller preset (e.g. MiSide.exe) get that preset as their own editable file.
     LaunchedEffect(games) {
@@ -189,7 +195,10 @@ fun GamesScreen(
         status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${BuiltinTests.result(it)}" } ?: "No result stored"
     )
 
-    Box(Modifier.fillMaxSize()) {
+    Scaffold(
+        topBar = { GamesBar(search, { search = it }, canSearch = tests == null && (games.isNotEmpty() || search.isNotEmpty()), stores, onSettings) },
+        containerColor = MaterialTheme.colorScheme.surface
+    ) { inner -> Box(Modifier.fillMaxSize().padding(inner)) {
         Column(Modifier.fillMaxSize()) {
             AnimatedVisibility(visible = busy) { RunningBanner(runningName, onStop) }
             run {
@@ -221,7 +230,6 @@ fun GamesScreen(
                     if (stores) item(span = { GridItemSpan(maxLineSpan) }) {
                         StoresCard { showStores = true }
                     }
-                    if (games.isNotEmpty() || search.isNotEmpty()) wide("search") { SearchRow(search, { search = it }) }
                     if (games.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             "No games yet. Tap Add game to pick a Windows .exe, or run a built-in test below.",
@@ -285,7 +293,7 @@ fun GamesScreen(
                     .semantics { contentDescription = "Add game" }
             )
         }
-    }
+    } }
 
     launching?.let { g ->
         LaunchSheet(
@@ -342,12 +350,41 @@ fun GamesScreen(
     }
 }
 
+/** Name of the app, search, list switch, downloads and settings. On a phone in portrait the search opens over the name. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GamesBar(search: String, onSearch: (String) -> Unit, canSearch: Boolean, stores: Boolean, onSettings: () -> Unit) {
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    var open by rememberSaveable { mutableStateOf(false) }
+    val close = { onSearch(""); open = false }
+    BackHandler(enabled = canSearch && (open || search.isNotEmpty())) { close() }
+    val field = canSearch && (wide || open || search.isNotEmpty())
+    val onlyField = field && !wide
+    TopAppBar(
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                if (!onlyField) Text("PanPlay", maxLines = 1)
+                if (field) SearchRow(search, onSearch, focus = open)
+            }
+        },
+        navigationIcon = { if (onlyField) IconButton(onClick = close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close the search") } },
+        actions = {
+            if (onlyField) return@TopAppBar
+            if (canSearch && !field) {
+                IconButton(onClick = { open = true }) { Icon(Icons.Rounded.Search, contentDescription = "Search your games") }
+                ListSwitch()
+            }
+            if (stores) DownloadsIcon(always = false)
+            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, contentDescription = "Settings") }
+        }
+    )
+}
+
 /** Shown on top of the library while Wine runs: which game, and a Stop button (EXIT in-game does the same). */
 @Composable
 private fun RunningBanner(name: String?, onStop: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    var ask by remember { mutableStateOf(false) }
-    if (ask) StopGameDialog(name ?: "Wine", { ask = false }, onStop)
+    val stop = askToStop(name, onStop)
     Card(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
         colors = CardDefaults.cardColors(containerColor = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer)
@@ -359,8 +396,7 @@ private fun RunningBanner(name: String?, onStop: () -> Unit) {
                 Text("Running", style = MaterialTheme.typography.labelMedium)
                 Text(name ?: "Wine", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            // While Windows files are made or updated, no game has progress to lose.
-            TextButton(onClick = { if (ContainerManager.updating || ContainerManager.isSettingUp()) onStop() else ask = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(onClick = stop, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Stop, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text("Stop")
@@ -371,9 +407,9 @@ private fun RunningBanner(name: String?, onStop: () -> Unit) {
 
 private fun ago(ms: Long) = DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
 
-/** A folder of the built-in tests: a DirectX version or one test. */
+/** A folder of the built-in tests (a DirectX version or one test), or a page of the settings. */
 @Composable
-private fun FolderCard(title: String, lines: List<String>, onOpen: () -> Unit) {
+internal fun FolderCard(title: String, lines: List<String>, icon: ImageVector = Icons.Rounded.Folder, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open $title", onClick = onOpen),
@@ -381,7 +417,7 @@ private fun FolderCard(title: String, lines: List<String>, onOpen: () -> Unit) {
         shape = MaterialTheme.shapes.large
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Folder, contentDescription = null, tint = cs.primary, modifier = Modifier.size(40.dp))
+            Icon(icon, contentDescription = null, tint = cs.primary, modifier = Modifier.size(if (icon == Icons.Rounded.Folder) 40.dp else 32.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

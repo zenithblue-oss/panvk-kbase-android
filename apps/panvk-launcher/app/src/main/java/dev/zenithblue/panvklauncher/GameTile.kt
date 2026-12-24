@@ -30,6 +30,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -82,21 +84,35 @@ private fun plain(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD
 /** Whether [name] has every word of [search], whatever the case and the accents. */
 internal fun found(search: String, name: String) = search.isBlank() || plain(name).let { n -> plain(search).split(' ').all { it in n } }
 
-/** The search field and the switch between grid and list. The page itself closes the search on Back: this row can be scrolled away. */
+/** The page itself closes the search on Back. [focus]: ready to type. */
 @Composable
-fun SearchRow(text: String, onText: (String) -> Unit, enabled: Boolean = true) {
+fun SearchField(text: String, onText: (String) -> Unit, hint: String, modifier: Modifier = Modifier, enabled: Boolean = true, focus: Boolean = false) {
+    val requester = remember { FocusRequester() }
+    if (focus) LaunchedEffect(Unit) { requester.requestFocus() }
+    OutlinedTextField(
+        text, onText, modifier.focusRequester(requester), enabled, textStyle = MaterialTheme.typography.bodyLarge, singleLine = true, shape = MaterialTheme.shapes.medium,
+        placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear the search") } })
+    )
+}
+
+/** The switch between grid and list. */
+@Composable
+fun ListSwitch() {
     val ctx = LocalContext.current
     val list = gamesAsList()
+    IconButton(onClick = {
+        asList = !list
+        ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit().putBoolean(AS_LIST, !list).apply()
+    }) { Icon(if (list) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList, contentDescription = if (list) "Show as grid" else "Show as list") }
+}
+
+@Composable
+fun SearchRow(text: String, onText: (String) -> Unit, enabled: Boolean = true, focus: Boolean = false) {
     Row(Modifier.widthIn(max = 528.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            text, onText, Modifier.weight(1f), enabled, placeholder = { Text("Search your games") }, singleLine = true, shape = MaterialTheme.shapes.medium,
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear the search") } })
-        )
-        IconButton(onClick = {
-            asList = !list
-            ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit().putBoolean(AS_LIST, !list).apply()
-        }) { Icon(if (list) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList, contentDescription = if (list) "Show as grid" else "Show as list") }
+        SearchField(text, onText, "Search your games", Modifier.weight(1f), enabled, focus)
+        ListSwitch()
     }
 }
 

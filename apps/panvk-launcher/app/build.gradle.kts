@@ -105,12 +105,24 @@ fun driverInfoOf(b: ByteArray): String? {
     return null
 }
 
+// Texts of the License tab (SettingsPages.kt), from the repository.
+val licenseTexts = mapOf(
+    "MIT.txt" to rootDir.resolve("../../LICENSES/MIT.txt"),
+    "NOTICE.md" to rootDir.resolve("../../NOTICE.md"),
+    "LGPL-2.1.txt" to rootDir.resolve("third_party/winlator/LICENSE")
+)
+
 val mainAssetsDir = layout.buildDirectory.dir("generated/mainAssets")
 val syncMainAssets = tasks.register<Sync>("syncMainAssets") {
     dependsOn(checkPanvkSo)
     outputs.upToDateWhen { false }
     into(mainAssetsDir)
     from("src/main/assets") { exclude("bundled-driver.json") }
+    from(licenseTexts.values) {
+        into("licenses")
+        rename { name -> licenseTexts.entries.first { it.value.name == name }.key }
+    }
+    doFirst { licenseTexts.values.forEach { if (!it.isFile) throw GradleException("Missing license text $it (sparse checkout: git sparse-checkout add LICENSES)") } }
     doLast {
         val bytes = panvkSoFile.readBytes()
         val info = driverInfoOf(bytes)

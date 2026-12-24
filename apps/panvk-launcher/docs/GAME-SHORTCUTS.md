@@ -5,7 +5,7 @@ Games tab in PanPlay (the launcher, `apps/panvk-launcher`) = library of Windows 
 
 ## UI
 
-- Games tab (bottom bar) -> **Add game**: Browse (SAF picker, file is resolved/copied by the
+- Games page (the first page of the app) -> **Add game**: Browse (SAF picker, file is resolved/copied by the
   existing `ContainerManager.importUri`) or type a device path / `C:\...` path, name, args,
   env (`KEY=VALUE` per line, default none; `DXVK_HUD=full` shows the DXVK HUD for this game), arch (Auto = detected from PE header;
   i386 / x86_64 / arm64ec), resolution (default or 800x600..1920x1080), driver (default or

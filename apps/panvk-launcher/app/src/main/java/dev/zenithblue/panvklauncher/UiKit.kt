@@ -46,8 +46,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+/** Space beside the content of a page that is [width] wide. */
+fun pageSide(width: Dp) = 16.dp + ((width - 760.dp) / 2).coerceAtLeast(0.dp)
 
 /** Scrolling page body: 16dp gutters, content capped at 760dp and centered so landscape/tablet stay readable. */
 @Composable
@@ -57,7 +61,7 @@ fun PageList(
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         // The list has the whole width, so that a swipe beside the content scrolls too.
-        val side = 16.dp + ((maxWidth - 760.dp) / 2).coerceAtLeast(0.dp)
+        val side = pageSide(maxWidth)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 24.dp),

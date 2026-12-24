@@ -319,7 +319,7 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
                         }
                     }
                     if (sources.none { it.type == type }) item {
-                        Text("No other project offers a build of this component that fits PanPlay. You can add a .wcp file on the Components page.",
+                        Text("No other project offers a build of this component that fits PanPlay. You can add a .wcp file in Settings, Components.",
                             style = MaterialTheme.typography.bodyMedium, color = dim)
                     }
                     shown.forEach { src ->

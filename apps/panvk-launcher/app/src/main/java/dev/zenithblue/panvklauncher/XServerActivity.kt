@@ -469,6 +469,15 @@ private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsCha
     }
 }
 
+/** What a Stop button outside of the game does: it asks first, then runs [onStop]. */
+@Composable
+internal fun askToStop(name: String?, onStop: () -> Unit): () -> Unit {
+    var ask by remember { mutableStateOf(false) }
+    if (ask) StopGameDialog(name ?: "Wine", { ask = false }, onStop)
+    // While Windows files are made or updated, no game has progress to lose.
+    return { if (ContainerManager.updating || ContainerManager.isSettingUp()) onStop() else ask = true }
+}
+
 @Composable
 internal fun StopGameDialog(name: String, onDismiss: () -> Unit, onStop: () -> Unit) {
     val cs = MaterialTheme.colorScheme

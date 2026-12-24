@@ -95,7 +95,7 @@ fun LaunchSheet(
     val chosenDriver = DriverManager.chosen(ctx, drivers, driverId) // null: not installed, the start will say so
 
     val problems = buildList {
-        info.missing.forEach { add("${it.label} is not installed. Install it in Components.") }
+        info.missing.forEach { add("${it.label} is not installed. Install it in Settings, Components.") }
         if (!info.exeExists) add("Executable not found on this device.")
         if (busy) add("Wine is already running. Stop it first.")
         if (info.arch == "i386") ContainerManager.wow64Problem(ctx, components)?.let { add(it) }

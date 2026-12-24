@@ -333,7 +333,7 @@ fun MangoHudPage(gameId: String?, gameName: String?, onDismiss: () -> Unit) {
                             MhSwitch("MangoHud", "Vulkan overlay: FPS, frame time, CPU, RAM, battery. Shown at top-right by default so it does not cover the DXVK HUD. CPU load is the game's share of all cores.", cfg.enabled, own) {
                                 update(cfg.copy(enabled = it))
                             }
-                            if (!installed) Text("MangoHud is not installed. Install it in Components.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            if (!installed) Text("MangoHud is not installed. Install it in Settings, Components.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             OutlinedButton(onClick = { update(MangoHudSettings.Cfg(cfg.enabled)) }, enabled = own, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset options to defaults") }
                         }
                     }

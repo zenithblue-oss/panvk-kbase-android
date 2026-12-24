@@ -27,9 +27,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.widget.Toast
 import androidx.core.content.FileProvider
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -80,7 +80,6 @@ class SessionLogsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val want = intent?.getStringExtra(EXTRA_DIR)
         uploadEndpoint = resolveUploadEndpoint(this, intent?.getStringExtra("uploadEndpoint"))
-        if (intent.hasExtra(EXTRA_SESSION)) lifecycleScope.launch { GameSession.awaitNext(intent.getIntExtra(EXTRA_SESSION, 0)); finish() }
         setContent {
             PanvkTheme(mode = UiPrefs.theme(this), dynamic = UiPrefs.dynamic(this)) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -99,6 +98,11 @@ class SessionLogsActivity : ComponentActivity() {
 
         val uploadState = rememberCloudUploadState(endpoint = uploadEndpoint)
         CloudUploadFlow(state = uploadState)
+        if (intent.hasExtra(EXTRA_SESSION)) LaunchedEffect(uploadState) {
+            GameSession.awaitNext(intent.getIntExtra(EXTRA_SESSION, 0))
+            snapshotFlow { uploadState.run { isBusy || showLinkDialog || showErrorDialog } }.first { !it } // the user has seen the link
+            finish()
+        }
 
         val d = cur
         var isSharing by remember { mutableStateOf(false) }

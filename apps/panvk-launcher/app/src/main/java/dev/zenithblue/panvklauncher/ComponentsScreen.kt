@@ -16,7 +16,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -49,8 +48,10 @@ import androidx.compose.ui.unit.dp
 /** "11.0-2-arm64ec" -> "v11.0-2-arm64ec", "bionic" -> "bionic". */
 fun versionLabel(v: String): String = if (v.firstOrNull()?.isDigit() == true) "v$v" else v
 
+/** The page of [page]: one component, the audio driver, or what is not in the catalog. */
 @Composable
 fun ComponentsScreen(
+    page: String,
     catalog: List<CatalogEntry>,
     installedList: List<InstalledContent>,
     busy: Boolean,
@@ -74,18 +75,9 @@ fun ComponentsScreen(
     val others = remember(installedList, catalogTypes) { installedList.filter { it.type !in catalogTypes } }
 
     PageList {
-        item {
-            Text(
-                "Rootfs, Wine, FEX, Box64, DXVK, vkd3d-proton, MangoHud and the audio drivers that games run on. Already installed components are detected from the files on this device.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (errorText != null) item { ErrorBanner(errorText, onDismissError) }
-        if (progressText != null) item { BusyCard(progressText) }
-        item { LoadedParts(busy || ComponentInstall.task.progress != null) }
+        item { ComponentsState(busy, progressText, errorText, onDismissError) }
 
-        items(states, key = { it.entry.type }) { st ->
+        items(states.filter { page == COMPONENT + it.entry.type }, key = { it.entry.type }) { st ->
             ComponentCard(
                 st = st,
                 bundled = st.entry.type in bundledTypes,
@@ -98,8 +90,7 @@ fun ComponentsScreen(
             )
         }
 
-        item { SectionTitle("Game audio") }
-        item {
+        if (page == "audio") item {
             var audio by remember { mutableStateOf(GameAudio.defaultDriver(context)) }
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -122,6 +113,7 @@ fun ComponentsScreen(
             }
         }
 
+        if (page != "own") return@PageList
         if (others.isNotEmpty()) {
             item { SectionTitle("Other installed components") }
             items(others, key = { it.dir.absolutePath }) { c ->
@@ -136,17 +128,11 @@ fun ComponentsScreen(
             }
         }
 
-        item { SectionTitle("Add from file") }
         item {
             FilledTonalButton(onClick = onInstallLocalClick, enabled = !busy && !running, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Install local .wcp")
-            }
-        }
-        if (catalog.isEmpty() && installedList.isEmpty()) {
-            item {
-                EmptyState(Icons.Rounded.Inventory2, "No components", "Download one above or install a .wcp file.")
             }
         }
     }
@@ -164,6 +150,14 @@ fun ComponentsScreen(
         )
     }
     versionsOf?.let { type -> ComponentVersionsPage(type, running) { versionsOf = null } }
+}
+
+/** What is being installed, what went wrong, and downloads that stopped half way. */
+@Composable
+fun ComponentsState(busy: Boolean, progressText: String?, errorText: String?, onDismissError: () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (errorText != null) ErrorBanner(errorText, onDismissError)
+    if (progressText != null) BusyCard(progressText)
+    LoadedParts(busy || ComponentInstall.task.progress != null)
 }
 
 @Composable

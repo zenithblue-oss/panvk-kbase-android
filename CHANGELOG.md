@@ -13,6 +13,8 @@
 - **Touch controls:** layouts can be edited, imported and exported, for all games and per game. Keyboard and mouse is the default.
   The in-game menu is a panel beside the game, and game rumble can vibrate the phone.
 - **Games page:** a search field, and a switch between grid and list. The app remembers the choice.
+- **Settings:** the bar at the bottom is gone. The app opens with the games, and a button in the top bar opens the settings: tabs for drivers,
+  components, controller, graphics, Wine, logs and general, a search over all of them, and new tabs About and License.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,
   your setting stays. Switch them on in Settings > Graphics, or for one game in its menu under Edit. Performance reports work without them.
 - **Bundled driver:** Mesa PanVK 27.0.0-devel (git-7ed9327b9b), was 26.3.0-devel. Its changes are in the part "Driver" below.

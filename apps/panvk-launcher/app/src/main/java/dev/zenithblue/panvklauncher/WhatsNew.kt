@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -21,7 +22,7 @@ import androidx.compose.ui.unit.dp
 /** Release notes shown once per versionCode. Update these lists each release. What the driver fixes goes in [driver], not in [fixed]. */
 object WhatsNew {
     val added = listOf(
-        "Choose the versions of DXVK, vkd3d-proton, FEX, Box64 and Proton, for all games or for one game. Download other versions in Components",
+        "Choose the versions of DXVK, vkd3d-proton, FEX, Box64 and Proton, for all games or for one game. Download other versions in Settings, Components",
         "Damaged Windows files can be repaired, or made new. Your saves are kept",
         "Newer FEX 2611.1 and Box64 0.4.5-2",
         "New touch controls: edit, import and export layouts, for all games or for one game",
@@ -31,6 +32,7 @@ object WhatsNew {
         "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
         "Render API Auto now picks OpenGL for Ren'Py games",
         "Search and a list view on the Games page",
+        "The bar at the bottom is gone: everything but the games is in Settings, in tabs with a search. New there: About and License",
         "New 3D tests for Direct3D 8, 9, 10 and 11, and folders for the built-in tests",
         "More built-in tests for Direct3D 12 feature levels 12_0, 12_1 and 12_2",
     )
@@ -55,6 +57,13 @@ object WhatsNew {
     fun markSeen(c: Context) = prefs(c).edit().putLong(KEY, getAppVersionCode(c)).apply()
 }
 
+fun LazyListScope.whatsNew() {
+    for ((head, lines) in listOf("Added" to WhatsNew.added, "Fixed" to WhatsNew.fixed, "Driver git-7ed9327b9b" to WhatsNew.driver)) {
+        item { SectionTitle(head) }
+        items(lines) { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
 /** "What's new" dialog: shows once after install or update, then never again for this versionCode. */
 @Composable
 fun WhatsNewDialog(enabled: Boolean = true) {
@@ -67,10 +76,7 @@ fun WhatsNewDialog(enabled: Boolean = true) {
         title = { Text("What's new in ${getAppVersion(context)}") },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((head, lines) in listOf("Added" to WhatsNew.added, "Fixed" to WhatsNew.fixed, "Driver git-7ed9327b9b" to WhatsNew.driver)) {
-                    item { SectionTitle(head) }
-                    items(lines) { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
-                }
+                whatsNew()
             }
         },
         confirmButton = { TextButton(onClick = close) { Text("OK") } }
