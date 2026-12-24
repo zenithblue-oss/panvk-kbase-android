@@ -23,7 +23,7 @@ object WhatsNew {
     val added = listOf(
         "Choose the versions of DXVK, vkd3d-proton, FEX, Box64 and Proton, for all games or for one game. Download other versions in Components",
         "Damaged Windows files can be repaired, or made new. Your saves are kept",
-        "Newer DXVK 3.2.1, FEX 2611.1 and Box64 0.4.5-2",
+        "Newer FEX 2611.1 and Box64 0.4.5-2",
         "New touch controls: edit, import and export layouts, for all games or for one game",
         "Changed how the picture reaches the screen, to prevent shifted lines on some phones",
         "A new menu beside the game, and vibration of the phone for game rumble",

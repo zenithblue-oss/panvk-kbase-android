@@ -89,13 +89,13 @@ object ContentManager {
         ),
         CatalogEntry(
             type = "DXVK",
-            name = "DXVK v3.2.1 + clear fix, ARM64EC + i686 (built from doitsujin/dxvk source)",
+            name = "DXVK v3.1.1 + clear fix, ARM64EC + i686 (built from doitsujin/dxvk source)",
             url = "",
             sha256 = null,
             title = "DXVK",
-            versionName = "3.2.1-1-arm64ec",
+            versionName = "3.1.1-5-arm64ec",
             note = "Direct3D 8/9/10/11 to Vulkan",
-            asset = "components/dxvk-3.2.1-1-arm64ec.wcp"
+            asset = "components/dxvk-3.1.1-5-arm64ec.wcp"
         ),
         CatalogEntry(
             type = "VKD3D",
@@ -211,10 +211,12 @@ object ContentManager {
         // Exact catalog version if present, else the newest usable one.
         val best = usable.firstOrNull { it.versionName == entry.versionName }
             ?: usable.reduceOrNull { a, b -> if (isNewer(b.versionName, a.versionName)) b else a }
+        // Our build is the one in this APK, also when that is an older version. Not for Proton: its Windows files do not go back.
+        val followsApk = entry.type in ComponentChoice.TYPES && entry.type != "Proton"
         val status = when {
             ofType.isEmpty() -> ComponentStatus.NotInstalled
             best == null -> ComponentStatus.Incomplete
-            isNewer(entry.versionName, best.versionName) -> ComponentStatus.UpdateAvailable
+            best.versionName != entry.versionName && (followsApk || isNewer(entry.versionName, best.versionName)) -> ComponentStatus.UpdateAvailable
             else -> ComponentStatus.Installed
         }
         return ComponentState(entry, status, ofType, best?.versionName)
