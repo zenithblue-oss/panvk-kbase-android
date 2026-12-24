@@ -34,6 +34,18 @@ class HudDefaultsTest {
         assertFalse(MangoHudSettings.effective(on, off).enabled)
     }
 
+    /** Every other line is off, or MangoHud squeezes it into a box as narrow as the number. */
+    @Test fun mangoHudFpsOnly() {
+        fun conf(vararg v: Pair<String, String>) = MangoHudSettings.confText(MangoHudSettings.Cfg(true, mapOf(*v))).lines().filter { it.isNotEmpty() && it[0] != '#' }.toSet()
+        val off = setOf("full=0", "fps=0", "frametime=0", "frame_timing=0", "gpu_stats=0", "cpu_stats=0")
+        val look = setOf("position=top-right", "fps_only", "legacy_layout", "horizontal_stretch", "text_outline")
+        assertEquals(look + off, conf("fps_only" to "1"))
+        assertEquals("the look stays, the lines go", look + off + setOf("font_size=30", "fps_color_change"),
+            conf("fps_only" to "1", "font_size" to "30", "fps_color_change" to "1", "ram" to "1", "preset" to "3", "custom_text" to "Hi", "fps_metrics" to "avg"))
+        assertEquals(setOf("position=top-right", "full", "legacy_layout", "horizontal_stretch", "fps", "frametime", "frame_timing", "gpu_stats", "cpu_stats", "text_outline"), conf())
+        assertTrue(conf("ram" to "1", "preset" to "3", "full" to "0").containsAll(setOf("ram", "preset=3", "full=0")))
+    }
+
     /** The switch in the game menu writes the file that MangoHud watches, and leaves the setting alone. */
     @Test fun mangoHudOfTheRunningSession() {
         val conf = java.io.File.createTempFile("mangohud", ".conf")
@@ -47,7 +59,10 @@ class HudDefaultsTest {
             live.set(shown = true)
             assertEquals(MangoHudSettings.confText(cfg), conf.readText())
             live.set(fpsOnly = true)
-            assertTrue(lines().containsAll(listOf("fps_only", "full=0"))); assertFalse("no_display" in lines())
+            assertEquals(MangoHudSettings.confText(cfg.copy(values = cfg.values + ("fps_only" to "1"))), conf.readText()) // as a start with it
+            live.set(shown = false)
+            assertTrue(lines().containsAll(listOf("fps_only", "no_display")))
+            live.set(shown = true)
             live.set(fpsOnly = false)
             assertEquals(MangoHudSettings.confText(cfg), conf.readText())
             assertFalse(MangoHudSettings.Live(conf, MangoHudSettings.Cfg(true, mapOf("no_display" to "1"))).shown)
