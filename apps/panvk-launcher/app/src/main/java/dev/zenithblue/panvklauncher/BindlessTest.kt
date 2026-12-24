@@ -127,7 +127,7 @@ object BindlessTest {
     }
 }
 
-/** Below the built-in tests: what the download is, its size, author, license and source; download, cancel, delete. */
+/** In the folder of the test: what the download is, its size, author, license and source; download, cancel, delete. */
 @Composable
 fun BindlessTestCard(running: Boolean) {
     val ctx = LocalContext.current

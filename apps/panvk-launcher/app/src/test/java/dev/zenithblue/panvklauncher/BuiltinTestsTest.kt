@@ -1,0 +1,72 @@
+package dev.zenithblue.panvklauncher
+
+import java.io.File
+import java.nio.file.Files
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BuiltinTestsTest {
+    private val withX86 = listOf("i686", "x86_64", "arm64ec")
+    private val only64 = listOf("x86_64", "arm64ec")
+    private val exes = mapOf(
+        "dxcube8" to withX86, "dxcube" to withX86, "d3d12-multithreading" to only64, "vkd3d-gears" to only64, "d3d12fl" to only64,
+        "d3d11fl" to only64, "d3d12-reserved-resources" to only64, "vkd3d-tests" to only64, "fl12-3d" to only64
+    )
+
+    private fun shortcuts(vararg more: String): List<Shortcut> {
+        val dir = Files.createTempDirectory("builtin").toFile()
+        try {
+            (exes.flatMap { (exe, files) -> files.map { "$exe-$it.exe" } } + more).forEach { File(dir, it).writeText("") }
+            return BuiltinTests.inDir(dir)
+        } finally { dir.deleteRecursively() }
+    }
+
+    private val bindless = Shortcut(id = "builtin-bindless-x86_64", name = "b", exe = "/b.exe", arch = "x86_64")
+
+    /** Ids and names of 1.4.0: the game loop, the saved choices and the session logs use them. */
+    @Test fun idsNamesAndArgumentsAreUnchanged() {
+        val all = shortcuts()
+        assertEquals(
+            listOf("d3d8", "d3d9", "d3d10", "d3d11").flatMap { t -> withX86.map { "builtin-$t-$it" } } +
+                listOf("d3d12", "d3d12gears", "d3d12fl", "d3d11fl", "d3d12tiled", "vkd3dtiled", "vkd3drov", "vkd3dcons", "fl12_0", "fl12_1", "fl12_2")
+                    .flatMap { t -> only64.map { "builtin-$t-$it" } },
+            all.map { it.id }
+        )
+        fun of(id: String) = all.first { it.id == id }.let { listOf(it.name, File(it.exe).name, it.args, it.arch) }
+        assertEquals(listOf("Cube · D3D9 · x86", "dxcube-i686.exe", "d3d9", "i386"), of("builtin-d3d9-i686"))
+        assertEquals(listOf("D3D12 · ROV tests (12_1) · x64", "vkd3d-tests-x86_64.exe", "rov", "x86_64"), of("builtin-vkd3drov-x86_64"))
+        assertEquals(listOf("D3D12 · 3D Ultimate test (12_2) · ARM64EC", "fl12-3d-arm64ec.exe", "12_2", "arm64ec"), of("builtin-fl12_2-arm64ec"))
+        assertEquals(
+            setOf("d3d12tiled", "vkd3dtiled", "vkd3drov", "vkd3dcons", "fl12_0", "fl12_1", "bindless"),
+            BuiltinTests.TESTS.filter { it.needsMesa == 27 }.map { it.api }.toSet()
+        )
+    }
+
+    @Test fun everyGameLoopTaskHasItsTest() {
+        val ids = (shortcuts() + bindless).map { it.id }
+        val tasks = GameLoopMath.parseConfig(JSONObject(File("src/main/assets/gameloop.json").readText())).tasks
+        for (t in tasks.values) assertTrue(t.shortcut, t.shortcut in ids)
+    }
+
+    @Test fun everyVariantIsInExactlyOneFolder() {
+        val all = shortcuts() + bindless
+        val folders = BuiltinTests.folders(all)
+        assertEquals(all, folders.flatMap { it.second })
+        assertEquals(16, folders.size)
+        assertEquals(listOf("32-bit", "64-bit (x86-64)", "ARM64EC"), folders.first { it.first.api == "d3d9" }.second.map { BuiltinTests.variantName(it) })
+        // Without the download the folder stays, because the download is in it.
+        assertEquals(emptyList<Shortcut>(), BuiltinTests.folders(shortcuts()).single { it.first.api == "bindless" }.second)
+    }
+
+    @Test fun aTestShowsUpWhenItsExeIsThere() {
+        val scenes = listOf("d3d8scene", "d3d9scene", "d3d10scene", "d3d11scene")
+        fun shown(all: List<Shortcut>) = BuiltinTests.folders(all).map { it.first.api }.filter { it in scenes }
+        assertEquals(emptyList<String>(), shown(shortcuts()))
+        val all = shortcuts("d3d9scene-i686.exe")
+        assertEquals(listOf("d3d9scene"), shown(all))
+        assertTrue(all.any { it.id == "builtin-d3d9scene-i686" })
+        assertTrue(BuiltinTests.TESTS.map { it.api }.containsAll(scenes))
+    }
+}

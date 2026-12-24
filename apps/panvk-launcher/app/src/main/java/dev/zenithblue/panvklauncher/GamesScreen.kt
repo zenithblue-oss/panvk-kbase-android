@@ -2,6 +2,7 @@ package dev.zenithblue.panvklauncher
 
 import android.graphics.BitmapFactory
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -24,15 +25,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.FilledIconButton
@@ -62,6 +67,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,6 +77,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 
 private val ARCHES = listOf("auto", "i386", "x86_64", "arm64ec")
@@ -112,6 +120,18 @@ fun GamesScreen(
     var builtin by remember { mutableStateOf(emptyList<Shortcut>()) }
     var builtinRev by remember { mutableStateOf(0) }
     LaunchedEffect(BindlessTest.revision, builtinRev) { builtin = withContext(Dispatchers.IO) { BuiltinTests.extract(ctx); BuiltinTests.list(ctx) } }
+    val folders = remember(builtin) { BuiltinTests.folders(builtin) }
+    var openTest by remember { mutableStateOf<String?>(null) }
+    val folder = folders.firstOrNull { it.first.api == openTest }
+    BackHandler(enabled = folder != null) { openTest = null }
+    // Newest kept session of each test, by name. Read again when the user comes back from a run or its session logs.
+    var sessions by remember { mutableStateOf(emptyMap<String, JSONObject>()) }
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) {
+        if (focused) sessions = withContext(Dispatchers.IO) { SessionLogs.list(ctx).reversed().map { SessionLogs.summary(it) }.associateBy { it.optString("game") } }
+    }
+    val listState = rememberLazyGridState()
+    val folderState = key(openTest) { rememberLazyGridState() }
 
     // Shortcuts written over adb have arch/icon = auto: resolve them here.
     LaunchedEffect(games) {
@@ -146,11 +166,27 @@ fun GamesScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 400.dp),
                     modifier = Modifier.fillMaxSize(),
+                    state = if (folder == null) listState else folderState,
                     // Bottom padding keeps the last row clear of the FAB.
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (folder != null) {
+                        val (test, variants) = folder
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { TestFolderHeader(test) { openTest = null } }
+                        items(variants, key = { it.id }) { g ->
+                            GameCard(
+                                g = g.copy(name = BuiltinTests.variantName(g)), busy = busy, defaultResolution = defaultResolution,
+                                menuOpen = false, onOpenMenu = {}, onCloseMenu = {},
+                                onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { launching = ShortcutStore.find(ctx, g.id) ?: g }, onEdit = {}, onDuplicate = {}, onDelete = {},
+                                readOnly = true,
+                                status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${it.optString("reason")}" } ?: "No result stored"
+                            )
+                        }
+                        if (test.api == BuiltinTests.BINDLESS) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
+                        return@LazyVerticalGrid
+                    }
                     if (games.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                         Text(
                             "No games yet. Tap Add game to pick a Windows .exe, or run a built-in test below.",
@@ -187,20 +223,12 @@ fun GamesScreen(
                             Text("Built-in tests", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
                         }
-                        items(builtin, key = { it.id }) { g ->
-                            GameCard(
-                                g = g, busy = busy, defaultResolution = defaultResolution,
-                                menuOpen = false, onOpenMenu = {}, onCloseMenu = {},
-                                onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { launching = ShortcutStore.find(ctx, g.id) ?: g }, onEdit = {}, onDuplicate = {}, onDelete = {},
-                                readOnly = true
-                            )
-                        }
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
+                        items(folders, key = { "test-${it.first.api}" }) { (test, variants) -> TestFolderCard(test, variants) { openTest = test.api } }
                     }
                 }
             }
         }
-        run {
+        if (folder == null) {
             ExtendedFloatingActionButton(
                 onClick = {
                     editingIsNew = true
@@ -285,6 +313,42 @@ private fun RunningBanner(name: String?, onStop: () -> Unit) {
     }
 }
 
+private fun ago(ms: Long) = DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
+
+/** One built-in test in the list: what it tests and which variants it has. */
+@Composable
+private fun TestFolderCard(test: BuiltinTest, variants: List<Shortcut>, onOpen: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${test.label}", onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
+        shape = MaterialTheme.shapes.large
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Folder, contentDescription = null, tint = cs.primary, modifier = Modifier.size(40.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(test.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(test.about, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text(variants.joinToString { BuiltinTests.variantName(it) }.ifEmpty { "Not installed" }, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = cs.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun TestFolderHeader(test: BuiltinTest, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text(test.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+            Text(test.about, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 @Composable
 private fun GameCard(
     g: Shortcut,
@@ -298,13 +362,9 @@ private fun GameCard(
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
-    readOnly: Boolean = false
+    readOnly: Boolean = false,
+    status: String = if (g.lastPlayed > 0) "Played ${ago(g.lastPlayed)}" else "Never played"
 ) {
-    val played = if (g.lastPlayed > 0)
-        "Played " + DateUtils.getRelativeTimeSpanString(
-            g.lastPlayed, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE
-        )
-    else "Never played"
     val res = g.resolution.ifEmpty { defaultResolution }
     Card(
         modifier = Modifier
@@ -324,7 +384,7 @@ private fun GameCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                Text(played, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (!readOnly) Box {
                 IconButton(onClick = onOpenMenu, modifier = Modifier.size(48.dp)) {
