@@ -1,0 +1,35 @@
+Subject: [PATCH] pan/bi: keep the start of a critical section in place on v6/v7
+
+begin_invocation_interlock becomes a NOP that waits for the older fragments of
+the pixel. It has no registers and no message, so nothing kept the scheduler
+from moving a load of the critical section in front of it. The load could then
+read the pixel before an older fragment had written it.
+
+Treat this NOP as a barrier in the scheduler, like BARRIER and DISCARD. Only
+shaders with an interlock (rasterizer ordered views) change. v9 and later use
+another scheduler and are unchanged.
+
+Found while looking for wrong rasterizer ordered views in D3D12 on a Mali-G72
+(v6) and a Mali-G52 (v7). The next patch repairs a second fault there. We have
+not measured which of the two caused how much.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+index f5aa560..fde38c3 100644
+--- a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
++++ b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+@@ -194,6 +194,11 @@ bi_is_sched_barrier(bi_instr *I)
+    case BI_OPCODE_BARRIER:
+    case BI_OPCODE_DISCARD_F32:
+       return true;
++   case BI_OPCODE_NOP:
++      /* begin_invocation_interlock: without registers or a message nothing
++       * else keeps it in front of the critical section.
++       */
++      return I->flow == VA_FLOW_WAIT;
+    default:
+       return false;
+    }

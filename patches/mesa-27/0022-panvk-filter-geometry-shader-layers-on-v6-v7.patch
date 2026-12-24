@@ -1,0 +1,94 @@
+Subject: [PATCH] panvk: filter the layers of a geometry shader on v6/v7
+
+The hardware has no gl_Layer, so a layered draw is recorded once per layer
+and a vertex shader moves the primitives of the other layers away
+(lower_layer_writes()). The geometry shader emulation dropped gl_Layer
+without that filter: every layer got all primitives.
+
+Write the same infinite position for vertices of other layers. A geometry
+shader that does not write gl_Layer compiles to the same code as before.
+v9 and later are unchanged.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index eaca420..fb31403 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -2695,6 +2695,7 @@ emit_gs_job(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw,
+       .in_general_stride = link->buf_strides[PANVK_VARY_BUF_GENERAL],
+       .out_general_stride = link->gs_out_stride,
+       .num_input_prims = in_prims,
++      .layer = draw->info.layer_id,
+       /* Indexed draws always take the indirect path here: index_buf is the
+        * buffer base, the command supplies firstIndex.
+        */
+diff --git a/src/panfrost/vulkan/panvk_gs.h b/src/panfrost/vulkan/panvk_gs.h
+index a6fab5d..b26f6f5 100644
+--- a/src/panfrost/vulkan/panvk_gs.h
++++ b/src/panfrost/vulkan/panvk_gs.h
+@@ -78,7 +78,10 @@ struct panvk_gs_push {
+    uint32_t in_general_stride;
+    uint32_t out_general_stride;
+    uint32_t num_input_prims;
+-   uint32_t pad;
++   /* The layer this copy of the draw is recorded for, only read by a shader
++    * that writes gl_Layer.
++    */
++   uint32_t layer;
+    /* The viewport transform, applied by the emulation on the way out (and
+     * undone on the way in when the vertex shader already applied it).
+     * Padded to vec4. These cannot come from nir_load_viewport_*: this runs
+diff --git a/src/panfrost/vulkan/panvk_nir_lower_gs.c b/src/panfrost/vulkan/panvk_nir_lower_gs.c
+index ad74b32..a9a544c 100644
+--- a/src/panfrost/vulkan/panvk_nir_lower_gs.c
++++ b/src/panfrost/vulkan/panvk_nir_lower_gs.c
+@@ -91,6 +91,9 @@ struct lower_gs_state {
+    /* gl_ViewportIndex: the shader's variable, and the per-viewport table. */
+    nir_variable *viewport_var;
+    nir_def *viewports;
++   /* gl_Layer: the shader's variable, and the layer the draw is for. */
++   nir_variable *layer_var;
++   nir_def *layer;
+    /* Per-viewport index lists (jm-v7 031), see panvk_gs_push::vp_split. */
+    nir_def *vp_split, *index_region, *out_viewport;
+    /* gl_PointSize (jm-v7 033), see panvk_gs_push::in_psiz. */
+@@ -773,6 +776,15 @@ lower_emit_vertex(nir_builder *b, nir_intrinsic_instr *intr,
+             } else {
+                val = clip_to_screen(b, st, clip);
+             }
++            /* No layer reaches the tiler: the draw is recorded once per layer,
++             * and the vertices of the other layers move away, as
++             * lower_layer_writes() does for a vertex shader.
++             */
++            if (st->layer_var) {
++               val = nir_bcsel(
++                  b, nir_ieq(b, nir_load_var(b, st->layer_var), st->layer), val,
++                  nir_imm_vec4(b, INFINITY, INFINITY, INFINITY, 1.0f));
++            }
+             val = nir_bcsel(b, nir_ine_imm(b, st->out_clip_space, 0), clip, val);
+             store_components(b, st->out_pos,
+                              nir_imul_imm(b, slot, opts->pos_stride), val);
+@@ -811,7 +823,8 @@ lower_emit_vertex(nir_builder *b, nir_intrinsic_instr *intr,
+          }
+ 
+          /* Point size lives in its own fp16 buffer, and the other built-ins
+-          * (layer, compact clip distances) have no path to the tiler here.
++          * (layer, see gl_Position above, and compact clip distances) have no
++          * path to the tiler here.
+           * The vec4 clip/cull slots a lowered vertex shader writes (see
+           * panvk_lower_clip_cull_vs) are generic, and the transform feedback
+           * passthrough carries them on to the fragment shader's discard.
+@@ -1172,6 +1185,10 @@ panvk_nir_lower_gs(nir_shader *nir, const struct panvk_gs_lower_options *opts)
+       st.index_region = P32(index_region);
+       st.out_viewport = P64(out_viewport);
+    }
++   st.layer_var =
++      nir_find_variable_with_location(nir, nir_var_shader_out, VARYING_SLOT_LAYER);
++   if (st.layer_var)
++      st.layer = P32(layer);
+    st.in_general_stride = P32(in_general_stride);
+    st.out_general_stride = P32(out_general_stride);
+    st.tess_params = P64(tess_params);

@@ -1,0 +1,79 @@
+Subject: [PATCH] panvk: load every tile when the render pass resolves in the tile buffer
+
+A pass that loads a multisampled target and resolves it, without storing it
+(DXVK's ResolveSubresource: LOAD, STORE_OP_NONE and no draw), issued no
+fragment job at all, because only a clear asked for one: the resolve target
+kept its old contents. With a draw in only some tiles, the other tiles were
+resolved without having been loaded, because the color preload runs only
+where a primitive is.
+
+Load every tile of such a target when its loadOp is LOAD, and always when the
+driver splits the pass and continues it. Passes that start with a clear change
+only in the second case. All archs.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 9fe0b56..0bee94c 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -8388,14 +8388,13 @@ panvk_per_arch(CmdEndRendering2KHR)(
+       panvk_per_arch(cmd_select_tile_size)(cmdbuf);
+ 
+       const struct pan_fb_load *fb_load = &cmdbuf->state.gfx.render.fb.load;
+-      bool clear = fb_load->z.in_bounds_load == PAN_FB_LOAD_CLEAR ||
+-                   fb_load->s.in_bounds_load == PAN_FB_LOAD_CLEAR;
++      bool always_load = fb_load->z.always || fb_load->s.always;
+       for (unsigned rt = 0; rt < PAN_MAX_RTS; rt++) {
+-         if (fb_load->rts[rt].in_bounds_load == PAN_FB_LOAD_CLEAR)
+-            clear = true;
++         if (fb_load->rts[rt].always)
++            always_load = true;
+       }
+ 
+-      if (clear && !inherits_render_ctx(cmdbuf)) {
++      if (always_load && !inherits_render_ctx(cmdbuf)) {
+          bool needs_crc_tiler =
+             (cmdbuf->flags & VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT) &&
+             render_needs_crc_patch(cmdbuf);
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+index b6bb269..488875e 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -250,6 +250,14 @@ render_state_set_color_attachment(struct panvk_cmd_buffer *cmdbuf,
+             pan_fb_always_store_iview_s0(&resolve.dst_iview->pview);
+          panvk_fb_store_set_crc_header_addr(&render->fb.store.rts[index],
+                                             resolve.dst_iview);
++
++         /* The resolve writes every tile, so every tile has to be loaded,
++          * also without a draw in it or in the whole render pass. Without
++          * LOAD_OP_LOAD or a clear there is nothing to load.
++          */
++         if (att->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD)
++            render->fb.load.rts[index].always = true;
++         render->fb.spill.load.rts[index].always = true;
+       } else {
+          /* We need to store so we can do the MSAA resolve later */
+          render->fb.store.rts[index] = pan_fb_store_iview(&iview->pview);
+@@ -537,6 +545,9 @@ render_state_set_zs_attachments(struct panvk_cmd_buffer *cmdbuf,
+             };
+             render->fb.store.zs =
+                pan_fb_always_store_iview_s0(&render->z_pview.resolve);
++            if (z_att->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD)
++               render->fb.load.z.always = true;
++            render->fb.spill.load.z.always = true;
+          } else {
+             /* We need to store so we can do the MSAA resolve later */
+             render->fb.store.zs = pan_fb_store_iview(&render->z_pview.store);
+@@ -564,6 +575,9 @@ render_state_set_zs_attachments(struct panvk_cmd_buffer *cmdbuf,
+             };
+             render->fb.store.s =
+                pan_fb_always_store_iview_s0(&render->s_pview.resolve);
++            if (s_att->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD)
++               render->fb.load.s.always = true;
++            render->fb.spill.load.s.always = true;
+          } else {
+             /* We need to store so we can do the MSAA resolve later */
+             render->fb.store.s = pan_fb_store_iview(&render->s_pview.store);
