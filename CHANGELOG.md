@@ -21,7 +21,7 @@
   (x86, x64, ARM64EC) and the last result of each.
 - **vkd3d-proton 3.0.1-452-2:** the same commit as before (22307558). The ARM64EC build uses coherent memory for readback heaps, so
   that a program does not read old data from the CPU cache.
-- **Running game:** a notification shows the game, its running time, the container, the graphics driver and the DirectX versions, with
+- **Running game:** a notification shows the game, its running time, the container, the graphics driver and the DirectX or OpenGL versions, with
   "Return to game" and "Stop game". It also keeps the game alive in the background. Swiping PanPlay away stops the game.
 - **Backup:** logs and session reports are no longer part of Android's backup.
 - Fixed: with Render API "Auto", Ren'Py games and games that use OpenGL through their own DLLs did not start. They now get OpenGL.
@@ -69,6 +69,14 @@ Fixed in git-b3879d113f:
 - **Mali v7:** Direct3D 12 feature level 12_1 now draws correctly on Mali v7 (tested on a G52): programs that use rasterizer ordered
   views gave wrong pictures with the earlier 27.0.0 test driver.
 
+Tests of git-7ed9327b9b:
+
+- **Mali v9:** the final driver ran PanPlay's tests and all 49 PanProbe tests on a Mali-G57; only known failures.
+- **Mali v12 (Mali-G720, Galaxy Tab S10 Ultra):** the final driver ran all direct tests, all PanPlay tests and all 49 PanProbe tests;
+  only known failures.
+- **Mali v13:** all direct tests and all PanPlay tests are clean with a test driver that has the same code for v13. The final file
+  itself has not run there.
+
 Other changes since driver 26.3.1:
 
 - **Mali-G715:** games should now start on Pixel phones with this GPU and kernel interface (kbase uAPI) 1.38, where driver 26.3.1
@@ -86,7 +94,9 @@ Other changes since driver 26.3.1:
   when new textures appear; we have not measured this in a game. A faster encoder is planned for a later driver.
 - **Feature level 12_1 on Mali v6 (G71, G72):** The same repair is in the driver, but it is not yet tested on a v6 device.
 - **Mali v6 and v7:** Programs that use rasterizer ordered views run somewhat slower with the repair.
-- **Mali v6 and v10:** not tested with this driver. v7, v11, v12 and v14 have not run with the fixes since git-b3879d113f.
+- **Stutter on Mali v12 and v13:** the 12_0 test scene stutters: the slowest frames fall to about 23 to 26 fps at an average of 168 to
+  186. This is not new in this driver.
+- **Mali v6 and v10:** not tested with this driver. v7, v11 and v14 have not run with the fixes since git-b3879d113f.
 
 ## Unreleased (115)
 

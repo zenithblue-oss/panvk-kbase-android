@@ -112,7 +112,8 @@ internal fun wouldAsk(sdk: Int, enabled: Boolean, channels: Int) = sdk >= 33 && 
 /** What the session uses, for the notification. [used]: component type to version. [api]: the choice of the game, see [RenderApi]. */
 internal fun gameLines(used: Map<String, String>, driver: String, api: String): List<String> {
     fun version(type: String) = used[type]?.takeIf { it != "none" }?.let(::versionLabel)
-    val dx = listOfNotNull(
+    // Mesa is in [used] only when the session got the OpenGL stack: the game or WineD3D draws with it then.
+    val dx = version(RenderApi.MESA_TYPE)?.let { "OpenGL (Mesa Zink $it)" } ?: listOfNotNull(
         version("DXVK")?.takeIf { api == RenderApi.AUTO || api == RenderApi.DXVK }?.let { "DXVK $it" },
         version("VKD3D")?.takeIf { api == RenderApi.AUTO || api == RenderApi.VKD3D }?.let { "vkd3d-proton $it" }
     ).joinToString(", ")
