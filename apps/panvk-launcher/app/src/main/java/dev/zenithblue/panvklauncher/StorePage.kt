@@ -7,8 +7,10 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
@@ -21,7 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
@@ -197,16 +198,12 @@ fun StorePage(
                     }
                     if (any || first) {
                         wide("search") {
-                            val chips = @Composable {
-                                GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, enabled = any, label = { Text(f.label) }, modifier = Modifier.heightIn(min = 48.dp)) }
-                            }
-                            // One line on a tablet and on a phone in landscape, two on a phone in portrait.
-                            if (LocalConfiguration.current.screenWidthDp >= 600) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(1f, fill = false)) { SearchRow(search, { search = it }, enabled = any) }
-                                chips()
-                            } else Column {
-                                SearchRow(search, { search = it }, enabled = any)
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
+                            // One line where the search field keeps a useful width beside the filters, else two.
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f, fill = false).widthIn(min = 320.dp)) { SearchRow(search, { search = it }, enabled = any) }
+                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, enabled = any, label = { Text(f.label) }, modifier = Modifier.heightIn(min = 48.dp)) }
+                                }
                             }
                         }
                     }
@@ -253,13 +250,19 @@ fun StorePage(
 internal fun StoreRow(brand: StoreBrand, title: String, state: String, bar: Boolean = false, progress: Float? = null, actions: @Composable RowScope.() -> Unit) =
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column {
-            Row(Modifier.heightIn(min = 56.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(painterResource(brand.icon), contentDescription = null, modifier = Modifier.size(24.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall)
-                    Text(state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // The actions go below the text where a word of it would not fit beside them.
+            FlowRow(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 12.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.Center, itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(painterResource(brand.icon), contentDescription = null, modifier = Modifier.size(24.dp))
+                    Column {
+                        Text(title, style = MaterialTheme.typography.titleSmall)
+                        Text(state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                actions()
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
             }
             if (bar) { if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
