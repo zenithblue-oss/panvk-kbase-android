@@ -113,6 +113,7 @@ fun GameMenu(
     fun reload() {
         // Key / mouse bindings take effect on the next pad update; nothing is held (menu released it).
         if (id != null) ControllerInput.config = ControllerConfig.resolve(ctx, id, GameSession.exePath)
+        ControllerSlots.reloadConfigs() // a player can use the config that was edited
         ControllerInput.layout = TouchLayouts.resolve(ctx, id)
         onControlsChanged(); rev++
     }
@@ -263,7 +264,11 @@ private fun ControlsPage(
         OverlayFields { if (TouchLayouts.padRef(ctx) != pad) reload() else onControlsChanged() } // the automatic pad depends on the size
     }
     SettingsCard {
-        InfoRow("Gamepad", remember { GamepadBridge.physicalName() } ?: "none connected")
+        MenuTitle("Players")
+        repeat(PLAYERS) { s ->
+            val slot = ControllerSlots.slot(s)
+            InfoRow("Player ${s + 1}", slot.owner?.name ?: "Empty", if (slot.owner != null && !slot.connected) "Not connected" else "")
+        }
         if (id == null) return@SettingsCard Hint("Add this exe as a game to set its controller config.")
         val ref = remember(rev) { ControllerLibrary.assignment(ctx, id) }
         val options = remember(rev) {
@@ -310,7 +315,7 @@ private fun SessionPage(game: Shortcut?) {
         remember { ContainerManager.lastComponents }.forEach { (type, version) -> if (version != "none") InfoRow(type, versionLabel(version)) }
     }
     Box(Modifier.focusOutline(RoundedCornerShape(24.dp))) {
-        FolderCard("Session logs", listOf("Of the runs before. The logs of this one come when the game ends."), Icons.Rounded.History) { SessionLogsActivity.open(ctx) }
+        FolderCard("Session logs", listOf("Of the runs before." + if (PerfRecorder.gamingMode(ctx)) "" else " The logs of this one come when the game ends."), Icons.Rounded.History) { SessionLogsActivity.open(ctx) }
     }
 }
 

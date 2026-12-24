@@ -163,6 +163,8 @@ object ControllerSlots {
 
     private fun loadConfigs(ctx: Context) { for (s in 0 until PLAYERS) configs[s] = refs[s].ifEmpty { null }?.let { ControllerLibrary.load(ctx, it) } }
 
+    fun reloadConfigs() = synchronized(this) { app?.let(::loadConfigs) }
+
     /** A game starts: from now on no controller moves by itself. */
     fun begin(ctx: Context) {
         init(ctx)

@@ -340,7 +340,7 @@ fun RecordingSettings() = Group {
     val rctx = androidx.compose.ui.platform.LocalContext.current
     var rec by remember { mutableStateOf(PerfRecorder.enabled(rctx)) }
     var gaming by remember { mutableStateOf(PerfRecorder.gamingMode(rctx)) }
-    SwitchRow("Gaming mode", "Less logging during play. Turns off perf recording and session reports.", gaming, { gaming = it; PerfRecorder.setGamingMode(rctx, it) })
+    SwitchRow("Gaming mode", "Off: a log is kept and shown after each game. On: no logs page opens, there is less logging during play, and performance is not recorded.", gaming, { gaming = it; PerfRecorder.setGamingMode(rctx, it) })
     SwitchRow("Record performance", "FPS, frame times, CPU, RAM, GPU, temps per session (low overhead)", rec, { rec = it; PerfRecorder.setEnabled(rctx, it) }, enabled = !gaming)
 }
 
