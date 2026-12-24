@@ -1,0 +1,47 @@
+Subject: [PATCH] panvk: clamp a LOD query to the levels of the view on v6/v7
+
+The first component of OpImageQueryLod must be the level that is accessed, so
+it may not be larger than the last level of the view. The Bifrost lowering
+relies on the clamp of the hardware, which knows the range of the sampler
+only. With a sampler without a limit the query returned the unclamped level.
+v9 and later already clamp in the shader.
+
+Read the number of levels from the texture descriptor, as textureQueryLevels
+does, and clamp. The second component is unchanged.
+
+Our Direct3D 10 test scene (CalculateLevelOfDetail) got 9 instead of 6 on a
+Mali-G52 (v7).
+
+Tested GPU: Mali-G52 MC2 (v7). SHADER_LOD_10_1 of that scene passes, without
+this patch it fails. Not run on v6.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+--- a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
++++ b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+@@ -1289,6 +1289,24 @@
+       nir_def_replace(&tex->def, res);
+       return true;
+    }
++
++   /* The hardware clamps the first component of a LOD query to the range of
++    * the sampler only, not to the levels of the view.
++    */
++   if (tex->op == nir_texop_lod) {
++      int tex_src_idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
++      assert(tex_src_idx >= 0);
++      nir_deref_instr *deref = nir_src_as_deref(tex->src[tex_src_idx].src);
++      nir_def *levels = load_tex_levels(b, deref, tex->sampler_dim, ctx);
++      nir_def *max_lod = nir_u2f32(b, nir_iadd_imm(b, levels, -1));
++
++      b->cursor = nir_after_instr(&tex->instr);
++      nir_def *lod = nir_fmin(b, nir_channel(b, &tex->def, 0), max_lod);
++      nir_def *res = nir_vec2(b, lod, nir_channel(b, &tex->def, 1));
++      nir_def_rewrite_uses_after(&tex->def, res);
++      b->cursor = nir_before_instr(&tex->instr);
++      progress = true;
++   }
+ #endif
+ 
+ #if PAN_ARCH < 9
