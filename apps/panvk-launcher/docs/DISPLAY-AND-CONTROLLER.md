@@ -43,6 +43,7 @@ Not legal advice. `NOTICE.md` should get a Winlator LGPL-2.1 entry before a rele
 - A client's own pointer grab gets button presses, motion and releases through the grab. Upstream delivered presses only to listeners on the grab window, so core clicks were lost while Wine clipped the cursor.
 - Software present only (CPU copy). Performance claims in the test results are for that path.
 - FPS limit (`FramePacer`): the X server leaves the next picture of a game unread until it is due, and a `timerfd` wakes it at that time. Mesa has at most two frames on the way, so the game itself waits, for Vulkan (DXVK, vkd3d-proton) and for OpenGL (Zink). A change counts from the next frame on. DXVK's and vkd3d-proton's own limits are used only with Termux:X11.
+- In-game menu (`GameMenu`): the pages Quick, Display, Controls, Performance and Session. What it changes counts at once. The FPS limit, the touch layout and the controller config are stored for the game; the filled screen and MangoHud on or off count for the session. MangoHud reads its config file again when it changes.
 
 ## Controller
 

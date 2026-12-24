@@ -68,6 +68,11 @@ public class TouchpadView extends View {
         updateXform(w, h, xServer.screenInfo.width, xServer.screenInfo.height);
     }
 
+    /** panvk-launcher: after GLRenderer.setFullscreen(). */
+    public void updateXform() {
+        if (getWidth() > 0) updateXform(getWidth(), getHeight(), xServer.screenInfo.width, xServer.screenInfo.height);
+    }
+
     private void updateXform(int outerWidth, int outerHeight, int innerWidth, int innerHeight) {
         ViewTransformation viewTransformation = new ViewTransformation();
         viewTransformation.update(outerWidth, outerHeight, innerWidth, innerHeight);
@@ -77,7 +82,7 @@ public class TouchpadView extends View {
             XForm.makeTranslation(xform, -viewTransformation.viewOffsetX, -viewTransformation.viewOffsetY);
             XForm.scale(xform, invAspect, invAspect);
         }
-        else XForm.makeScale(xform, invAspect, invAspect);
+        else XForm.makeScale(xform, (float)innerWidth / outerWidth, (float)innerHeight / outerHeight);
     }
 
     private class Finger {

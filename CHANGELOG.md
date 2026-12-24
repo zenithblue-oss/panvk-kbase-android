@@ -11,7 +11,9 @@
   in Documents and AppData come along; the rest stays in a folder `old-N` of the container. PanPlay no longer deletes a used container.
 - **Bundled components:** FEX 2611.1 (was 2609.1), Box64 0.4.5-2 (was 0.4.5). DXVK stays at 3.1.1-5.
 - **Touch controls:** layouts can be edited, imported and exported, for all games and per game. Keyboard and mouse is the default.
-  The in-game menu is a panel beside the game, and game rumble can vibrate the phone.
+  Game rumble can vibrate the phone.
+- **In-game menu:** a new panel beside the game with the pages Quick, Display, Controls, Performance and Session. It shows the live FPS,
+  can show and hide MangoHud, and can fill the screen.
 - **Games page:** a search field, and a switch between grid and list. The app remembers the choice.
 - **Game page:** a tap on a game opens a page with Play and its statistics, such as the play time (counted from this version on). The
   settings of the game are on pages of their own and are saved at once.

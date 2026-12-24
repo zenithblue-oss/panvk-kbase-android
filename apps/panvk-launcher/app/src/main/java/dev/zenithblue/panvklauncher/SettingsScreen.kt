@@ -183,50 +183,50 @@ fun DisplaySettings(
     }
 }
 
+@Composable
+fun OverlaySettings() = Group { OverlayFields() }
+
+/** Look and feel of the touch controls, in the settings and in the in-game menu. [onChange]: after every change, also while a slider moves. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OverlaySettings() {
+internal fun OverlayFields(onChange: () -> Unit = {}) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var opacity by remember { mutableStateOf(OverlayPrefs.opacity(ctx)) }
     var size by remember { mutableStateOf(OverlayPrefs.size(ctx)) }
     var haptics by remember { mutableStateOf(OverlayPrefs.haptics(ctx)) }
     var rumble by remember { mutableStateOf(OverlayPrefs.gameRumble(ctx)) }
-    Group {
-        Column {
-            Row { Text("Opacity", Modifier.weight(1f)); Text("${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
-            androidx.compose.material3.Slider(
-                opacity, { opacity = it }, valueRange = 0.2f..1f,
-                onValueChangeFinished = { OverlayPrefs.setOpacity(ctx, opacity) },
-                modifier = Modifier.semantics { contentDescription = "Overlay opacity ${(opacity * 100).toInt()} percent" }
-            )
-        }
-        Column {
-            Row { Text("Button size", Modifier.weight(1f)); Text("${(size * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
-            androidx.compose.material3.Slider(
-                size, { size = it }, valueRange = OverlayPrefs.SIZE_MIN..OverlayPrefs.SIZE_MAX,
-                onValueChangeFinished = { OverlayPrefs.setSize(ctx, size) },
-                modifier = Modifier.semantics { contentDescription = "Overlay button size ${(size * 100).toInt()} percent" }
-            )
-            Text(
-                "Scales with screen size, so phones and tablets look alike. If controls would overlap at a size, the largest size that fits is used.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Text("Haptic feedback", style = MaterialTheme.typography.bodyLarge)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            val opts = listOf("off" to "Off", "light" to "Light", "strong" to "Strong")
-            opts.forEachIndexed { i, (v, label) ->
-                SegmentedButton(
-                    selected = haptics == v,
-                    onClick = { haptics = v; OverlayPrefs.setHaptics(ctx, v) },
-                    shape = SegmentedButtonDefaults.itemShape(i, opts.size),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) { Text(label) }
-            }
-        }
-        SwitchRow("Game vibration", "The phone vibrates when the game rumbles its Xbox pad. Off while a physical controller is connected.", rumble,
-            { rumble = it; OverlayPrefs.setGameRumble(ctx, it) })
+    Column {
+        Row { Text("Opacity", Modifier.weight(1f)); Text("${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
+        androidx.compose.material3.Slider(
+            opacity, { opacity = it; OverlayPrefs.setOpacity(ctx, it); onChange() }, valueRange = 0.2f..1f,
+            modifier = Modifier.semantics { contentDescription = "Overlay opacity ${(opacity * 100).toInt()} percent" }
+        )
     }
+    Column {
+        Row { Text("Button size", Modifier.weight(1f)); Text("${(size * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
+        androidx.compose.material3.Slider(
+            size, { size = it; OverlayPrefs.setSize(ctx, it); onChange() }, valueRange = OverlayPrefs.SIZE_MIN..OverlayPrefs.SIZE_MAX,
+            modifier = Modifier.semantics { contentDescription = "Overlay button size ${(size * 100).toInt()} percent" }
+        )
+        Text(
+            "Scales with screen size, so phones and tablets look alike. If controls would overlap at a size, the largest size that fits is used.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    Text("Haptic feedback", style = MaterialTheme.typography.bodyLarge)
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        val opts = listOf("off" to "Off", "light" to "Light", "strong" to "Strong")
+        opts.forEachIndexed { i, (v, label) ->
+            SegmentedButton(
+                selected = haptics == v,
+                onClick = { haptics = v; OverlayPrefs.setHaptics(ctx, v); onChange() },
+                shape = SegmentedButtonDefaults.itemShape(i, opts.size),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text(label) }
+        }
+    }
+    SwitchRow("Game vibration", "The phone vibrates when the game rumbles its Xbox pad. Off while a physical controller is connected.", rumble,
+        { rumble = it; OverlayPrefs.setGameRumble(ctx, it) })
 }
 
 @Composable
@@ -375,7 +375,7 @@ internal fun SettingsCard(content: @Composable androidx.compose.foundation.layou
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
+internal fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
     Row(
         modifier = Modifier
             .fillMaxWidth()

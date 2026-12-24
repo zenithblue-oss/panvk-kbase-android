@@ -45,7 +45,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
     private String forceFullscreenWMClass = null;
     private boolean fullscreen = false;
-    private boolean toggleFullscreen = false;
+    private volatile boolean wantFullscreen = false; // panvk-launcher: set, not toggled, so that two quick changes cannot miss each other
     private boolean viewportNeedsUpdate = true;
     private boolean cursorVisible = true;
     private boolean screenOffsetYRelativeToCursor = false;
@@ -99,9 +99,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onDrawFrame(GL10 gl) {
-        if (toggleFullscreen) {
+        if (fullscreen != wantFullscreen) {
             fullscreen = !fullscreen;
-            toggleFullscreen = false;
             viewportNeedsUpdate = true;
         }
 
@@ -309,8 +308,9 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             viewTransformation.viewOffsetY + " " + viewTransformation.viewWidth + "x" + viewTransformation.viewHeight;
     }
 
-    public void toggleFullscreen() {
-        toggleFullscreen = true;
+    /** The picture fills the surface and loses its shape. */
+    public void setFullscreen(boolean fullscreen) {
+        wantFullscreen = fullscreen;
         xServerView.requestRender();
     }
 
@@ -434,7 +434,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     public boolean isFullscreen() {
-        return fullscreen;
+        return wantFullscreen;
     }
 
     public float getMagnifierZoom() {
