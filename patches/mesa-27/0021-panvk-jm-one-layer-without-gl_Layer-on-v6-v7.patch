@@ -1,0 +1,73 @@
+Subject: [PATCH] panvk/jm: draw into layer 0 only without gl_Layer on v6/v7
+
+The hardware has no gl_Layer, so a layered draw is recorded once per layer and
+the shader moves the primitives of the other layers away. A draw whose shaders
+do not write gl_Layer has no such filter, but was recorded once per layer too.
+All layers got its primitives instead of layer 0 only, and stores of its
+fragment shader ran once per layer.
+
+vkd3d-proton opens a pass without render targets with the largest framebuffer
+and all layers, so rasterizer ordered views added up far too much there.
+
+Record such a draw once. Multiview is unchanged, and so are v9 and later.
+
+Found while looking for wrong rasterizer ordered views in D3D12 on a Mali-G72
+(v6) and a Mali-G52 (v7), see the patch before.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 4ff7793..eaca420 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -3231,6 +3231,24 @@ panvk_v7_select_alt_shaders(struct panvk_cmd_buffer *cmdbuf)
+ }
+ #endif
+ 
++/* Layers a draw without multiview is recorded for. The hardware has no
++ * gl_Layer, so a draw that writes it is repeated per layer. Without that write
++ * primitives go to layer 0 only. A VS or TES that writes gl_Layer compares it
++ * with the layer_id sysval, see lower_layer_writes().
++ */
++static uint32_t
++unview_layer_count(const struct panvk_cmd_buffer *cmdbuf,
++                   const struct panvk_shader_variant *vs)
++{
++   const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
++   const bool writes_layer =
++      shader_uses_sysval(vs, graphics, layer_id) ||
++      (gs && (panvk_shader_only_variant(gs)->gs.outputs_written &
++              VARYING_BIT_LAYER));
++
++   return writes_layer ? cmdbuf->state.gfx.render.layer_count : 1;
++}
++
+ static void
+ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+ {
+@@ -3297,9 +3315,8 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+ 
+    uint32_t view_mask = cmdbuf->state.gfx.render.view_mask;
+    assert(view_mask == 0 || util_bitcount(view_mask) <= batch->fb.layer_count);
+-   uint32_t enabled_layer_count = view_mask
+-                                     ? util_bitcount(view_mask)
+-                                     : cmdbuf->state.gfx.render.layer_count;
++   uint32_t enabled_layer_count =
++      view_mask ? util_bitcount(view_mask) : unview_layer_count(cmdbuf, vs);
+ 
+    /* The vertex shader of a tessellated draw runs once, the layers are the
+     * tess eval draw's.
+@@ -3410,9 +3427,8 @@ panvk_cmd_draw_indirect(struct panvk_cmd_buffer *cmdbuf,
+ 
+    uint32_t view_mask = cmdbuf->state.gfx.render.view_mask;
+    assert(view_mask == 0 || util_bitcount(view_mask) <= batch->fb.layer_count);
+-   uint32_t enabled_layer_count = view_mask
+-                                     ? util_bitcount(view_mask)
+-                                     : cmdbuf->state.gfx.render.layer_count;
++   uint32_t enabled_layer_count =
++      view_mask ? util_bitcount(view_mask) : unview_layer_count(cmdbuf, vs);
+ 
+    struct panvk_precomp_ctx precomp_ctx = panvk_per_arch(precomp_cs)(cmdbuf);
+    uint64_t index_min_max_res_ptr = 0;
