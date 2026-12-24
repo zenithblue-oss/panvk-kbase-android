@@ -1,0 +1,153 @@
+Subject: [PATCH] panvk: 32 vertex buffers and 32 vertex attributes
+
+D3D11 has 32 of each and DXVK binds that many without looking at the
+limits. With 16, vkCmdBindVertexBuffers2 wrote past vb.bufs[] into the index
+buffer, blend and rendering state (view mask, attachments), which drew
+nothing and lost the device on v9.
+
+The runtime, the dirty masks and the indirect draw kernels have room for 32
+already. On v6/v7 vertex buffers share the 512 entries of the attribute
+buffer table with the image table, so the image table shrinks from 240 to
+224 entries and maxPerStageDescriptorSampledImages from 176 to 160 there.
+Bindings past the limit are now ignored instead of written.
+
+All archs. A vertex shader's table takes 512 bytes more on v9 and later.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+index e5d139f..6cf79c3 100644
+--- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+@@ -32,7 +32,6 @@ struct panvk_sync_scope {
+    VkAccessFlags2 access;
+ };
+ 
+-#define MAX_VBS 16
+ #define MAX_RTS 8
+ #if PAN_ARCH >= 14
+ #define MAX_LAYERS_PER_TILER_DESC 256
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index f6f2a06..95a3552 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -30,7 +30,9 @@
+ #include "pan_fb.h"
+ #include "pan_props.h"
+ 
+-#define MAX_VBS 16
++#define MAX_VBS 32
++static_assert(MAX_VBS >= MESA_VK_MAX_VERTEX_BINDINGS,
++              "vb.bufs[] is indexed with the bindings of the runtime");
+ 
+ #if PAN_ARCH < 10
+ #define MAX_FRAMEBUFFER_DIMENSION (1 << 14)
+diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
+index 5ec11d3..27496e1 100644
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -26,6 +26,7 @@
+ 
+ #include "poly/nir/poly_nir.h"
+ 
++#include "vk_limits.h"
+ #include "vk_pipeline_layout.h"
+ 
+ #include "vk_shader.h"
+@@ -36,7 +37,9 @@ struct panvk_device;
+ VkResult panvk_per_arch(create_depth_bounds_fs)(struct panvk_device *dev);
+ 
+ #define MAX_RTS 8
+-#define MAX_VS_ATTRIBS 16
++#define MAX_VS_ATTRIBS 32
++static_assert(MAX_VS_ATTRIBS >= MESA_VK_MAX_VERTEX_ATTRIBUTES,
++              "tables are indexed with the attributes of the runtime");
+ 
+ #if PAN_ARCH < 9
+ 
+@@ -49,14 +52,14 @@ VkResult panvk_per_arch(create_depth_bounds_fs)(struct panvk_device *dev);
+  * not update-after-bind all live in the image attribute table, two
+  * ATTRIBUTE_BUFFER entries each, and the ATTRIBUTE "Buffer index" field is
+  * 9 bits wide (512 entries). A vertex shader puts its vertex buffers (up to
+- * 16, two entries each) first, so a stage has room for 240 image table
++ * 32, two entries each) first, so a stage has room for 224 image table
+  * entries. Uniform texel buffers count against the sampled image limit and
+  * storage texel buffers against the storage image limit, so their sum must
+- * stay within 240: 64 storage images (D3D11/D3D12 FL 11_1 UAV slots) and
+- * 176 sampled images (D3D has 128 SRV slots). Update-after-bind bindings
++ * stay within 224: 64 storage images (D3D11/D3D12 FL 11_1 UAV slots) and
++ * 160 sampled images (D3D has 128 SRV slots). Update-after-bind bindings
+  * are bindless (jm-v7 050) and do not use the table. */
+-#define MAX_PER_STAGE_IMG_TABLE_ENTRIES 240
+-#define MAX_PER_STAGE_SAMPLED_IMAGES 176
++#define MAX_PER_STAGE_IMG_TABLE_ENTRIES 224
++#define MAX_PER_STAGE_SAMPLED_IMAGES 160
+ #define MAX_PER_STAGE_SAMPLERS 128
+ #define MAX_PER_STAGE_UNIFORM_BUFFERS MAX_PER_SET_UNIFORM_BUFFERS
+ #define MAX_PER_STAGE_STORAGE_BUFFERS 64
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+index d1b2f18..b6bb269 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -1464,6 +1464,11 @@ panvk_per_arch(CmdBindVertexBuffers2)(VkCommandBuffer commandBuffer,
+ 
+    assert(firstBinding + bindingCount <= MAX_VBS);
+ 
++   /* DXVK does not look at maxVertexInputBindings: never write past bufs[]. */
++   if (firstBinding >= MAX_VBS)
++      return;
++   bindingCount = MIN2(bindingCount, MAX_VBS - firstBinding);
++
+    if (pStrides) {
+       vk_cmd_set_vertex_binding_strides(&cmdbuf->vk, firstBinding,
+                                         bindingCount, pStrides);
+diff --git a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+index cdc86b6..e2efb9d 100644
+--- a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
++++ b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+@@ -1960,7 +1960,7 @@ create_copy_table(nir_shader *nir, struct lower_desc_ctx *ctx)
+    switch (nir->info.stage) {
+    case MESA_SHADER_VERTEX:
+       /* Dummy sampler comes after the vertex attributes. */
+-      dummy_sampler_idx = 16;
++      dummy_sampler_idx = MAX_VS_ATTRIBS;
+       break;
+    case MESA_SHADER_TESS_CTRL:
+    case MESA_SHADER_TESS_EVAL:
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index b6c2fb8..9c19735 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -1060,7 +1060,7 @@ panvk_v9_prerast_sw_divisor_intr(nir_builder *b, nir_intrinsic_instr *intr,
+       return false;
+ 
+    b->cursor = nir_before_instr(&intr->instr);
+-   /* The handle is the attribute slot, driver set (table 0) index 0-15. */
++   /* The handle is the attribute slot, driver set (table 0) index 0-31. */
+    nir_def *slot = nir_iand_imm(b, intr->src[2].ssa, MAX_VS_ATTRIBS - 1);
+    nir_def *off = nir_iadd_imm(b, nir_imul_imm(b, slot, 4),
+                                PANVK_V9_PRERAST_DIVISORS_OFFSET);
+@@ -3972,9 +3972,8 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+        * opposite. Patch attribute_count accordingly, so
+        * pan_shader_prepare_rsd() does what we expect.
+        */
+-      uint32_t gen_attribs =
+-         (shader->info.attributes_read & VERT_BIT_GENERIC_ALL) >>
+-         VERT_ATTRIB_GENERIC0;
++      /* info.attributes_read has 32 bits, too few for 32 generic ones. */
++      uint32_t gen_attribs = nir->info.inputs_read >> VERT_ATTRIB_GENERIC0;
+ 
+       shader->info.attribute_count = util_last_bit(gen_attribs);
+ 
+@@ -5990,7 +5989,8 @@ panvk_compile_shader(struct panvk_device *dev,
+ #endif
+             nir_foreach_shader_in_variable(var, nir) {
+                assert(var->data.location >= VERT_ATTRIB_GENERIC0 &&
+-                      var->data.location <= VERT_ATTRIB_GENERIC15);
++                      var->data.location <
++                         VERT_ATTRIB_GENERIC0 + MAX_VS_ATTRIBS);
+                var->data.driver_location =
+                   var->data.location - VERT_ATTRIB_GENERIC0;
+             }
