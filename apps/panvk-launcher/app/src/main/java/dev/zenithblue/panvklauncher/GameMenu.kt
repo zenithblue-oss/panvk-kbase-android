@@ -2,15 +2,14 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInHorizontally
+import android.view.Gravity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
@@ -33,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -45,10 +45,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -56,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -120,7 +122,7 @@ fun GameMenu(
 
     if (editing && id != null) {
         GameControllerEditor(id, GameSession.name, GameSession.exePath) { editing = false; reload() }
-        if (askStop) StopGameDialog(GameSession.name, { onAskStop(false) }, onStop)
+        if (askStop) StopGameDialog(GameSession.name, { onAskStop(false) }, onStop, glass = true)
         return
     }
 
@@ -135,80 +137,84 @@ fun GameMenu(
     var page by remember { mutableStateOf(MenuPage.QUICK) }
     val cs = MaterialTheme.colorScheme
 
+    val screen = LocalWindowInfo.current.containerSize
+    val wide = screen.width > screen.height
+
+    // The window is as large as the panel, because the system blurs what is behind the whole window. A tap beside it closes it.
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect { window?.setDimAmount(0.2f); window?.hideSystemBars() }
+        val density = LocalDensity.current
+        val width = with(density) { min(480.dp, screen.width.toDp() - 16.dp) }
+        SideEffect {
+            window?.attributes = window.attributes.apply {
+                with(density) {
+                    gravity = if (wide) Gravity.CENTER_VERTICAL or Gravity.RIGHT else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    this@apply.width = width.roundToPx()
+                    height = min(560.dp, screen.height.toDp() - 16.dp).roundToPx()
+                    x = if (wide) 8.dp.roundToPx() else 0
+                    y = if (wide) 0 else 8.dp.roundToPx()
+                }
+            }
+            window?.setDimAmount(0.2f); window?.hideSystemBars()
+        }
+        GlassWindow(24.dp)
         val first = remember { FocusRequester() }
         val tabs = remember { MenuPage.entries.map { FocusRequester() } }
         val inputMode = LocalInputModeManager.current
-        val shown = remember { MutableTransitionState(false).apply { targetState = true } }
         LaunchedEffect(Unit) {
             // Leave touch mode so the first button shows focus and the pad / D-pad drives the menu at once.
             inputMode.requestInputMode(InputMode.Keyboard)
             runCatching { first.requestFocus() }
         }
-        BoxWithConstraints(
-            Modifier
+        val narrow = width < 420.dp
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.Transparent, // the glass is the background of the window
+            contentColor = cs.onSurface,
+            modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures { onDismiss() } } // tap on the game = Resume
-                .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(8.dp)
+                .onPreviewKeyEvent {
+                    // B closes like Back (consume both edges so no BACK fallback fires twice).
+                    val turn = when (it.key) { Key.ButtonB -> 0; Key.ButtonL1 -> -1; Key.ButtonR1 -> 1; else -> return@onPreviewKeyEvent false }
+                    if (it.type == KeyEventType.KeyUp) {
+                        if (turn == 0) onDismiss()
+                        else {
+                            page = MenuPage.entries[(page.ordinal + turn).mod(MenuPage.entries.size)]
+                            tabs[page.ordinal].requestFocus() // the focused item may be on the page that goes
+                        }
+                    }
+                    true
+                }
         ) {
-            val wide = maxWidth > maxHeight
-            val narrow = maxWidth < 420.dp
-            AnimatedVisibility(
-                shown, Modifier.align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter),
-                enter = fadeIn(tween(150)) + slideInHorizontally(tween(150)) { it / 8 }
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = cs.surfaceContainer.copy(alpha = 0.92f),
-                    contentColor = cs.onSurface,
-                    modifier = Modifier
-                        .widthIn(max = 480.dp).fillMaxWidth()
-                        .heightIn(max = 560.dp).fillMaxHeight()
-                        .pointerInput(Unit) { detectTapGestures { } } // taps inside the panel never reach the scrim
-                        .onPreviewKeyEvent {
-                            // B closes like Back (consume both edges so no BACK fallback fires twice).
-                            val turn = when (it.key) { Key.ButtonB -> 0; Key.ButtonL1 -> -1; Key.ButtonR1 -> 1; else -> return@onPreviewKeyEvent false }
-                            if (it.type == KeyEventType.KeyUp) {
-                                if (turn == 0) onDismiss()
-                                else {
-                                    page = MenuPage.entries[(page.ordinal + turn).mod(MenuPage.entries.size)]
-                                    tabs[page.ordinal].requestFocus() // the focused item may be on the page that goes
-                                }
-                            }
-                            true
-                        }
-                ) {
-                    Column {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (game != null) GameIcon(game, size = 40)
-                            Column(Modifier.weight(1f)) {
-                                Text(GameSession.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    listOfNotNull(perf?.let { "${it.first.avgFps.roundToInt()} FPS" }, if (fps > 0) "limit $fps" else null).joinToString("  ·  "),
-                                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            HeadButton(Icons.Rounded.PlayArrow, "Resume", narrow, cs.primaryContainer, cs.onPrimaryContainer, Modifier.focusRequester(first), onClick = onDismiss)
-                            HeadButton(Icons.Rounded.Stop, "Stop", narrow, cs.errorContainer, cs.onErrorContainer, desc = "Stop game") { onAskStop(true) }
-                        }
-                        HorizontalDivider(color = cs.outlineVariant)
-                        Row(Modifier.weight(1f)) {
-                            Column(Modifier.width(84.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(4.dp).selectableGroup()) {
-                                MenuPage.entries.forEach { p -> PageTab(p, p == page, Modifier.focusRequester(tabs[p.ordinal])) { page = p } }
-                            }
-                            VerticalDivider(color = cs.outlineVariant)
-                            key(page) { // each page starts at its top
-                                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    when (page) {
-                                        MenuPage.QUICK -> QuickPage(id, hidden, onHide, onEditLayout, onKeyboard) { FpsLimit(fps, stored, false, ::setFps) }
-                                        MenuPage.DISPLAY -> DisplayPage(onStretch) { FpsLimit(fps, stored, true, ::setFps) }
-                                        MenuPage.CONTROLS -> ControlsPage(id, rev, hidden, onHide, onEditLayout, onControlsChanged, ::reload) { editing = true }
-                                        MenuPage.PERFORMANCE -> PerformancePage(id, game, perf)
-                                        MenuPage.SESSION -> SessionPage(game)
-                                    }
+            Column(Modifier.windowInsetsPadding(WindowInsets.displayCutout)) {
+                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (game != null) GameIcon(game, size = 40)
+                    Column(Modifier.weight(1f)) {
+                        Text(GameSession.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(perf?.let { "${it.first.avgFps.roundToInt()} FPS" }, if (fps > 0) "limit $fps" else null).joinToString("  ·  "),
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    HeadButton(Icons.Rounded.PlayArrow, "Resume", narrow, cs.primaryContainer, cs.onPrimaryContainer, Modifier.focusRequester(first), onClick = onDismiss)
+                    HeadButton(Icons.Rounded.Stop, "Stop", narrow, cs.errorContainer, cs.onErrorContainer, desc = "Stop game") { onAskStop(true) }
+                }
+                HorizontalDivider(color = cs.outlineVariant)
+                Row(Modifier.weight(1f)) {
+                    Column(Modifier.width(84.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(4.dp).selectableGroup()) {
+                        MenuPage.entries.forEach { p -> PageTab(p, p == page, Modifier.focusRequester(tabs[p.ordinal])) { page = p } }
+                    }
+                    VerticalDivider(color = cs.outlineVariant)
+                    // The glass shows through the cards too.
+                    MaterialTheme(cs.copy(surfaceContainerLow = cs.surfaceContainerLow.copy(alpha = 0.5f))) {
+                        key(page) { // each page starts at its top
+                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                when (page) {
+                                    MenuPage.QUICK -> QuickPage(id, hidden, onHide, onEditLayout, onKeyboard) { FpsLimit(fps, stored, ::setFps) }
+                                    MenuPage.DISPLAY -> DisplayPage(onStretch) { FpsLimit(fps, stored, ::setFps) }
+                                    MenuPage.CONTROLS -> ControlsPage(id, rev, hidden, onHide, onEditLayout, onControlsChanged, ::reload) { editing = true }
+                                    MenuPage.PERFORMANCE -> PerformancePage(id, game, perf)
+                                    MenuPage.SESSION -> SessionPage(game)
                                 }
                             }
                         }
@@ -216,7 +222,7 @@ fun GameMenu(
                 }
             }
         }
-        if (askStop) StopGameDialog(GameSession.name, { onAskStop(false) }, onStop)
+        if (askStop) StopGameDialog(GameSession.name, { onAskStop(false) }, onStop, glass = true)
     }
 }
 
@@ -230,14 +236,14 @@ private fun QuickPage(id: String?, hidden: Boolean, onHide: (Boolean) -> Unit, o
         Tile(Icons.Rounded.Keyboard, "Keyboard", "show", false, "Show keyboard", onKeyboard)
         Tile(Icons.Rounded.Edit, "Layout", "edit", false, "Edit touch layout", onEditLayout)
     }
-    SettingsCard { MangoHudSwitch(id, level = false) }
+    MenuCard { FpsOverlaySwitch(); MangoHudSwitch(id, level = false) }
 }
 
 @Composable
 private fun DisplayPage(onStretch: (Boolean) -> Unit, fpsLimit: @Composable () -> Unit) {
     fpsLimit()
     var stretch by remember { mutableStateOf(Stretch.on) }
-    SettingsCard {
+    MenuCard {
         SwitchRow("Fill the screen", "Stretches the picture to the edges, for this session. Off keeps its shape.", stretch, { stretch = it; onStretch(it) })
         BuiltinXServer.xServer?.screenInfo?.let { InfoRow("Resolution", "${it.width}x${it.height}") }
         InfoRow("Screen", "${screenRate()} Hz")
@@ -249,7 +255,7 @@ private fun ControlsPage(
     id: String?, rev: Int, hidden: Boolean, onHide: (Boolean) -> Unit, onEditLayout: () -> Unit, onControlsChanged: () -> Unit, reload: () -> Unit, onEditConfig: () -> Unit
 ) {
     val ctx = LocalContext.current
-    SettingsCard {
+    MenuCard {
         SwitchRow("Touch controls", "A tap with four fingers does the same", !hidden, { onHide(!it) })
         MenuTitle(if (id != null) "Layout" else "Layout for all games")
         val current = remember(rev) { TouchLayouts.assignment(ctx, id) }
@@ -259,17 +265,17 @@ private fun ControlsPage(
         if (remember(rev) { padMissing() }) Text(PAD_RESTART, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         MenuButton("Edit layout", onEditLayout)
     }
-    SettingsCard {
+    MenuCard {
         val pad = remember(rev) { TouchLayouts.padRef(ctx) }
         OverlayFields { if (TouchLayouts.padRef(ctx) != pad) reload() else onControlsChanged() } // the automatic pad depends on the size
     }
-    SettingsCard {
+    MenuCard {
         MenuTitle("Players")
         repeat(PLAYERS) { s ->
             val slot = ControllerSlots.slot(s)
             InfoRow("Player ${s + 1}", slot.owner?.name ?: "Empty", if (slot.owner != null && !slot.connected) "Not connected" else "")
         }
-        if (id == null) return@SettingsCard Hint("Add this exe as a game to set its controller config.")
+        if (id == null) return@MenuCard Hint("Add this exe as a game to set its controller config.")
         val ref = remember(rev) { ControllerLibrary.assignment(ctx, id) }
         val options = remember(rev) {
             buildList {
@@ -292,14 +298,14 @@ private fun PerformancePage(id: String?, game: Shortcut?, perf: Pair<PerfMath.Fr
         Stat("1% low", perf?.second?.low1?.roundToInt()?.toString())
         Stat("Frame, ms", perf?.first?.p50Ms?.let { "%.1f".format(it) })
     }
-    SettingsCard {
+    MenuCard {
         MangoHudSwitch(id, level = true)
         InfoRow(
             "DXVK HUD", remember { DxvkHud.resolve(ctx, game?.env?.get("DXVK_HUD")) } ?: "off",
             "DXVK reads it when the game starts. Change it " + if (game != null && !BuiltinTests.isBuiltin(game)) "on the page of the game." else "in Settings, Graphics."
         )
     }
-    SettingsCard { sessionLines(game).filter { !it.startsWith("Container") }.forEach { SessionRow(it) } }
+    MenuCard { sessionLines(game).filter { !it.startsWith("Container") }.forEach { SessionRow(it) } }
 }
 
 @Composable
@@ -308,7 +314,7 @@ private fun SessionPage(game: Shortcut?) {
     val time by produceState(runningTime(System.currentTimeMillis() - GameSession.startedAt)) {
         while (true) { delay(1000); value = runningTime(System.currentTimeMillis() - GameSession.startedAt) }
     }
-    SettingsCard {
+    MenuCard {
         InfoRow("Running for", time)
         InfoRow("Program", GameSession.exePath.substringAfterLast('/'))
         sessionLines(game).filter { it.startsWith("Graphics driver") }.forEach { SessionRow(it) }
@@ -343,16 +349,20 @@ private fun screenRate(): Int {
 }
 
 /** [onFps]: the value, and whether to store it: not while the slider still moves. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FpsLimit(fps: Int, stored: Boolean, slider: Boolean, onFps: (Int, Boolean) -> Unit) = SettingsCard {
+private fun FpsLimit(fps: Int, stored: Boolean, onFps: (Int, Boolean) -> Unit) = MenuCard {
     val rate = screenRate()
-    MenuTitle("FPS limit")
     val steps = fpsSteps(rate)
-    FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Chip("Off", fps == 0) { onFps(0, true) }
-        steps.forEach { n -> Chip("$n", fps == n) { onFps(n, true) } }
-        if (fps > 0 && fps !in steps) Chip("$fps", true) {}
+    val custom = fps > 0 && fps !in steps
+    var slider by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { MenuTitle("FPS limit") }
+        Hint((if (fps > 0) "$fps FPS" else "Off") + if (stored) ", saved for this game" else ", for this session")
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallChip("Off", fps == 0) { onFps(0, true) }
+        steps.forEach { n -> SmallChip("$n", fps == n) { onFps(n, true) } }
+        SmallChip(if (custom) "$fps" else "…", custom, "Other FPS limit") { slider = !slider }
     }
     if (slider) {
         val max = maxOf(rate, 60).toFloat()
@@ -362,7 +372,17 @@ private fun FpsLimit(fps: Int, stored: Boolean, slider: Boolean, onFps: (Int, Bo
             modifier = Modifier.focusOutline().semantics { contentDescription = "FPS limit, any value" }
         )
     }
-    Hint("Works at once. " + if (stored) "Saved for this game." else "For this session only.")
+}
+
+@Composable
+private fun FpsOverlaySwitch() {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(FpsOverlayPrefs.on(ctx)) }
+    var corner by remember { mutableStateOf(FpsOverlayPrefs.corner(ctx)) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f)) { SwitchRow("FPS overlay", "One small line, in every game", on, { on = it; FpsOverlayPrefs.setOn(ctx, it) }) }
+        if (on) SmallChip(corner.label, false, "Corner: ${corner.label}. Move to the next corner", Role.Button) { corner = corner.next; FpsOverlayPrefs.setCorner(ctx, corner) }
+    }
 }
 
 /** On and off are for the running session; the button for the next start changes the setting itself. */
@@ -371,7 +391,7 @@ private fun MangoHudSwitch(id: String?, level: Boolean) {
     val ctx = LocalContext.current
     val live = MangoHudSettings.live
     if (live != null) {
-        SwitchRow("MangoHud", "For this session. The setting of the game stays.", live.shown, { live.set(shown = it) })
+        SwitchRow("MangoHud", "More details, for this session", live.shown, { live.set(shown = it) })
         if (level && live.shown) Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip("My settings", !live.fpsOnly) { live.set(fpsOnly = false) }
             Chip("FPS only", live.fpsOnly) { live.set(fpsOnly = true) }
@@ -381,7 +401,7 @@ private fun MangoHudSwitch(id: String?, level: Boolean) {
     var next by remember { mutableStateOf(mangoHudOn(ctx, id)) }
     MenuTitle("MangoHud")
     if (remember { ContentManager.current(ctx, MangoHudSettings.TYPE) } == null) return Hint("Not installed. Install it in Settings, Components.")
-    Hint(if (next) "On from the next start of the game." else "Was off when the game started, and can only be loaded then.")
+    Hint("More details than the FPS overlay. " + if (next) "On from the next start of the game." else "Can only be loaded when the game starts.")
     if (!next) MenuButton(if (id != null) "Turn on for this game, from the next start" else "Turn on for all games, from the next start") {
         MangoHudSettings.save(ctx, id, MangoHudSettings.effective(ctx, id).copy(enabled = true))
         next = true
@@ -389,6 +409,13 @@ private fun MangoHudSwitch(id: String?, level: Boolean) {
 }
 
 private fun mangoHudOn(ctx: Context, id: String?) = MangoHudSettings.effective(ctx, id).enabled
+
+/** [SettingsCard] with less space, for the low screen of a phone in landscape. */
+@Composable
+private fun MenuCard(content: @Composable ColumnScope.() -> Unit) =
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+    }
 
 @Composable
 private fun MenuTitle(text: String) = Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
@@ -436,10 +463,15 @@ private fun RowScope.Tile(icon: ImageVector, label: String, state: String, on: B
         onClick, Modifier.weight(1f).focusOutline(RoundedCornerShape(16.dp)).semantics { contentDescription = desc }, shape = RoundedCornerShape(16.dp),
         color = if (on) cs.secondaryContainer else cs.surfaceContainerHighest, contentColor = if (on) cs.onSecondaryContainer else cs.onSurface
     ) {
-        Column(Modifier.padding(vertical = 8.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, contentDescription = null)
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(state, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Row(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+        ) {
+            Icon(icon, contentDescription = null, Modifier.size(20.dp))
+            Column {
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(state, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
         }
     }
 }
@@ -462,6 +494,20 @@ private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
         color = if (selected) cs.primaryContainer else cs.surfaceContainerHighest, contentColor = if (selected) cs.onPrimaryContainer else cs.onSurface
     ) {
         Box(Modifier.defaultMinSize(48.dp, 48.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+    }
+}
+
+/** Looks 32 dp high, but a finger has 48 dp. */
+@Composable
+private fun SmallChip(text: String, selected: Boolean, desc: String = text, kind: Role = Role.RadioButton, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    val tap = if (kind == Role.RadioButton) Modifier.selectable(selected, role = kind, onClick = onClick) else Modifier.clickable(role = kind, onClick = onClick)
+    Box(Modifier.focusOutline(shape).clip(shape).then(tap).heightIn(min = 48.dp).semantics { contentDescription = desc }, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.background(if (selected) cs.primaryContainer else cs.surfaceContainerHighest, shape).defaultMinSize(38.dp, 32.dp).padding(horizontal = 7.dp),
+            contentAlignment = Alignment.Center
+        ) { Text(text, style = MaterialTheme.typography.labelLarge, color = if (selected) cs.onPrimaryContainer else cs.onSurface, maxLines = 1) }
     }
 }
 

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -28,16 +30,20 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import java.util.function.Consumer
 
 /** The height of the bar that lies over the content of a [GlassPage]. A list has it as space above its first item. */
 val LocalBarHeight = compositionLocalOf { 0.dp }
@@ -47,6 +53,8 @@ internal const val GLASS_TINT = 0.75f
 private val BLUR = Build.VERSION.SDK_INT >= 31
 /** The blur is drawn at a quarter of the size: much cheaper, and not visible after a blur. */
 private const val SMALL = 4f
+/** Radius of the blur, in the bar and behind a window. */
+private val RADIUS = 24.dp
 
 /** Page whose content scrolls below its top bar, which shows it blurred. Before Android 12, which cannot blur, the bar is nearly opaque. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -63,7 +71,7 @@ fun GlassPage(bar: @Composable ColumnScope.() -> Unit, fab: @Composable () -> Un
                 Modifier.fillMaxWidth().pointerInput(Unit) {} // no touch goes through to the content
                     .drawBehind {
                         if (BLUR) {
-                            val radius = 24.dp.toPx()
+                            val radius = RADIUS.toPx()
                             blurred.renderEffect = BlurEffect(radius / SMALL, radius / SMALL, TileMode.Clamp)
                             // Higher than the bar, so that its lower edge also gets the colors from below it.
                             blurred.record(size = IntSize((size.width / SMALL).toInt() + 1, ((size.height + 2 * radius) / SMALL).toInt())) {
@@ -120,6 +128,40 @@ fun ComponentActivity.EdgeToEdge() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun glassBarColors() = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent)
+
+/** Tint of a [GlassWindow]: without blur, the background must hide more. */
+internal fun windowTint(blur: Boolean) = if (blur) GLASS_TINT else 0.92f
+
+/** Whether the system blurs behind windows now: not on every phone, and not while the battery saver is on. */
+@Composable
+private fun windowBlur(): Boolean {
+    if (!BLUR) return false
+    val wm = LocalContext.current.getSystemService(WindowManager::class.java)
+    return produceState(wm.isCrossWindowBlurEnabled) {
+        val listener = Consumer<Boolean> { value = it }
+        wm.addCrossWindowBlurEnabledListener(listener)
+        awaitDispose { wm.removeCrossWindowBlurEnabledListener(listener) }
+    }.value
+}
+
+/**
+ * Called in a dialog: its window gets the glass of a [GlassPage] as background, with round corners. The system draws the blur, so
+ * it also works over a game. The window must be as large as the panel, and the theme of its context translucent.
+ */
+@Composable
+fun GlassWindow(corner: Dp) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    val density = LocalDensity.current
+    val blur = windowBlur()
+    val color = MaterialTheme.colorScheme.surface.copy(alpha = windowTint(blur)).toArgb()
+    DisposableEffect(window, blur, color, corner) {
+        with(density) {
+            window.setBackgroundDrawable(GradientDrawable().apply { setColor(color); cornerRadius = corner.toPx() })
+            if (BLUR) window.setBackgroundBlurRadius(if (blur) RADIUS.roundToPx() else 0)
+        }
+        onDispose {}
+    }
+}
 
 /** Dialog that fills the screen, also behind the bars of the system. */
 @Composable

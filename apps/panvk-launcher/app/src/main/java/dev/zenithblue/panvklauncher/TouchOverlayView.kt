@@ -77,6 +77,8 @@ class TouchOverlayView(context: Context) : View(context), TouchEngine.Host {
     var hidden: Boolean
         get() = engine.hidden
         set(v) { engine.hidden = v; invalidate() }
+    /** Where the controls are now, px. */
+    val shownBoxes get() = if (hidden) emptyList() else engine.lives.map { it.box }
 
     init { loadPrefs() }
 
