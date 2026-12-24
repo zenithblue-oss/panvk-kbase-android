@@ -142,6 +142,8 @@ from the APK that failed in more than the DLL, `rov` had failed only once, and n
 4. 0014 on v10 and v12 to v14, 0015 on v6, v7, v10 and v12 to v14.
 5. D3D11 against v26.3.1 in more than one scene. The cube is faster now (257.8 against 207.9 fps, two reference passes), an older
    note says 0.78x without its conditions.
+6. fl12-3d 12_1 on v11 is about 4 % slower than at 08:11 on 2026-12-24, with `85a9d4f4` too: the APK or the state of the phone.
+7. A real game with the final driver of 1.4.0, `606a8c03` (`git-200662244a`). It is `85a9d4f4` with another name and just as fast.
 
 ### G57 (v9), done on 2026-12-24 with `drv-all-0015.so`
 

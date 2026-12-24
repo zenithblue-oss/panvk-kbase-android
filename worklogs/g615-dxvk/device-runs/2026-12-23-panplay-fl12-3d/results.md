@@ -237,6 +237,30 @@ measured per pass. Five pairs, the order changes from pair to pair. All passes a
 
 Log: `v11-1.4.0-d3d11.txt`.
 
+## Final driver of 1.4.0: `606a8c03`
+
+`Mesa 27.0.0-devel (git-200662244a)`, sha256 `606a8c03`. The source differs from `85a9d4f4` only in the driver name.
+
+Speed of `fl12_1` on the Mali-G615, 2026-12-24, 09:46 to 09:52, one APK, drivers in turn, after one warm-up pass each, 12 s per pass:
+
+| Driver | Passes | fps | 1 % low | GPU time |
+|---|---|---|---|---|
+| `606a8c03` | 3 | 99.9 (99.5 to 100.6) | 43.5 | 9.03 ms |
+| `85a9d4f4` | 3 | 98.4 (97.2 to 99.9) | 41.8 | 9.16 ms |
+
+- The drivers are equal within the spread. `PANVK_SPARSE_SHADOW=1` with an empty `PANVK_DEBUG` changes nothing (99.5 fps), and 25 s
+  instead of 12 s changes little (100.2 against 101.4 fps, two passes each).
+- All 16 passes of the run pass, each with `rov` 0 of 65536 pixels wrong.
+- At 08:11 `85a9d4f4` had 102.8 fps on average, so it is about 4 % slower now too. The cause is open: the APK or the state of the phone.
+
+Log: `v11-606a8c03-speed.txt`.
+
+Reported by the PanProbe session, logs not read by us: test copies of PanPlay and PanProbe 1.4.0 with three display buffers, one run
+each. On v11 `fl12_1`, `fl12_0` and the D3D11 cube pass, `fl12_0_exec` 60 of 60, `fl12_1_exec` 46 of 46. On v9 the same tests
+pass, `fl12_1` with 17.1 fps and `fl12_0` with 21.6 fps.
+
+Limits: no real game has run with this driver yet. The other archs have only run older builds, with direct tests.
+
 ## v9: Bindless Sponza
 
 Downloaded, run and deleted with the buttons in PanPlay, with driver `7552a352`. The download took 103 s with unpacking, and the
@@ -275,3 +299,5 @@ The highest created level is 12_1. The same list is on the screen (`v9-fl12_2-1.
 
 - The cause of the old failures of `fl12_0` and `fl12_1`: probably old CPU cache lines, not proven. All runs with 1.4.0 pass.
 - D3D9 speed of `85a9d4f4` against `b5401628`.
+- `fl12_1` on v11 is about 4 % slower than at 08:11 on 2026-12-24, with both drivers.
+- A real game with `606a8c03`.
