@@ -1,0 +1,190 @@
+From fa62128fb9d559479d9c31dde69e6abb02e9aa5c Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 01:25:27 +0200
+Subject: [PATCH] panvk: use native hardware BC formats when reported by
+ texture_features
+
+Some Valhall kbase GPUs (e.g. Mali-G610 MC4, 0xa8670000,
+texture_features[0] 0xc1fe039e) implement BC1-BC3 natively in hardware
+(bits 7-9, mask 0x380) while leaving BC4-BC7 clear. Previously,
+panvk_bc_emul_enabled() treated BC emulation as all-or-nothing, so
+BC1-BC3 were transcoded to ETC2 despite native hardware support.
+
+Add panvk_bc_format_emulated() to check per-format hardware support via
+pan_query_compressed_formats() (with PANVK_BC_NATIVE=0 opt-out for A/B
+testing) and switch format feature reporting, optimal_only /
+linearTilingFeatures, image creation (image->bc_emul), and the
+cmd_copy_image() BC block-count guard to use it. Native BC1-BC3 now
+expose linearTilingFeatures matching native ETC2/ASTC while emulated
+BC4-BC7 keep linearTilingFeatures == 0 and optimal-only restrictions.
+Log the active native BC mask at kbase init ("native BC 0x380").
+
+Verified on Mali-G610 MC4 (v10, CSF uAPI 1.18):
+- bc-perf (2048x2048 full mip chain, A-B-B-A thermal mean,
+  PANVK_BC_NATIVE=0 vs 1):
+  - BC1_RGB_UNORM:  upload_gpu 5.758 -> 0.761 ms (7.57x), wall 5.10x
+  - BC1_RGBA_SRGB:  upload_gpu 3.159 -> 1.340 ms (2.36x), wall 2.17x
+  - BC2_UNORM:      upload_gpu 5.251 -> 0.967 ms (5.43x), wall 4.94x
+  - BC3_UNORM:      upload_gpu 3.688 -> 1.877 ms (1.96x), wall 1.84x
+  - BC3_SRGB:       upload_gpu 3.796 -> 2.831 ms (1.34x), wall 1.27x
+  - BC4/BC7/ETC2:   unchanged within noise (0.82x-1.15x, HWM 149.2->146.9 MiB)
+  - Note: on low/mid OPP, native BC3_UNORM/BC3_SRGB hit the ~2.8 ms raw
+    REF_ETC2_RGBA8 copy-rate floor (2.828/2.947 ms mean).
+- bc_decode (PANVK_BC_RAW=lazy and store, PANVK_BC_MODE=lowmem and exact):
+  BC_DEVICE_FAILS=0 across all 16 BC formats.
+- bc_verify.py (PANVK_BC_NATIVE=0 vs 1): all 8 BC1-BC3 formats PASS,
+  maxerr drops from 58-147 LSB to 1.000-1.269 LSB (+28 to +37 dB PSNR);
+  exact mode passes 15/16 at default tolerances (BC6H_UFLOAT 0.01319 <=
+  0.0157 B10G11R11 path, identical to emulated).
+- Native tiling test: OPT512 (INTERLEAVED_64K + tile-boundary subupdate
+  at 252,124 16x16) and LIN64 (VK_IMAGE_TILING_LINEAR) pass all 8 BC1-BC3
+  formats (maxerr 0.714 UNORM / 0.849 SRGB).
+- vk_opaque_fd_test: 8/8 PASS, 0 GPU faults.
+- UE5 real-game run (PANVK_DEBUG=bc_timing, ENABLE_BCN_COMPUTE=0):
+  0 BC1-BC3 emulation ops, only BC5 (1172), BC7 (633), BC6H (7) emulated
+  (204.8 ms total), 0 crashes, 0 GPU faults.
+---
+ src/panfrost/vulkan/panvk_image.c           |  3 +-
+ src/panfrost/vulkan/panvk_physical_device.c | 49 ++++++++++++++++++---
+ src/panfrost/vulkan/panvk_physical_device.h |  2 +
+ src/panfrost/vulkan/panvk_vX_cmd_meta.c     |  2 +-
+ 4 files changed, 47 insertions(+), 9 deletions(-)
+
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index 305a11b9..ee54d372 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -976,8 +976,7 @@ panvk_image_init(struct panvk_image *image,
+    image->plane_count = get_plane_count(image);
+    struct panvk_physical_device *phys_dev =
+       to_panvk_physical_device(image->vk.base.device->physical);
+-   image->bc_emul = panvk_format_is_bc(image->vk.format) &&
+-                    panvk_bc_emul_enabled(phys_dev);
++   image->bc_emul = panvk_bc_format_emulated(phys_dev, image->vk.format);
+    /* Fragment decode needs layered rendering with gl_Layer in the FS
+     * (geometryShader, v10+) and 2D layers; 3D images stay on compute. */
+    image->bc_gfx = image->bc_emul &&
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 06c661e7..6ff59368 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -1366,6 +1366,8 @@ fail:
+    return result;
+ }
+ 
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_bc_native, "PANVK_BC_NATIVE", true)
++
+ #if defined(HAVE_PAN_KMOD_KBASE)
+ VkResult
+ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
+@@ -1433,9 +1435,24 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
+    device->formats.all = pan_format_table(arch);
+    device->formats.blendable = pan_blendable_format_table(arch);
+ 
+-   mesa_logi("panvk: BC emulation %s%s (native compressed mask %#x)",
+-             panvk_bc_emul_enabled(device) ? "on" : "off", panvk_bc_lowmem_enabled(device) ? ", lowmem" : "",
+-             pan_query_compressed_formats(&device->kmod.dev->props));
++   const uint32_t compr_mask =
++      pan_query_compressed_formats(&device->kmod.dev->props);
++   const uint32_t native_bc_mask =
++      (panvk_bc_emul_enabled(device) && debug_get_option_panvk_bc_native())
++         ? (compr_mask & 0x1ff80u)
++         : 0;
++   if (native_bc_mask) {
++      mesa_logi("panvk: BC emulation %s%s, native BC %#x "
++                "(native compressed mask %#x)",
++                panvk_bc_emul_enabled(device) ? "on" : "off",
++                panvk_bc_lowmem_enabled(device) ? ", lowmem" : "",
++                native_bc_mask, compr_mask);
++   } else {
++      mesa_logi("panvk: BC emulation %s%s (native compressed mask %#x)",
++                panvk_bc_emul_enabled(device) ? "on" : "off",
++                panvk_bc_lowmem_enabled(device) ? ", lowmem" : "",
++                compr_mask);
++   }
+ 
+    unsigned core_count =
+       pan_query_core_count(&device->kmod.dev->props);
+@@ -1993,6 +2010,26 @@ panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
+    return false;
+ }
+ 
++bool
++panvk_bc_format_emulated(const struct panvk_physical_device *physical_device,
++                         VkFormat format)
++{
++   if (!panvk_format_is_bc(format) || PANVK_DEBUG(NO_BC_EMUL))
++      return false;
++
++   if (debug_get_option_panvk_bc_native()) {
++      const enum pipe_format pfmt = vk_format_to_pipe_format(format);
++      const struct pan_format fmt = physical_device->formats.all[pfmt];
++      const uint32_t supported_compr_fmts =
++         pan_query_compressed_formats(&physical_device->kmod.dev->props);
++
++      if (fmt.hw && (BITFIELD_BIT(fmt.texfeat_bit) & supported_compr_fmts))
++         return false;
++   }
++
++   return panvk_bc_emul_enabled(physical_device);
++}
++
+ /* BC lowmem: on v10+ (CSF) with BC emulation and the fragment decode path
+  * (no PANVK_DEBUG=bc_compute/no_gs), when every ETC2/EAC format is native.
+  * On by default; PANVK_BC_MODE=exact keeps the exact decoded shadows. */
+@@ -2075,7 +2112,7 @@ get_image_plane_format_features(struct panvk_physical_device *physical_device,
+    unsigned arch = pan_arch(physical_device->kmod.dev->props.gpu_id);
+ 
+    /* Without emulation, BC formats take the native per-format path below. */
+-   if (panvk_format_is_bc(format) && panvk_bc_emul_enabled(physical_device)) {
++   if (panvk_bc_format_emulated(physical_device, format)) {
+       features = VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
+                  VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT |
+                  VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
+@@ -2344,7 +2381,7 @@ panvk_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice,
+    VkFormatFeatureFlags buffer_legacy =
+       vk_format_features2_to_features(buffer);
+ 
+-   const bool optimal_only = panvk_format_is_bc(format);
++   const bool optimal_only = panvk_bc_format_emulated(physical_device, format);
+ 
+    pFormatProperties->formatProperties = (VkFormatProperties){
+       .linearTilingFeatures = optimal_only ? 0 : tex_legacy,
+@@ -2596,7 +2633,7 @@ get_image_format_properties(struct panvk_physical_device *physical_device,
+       goto unsupported;
+    }
+ 
+-   if (panvk_format_is_bc(info->format) &&
++   if (panvk_bc_format_emulated(physical_device, info->format) &&
+        (info->tiling != VK_IMAGE_TILING_OPTIMAL ||
+         info->type == VK_IMAGE_TYPE_1D ||
+         (info->flags & (VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
+diff --git a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
+index fd102fab..2c388b85 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.h
++++ b/src/panfrost/vulkan/panvk_physical_device.h
+@@ -149,6 +149,8 @@ VkDeviceSize
+ panvk_get_max_buffer_size(const struct panvk_physical_device *device);
+ 
+ bool panvk_bc_emul_enabled(const struct panvk_physical_device *device);
++bool panvk_bc_format_emulated(const struct panvk_physical_device *device,
++                              VkFormat format);
+ 
+ /* BC lowmem (csf-v11/197): BC1-BC5 images keep an ETC2/EAC shadow instead
+  * of an exact decoded one, and BC images that can never be read back drop
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+index 0255f17e..9190a03e 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+@@ -2782,7 +2782,7 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
+     * written to the destination (unless it keeps none). */
+    /* A BC -> BC copy writes whole blocks of the copy extent. */
+    uint64_t blocks = 0;
+-   if (panvk_format_is_bc(bc_src->vk.format)) {
++   if (bc_dst->bc_emul && panvk_format_is_bc(bc_src->vk.format)) {
+       for (uint32_t i = 0; i < pCopyImageInfo->regionCount; i++)
+          blocks += bc_region_blocks(bc_dst,
+                                     &pCopyImageInfo->pRegions[i].dstSubresource,
+-- 
+2.56.1
+
