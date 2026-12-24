@@ -76,7 +76,9 @@ object SteamGames {
         return out.takeIf { depth == 0 && key == null }
     }
 
-    fun coverAddress(id: String) = if (ID.matches(id)) "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$id/header.jpg" else ""
+    /** In the order to try. The first one has the shape of our cards, but new games do not have it; the other one is wider. */
+    fun coverAddresses(id: String) = if (!ID.matches(id)) emptyList()
+        else listOf("capsule_616x353.jpg", "header.jpg").map { "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$id/$it" }
 
     /** The image that the client itself has loaded. */
     fun localCover(ctx: Context, id: String): File? = SteamClient.installed(ctx)?.parentFile?.let { localCover(it, id) }

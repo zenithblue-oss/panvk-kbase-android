@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
@@ -43,8 +45,8 @@ enum class StoreBrand(val id: String, val title: String, @param:DrawableRes val 
 fun gameColumns() = GridCells.Adaptive(if (LocalConfiguration.current.screenWidthDp < 600) 150.dp else 200.dp)
 
 @Composable
-fun GameGrid(modifier: Modifier = Modifier, content: LazyGridScope.() -> Unit) = LazyVerticalGrid(
-    columns = gameColumns(), modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+fun GameGrid(modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(), content: LazyGridScope.() -> Unit) = LazyVerticalGrid(
+    columns = gameColumns(), modifier = modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content
 )
 
@@ -76,7 +78,14 @@ fun Cover(title: String, store: String, id: String, url: String = "", blank: @Co
     val ctx = LocalContext.current.applicationContext
     var image by remember(store, id) { mutableStateOf(Covers.cached(store, id)) }
     LaunchedEffect(store, id, url) { if (image == null) image = Covers.load(ctx, store, id, url) }
-    image?.let { Image(it, contentDescription = "Cover of $title", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) } ?: blank()
+    image?.let {
+        // Cropping a picture of clearly another shape would cut its logo.
+        val fits = it.width.toFloat() / it.height in 1.6f..1.96f
+        Image(
+            it, contentDescription = "Cover of $title", contentScale = if (fits) ContentScale.Crop else ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest)
+        )
+    } ?: blank()
 }
 
 /** One game in a grid: picture, name on two lines, [lines] of state and the buttons. */
@@ -96,7 +105,7 @@ fun GameTile(
                 Modifier.align(Alignment.BottomStart).padding(8.dp), shape = MaterialTheme.shapes.small, color = cs.surface.copy(alpha = 0.9f), contentColor = cs.onSurface
             ) { Icon(painterResource(brand.icon), contentDescription = "From ${brand.title}", modifier = Modifier.padding(5.dp).size(18.dp)) }
         }
-        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             // Always the height of two lines, so that the buttons of a row stand side by side.
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -126,10 +135,10 @@ fun GameSheet(title: String, state: String, tone: Tone, onClose: () -> Unit, cov
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Box(Modifier.width(144.dp).aspectRatio(16f / 9).clip(MaterialTheme.shapes.small)) { cover() }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge)
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 5, overflow = TextOverflow.Ellipsis)
                     StatusPill(state, tone)
                 }
             }

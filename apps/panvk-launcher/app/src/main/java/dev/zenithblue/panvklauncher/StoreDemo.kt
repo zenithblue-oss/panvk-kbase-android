@@ -8,13 +8,13 @@ import java.net.UnknownHostException
 
 /**
  * Made-up games for the store pages, to look at their design without an account. Only in a build with -Pstores=demo, which is
- * never given to users, and nothing of it is stored: the normal app uses the same data afterwards. "Load again" shows the next state: the list, no network, an empty account.
+ * never given to users, and nothing of it is stored: the normal app uses the same data afterwards. "Load again" shows the next state: the list, no network, an empty account. Epic starts without network and has nothing on the device.
  */
 object StoreDemo {
     /** Set by [storesEnabled]. */
     var on = false
     private val signedOut = HashSet<String>()
-    private var round = 0
+    private val round = mutableMapOf(EpicApi.STORE to 1)
     // Public images of GOG's shop.
     private val images = listOf(
         "51ea7e3c7030f97e04e9a9b37afcb1c53a60537f2f496d3982fad21b44121b5d",
@@ -36,7 +36,9 @@ object StoreDemo {
             size = if (i % 2 == 0) (i % 40 + 1) * 700_000_000L else 0)
     }
 
-    fun local(id: String) = owned(id).take(4).mapIndexed { i, t ->
+    fun local(id: String) = if (id == GogApi.STORE) installed(id) else emptyList()
+
+    private fun installed(id: String) = owned(id).take(4).mapIndexed { i, t ->
         StoreGame(id, t.id, t.title, "", "1", "", "en", i != 2, if (i == 1) listOf("MSVC2019") else emptyList(), t.note)
     }
 
@@ -45,7 +47,7 @@ object StoreDemo {
 
     /** Never stored: neither the type nor the icon is "auto". */
     fun shortcuts() = if (!on) emptyList() else listOf(GogApi.STORE, EpicApi.STORE).flatMap { s ->
-        local(s).filter { it.installed }.map { Shortcut("demo-$s-${it.id}", it.title, "C:\\made-up.exe", arch = "x86_64", icon = "none", created = 0, store = s, storeId = it.id) }
+        installed(s).filter { it.installed }.map { Shortcut("demo-$s-${it.id}", it.title, "C:\\made-up.exe", arch = "x86_64", icon = "none", created = 0, store = s, storeId = it.id) }
     }
 
     /** Downloads in every state. The running one needs about a minute and makes room for the next. */
@@ -75,7 +77,7 @@ object StoreDemo {
     class Api(private val real: StoreApi) : StoreApi by real {
         override suspend fun games(ctx: Context): List<StoreTitle> {
             delay(2500)
-            return when (round++ % 3) { 0 -> owned(id); 1 -> throw UnknownHostException(); else -> emptyList() }
+            return when ((round[id] ?: 0).also { round[id] = it + 1 } % 3) { 0 -> owned(id); 1 -> throw UnknownHostException(); else -> emptyList() }
         }
         override suspend fun signOut(ctx: Context) { signedOut += id }
         override suspend fun newest(ctx: Context, game: StoreTitle, language: String) = StoreGame(id, game.id, game.title, "", "1", "", language, false, emptyList())

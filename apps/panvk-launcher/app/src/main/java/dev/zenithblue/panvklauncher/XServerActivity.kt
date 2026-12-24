@@ -265,8 +265,8 @@ class XServerActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Not for Steam: this would write a typed password into the log.
-        if (event.repeatCount == 0 && !SteamClient.isSteam(GameSession.exePath)) XLog.log("android key ${KeyEvent.keyCodeToString(event.keyCode)} action=${event.action} src=0x${Integer.toHexString(event.source)} dev=${event.deviceId}")
+        // Never which key: a report with this log would contain typed passwords.
+        if (event.repeatCount == 0) XLog.log("android key event action=${event.action} src=0x${Integer.toHexString(event.source)} dev=${event.deviceId}")
         val xs = BuiltinXServer.xServer ?: return super.dispatchKeyEvent(event)
         if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
         if (GamepadBridge.onKeyEvent(event)) {
@@ -280,7 +280,8 @@ class XServerActivity : ComponentActivity() {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val a = event.actionMasked
-        if (a != MotionEvent.ACTION_MOVE) XLog.log("android touch ${MotionEvent.actionToString(event.action)} src=0x${Integer.toHexString(event.source)} tool=${event.getToolType(0)} ${event.x.toInt()},${event.y.toInt()} btn=${event.buttonState}")
+        // Never where: the position is the key on an on-screen keyboard inside the game window.
+        if (a != MotionEvent.ACTION_MOVE) XLog.log("android touch ${MotionEvent.actionToString(event.action)} src=0x${Integer.toHexString(event.source)} tool=${event.getToolType(0)} btn=${event.buttonState}")
         return super.dispatchTouchEvent(event)
     }
 

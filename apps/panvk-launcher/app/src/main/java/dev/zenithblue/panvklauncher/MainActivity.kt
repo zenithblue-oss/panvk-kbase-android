@@ -43,6 +43,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OldKeyLogs.clean(this)
         ComponentChoice.migrate(this) // before any component update, also one by the game loop
         // Firebase Test Lab game loop: the harness screen instead of the launcher (GameLoop.kt).
         if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }

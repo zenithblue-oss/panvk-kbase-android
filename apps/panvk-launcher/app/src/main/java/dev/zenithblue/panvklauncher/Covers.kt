@@ -2,6 +2,7 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
@@ -41,7 +42,7 @@ internal fun coverSample(width: Int, height: Int): Int? {
 object Covers {
     private const val MAX_BYTES = 3 shl 20
     private const val MAX_DISK = 100L shl 20
-    private val memory = object : LruCache<String, ImageBitmap>(32 shl 20) {
+    private val memory = object : LruCache<String, ImageBitmap>(64 shl 20) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
     }
     private val limit = Semaphore(4)
@@ -60,8 +61,9 @@ object Covers {
     suspend fun load(ctx: Context, store: String, id: String, url: String = ""): ImageBitmap? = withContext(Dispatchers.IO) {
         val key = "$store/$id"
         cached(store, id) ?: limit.withPermit {
-            if (store == StoreBrand.STEAM.id) read(SteamGames.localCover(ctx, id)) ?: stored(ctx, key, SteamGames.coverAddress(id))
-            else stored(ctx, key, url)
+            stored(ctx, key, url) ?: if (store != StoreBrand.STEAM.id) null else SteamGames.coverAddresses(id).let { a ->
+                a.firstOrNull()?.let { stored(ctx, key, it) } ?: read(SteamGames.localCover(ctx, id)) ?: a.lastOrNull()?.let { stored(ctx, key, it) }
+            }
         }?.also { memory.put(key, it) }
     }
 
@@ -115,6 +117,7 @@ object Covers {
         BitmapFactory.decodeByteArray(data, 0, data.size, o)
         o.inSampleSize = coverSample(o.outWidth, o.outHeight) ?: return null
         o.inJustDecodeBounds = false
+        o.inPreferredConfig = Bitmap.Config.HARDWARE // goes to the GPU here and not while the list scrolls
         return BitmapFactory.decodeByteArray(data, 0, data.size, o)?.asImageBitmap()
     }
 
