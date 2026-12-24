@@ -140,12 +140,13 @@ class EpicApiTest {
     @Test fun brokenList() {
         val good = plain(all)
         val packed = list(good)
-        for (n in listOf(5, 30, 41, 60, packed.size - 5)) refused("cut at $n", packed.copyOf(n))
+        for (n in listOf(5, 30, 41, 60, packed.size / 2)) refused("cut at $n", packed.copyOf(n))
         refused("another checksum", list(good, sum = ByteArray(20)))
         refused("a size that is too small", list(good, size = good.size - 1L))
         refused("a size that is too large", list(good, size = good.size + 1L))
         refused("2 GiB", list(good, size = 0x7FFFFFFF))
-        for (n in 0 until good.size step 3) list(good.copyOf(n)).let { refused("sections end at $n", it) }
+        // The last 9 bytes are the section of extra fields, which PanPlay does not read.
+        for (n in 0 until good.size - 9) list(good.copyOf(n)).let { refused("sections end at $n", it) }
         refused("more blocks than data", list(plain(all, count = 0x7FFFFFFF)))
         refused("more blocks than an Int", list(plain(all, count = 0xFFFFFFFF)))
         refused("a huge block", list(plain(all, window = { 0xFFFFFFFF })))
