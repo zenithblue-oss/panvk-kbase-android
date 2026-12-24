@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
+import com.winlator.xserver.FramePacer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -1126,10 +1127,10 @@ object ContainerManager {
                 else -> envMap[k] = v
             }
         }
-        // FPS cap. DXVK 3.x dropped the DXVK_FRAME_RATE env (config option instead); vkd3d-proton reads VKD3D_FRAME_RATE.
-        // A user-set DXVK_FRAME_RATE in the shortcut env means they manage it themselves.
-        val fps = launchOpts.get()?.fpsLimit ?: 0
-        if (fps in 1..1000 && launchOpts.get()?.env?.containsKey("DXVK_FRAME_RATE") != true) {
+        // FPS limit on the other display server (Termux:X11). The built-in one paces the game itself, see FramePacer.
+        // DXVK 3.x dropped the DXVK_FRAME_RATE env (config option instead); vkd3d-proton reads VKD3D_FRAME_RATE.
+        val fps = launchOpts.get()?.startLimit ?: 0
+        if (fps > 0 && !BuiltinXServer.isRunning()) {
             envMap["DXVK_FRAME_RATE"] = "$fps"
             envMap["VKD3D_FRAME_RATE"] = "$fps"
             envMap["DXVK_CONFIG"] = (envMap["DXVK_CONFIG"]?.let { "$it; " } ?: "") + "dxvk.maxFrameRate = $fps"
@@ -1329,6 +1330,7 @@ object ContainerManager {
                 GameService.start(ctx, opts)
             }
             if (graphics) {
+                FramePacer.start(opts.startLimit)
                 session = DisplayServer.prepare(ctx, onLine, launchOpts.get()?.let { it.env["PANPLAY_PRESENT"] ?: it.present } ?: "")
                 if (session == null || synchronized(lifecycleLock) {
                         LaunchGate.cancelled(stopRequested, state == State.STOPPING)

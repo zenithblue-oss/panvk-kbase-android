@@ -19,6 +19,7 @@
   The top bar is frosted glass: the page scrolls below it.
   The settings have tabs for drivers, components, controller, graphics, Wine, logs and general, a search over all of them, and new tabs
   About and License.
+- **FPS limit:** it can be changed while the game runs, and it also works for OpenGL games.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,
   your setting stays. Switch them on in Settings > Graphics, or for one game on its page under Graphics. Performance reports work without them.
 - **Bundled driver:** Mesa PanVK 27.0.0-devel (git-7ed9327b9b), was 26.3.0-devel. Its changes are in the part "Driver" below.

@@ -42,6 +42,7 @@ Not legal advice. `NOTICE.md` should get a Winlator LGPL-2.1 entry before a rele
 - A graphical launch makes sure `user.reg` holds `GrabPointer=N` and `UseEGL=Y` under `HKCU\Software\Wine\X11 Driver`. It edits the file while no wineserver runs: a `reg add` right before the launch was lost, because the cleanup kills wineserver before it saves the registry.
 - A client's own pointer grab gets button presses, motion and releases through the grab. Upstream delivered presses only to listeners on the grab window, so core clicks were lost while Wine clipped the cursor.
 - Software present only (CPU copy). Performance claims in the test results are for that path.
+- FPS limit (`FramePacer`): the X server leaves the next picture of a game unread until it is due, and a `timerfd` wakes it at that time. Mesa has at most two frames on the way, so the game itself waits, for Vulkan (DXVK, vkd3d-proton) and for OpenGL (Zink). A change counts from the next frame on. DXVK's and vkd3d-proton's own limits are used only with Termux:X11.
 
 ## Controller
 

@@ -25,7 +25,7 @@ data class Shortcut(
     val resolution: String = "", // "" = launcher default, else e.g. 1280x720
     val driver: String = "", // "" = launcher default, else Driver.id
     val fex: String = "", // "" = FexPresets.DEFAULT, else a FexPresets mode
-    val fpsLimit: Int = 0, // 0 = off, else 1..1000 (DXVK_FRAME_RATE / VKD3D_FRAME_RATE)
+    val fpsLimit: Int = 0, // 0 = off, else 1..1000 (FramePacer)
     val audio: String = "", // "" = launcher default, else GameAudio.PULSE | ALSA | OFF
     val renderApi: String = RenderApi.AUTO, // RenderApi.AUTO | DXVK | VKD3D | WINED3D | OPENGL | VULKAN | CNC
     val present: String = "", // "" = global present path, else DisplayServer.PRESENT_DEFAULT | PRESENT_EGL
@@ -53,7 +53,10 @@ data class LaunchOptions(
     val gameId: String = "", // shortcut id: per-game MangoHud settings
     val components: Map<String, String> = emptyMap(), // see Shortcut.components
     val signIn: Boolean = true // false: start a game of Epic without its sign-in, or one of Steam without Steam
-)
+) {
+    /** The FPS limit at the start, 0 = off: also for a game with a DXVK_FRAME_RATE of its own, whose user limits it that way. */
+    val startLimit get() = fpsLimit.takeIf { it in 1..1000 && "DXVK_FRAME_RATE" !in env } ?: 0
+}
 
 /** FEX emulation presets, applied as FEX_* env on the Wine process (FEX also reads them in libwow64fex.dll). */
 object FexPresets {

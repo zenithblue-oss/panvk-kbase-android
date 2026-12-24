@@ -35,7 +35,7 @@ public class XClientRequestHandler implements RequestHandler {
         XOutputStream outputStream = client.getOutputStream();
 
         if (xClient.isAuthenticated()) {
-            return handleNormalRequest(xClient, inputStream, outputStream);
+            return handleNormalRequest(client, xClient, inputStream, outputStream);
         }
         else return handleAuthRequest(xClient, inputStream, outputStream);
     }
@@ -148,7 +148,7 @@ public class XClientRequestHandler implements RequestHandler {
         return true;
     }
 
-    private boolean handleNormalRequest(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException {
+    private boolean handleNormalRequest(Client connection, XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException {
         if (inputStream.available() < 4) return false;
         byte opcode = inputStream.readByte();
         byte requestData = inputStream.readByte();
@@ -162,6 +162,11 @@ public class XClientRequestHandler implements RequestHandler {
         }
         else requestLength = inputStream.readInt() * 4 - 8;
         if (inputStream.available() < requestLength) return false;
+
+        if (requestLength >= 4) { // panvk-launcher: the FPS limit
+            connection.heldUntil = client.pacer.hold(opcode, requestData, inputStream.peekInt(), System.nanoTime());
+            if (connection.heldUntil != 0) return false;
+        }
 
         if (DEBUG) com.winlator.core.XLog.log("req opcode=" + opcode + " data=" + requestData + " len=" + requestLength);
         client.generateSequenceNumber();

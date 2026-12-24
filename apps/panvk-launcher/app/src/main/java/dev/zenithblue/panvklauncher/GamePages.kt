@@ -71,6 +71,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.winlator.xserver.FramePacer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -145,8 +147,8 @@ private fun lastReport(ctx: Context, g: Shortcut): JSONObject? =
     PerfRecorder.lastFor(ctx, g.name)?.let { PerfRecorder.summary(ctx, it) }?.takeIf { it.optLong("startMs") >= g.lastPlayed }
 
 /**
- * The launch page of [game] and the pages with its settings. A change is saved at once and counts from the next start on. Of a
- * built-in test only the driver and the versions are saved, the rest counts while its page is open. [session]: its last run.
+ * The launch page of [game] and the pages with its settings. A change is saved at once and counts from the next start on, the FPS limit
+ * also in the running game. Of a built-in test only the driver and the versions are saved, the rest counts while its page is open. [session]: its last run.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -158,6 +160,10 @@ fun GamePages(
     val builtin = BuiltinTests.isBuiltin(game)
     var g by remember(game.id) { mutableStateOf(game) }
     LaunchedEffect(game) { g = if (builtin) g.copy(driver = game.driver, components = game.components) else game } // renamed, or a run has started or ended
+    LifecycleResumeEffect(game.id) { // the in-game menu may have changed it
+        if (!builtin) ShortcutStore.find(ctx, game.id)?.let { g = it }
+        onPauseOrDispose {}
+    }
     fun edit(change: (Shortcut) -> Shortcut) {
         g = change(if (builtin) g else ShortcutStore.find(ctx, g.id) ?: g) // a run that ends writes to it too
         ShortcutStore.save(ctx, g)
@@ -229,7 +235,10 @@ fun GamePages(
                     item {
                         SettingsCard {
                             ResolutionField("Resolution", g.resolution, { v -> edit { it.copy(resolution = v) } }, defaultLabel = "Default ($defaultResolution)")
-                            FpsLimitField(g.fpsLimit) { v -> edit { it.copy(fpsLimit = v) } }
+                            FpsLimitField(g.fpsLimit) { v ->
+                                edit { it.copy(fpsLimit = v) }
+                                if (busy && GameSession.shortcutId == g.id) FramePacer.limit = v
+                            }
                             DropdownField(
                                 "PanVK driver", ComponentChoice.driverOptions("Default (${DriverManager.chosen(ctx, drivers, "")?.label ?: "not installed"})", drivers, driverId),
                                 driverId, { v -> edit { it.copy(driver = v) } }

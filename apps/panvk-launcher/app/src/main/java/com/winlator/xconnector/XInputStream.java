@@ -95,6 +95,11 @@ public class XInputStream {
         return activeBuffer.getInt();
     }
 
+    /** panvk-launcher: the next int, which stays unread. */
+    public int peekInt() {
+        return activeBuffer.getInt(activeBuffer.position());
+    }
+
     public long readUnsignedInt() {
         return Integer.toUnsignedLong(activeBuffer.getInt());
     }

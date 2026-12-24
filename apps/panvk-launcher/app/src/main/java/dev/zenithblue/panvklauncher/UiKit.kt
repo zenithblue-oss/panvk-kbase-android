@@ -320,11 +320,14 @@ fun ResolutionField(label: String, value: String, onValue: (String) -> Unit, def
     }
 }
 
-/** FPS limit dropdown: Off (0), 30/60/120, or Custom… (1..1000). */
+/** The usual FPS limits. */
+val FPS_STEPS = listOf(30, 40, 45, 60, 90, 120)
+
+/** FPS limit dropdown: Off (0), [FPS_STEPS], or Custom… (1..1000). */
 @Composable
 fun FpsLimitField(value: Int, onValue: (Int) -> Unit) {
     var custom by remember { mutableStateOf(false) }
-    val presets = listOf(30, 40, 45, 60, 90, 120)
+    val presets = FPS_STEPS
     val opts = buildList {
         add("0" to "Off")
         presets.forEach { add("$it" to "$it FPS") }
