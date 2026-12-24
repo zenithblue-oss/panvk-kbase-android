@@ -32,9 +32,21 @@ object StoreDemo {
     fun owned(id: String) = List(500) { i ->
         StoreTitle("demo$i", names[i % names.size] + if (i < names.size) "" else " ${i / names.size + 1}", blocked = i == 5,
             note = if (i == 5) "This game is installed by another program (made-up), so PanPlay cannot install it." else if (id == EpicApi.STORE) EpicApi.NEEDS_SIGN_IN else "",
-            image = if (i % 7 == 3) "" else "https://images-1.gog-statics.com/${images[i % images.size]}_product_card_v2_mobile_slider_639.jpg",
+            image = if (i % 7 == 3) "" else "https://images-1.gog-statics.com/${if (i % 7 == 6) "0".repeat(64) else images[i % images.size]}_product_card_v2_mobile_slider_639.jpg",
             size = if (i % 2 == 0) (i % 40 + 1) * 700_000_000L else 0)
     }
+
+    /** Some pictures come late. Those of [owned] with a wrong address do not come at all. */
+    suspend fun picture(key: String) = delay(if (key.last() in "147") 4000 else 300)
+
+    /** Epic also sends these; only the last one may show. */
+    private val forDevelopers by lazy { EpicApi.parseAssets("""[{"appName":"UE_5.9","namespace":"n","catalogItemId":"a"},{"appName":"d2","namespace":"n","catalogItemId":"b"},
+        {"appName":"d3","namespace":"n","catalogItemId":"c"},{"appName":"d4","namespace":"n","catalogItemId":"d"}]""").let {
+        EpicApi.parseTitles("""{"a":{"title":"Unreal Engine (must not show)","categories":[{"path":"engines"}]},
+            "b":{"title":"Unreal Forest Pack (must not show)","categories":[{"path":"assets/environments"}]},
+            "c":{"title":"Unreal Sound Pack (must not show)","releaseInfo":[{"compatibleApps":["UE_5.8"]}]},
+            "d":{"title":"Unreal Harbour, a game","categories":[{"path":"games"},{"path":"applications"}]}}""", it)
+    } }
 
     fun local(id: String) = if (id == GogApi.STORE) installed(id) else emptyList()
 
@@ -54,8 +66,9 @@ object StoreDemo {
     fun queue(scope: CoroutineScope, onStart: () -> Unit) = DownloadQueue(null, scope, onStart = onStart) { d, q ->
         val total = if (d.total > 0) d.total else 9L shl 30
         delay(3000)
-        for (i in (d.done * 100 / total)..100) {
-            q.report(LoadProgress(d.key, LoadProgress.LOADING, total * i / 100, total, total * i / 100))
+        val first = d.done * 100 / total
+        for (i in first..100) {
+            q.report(LoadProgress(d.key, LoadProgress.LOADING, total * i / 100, total, total * (i - first) / 100))
             delay(700)
         }
     }.apply {
@@ -77,7 +90,7 @@ object StoreDemo {
     class Api(private val real: StoreApi) : StoreApi by real {
         override suspend fun games(ctx: Context): List<StoreTitle> {
             delay(2500)
-            return when ((round[id] ?: 0).also { round[id] = it + 1 } % 3) { 0 -> owned(id); 1 -> throw UnknownHostException(); else -> emptyList() }
+            return when ((round[id] ?: 0).also { round[id] = it + 1 } % 3) { 0 -> owned(id) + if (id == EpicApi.STORE) forDevelopers else emptyList(); 1 -> throw UnknownHostException(); else -> emptyList() }
         }
         override suspend fun signOut(ctx: Context) { signedOut += id }
         override suspend fun newest(ctx: Context, game: StoreTitle, language: String) = StoreGame(id, game.id, game.title, "", "1", "", language, false, emptyList())

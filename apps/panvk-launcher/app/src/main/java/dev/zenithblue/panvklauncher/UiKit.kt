@@ -2,6 +2,7 @@ package dev.zenithblue.panvklauncher
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -54,12 +55,12 @@ fun PageList(
     modifier: Modifier = Modifier,
     content: LazyListScope.() -> Unit
 ) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        // The list has the whole width, so that a swipe beside the content scrolls too.
+        val side = 16.dp + ((maxWidth - 760.dp) / 2).coerceAtLeast(0.dp)
         LazyColumn(
-            modifier = Modifier
-                .widthIn(max = 760.dp)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content
         )

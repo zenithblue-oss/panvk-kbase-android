@@ -50,7 +50,7 @@ class StorePagesTest {
         val tall = """{"type":"DieselGameBoxTall","url":"https://cdn1.epicgames.com/tall"}"""
         val epic = EpicApi.parseTitles("""{"c1":{"title":"A","keyImages":[$tall,{"type":"DieselGameBox","url":"https://cdn1.epicgames.com/wide"}]},
             "c2":{"title":"B","keyImages":[$tall]},"c3":{"title":"C"}}""", listOf("1", "2", "3").map { EpicAsset("a$it", "n", "c$it") })
-        assertEquals(listOf("wide", "tall", "").map { if (it.isEmpty()) "" else "https://cdn1.epicgames.com/$it?w=640&resize=1&quality=medium" }, epic.map { it.image })
+        assertEquals(listOf("wide", "tall", "").map { if (it.isEmpty()) "" else "https://cdn1.epicgames.com/$it?w=480&resize=1&quality=medium" }, epic.map { it.image })
     }
 
     // ---- lists -------------------------------------------------------------------------------------------------
@@ -84,6 +84,27 @@ class StorePagesTest {
         assertTrue(ids(GameFilter.ALL, "nothing").isEmpty())
     }
 
+    @Test fun buttonFollowsTheQueueFirst() {
+        fun load(s: LoadState) = Download("gog", owned[0], s)
+        val steam = SteamGame("7", "Steam", 5, true, null)
+        val all = listOf(StoreEntry(owned[0], null), StoreEntry(owned[0], here[0]), StoreEntry(owned[0], here[1]), StoreEntry(null, null, steam))
+        for (e in all) {
+            for (s in listOf(LoadState.RUNNING, LoadState.WAITING)) assertEquals(TileAction.PAUSE, actionOf(e, load(s)))
+            for (s in listOf(LoadState.PAUSED, LoadState.FAILED)) assertEquals(TileAction.CONTINUE, actionOf(e, load(s)))
+            assertEquals(actionOf(e, null), actionOf(e, load(LoadState.DONE)))
+        }
+        assertEquals(listOf("Continue", "Try again"), listOf(LoadState.PAUSED, LoadState.FAILED).map { goOnText(load(it)) })
+        assertEquals(listOf(TileAction.INSTALL, TileAction.PLAY, TileAction.CONTINUE, TileAction.PLAY_CLIENT), all.map { actionOf(it, null) })
+        assertEquals(TileAction.WHY, actionOf(StoreEntry(StoreTitle("5", "Blocked", blocked = true), null), null))
+    }
+
+    @Test fun searchIgnoresCaseAndAccents() {
+        for (s in listOf("", "  ", "pokemon", "POKÉMON", "edition  poke", "é")) assertTrue(s, found(s, "Pokémon: Édition İstanbul"))
+        assertTrue("letters and accents apart", found("Pokémon", "Poke\u0301mon"))
+        assertTrue(found("istanbul", "Pokémon: Édition İstanbul"))
+        for (s in listOf("pokemon 2", "x")) assertFalse(s, found(s, "Pokémon: Édition İstanbul"))
+    }
+
     @Test fun texts() {
         assertEquals(listOf("Signed in", "Signed in, 1 game", "Signed in, 34 games"), listOf(-1, 1, 34).map { storeState(true, it, null) })
         assertEquals("whatever was counted before", "Not signed in", storeState(false, 3, null))
@@ -94,6 +115,9 @@ class StorePagesTest {
         assertEquals(listOf("900 MiB", "${"%.1f".format(1.5)} GiB"), listOf(900L shl 20, 1536L shl 20).map(::sizeText))
         assertEquals("text", listError(UserMessage("text"), "GOG"))
     }
+
+    @Test fun installedGameStaysWithoutTheListOfTheAccount() =
+        assertEquals("also when the account's list leaves it out", listOf("2", "9", "1"), storeEntries(owned.take(1), here, GameFilter.ALL, "").map { it.id })
 
     @Test fun demoIsOffByItself() = assertTrue(!StoreDemo.on && StoreDemo.shortcuts().isEmpty())
 

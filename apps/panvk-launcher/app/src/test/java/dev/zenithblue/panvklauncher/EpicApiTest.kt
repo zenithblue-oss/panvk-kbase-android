@@ -273,6 +273,24 @@ class EpicApiTest {
         assertEquals("Unknown", t.getValue("Unknown").title)
     }
 
+    @Test fun onlyGamesAndPrograms() {
+        fun shown(entry: String, app: String = "App") = EpicApi.parseTitles("""{"c":{"title":"T",$entry}}""", listOf(EpicAsset(app, "n", "c"))).size == 1
+        fun kinds(vararg k: String) = "\"categories\":[" + k.joinToString { "{\"path\":\"$it\"}" } + "]"
+        val forEngine = "\"releaseInfo\":[{\"platform\":[\"Windows\"],\"compatibleApps\":[\"UE_4.27\",\"UE_5.0\"]}]"
+        for (good in listOf(
+            kinds("public", "games", "applications"), kinds("applications"), kinds("software"), kinds(), "\"id\":\"c\"", kinds("something/new"),
+            kinds("games") + ",\"dlcItemList\":[{\"id\":\"x\"}]", kinds("games", "projects"), kinds("games") + "," + forEngine,
+            "\"releaseInfo\":[{\"appId\":\"App\",\"platform\":[\"Windows\"]}]"
+        )) assertTrue(good, shown(good))
+        for (bad in listOf(
+            kinds("assets"), kinds("assets/environments"), kinds("engines", "applications"), kinds("plugins/engine"), kinds("projects"), forEngine,
+            kinds("addons"), kinds("games") + ",\"mainGameItem\":{\"id\":\"x\"}"
+        )) assertFalse(bad, shown(bad))
+        assertFalse("the engine", shown("\"id\":\"c\"", "UE_5.3"))
+        assertTrue("a name that only looks like it", shown("\"id\":\"c\"", "UE_Tournament"))
+        assertEquals("not in the catalog", "App", EpicApi.parseTitles("{}", listOf(EpicAsset("App", "n", "c"))).single().title)
+    }
+
     @Test fun buildAndServers() {
         val b = EpicApi.parseBuild("""{"elements":[{"appName":"Good","buildVersion":"1.2","hash":"ABCD","manifests":[
             {"uri":"https://a.example/Builds/x/one.manifest","queryParams":[{"name":"k","value":"a%2Fb"},{"name":"l","value":"2"}]},

@@ -37,8 +37,8 @@ internal fun signedIn(ctx: Context, store: String) = if (StoreDemo.on) StoreDemo
 internal fun gamesHere(ctx: Context, store: String) = if (StoreDemo.on) StoreDemo.local(store) else StoreInstall.list(ctx, store)
 internal fun steamInstalled(ctx: Context) = StoreDemo.on || SteamClient.installed(ctx) != null
 
-/** Preferences "launcher": how many games the account had when its list was last loaded. */
-internal fun countKey(store: String) = "stores_count_$store"
+/** Preferences "launcher": how many games the account had when its list was last loaded. Not "stores_count_": that one counted Unreal Engine assets. */
+internal fun countKey(store: String) = "stores_games_$store"
 
 /**
  * The line under the name of a store. [signedIn]: null if PanPlay has no sign-in for it. [games] of the account, below zero: not
@@ -62,7 +62,7 @@ fun StoresPage(busy: Boolean, onRunExe: (String) -> Unit, onLaunch: (Shortcut) -
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             val brand = open
-            if (DownloadsView.open) DownloadsPage(busy, onLaunch, back)
+            if (DownloadsView.open) DownloadsPage(busy, onLaunch, onStores = { DownloadsView.open = false; open = null }, back)
             else pages.SaveableStateProvider(brand?.id ?: "") {
                 when (brand) {
                     null -> StoreList(back) { open = it }

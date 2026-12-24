@@ -56,6 +56,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +74,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,7 +145,8 @@ fun GamesScreen(
     LaunchedEffect(focused) {
         if (focused) sessions = withContext(Dispatchers.IO) { SessionLogs.list(ctx).reversed().map { SessionLogs.summary(it) }.associateBy { it.optString("game") } }
     }
-    val listState = rememberLazyGridState()
+    val listState = rememberGamesState()
+    val list = gamesAsList()
     val dxState = key(openDx) { rememberLazyGridState() }
     val testState = key(openTest) { rememberLazyGridState() }
 
@@ -166,12 +169,24 @@ fun GamesScreen(
         }
     }
     // Missing ones go last (stable sort), so "Show missing" reveals them in view instead of above the scroll anchor.
-    val shown = if (showMissing) games.sortedBy { it.id in missing } else games.filter { it.id !in missing }
+    var search by rememberSaveable { mutableStateOf("") }
+    val shown = remember(games, missing, showMissing, search) {
+        (if (showMissing) games.sortedBy { it.id in missing } else games.filter { it.id !in missing }).filter { found(search, it.name) }
+    }
+    val foundTests = if (search.isBlank()) emptyList() else remember(builtin, search) { builtin.filter { found(search, it.name) } }
+    BackHandler(enabled = search.isNotEmpty()) { search = "" }
 
     // Games whose exe matches a controller preset (e.g. MiSide.exe) get that preset as their own editable file.
     LaunchedEffect(games) {
         withContext(Dispatchers.IO) { games.forEach { ControllerConfig.attachPreset(ctx, it.id, ShortcutStore.resolveExe(ctx, it.exe, it.components)) } }
     }
+
+    @Composable
+    fun Variant(g: Shortcut, name: String) = TestCard(
+        g = g.copy(name = name), busy = busy, defaultResolution = defaultResolution,
+        onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { launching = ShortcutStore.find(ctx, g.id) ?: g },
+        status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${BuiltinTests.result(it)}" } ?: "No result stored"
+    )
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -191,13 +206,7 @@ fun GamesScreen(
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             FolderHeader(listOf("Built-in tests", "DirectX $openDx"), test.title, test.about, goUp)
                         }
-                        items(variants, key = { it.id }) { g ->
-                            TestCard(
-                                g = g.copy(name = BuiltinTests.variantName(g)), busy = busy, defaultResolution = defaultResolution,
-                                onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { launching = ShortcutStore.find(ctx, g.id) ?: g },
-                                status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${BuiltinTests.result(it)}" } ?: "No result stored"
-                            )
-                        }
+                        items(variants, key = { it.id }) { g -> Variant(g, BuiltinTests.variantName(g)) }
                         if (test.api == BuiltinTests.BINDLESS) item(span = { GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
                         return@LazyVerticalGrid
                     }
@@ -211,6 +220,7 @@ fun GamesScreen(
                     if (stores) item(span = { GridItemSpan(maxLineSpan) }) {
                         StoresCard { showStores = true }
                     }
+                    if (games.isNotEmpty() || search.isNotEmpty()) wide("search") { SearchRow(search, { search = it }) }
                     if (games.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             "No games yet. Tap Add game to pick a Windows .exe, or run a built-in test below.",
@@ -237,17 +247,21 @@ fun GamesScreen(
                             onDelete = { menuFor = null; deleting = g }
                         )
                     }
+                    if (search.isNotBlank()) {
+                        items(foundTests, key = { "found-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { g -> Variant(g, g.name) }
+                        if (shown.isEmpty() && foundTests.isEmpty()) wide("nothing") { NothingFound(search) { search = "" } }
+                    }
                     if (missing.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         TextButton(onClick = { showMissing = !showMissing }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(if (showMissing) "Hide missing (${missing.size})" else "Show missing (${missing.size})")
                         }
                     }
-                    if (builtin.isNotEmpty()) {
+                    if (builtin.isNotEmpty() && search.isBlank()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Text("Built-in tests", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
                         }
-                        items(versions.keys.toList(), key = { "dx-$it" }, span = { GridItemSpan(minOf(2, maxLineSpan)) }) { dx ->
+                        items(versions.keys.toList(), key = { "dx-$it" }, span = { GridItemSpan(if (list) 1 else minOf(2, maxLineSpan)) }) { dx ->
                             val n = versions.getValue(dx).size
                             FolderCard("DirectX $dx", listOf(if (n == 1) "1 test" else "$n tests")) { openDx = dx }
                         }
@@ -319,7 +333,7 @@ fun GamesScreen(
             onSave = { s ->
                 scope.launch(Dispatchers.IO) {
                     ShortcutStore.save(ctx, ShortcutStore.ensureMeta(ctx, s))
-                    withContext(Dispatchers.Main) { editing = null; refresh() }
+                    withContext(Dispatchers.Main) { editing = null; if (editingIsNew) search = ""; refresh() } // the new game shows
                 }
             }
         )
@@ -402,6 +416,7 @@ private fun StoresCard(onOpen: () -> Unit) {
                 Text("Stores", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("Get your games", style = MaterialTheme.typography.bodySmall)
             }
+            DownloadsIcon(always = false)
             StoreBrand.entries.forEach { Icon(painterResource(it.icon), contentDescription = it.title, modifier = Modifier.size(26.dp)) }
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
         }
@@ -425,14 +440,16 @@ private fun GameCard(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) = GameTile(
-    title = g.name, lines = listOf("${g.arch}  ·  ${g.resolution.ifEmpty { defaultResolution }}", played(g)),
+    title = g.name, lines = listOf(if (gamesAsList()) StoreBrand.of(g.store)?.title ?: "Own game" else "${g.arch}  ·  ${g.resolution.ifEmpty { defaultResolution }}", played(g)),
     onOpen = onOptions, openLabel = "Open launcher for ${g.name}", enabled = !busy, brand = StoreBrand.of(g.store),
     cover = { if (g.store.isEmpty()) IconCover(g) else Cover(g.name, g.store, g.storeId, blank = { IconCover(g) }) }
 ) {
     // Quick launch with the game's saved settings; tapping the card opens the launch sheet instead.
-    FilledTonalButton(
+    val label = if (busy) "Wine is running" else "Launch ${g.name}"
+    if (gamesAsList()) FilledTonalIconButton(onClick = onPlay, enabled = !busy, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.PlayArrow, contentDescription = label) }
+    else FilledTonalButton(
         onClick = onPlay, enabled = !busy, contentPadding = PaddingValues(horizontal = 12.dp),
-        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = if (busy) "Wine is running" else "Launch ${g.name}" }
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label }
     ) {
         Icon(Icons.Rounded.PlayArrow, contentDescription = null)
         Spacer(Modifier.width(4.dp))

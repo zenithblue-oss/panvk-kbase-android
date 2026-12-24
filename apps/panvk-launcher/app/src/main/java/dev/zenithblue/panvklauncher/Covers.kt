@@ -9,24 +9,29 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.MalformedURLException
-import java.net.URL
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
 
 /** The stores' own image servers. Complete names only: a subdomain can belong to somebody else. */
 private val COVER_HOSTS = (1..4).flatMap { listOf("images-$it.gog.com", "images-$it.gog-statics.com") }.toSet() +
     setOf("images.gog.com", "images.gog-statics.com", "cdn1.epicgames.com", "shared.fastly.steamstatic.com")
 
 internal fun coverAllowed(address: String): Boolean {
-    val u = try { URL(address) } catch (_: MalformedURLException) { return false }
-    return u.protocol == "https" && u.host.lowercase() in COVER_HOSTS && u.port in listOf(-1, 443) && u.userInfo == null
+    val u = address.toHttpUrlOrNull() ?: return false // the parser that also makes the request
+    return u.isHttps && u.host in COVER_HOSTS && u.port == 443 && u.username.isEmpty() && u.password.isEmpty()
 }
 
 /** Which power of two makes a picture small enough for a card, or null if the file cannot be a cover. */
@@ -45,7 +50,11 @@ object Covers {
     private val memory = object : LruCache<String, ImageBitmap>(64 shl 20) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
     }
-    private val limit = Semaphore(4)
+    /** HTTP/2: all pictures of a server share one connection. A new one for each picture took longer than the picture. */
+    private val http by lazy {
+        OkHttpClient.Builder().followRedirects(false) // only the hosts of the list
+            .callTimeout(30, TimeUnit.SECONDS).dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 }).build()
+    }
     /** The server has no such image: not asked again until the next start of the app. */
     private val missing: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var written = 0
@@ -60,11 +69,9 @@ object Covers {
     /** The cover of a game, or null. [url]: its address if the caller knows it. */
     suspend fun load(ctx: Context, store: String, id: String, url: String = ""): ImageBitmap? = withContext(Dispatchers.IO) {
         val key = "$store/$id"
-        cached(store, id) ?: limit.withPermit {
-            stored(ctx, key, url) ?: if (store != StoreBrand.STEAM.id) null else SteamGames.coverAddresses(id).let { a ->
-                a.firstOrNull()?.let { stored(ctx, key, it) } ?: read(SteamGames.localCover(ctx, id)) ?: a.lastOrNull()?.let { stored(ctx, key, it) }
-            }
-        }?.also { memory.put(key, it) }
+        (cached(store, id) ?: stored(ctx, key, url) ?: if (store != StoreBrand.STEAM.id) null else SteamGames.coverAddresses(id).let { a ->
+            a.firstOrNull()?.let { stored(ctx, key, it) } ?: read(SteamGames.localCover(ctx, id)) ?: a.lastOrNull()?.let { stored(ctx, key, it) }
+        })?.also { memory.put(key, it) }
     }
 
     private suspend fun stored(ctx: Context, key: String, url: String): ImageBitmap? {
@@ -75,21 +82,30 @@ object Covers {
         if (old != null && address == known) { f.setLastModified(System.currentTimeMillis()); return old }
         if (!coverAllowed(address) || address in missing) return old
         return try {
+            if (StoreDemo.on) StoreDemo.picture(key)
             val data = fetch(address)
             decode(data)?.also { save(ctx, f, data); if (!StoreDemo.on) addresses(ctx).edit().putString(key, address).apply() } ?: old
         } catch (e: IOException) {
-            if (e is HttpFail) missing += address
+            if (e is HttpFail && e.code in listOf(403, 404, 410)) missing += address // not a busy server
             old
         }
     }
 
-    private suspend fun fetch(address: String): ByteArray {
-        val c = URL(address).openConnection() as HttpURLConnection
-        c.connectTimeout = 15_000
-        c.readTimeout = 15_000
-        c.instanceFollowRedirects = false // only the hosts of the list
-        c.setRequestProperty("User-Agent", "PanPlay") // the default one names the phone model
-        return try { GogApi.read(c, "cover", MAX_BYTES) } finally { c.disconnect() }
+    /** In the order of the calls. A tile that leaves the screen cancels its own, so that the visible ones do not wait for it. */
+    private suspend fun fetch(address: String): ByteArray = suspendCancellableCoroutine { c ->
+        val call = http.newCall(Request.Builder().url(address).header("User-Agent", "PanPlay").build())
+        c.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = c.resumeWithException(e)
+            override fun onResponse(call: Call, response: Response) = c.resumeWith(runCatching {
+                response.use {
+                    if (it.code != 200) throw HttpFail(it.code, "cover")
+                    val s = it.body.source()
+                    if (s.request(MAX_BYTES + 1L)) throw IOException("The answer is too long: cover")
+                    s.readByteArray()
+                }
+            })
+        })
     }
 
     private fun save(ctx: Context, f: File, data: ByteArray) {

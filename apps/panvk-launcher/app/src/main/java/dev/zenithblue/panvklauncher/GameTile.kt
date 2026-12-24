@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
+import android.content.Context
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,21 +16,32 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.text.Normalizer
 
 /** [id]: folder name and name in shortcuts, for GOG and Epic the one of their [StoreApi]. */
 enum class StoreBrand(val id: String, val title: String, @param:DrawableRes val icon: Int) {
@@ -40,9 +55,55 @@ enum class StoreBrand(val id: String, val title: String, @param:DrawableRes val 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }
 
-/** Two columns on a phone in portrait, about five on a tablet. */
+/** Preferences "launcher": games in a list and not in a grid. One choice for the Games tab and the stores. */
+private const val AS_LIST = "games_list"
+private var asList by mutableStateOf<Boolean?>(null)
+
 @Composable
-fun gameColumns() = GridCells.Adaptive(if (LocalConfiguration.current.screenWidthDp < 600) 150.dp else 200.dp)
+fun gamesAsList(): Boolean {
+    val ctx = LocalContext.current
+    return asList ?: remember { ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).getBoolean(AS_LIST, false) }
+}
+
+/** Two columns on a phone in portrait, about five on a tablet. A list has one, or two where they fit. */
+@Composable
+fun gameColumns() = GridCells.Adaptive(if (gamesAsList()) 400.dp else if (LocalConfiguration.current.screenWidthDp < 600) 150.dp else 200.dp)
+
+/** Also makes the tiles of the next screen, so that their pictures load ahead. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun rememberGamesState() = rememberLazyGridState(remember { LazyLayoutCacheWindow(aheadFraction = 1f) })
+
+private val ACCENTS = Regex("\\p{Mn}+")
+private fun plain(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD).replace(ACCENTS, "").lowercase()
+
+/** Whether [name] has every word of [search], whatever the case and the accents. */
+internal fun found(search: String, name: String) = search.isBlank() || plain(name).let { n -> plain(search).split(' ').all { it in n } }
+
+/** The search field and the switch between grid and list. The page itself closes the search on Back: this row can be scrolled away. */
+@Composable
+fun SearchRow(text: String, onText: (String) -> Unit, enabled: Boolean = true) {
+    val ctx = LocalContext.current
+    val list = gamesAsList()
+    Row(Modifier.widthIn(max = 528.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            text, onText, Modifier.weight(1f), enabled, placeholder = { Text("Search your games") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear the search") } })
+        )
+        IconButton(onClick = {
+            asList = !list
+            ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit().putBoolean(AS_LIST, !list).apply()
+        }) { Icon(if (list) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList, contentDescription = if (list) "Show as grid" else "Show as list") }
+    }
+}
+
+/** When [search] has no result. */
+@Composable
+fun NothingFound(search: String, onClear: () -> Unit) =
+    EmptyState(Icons.Rounded.SearchOff, "No game found", if (search.isBlank()) "No game is in this list." else "No game here has “${search.trim()}” in its name.") {
+        OutlinedButton(onClick = onClear) { Text("Show all games") }
+    }
 
 @Composable
 fun GameGrid(modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(), content: LazyGridScope.() -> Unit) = LazyVerticalGrid(
@@ -72,31 +133,62 @@ fun LetterCover(name: String) {
     }
 }
 
-/** The cover of a store game; [blank] while there is none. */
+/** The name in place of a cover that could not be loaded. Not read aloud: the name is also beside the picture. */
 @Composable
-fun Cover(title: String, store: String, id: String, url: String = "", blank: @Composable () -> Unit = { LetterCover(title) }) {
-    val ctx = LocalContext.current.applicationContext
-    var image by remember(store, id) { mutableStateOf(Covers.cached(store, id)) }
-    LaunchedEffect(store, id, url) { if (image == null) image = Covers.load(ctx, store, id, url) }
-    image?.let {
-        // Cropping a picture of clearly another shape would cut its logo.
-        val fits = it.width.toFloat() / it.height in 1.6f..1.96f
-        Image(
-            it, contentDescription = "Cover of $title", contentScale = if (fits) ContentScale.Crop else ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest)
-        )
-    } ?: blank()
+private fun NameCover(name: String) = Box(Modifier.fillMaxSize().padding(8.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+    Text(name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
 }
 
-/** One game in a grid: picture, name on two lines, [lines] of state and the buttons. */
+/** The cover of a store game: an empty place while it loads, [blank] if there is none. */
+@Composable
+fun Cover(title: String, store: String, id: String, url: String = "", blank: @Composable () -> Unit = { NameCover(title) }) {
+    val ctx = LocalContext.current.applicationContext
+    var image by remember(store, id) { mutableStateOf(Covers.cached(store, id)) }
+    var none by remember(store, id, url) { mutableStateOf(false) }
+    LaunchedEffect(store, id, url) { if (image == null) { image = Covers.load(ctx, store, id, url); none = image == null } }
+    val alpha by animateFloatAsState(if (image == null) 0f else 1f, tween(250)) // Compose leaves it out with Android's "remove animations"
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        image?.let {
+            // Cropping a picture of clearly another shape would cut its logo.
+            val fits = it.width.toFloat() / it.height in 1.6f..1.96f
+            Image(
+                it, contentDescription = "Cover of $title", contentScale = if (fits) ContentScale.Crop else ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }
+            )
+        } ?: if (none) blank() else Unit
+    }
+}
+
+/** One game in a list, or a small card: [lines] of state beside the picture. */
+@Composable
+fun GameRow(title: String, lines: List<String>, modifier: Modifier = Modifier, cover: @Composable () -> Unit, buttons: @Composable RowScope.() -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Card(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(modifier),
+        colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow), shape = MaterialTheme.shapes.medium
+    ) {
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.width(96.dp).aspectRatio(16f / 9).clip(MaterialTheme.shapes.small)) { cover() }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, content = buttons)
+        }
+    }
+}
+
+/** One game in a grid: picture, name on two lines, [lines] of state and the buttons. A [GameRow] if the user has chosen the list. */
 @Composable
 fun GameTile(
     title: String, lines: List<String>, onOpen: () -> Unit, openLabel: String, enabled: Boolean = true, brand: StoreBrand? = null,
     cover: @Composable () -> Unit, buttons: @Composable RowScope.() -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val open = Modifier.clickable(enabled = enabled, onClickLabel = openLabel, onClick = onOpen)
+    if (gamesAsList()) return GameRow(title, lines, open, cover, buttons)
     Card(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = enabled, onClickLabel = openLabel, onClick = onOpen),
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(open),
         colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow), shape = MaterialTheme.shapes.medium
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9)) {
@@ -114,15 +206,12 @@ fun GameTile(
     }
 }
 
-/** Empty places while a list loads. */
+/** An empty place while a list loads, with the size of a real tile. */
 @Composable
-fun GhostTile() = Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), shape = MaterialTheme.shapes.medium) {
+fun GhostTile() = Box(Modifier.clearAndSetSemantics {}) {
     val c = MaterialTheme.colorScheme.surfaceContainerHighest
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).background(c))
-    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.fillMaxWidth(0.8f).height(14.dp).clip(MaterialTheme.shapes.small).background(c))
-        Box(Modifier.fillMaxWidth(0.5f).height(12.dp).clip(MaterialTheme.shapes.small).background(c))
-        Spacer(Modifier.height(44.dp))
+    GameTile("", listOf(""), onOpen = {}, openLabel = "", enabled = false, cover = { Box(Modifier.fillMaxSize().background(c)) }) {
+        Box(Modifier.width(88.dp).height(40.dp).clip(MaterialTheme.shapes.large).background(c))
     }
 }
 

@@ -57,6 +57,9 @@ object EpicApi : StoreApi {
     private val CODE = Regex(""""authorizationCode"\s*:\s*"([A-Za-z0-9_\-]{16,128})"""")
     /** Kinds of images in the catalog, the best one for a wide card first. */
     private val COVERS = listOf("DieselGameBox", "DieselStoreFrontWide", "OfferImageWide", "DieselGameBoxTall", "OfferImageTall", "Thumbnail")
+    /** Categories of what Unreal Engine and Fab offer to developers; the first part of the path. */
+    private val FOR_DEVELOPERS = setOf("assets", "engines", "plugins", "projects")
+    private val ENGINE = Regex("UE_\\d.*")
     private val ANTI_CHEAT = setOf("easyanticheat", "easyanticheat_eos", "battleye")
     private val NAME = Regex("[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,99}")
 
@@ -225,12 +228,20 @@ object EpicApi : StoreApi {
             .filter { it.namespace != "ue" && NAME.matches(it.app) && NAME.matches(it.namespace) && NAME.matches(it.item) }
     }
 
-    /** The games among [assets], without DLC. A program that the catalog does not know keeps its short name. */
+    /**
+     * True for the engine itself and for assets, plugins and sample projects. Only what the entry [i] says clearly counts: a wrong
+     * line in the list is better than a missing game.
+     */
+    private fun forDevelopers(app: String, i: JSONObject, kinds: List<String>): Boolean = kinds.none { it.substringBefore('/') == "games" } && (ENGINE.matches(app) ||
+        kinds.any { it.substringBefore('/') in FOR_DEVELOPERS } ||
+        i.optJSONArray("releaseInfo").objects().any { r -> r.optJSONArray("compatibleApps")?.let { a -> (0 until a.length()).any { ENGINE.matches(a.optString(it)) } } == true })
+
+    /** The games and programs among [assets], without DLC. One that the catalog does not know keeps its short name. */
     internal fun parseTitles(json: String, assets: List<EpicAsset>): List<StoreTitle> = parse("game titles", json, "Epic") { j ->
         assets.mapNotNull { a ->
             val i = j.optJSONObject(a.item) ?: JSONObject()
             val kinds = i.optJSONArray("categories").objects().map { it.optString("path") }
-            if (i.optJSONObject("mainGameItem") != null || kinds.any { it.startsWith("addons") || it.startsWith("digitalextras") }) return@mapNotNull null
+            if (i.optJSONObject("mainGameItem") != null || kinds.any { it.startsWith("addons") || it.startsWith("digitalextras") } || forDevelopers(a.app, i, kinds)) return@mapNotNull null
             fun attribute(name: String) = i.optJSONObject("customAttributes")?.optJSONObject(name)?.optString("value").orEmpty()
             val other = attribute("ThirdPartyManagedApp")
             val offline = attribute("CanRunOffline") == "true"
@@ -243,7 +254,7 @@ object EpicApi : StoreApi {
                     else -> ""
                 },
                 image = i.optJSONArray("keyImages").objects().associate { it.optString("type") to it.optString("url") }.let { all -> COVERS.firstNotNullOfOrNull(all::get) }
-                    ?.takeIf { it.isNotEmpty() && '?' !in it }?.let { "$it?w=640&resize=1&quality=medium" }.orEmpty()
+                    ?.takeIf { it.isNotEmpty() && '?' !in it }?.let { "$it?w=480&resize=1&quality=medium" }.orEmpty()
             )
         }
     }

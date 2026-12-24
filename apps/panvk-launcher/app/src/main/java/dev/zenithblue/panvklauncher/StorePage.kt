@@ -4,19 +4,16 @@ package dev.zenithblue.panvklauncher
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,7 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -54,10 +54,9 @@ internal fun storeEntries(
     val titles = owned.associateBy { it.id }
     val ours = local.mapTo(HashSet()) { it.id }
     val here = client.mapTo(HashSet(ours)) { it.id }
-    val words = search.lowercase().split(' ').filter { it.isNotEmpty() }
     return (local.map { StoreEntry(titles[it.id], it) } + client.filter { it.id !in ours }.map { StoreEntry(titles[it.id], null, it) } + owned.filter { it.id !in here }.map { StoreEntry(it, null) })
         .filter { filter == GameFilter.ALL || it.installed == (filter == GameFilter.INSTALLED) }
-        .filter { e -> e.title.lowercase().let { t -> words.all { it in t } } }
+        .filter { found(search, it.title) }
 }
 
 /** Why the list or the size of a game is not there. Not [StoreInstall.errorText], which speaks of a download that can go on. */
@@ -162,7 +161,10 @@ fun StorePage(
     val everything = remember(owned, local, client) { storeEntries(owned.orEmpty(), local.orEmpty(), GameFilter.ALL, "", client.orEmpty()) }
     val entries = remember(owned, local, client, filter, search) { storeEntries(owned.orEmpty(), local.orEmpty(), filter, search, client.orEmpty()) }
     val any = everything.isNotEmpty()
-    val grid = rememberLazyGridState()
+    val first = loading && owned == null
+    val ghosts = first && filter != GameFilter.INSTALLED && search.isBlank()
+    val grid = rememberGamesState()
+    BackHandler(enabled = search.isNotEmpty()) { search = "" }
     LaunchedEffect(signedIn) { if (signedIn == false) grid.scrollToItem(0) } // the grid stays at the first game when something comes above it
 
     StoreScaffold(brand, onBack, actions = {
@@ -178,46 +180,51 @@ fun StorePage(
         }
     }) { m ->
         Column(m) {
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             // Not in the grid: there they would be above what the user has scrolled to.
             Column(Modifier.padding(horizontal = 16.dp)) {
                 error?.takeIf { any || signedIn != true }?.let { ErrorBanner(it, onDismiss = { error = null }, Modifier.padding(top = 8.dp)) }
             }
-            GameGrid(state = grid) {
-                if (header != null) wide("header") { header() }
-                if (signedIn == false && store != null) wide("sign-in") {
-                    EmptyState(ImageVector.vectorResource(brand.icon), "Sign in to ${brand.title}", "See the games that you own and install them on this device.") {
-                        Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign in") }
-                    }
-                }
-                if (any) {
-                    wide("search") {
-                        // One line on a tablet, two on a phone.
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                            SearchField(search) { search = it }
-                            GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.label) }, modifier = Modifier.heightIn(min = 48.dp)) }
+            Box {
+                GameGrid(state = grid) {
+                    if (header != null) wide("header") { header() }
+                    if (signedIn == false && store != null) wide("sign-in") {
+                        EmptyState(ImageVector.vectorResource(brand.icon), "Sign in to ${brand.title}", "See the games that you own and install them on this device.") {
+                            Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign in") }
                         }
                     }
-                }
-                items(entries, key = { "g-" + it.id }, contentType = { "game" }) { e ->
-                    StoreTile(brand, e, wineBusy, onOpen = { open = e.id }, onContinue = { install(e) }, onPlay = ::play, onPlayClient = ::playClient)
-                }
-                when {
-                    entries.isNotEmpty() -> {}
-                    any -> wide("nothing") {
-                        EmptyState(Icons.Rounded.SearchOff, "No game found", if (search.isBlank()) "No game is in this list." else "No game here has “${search.trim()}” in its name.") {
-                            OutlinedButton(onClick = { search = ""; filter = GameFilter.ALL }) { Text("Show all games") }
+                    if (any || first) {
+                        wide("search") {
+                            // One line on a tablet, two on a phone.
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                                SearchRow(search, { search = it }, enabled = any)
+                                GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, enabled = any, label = { Text(f.label) }, modifier = Modifier.heightIn(min = 48.dp)) }
+                            }
                         }
                     }
-                    signedIn == false || local == null || client == null -> {}
-                    store == null -> wide("empty") {
-                        EmptyState(Icons.Rounded.SportsEsports, "No ${brand.title} games yet", "A game that you install inside ${brand.title} shows here with its own Play button.")
+                    items(entries, key = { "g-" + it.id }, contentType = { "game" }) { e ->
+                        StoreTile(brand, e, wineBusy, onOpen = { open = e.id }, onContinue = { install(e) }, onPlay = ::play, onPlayClient = ::playClient)
                     }
-                    error != null -> wide("offline") {
-                        EmptyState(Icons.Rounded.CloudOff, "Your games are not loaded", error.orEmpty()) { Button(onClick = { reload++ }) { Text("Try again") } }
+                    if (ghosts) items(12, contentType = { "ghost" }) { GhostTile() }
+                    when {
+                        entries.isNotEmpty() || first -> {}
+                        any -> wide("nothing") { NothingFound(search) { search = ""; filter = GameFilter.ALL } }
+                        signedIn == false || local == null || client == null -> {}
+                        store == null -> wide("empty") {
+                            EmptyState(Icons.Rounded.SportsEsports, "No ${brand.title} games yet", "A game that you install inside ${brand.title} shows here with its own Play button.")
+                        }
+                        signedIn == null -> {}
+                        error != null -> wide("offline") {
+                            EmptyState(Icons.Rounded.CloudOff, "Your games are not loaded", error.orEmpty()) { Button(onClick = { reload++ }) { Text("Try again") } }
+                        }
+                        else -> wide("empty") { EmptyState(Icons.Rounded.SportsEsports, "No Windows games", "This account has no games for Windows. Tap “Load again” after you get a game on ${brand.title}'s website.") }
                     }
-                    owned == null -> items(12, contentType = { "ghost" }) { GhostTile() }
-                    else -> wide("empty") { EmptyState(Icons.Rounded.SportsEsports, "No Windows games", "This account has no games for Windows. Tap “Load again” after you get a game on ${brand.title}'s website.") }
+                }
+                // Over the grid, so that nothing moves when the list is there.
+                if (loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Surface(Modifier.align(Alignment.BottomCenter).padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.inverseSurface) {
+                        Text("Loading your ${brand.title} library…", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }
@@ -233,13 +240,6 @@ fun StorePage(
 }
 
 @Composable
-private fun SearchField(text: String, onText: (String) -> Unit) = OutlinedTextField(
-    text, onText, Modifier.widthIn(max = 480.dp).fillMaxWidth(), placeholder = { Text("Search your games") }, singleLine = true, shape = MaterialTheme.shapes.medium,
-    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-    trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear the search") } })
-)
-
-@Composable
 private fun PauseButton(d: Download, modifier: Modifier) {
     val queue = StoreInstall.queue(LocalContext.current)
     OutlinedButton(onClick = { queue.pause(d.key) }, modifier = modifier) { Text("Pause") }
@@ -250,6 +250,18 @@ internal fun stateOf(e: StoreEntry) = when {
     e.here -> "Not finished" + if (e.local == null) e.client?.progress?.let { ", ${(it * 100).toInt()} %" }.orEmpty() else ""
     e.owned?.blocked == true -> "Not available here"
     else -> "Not installed"
+}
+
+internal enum class TileAction { PAUSE, CONTINUE, PLAY, PLAY_CLIENT, WHY, INSTALL }
+
+/** What the button of a game does. First its place [d] in the queue: a game that waits for its first file has no folder yet. */
+internal fun actionOf(e: StoreEntry, d: Download?) = when {
+    d?.active == true -> TileAction.PAUSE
+    d != null && d.state != LoadState.DONE -> TileAction.CONTINUE
+    e.local != null -> if (e.local.installed) TileAction.PLAY else TileAction.CONTINUE
+    e.client != null -> TileAction.PLAY_CLIENT
+    e.owned?.blocked == true -> TileAction.WHY
+    else -> TileAction.INSTALL
 }
 
 /** Large games in GiB: "71 526 MiB" says little. */
@@ -264,7 +276,7 @@ private fun StoreTile(
     val load by remember(brand, e.id) { derivedStateOf { queue.find("${brand.id}/${e.id}")?.takeIf { it.state != LoadState.DONE } } }
     val d = load
     val progress = if (d?.state == LoadState.RUNNING) queue.progress else null // only this card draws again every second
-    val wide = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    val wide = (if (gamesAsList()) Modifier else Modifier.fillMaxWidth()).heightIn(min = 48.dp)
     GameTile(
         e.title, listOf(d?.let { loadText(it, progress) } ?: stateOf(e).let { if (e.size > 0 && '%' !in it) "$it, ${sizeText(e.size)}" else it }), onOpen, "Details of ${e.title}",
         cover = {
@@ -275,16 +287,14 @@ private fun StoreTile(
             }
         }
     ) {
-        val local = e.local
-        val client = e.client
-        when {
-            d?.active == true -> PauseButton(d, wide)
-            local?.installed == true -> Button(onClick = { onPlay(local) }, enabled = !wineBusy, modifier = wide) { Text("Play") }
-            local != null -> Button(onClick = onContinue, modifier = wide) { Text(goOnText(d)) }
-            client != null -> Button(onClick = { onPlayClient(client) }, enabled = !wineBusy, modifier = wide) { Text(if (client.ready) "Play" else "Continue") }
+        when (actionOf(e, d)) {
+            TileAction.PAUSE -> PauseButton(d!!, wide)
+            TileAction.CONTINUE -> Button(onClick = { if (d != null) queue.resume(d.key) else onContinue() }, modifier = wide) { Text(goOnText(d)) }
+            TileAction.PLAY -> Button(onClick = { onPlay(e.local!!) }, enabled = !wineBusy, modifier = wide) { Text("Play") }
+            TileAction.PLAY_CLIENT -> Button(onClick = { onPlayClient(e.client!!) }, enabled = !wineBusy, modifier = wide) { Text(if (e.client!!.ready) "Play" else "Continue") }
             // The sheet has the size and the free space, and asks there.
-            e.owned?.blocked == true -> OutlinedButton(onClick = onOpen, modifier = wide) { Text("Why?") }
-            else -> FilledTonalButton(onClick = onOpen, modifier = wide) { Text("Install") }
+            TileAction.WHY -> OutlinedButton(onClick = onOpen, modifier = wide) { Text("Why?") }
+            TileAction.INSTALL -> FilledTonalButton(onClick = onOpen, modifier = wide) { Text("Install") }
         }
     }
 }
@@ -313,6 +323,7 @@ private fun StoreSheet(
                 val p = if (load.state == LoadState.RUNNING) queue.progress else null
                 BusyCard(listOf(loadText(load, p), loadFacts(load, p)).filter { it.isNotEmpty() }.joinToString(", "), p?.part ?: if (load.total > 0) load.done.toFloat() / load.total else 0f)
                 PauseButton(load, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+                ShowDownload(onClose)
             }
             local != null -> {
                 val used by produceState<Long?>(null, local) { value = withContext(Dispatchers.IO) { StoreInstall.used(ctx, local) } }
@@ -321,16 +332,27 @@ private fun StoreSheet(
                     if (local.dependencies.isNotEmpty()) Text("This game may need: ${local.dependencies.joinToString()}. PanPlay does not install them.", color = dim)
                     if (!onTab) Text("This game is not on the Games tab.", color = dim)
                     BigButton("Play", !wineBusy) { onPlay(local) }
+                    if (load != null) { // its files are checked
+                        OutlinedButton(onClick = { queue.resume(load.key) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(goOnText(load)) }
+                        ShowDownload(onClose)
+                    }
                 } else {
                     Text("The loaded files are kept.", color = dim)
                     WifiSwitch()
-                    BigButton(goOnText(load), true, onInstall)
+                    BigButton(goOnText(load), true) { if (load != null) queue.resume(load.key) else onInstall() }
+                    if (load != null) ShowDownload(onClose)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (local.installed && !onTab) OutlinedButton(onClick = { onAddToTab(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add to Games") }
                     if (local.installed) OutlinedButton(onClick = { StoreInstall.check(ctx, local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Check files") }
                     OutlinedButton(onClick = { onRemove(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (local.installed) "Uninstall" else "Delete") }
                 }
+            }
+            load != null -> {
+                Facts("Loaded" to loadFacts(load, null).ifEmpty { "…" }, "Free space" to free)
+                WifiSwitch()
+                BigButton(goOnText(load), true) { queue.resume(load.key) }
+                ShowDownload(onClose)
             }
             client != null -> {
                 Facts("On this device" to sizeText(client.size), "Free space" to free)
@@ -358,6 +380,10 @@ private fun StoreSheet(
         }
     }
 }
+
+@Composable
+private fun ShowDownload(onClose: () -> Unit) =
+    OutlinedButton(onClick = { onClose(); DownloadsView.open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Show download") }
 
 /** Short values side by side. */
 @Composable
