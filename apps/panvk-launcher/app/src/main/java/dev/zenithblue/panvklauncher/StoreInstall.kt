@@ -2,6 +2,7 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import android.net.ConnectivityManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -69,6 +70,8 @@ object StoreInstall {
     private const val BUFFER = 64 shl 10
     private const val KEPT = "The loaded files are kept."
     private val ID = Regex("[0-9]+")
+    /** Preferences "launcher": the switch "Only on Wi-Fi", on by default. */
+    const val WIFI_ONLY = "stores_wifi_only"
 
     val task = DownloadTask() // one game at a time
     /** The ID of the game that [task] works on. */
@@ -110,16 +113,28 @@ object StoreInstall {
         return null
     }
 
-    private fun work(ctx: Context, id: String, title: String, block: suspend (Context) -> Unit) = task.start("Preparing $title…") {
-        loading = id
-        try { block(ctx.applicationContext) }
-        catch (e: CancellationException) { throw e }
-        catch (t: Throwable) { throw UserMessage(errorText(t)) }
-        finally { loading = null }
+    private fun work(ctx: Context, id: String, title: String, block: suspend (Context) -> Unit) {
+        val app = ctx.applicationContext
+        task.start("Preparing $title…") {
+            loading = id
+            try { block(app) }
+            catch (e: CancellationException) { throw e }
+            catch (t: Throwable) { throw UserMessage(errorText(t)) }
+            finally { loading = null }
+        }
+        StoreDownloadService.start(app)
+    }
+
+    /** Asked again before every part, so that a download does not go on over mobile data. No network counts as metered. */
+    private fun needWifi(ctx: Context) {
+        if (ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).getBoolean(WIFI_ONLY, true) &&
+            ctx.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered)
+            throw UserMessage("Paused: no Wi-Fi. Tap Continue when you are connected, or allow other networks.")
     }
 
     private suspend fun load(ctx: Context, game: StoreGame, check: Boolean) {
         val root = root(ctx, game.store, game.id)
+        needWifi(ctx)
         val (repo, raw) = GogApi.files(game.link, game.language)
         val files = clean(raw)
         val bad = if (check) { task.progress = "Checking ${game.title}…" to null; verify(root, files) } else emptyList()
@@ -133,7 +148,8 @@ object StoreInstall {
         save(root, game.with(installed = false, repo.dependencies))
         for (f in bad) target(root, f.path).delete() // write() takes a file with the right size as finished
         var shown = -1L
-        write(root, files, GogApi.parts(ctx, game.id), onBytes = { n ->
+        val parts = GogApi.parts(ctx, game.id)
+        write(root, files, { needWifi(ctx); parts(it) }, onBytes = { n ->
             left -= n
             val done = (total - left).coerceIn(0, total)
             if (done shr 20 != shown) {

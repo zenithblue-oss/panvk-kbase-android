@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- Overlay "strong" haptics (Vibrator predefined effects). -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Game downloads in the background (StoreDownloadService), and the "Only on Wi-Fi" rule. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="true"
@@ -58,6 +62,10 @@
         <activity
             android:name=".SessionLogsActivity"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout|smallestScreenSize|uiMode|density"
+            android:exported="false" />
+        <!-- From targetSdk 34 on this needs foregroundServiceType="dataSync" and FOREGROUND_SERVICE_DATA_SYNC. -->
+        <service
+            android:name=".StoreDownloadService"
             android:exported="false" />
         <!-- Not exported, except in a test build with -PgogCheck=true (build.gradle.kts). -->
         <activity
