@@ -145,8 +145,10 @@ class DownloadQueue(
 
     fun resume(key: String) { change(key) { if (canGoOn()) again() else this }; pump(); store() }
     fun resumeAll() { edit { l -> l.map { if (it.canGoOn()) it.again() else it } }; pump(); store() }
-    /** The network is back. */
-    fun resumeAuto() { if (all.any { it.auto }) { edit { l -> l.map { if (it.auto && it.canGoOn()) it.again() else it } }; pump(); store() } }
+    /** The network is back, for those with [which]. */
+    fun resumeAuto(which: (Download) -> Boolean = { true }) {
+        if (all.any { it.auto && which(it) }) { edit { l -> l.map { if (it.auto && which(it) && it.canGoOn()) it.again() else it } }; pump(); store() }
+    }
 
     fun pause(key: String) = pause { it.key == key }
     fun pauseAll() = pause { true }

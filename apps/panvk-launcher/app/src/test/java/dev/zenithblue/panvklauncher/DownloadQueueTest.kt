@@ -4,6 +4,11 @@ package dev.zenithblue.panvklauncher
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.NetworkCapabilities.TRANSPORT_BLUETOOTH
+import android.net.NetworkCapabilities.TRANSPORT_CELLULAR
+import android.net.NetworkCapabilities.TRANSPORT_ETHERNET
+import android.net.NetworkCapabilities.TRANSPORT_VPN
+import android.net.NetworkCapabilities.TRANSPORT_WIFI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -380,6 +385,46 @@ class DownloadQueueTest {
         assertEquals(LoadState.PAUSED, q2.state("11"))
         on { q2.resumeAuto() }
         assertEquals("only what the network had stopped", LoadState.PAUSED, q2.state("11"))
+    }
+
+    /** A metered Wi-Fi has the same transports as any other: the decision does not know the word. */
+    @Test fun onlyOnWifi() {
+        fun why(vararg t: Int) = StoreInstall.blocked(t.toList(), wifiOnly = true)
+        assertEquals("Wi-Fi", null, why(TRANSPORT_WIFI))
+        assertEquals("Ethernet", null, why(TRANSPORT_ETHERNET))
+        assertEquals("VPN over Wi-Fi", null, why(TRANSPORT_VPN, TRANSPORT_WIFI))
+        for (t in listOf(intArrayOf(TRANSPORT_CELLULAR), intArrayOf(TRANSPORT_VPN, TRANSPORT_CELLULAR), intArrayOf(TRANSPORT_VPN, TRANSPORT_WIFI, TRANSPORT_CELLULAR)))
+            assertTrue(why(*t)!!.startsWith("This connection uses mobile data."))
+        assertTrue(why(TRANSPORT_VPN)!!.startsWith("The VPN does not say"))
+        assertTrue(why(TRANSPORT_BLUETOOTH)!!.startsWith("This connection is not Wi-Fi."))
+        assertEquals("the switch is off", null, StoreInstall.blocked(listOf(TRANSPORT_CELLULAR), wifiOnly = false))
+        for (on in listOf(true, false)) assertTrue(StoreInstall.blocked(null, on)!!.startsWith("No internet connection"))
+        // Wi-Fi without internet: tried, and only then a pause. An answer of the store is no fault of the network.
+        val lost = PartFailed(java.net.SocketTimeoutException())
+        assertEquals(StoreInstall.NO_INTERNET, (StoreInstall.ended(lost, store, internet = false) as LoadPaused).also { assertTrue(it.auto) }.text)
+        assertFalse(StoreInstall.ended(lost, store, internet = true) is LoadPaused)
+        assertFalse(StoreInstall.ended(PartFailed(HttpFail(404, "part")), store, internet = false) is LoadPaused)
+    }
+
+    @Test fun goesOnByItselfWhenTheNetworkIsRight() {
+        val q = queue()
+        fun back(internet: Boolean) = on { q.resumeAuto { StoreInstall.goesOn(it.reason, internet) } }
+        network = LoadPaused(StoreInstall.blocked(listOf(TRANSPORT_CELLULAR), wifiOnly = true)!!, auto = true)
+        q.load(game("10", file("x", 1)))
+        q.wait("10", LoadState.PAUSED)
+        on { q.resume("gog/10") } // still over mobile data: the reason is there again
+        until("the reason") { on { q.find("gog/10")!! }.let { it.state == LoadState.PAUSED && it.reason.startsWith("This connection uses mobile data.") } }
+        network = null
+        back(internet = false) // a new Wi-Fi, before Android has checked it
+        q.wait("10", LoadState.DONE)
+        network = LoadPaused(StoreInstall.NO_INTERNET, auto = true)
+        q.load(game("11", file("y", 2)))
+        q.wait("11", LoadState.PAUSED)
+        network = null
+        back(internet = false)
+        assertEquals("not again and again", LoadState.PAUSED, q.state("11"))
+        back(internet = true)
+        q.wait("11", LoadState.DONE)
     }
 
     /** Parts as Steam and Epic have them: already unpacked, with a SHA-1 of their own or only one for the whole file. */

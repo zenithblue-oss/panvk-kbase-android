@@ -7,6 +7,7 @@ import android.util.Log
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.provider.Settings
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -99,6 +100,7 @@ object StoreInstall {
     private val ID = Regex("[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,99}")
     /** Preferences "launcher": the switch "Only on Wi-Fi", on by default. */
     const val WIFI_ONLY = "stores_wifi_only"
+    internal const val NO_INTERNET = "This network has no internet access. The download goes on when it has, or tap Continue to try again."
 
     private var queue: DownloadQueue? = null
 
@@ -117,9 +119,12 @@ object StoreInstall {
         queue = q
         // Started before there was a queue, or the queue was lost. Nobody knows what is in the files, so they are compared.
         q.restore(StoreApi.ALL.flatMap { s -> list(app, s.id) }.filter { !it.installed }.map { Download(it.store, title(it), LoadState.PAUSED, check = true) })
+        fun goOn() { scope.launch { if (noNetwork(app) == null) internet(app).let { ok -> q.resumeAuto { goesOn(it.reason, ok) } } } }
         app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, now: NetworkCapabilities) { scope.launch { if (noNetwork(app) == null) q.resumeAuto() } }
+            override fun onCapabilitiesChanged(network: Network, now: NetworkCapabilities) = goOn()
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) = goOn() // Android blocks apps in the background
         })
+        scope.launch { snapshotFlow { q.all.count { it.auto } }.collect { goOn() } } // the network can be back before the download has stopped
         q
     }
 
@@ -249,22 +254,46 @@ object StoreInstall {
         catch (t: Throwable) {
             gate() // without a network this is no failure of the store
             Log.w("PanPlayDownload", "failed", t)
-            throw ended(t, store)
+            throw ended(t, store, internet(ctx))
         }
     }
 
     /** What the user can put right is a pause and no failure. */
-    internal fun ended(t: Throwable, store: StoreApi): UserMessage =
-        t as? LoadPaused ?: errorText(t, store).let { if (fullStorage(t) || needsSignIn(t, store)) LoadPaused(it, auto = false) else UserMessage(it) }
+    internal fun ended(t: Throwable, store: StoreApi, internet: Boolean = true): UserMessage = t as? LoadPaused
+        ?: errorText(t, store).let { if (fullStorage(t) || needsSignIn(t, store)) LoadPaused(it, auto = false) else if (!internet && noAnswer(t)) LoadPaused(NO_INTERNET, auto = true) else UserMessage(it) }
 
-    /** Asked again before every part, so that a download does not go on over mobile data. No network counts as metered. */
+    private fun network(ctx: Context) = ctx.getSystemService(ConnectivityManager::class.java).run { getNetworkCapabilities(activeNetwork) }
+
+    /** Android has reached the internet over the network. Only a hint: some networks block the server that Android asks. */
+    private fun internet(ctx: Context) = network(ctx)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+
+    /** Asked again before every part, so that a download does not go on over mobile data. */
     private fun noNetwork(ctx: Context): LoadPaused? {
-        val net = ctx.getSystemService(ConnectivityManager::class.java)
         val wifiOnly = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).getBoolean(WIFI_ONLY, true)
-        return if (net.activeNetwork == null) LoadPaused("No internet connection. The download goes on when it is back.", auto = true)
-        else if (wifiOnly && net.isActiveNetworkMetered) LoadPaused("No Wi-Fi. The download goes on when it is back, or allow other networks.", auto = true)
-        else null
+        val transports = network(ctx)?.let { n ->
+            listOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_ETHERNET, NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_VPN).filter { n.hasTransport(it) }
+        }
+        return blocked(transports, wifiOnly)?.let { LoadPaused(it, auto = true) }
     }
+
+    /**
+     * Why nothing may be loaded now, or null. [transports] of the active network, null without one; a VPN also has those of the
+     * networks under it. Metered or not does not count: Android also calls some Wi-Fi networks metered.
+     */
+    internal fun blocked(transports: List<Int>?, wifiOnly: Boolean): String? {
+        val why = when {
+            transports == null -> return "No internet connection, or Android blocks it for PanPlay. The download goes on when it is back."
+            !wifiOnly -> return null
+            NetworkCapabilities.TRANSPORT_CELLULAR in transports -> "This connection uses mobile data."
+            NetworkCapabilities.TRANSPORT_WIFI in transports || NetworkCapabilities.TRANSPORT_ETHERNET in transports -> return null
+            NetworkCapabilities.TRANSPORT_VPN in transports -> "The VPN does not say if it runs over Wi-Fi."
+            else -> "This connection is not Wi-Fi."
+        }
+        return "$why The download goes on over Wi-Fi, or when you turn off \"Load games only on Wi-Fi\"."
+    }
+
+    /** For a download that waits for the network, when [blocked] is null. Without [internet] it would stop again for the same reason. */
+    internal fun goesOn(reason: String, internet: Boolean) = internet || reason != NO_INTERNET
 
     /** One run of the queue. [gate] throws [LoadPaused] when nothing may be loaded now; [free]: bytes of free storage. */
     internal suspend fun load(ctx: Context, store: StoreApi, d: Download, q: DownloadQueue, gate: () -> Unit, free: () -> Long) {
@@ -342,12 +371,15 @@ object StoreInstall {
 
     private fun fullStorage(t: Throwable) = generateSequence(t) { it.cause }.take(5).any { it.message?.contains("ENOSPC") == true }
 
+    /** The store was not reached at all. */
+    private fun noAnswer(t: Throwable) = t is PartFailed && t.cause !is HttpFail || t is java.net.UnknownHostException || t is java.net.SocketException ||
+        t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException
+
     internal fun errorText(t: Throwable, store: StoreApi): String = when {
         t is UserMessage -> if (needsSignIn(t, store)) "${t.text} $KEPT" else t.text
         fullStorage(t) -> "The device ran out of free space. $KEPT Free some space, then tap Continue."
         t is DamagedPart -> "${store.label} sent a damaged file. Try again later."
-        t is PartFailed || t is HttpFail || t is java.net.UnknownHostException || t is java.net.SocketException ||
-            t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException ->
+        t is PartFailed || t is HttpFail || noAnswer(t) ->
             "The connection to ${store.label} failed. $KEPT" + if (t is HttpFail || t.cause is HttpFail) " (${t.message})" else ""
         else -> "The installation stopped. $KEPT (${t.message ?: t.javaClass.simpleName})"
     }
