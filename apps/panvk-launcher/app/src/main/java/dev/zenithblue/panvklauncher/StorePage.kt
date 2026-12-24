@@ -15,7 +15,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -97,6 +96,7 @@ fun StorePage(
     var filter by rememberSaveable { mutableStateOf(GameFilter.ALL) }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<StoreGame?>(null) }
+    var askSignOut by remember { mutableStateOf(false) }
     val owned = ownedGames[brand.id]
 
     // Installed and paused games come from the device: they are there without a network and without a sign-in.
@@ -133,6 +133,7 @@ fun StorePage(
     /** Closes the details, which would cover the text. */
     fun refuse(why: String?) { error = why; if (why != null) open = null }
     fun signOut() {
+        queue.all.forEach { if (it.store == brand.id) queue.pause(it.key) }
         scope.launch {
             withContext(Dispatchers.IO) {
                 store?.signOut(ctx)
@@ -171,13 +172,13 @@ fun StorePage(
     LaunchedEffect(signedIn) { if (signedIn == false) grid.scrollToItem(0) } // the grid stays at the first game when something comes above it
 
     StoreScaffold(brand, onBack, actions = {
-        if (signedIn == true || clientGames != null) IconButton(onClick = { reload++ }, enabled = !loading) { Icon(Icons.Rounded.Refresh, contentDescription = "Load again") }
-        if (signedIn == true) {
+        if (signedIn == true || clientGames != null) {
             var menu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Sign out") }, onClick = { menu = false; signOut() }, modifier = Modifier.heightIn(min = 48.dp))
+                    DropdownMenuItem(text = { Text("Load again") }, onClick = { menu = false; reload++ }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp))
+                    if (signedIn == true) DropdownMenuItem(text = { Text("Sign out") }, onClick = { menu = false; askSignOut = true }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
         }
@@ -222,7 +223,7 @@ fun StorePage(
                         error != null -> wide("offline") {
                             EmptyState(Icons.Rounded.CloudOff, "Your games are not loaded", error.orEmpty()) { Button(onClick = { reload++ }) { Text("Try again") } }
                         }
-                        else -> wide("empty") { EmptyState(Icons.Rounded.SportsEsports, "No Windows games", "This account has no games for Windows. Tap “Load again” after you get a game on ${brand.title}'s website.") }
+                        else -> wide("empty") { EmptyState(Icons.Rounded.SportsEsports, "No Windows games", "This account has no games for Windows. Tap “Load again” in the menu after you get a game on ${brand.title}'s website.") }
                     }
                 }
                 // Over the grid, so that nothing moves when the list is there.
@@ -243,6 +244,13 @@ fun StorePage(
         onAddToTab = { g -> scope.launch { refuse(withContext(Dispatchers.IO) { StoreInstall.addShortcut(ctx, g) }); changed++ } }
     )
     removing?.let { UninstallDialog(it, onShortcutOnly = null) { removing = null; changed++ } }
+    if (askSignOut) AlertDialog(
+        onDismissRequest = { askSignOut = false },
+        title = { Text("Sign out of ${brand.title}?") },
+        text = { Text("Installed games stay. Downloads pause, and you can continue them after you sign in again.") },
+        confirmButton = { TextButton(onClick = { askSignOut = false; signOut() }) { Text("Sign out") } },
+        dismissButton = { TextButton(onClick = { askSignOut = false }) { Text("Cancel") } }
+    )
 }
 
 /** One line above the games, with its button and its menu as [actions]. [bar]: a progress bar below, with [progress] if that is known. */

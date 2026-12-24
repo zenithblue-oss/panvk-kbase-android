@@ -32,6 +32,7 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -60,7 +61,8 @@ import java.util.Locale
 internal object SteamSignIn {
     sealed interface State
     data object Idle : State
-    data object Connecting : State
+    /** [code]: with a code of [Guard], after the password was right. */
+    class Connecting(val code: Boolean = false) : State
     /** Shown until the user has approved it. Whoever approves [url] signs PanPlay in to their account: it must not get into a log. */
     class Code(val url: String) : State
     /** The password was right, and Steam Guard wants one more step. [wrong]: the last code was. */
@@ -100,7 +102,7 @@ internal object SteamSignIn {
     private fun start(ctx: Context, begin: suspend (SteamAuth) -> SteamSession): Job {
         val app = ctx.applicationContext
         job?.cancel()
-        state = Connecting
+        state = Connecting()
         val mine = Channel<String>(Channel.CONFLATED).also { codes = it }
         return scope.launch {
             state = try {
@@ -119,7 +121,7 @@ internal object SteamSignIn {
 
     fun stop() { job?.cancel(); job = null; state = Idle }
 
-    fun send(code: String) { state = Connecting; codes.trySend(code) }
+    fun send(code: String) { state = Connecting(code = true); codes.trySend(code) }
 
     /** A whole sign-in. [codes]: what the user enters while [show] has a [Guard]. */
     @OptIn(ExperimentalCoroutinesApi::class) // onTimeout: a timeout around receive() could lose a code
@@ -227,14 +229,16 @@ class SteamSignInActivity : ComponentActivity() {
                         SegmentedButton(selected = byPassword == (i == 1), onClick = { choose(i == 1) }, shape = SegmentedButtonDefaults.itemShape(i, 2), modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
                     }
                 }
+                val busy = state is SteamSignIn.Connecting && !state.code
+                if (byPassword && (busy || state is SteamSignIn.Idle || state is SteamSignIn.Failed)) PasswordForm(name, { name = it }, (state as? SteamSignIn.Failed)?.text.orEmpty(), busy)
                 when (state) {
-                    is SteamSignIn.Idle -> if (byPassword) PasswordForm(name, { name = it }, "")
+                    is SteamSignIn.Idle -> {}
                     is SteamSignIn.Connecting -> {
                         BusyCard("Connecting to Steam…")
                         if (byPassword) TextButton(onClick = { SteamSignIn.stop() }) { Text("Cancel") }
                     }
                     is SteamSignIn.Done -> BusyCard("Signed in")
-                    is SteamSignIn.Failed -> if (byPassword) PasswordForm(name, { name = it }, state.text) else {
+                    is SteamSignIn.Failed -> if (!byPassword) {
                         ErrorBanner(state.text)
                         Button(onClick = { hint = ""; SteamSignIn.start(this@SteamSignInActivity) }) { Text("Try again") }
                     }
@@ -254,25 +258,29 @@ class SteamSignInActivity : ComponentActivity() {
             onAccept = { accepted = true; SteamSignIn.start(this) }, onCancel = { finish() })
     }
 
-    /** [error]: why the last try failed. The password is only in "secret", which is never saved, and nothing can be copied from its field. */
+    /**
+     * [error]: why the last try failed. [busy]: Steam checks the password. The form stays until then, because Android offers to save
+     * the password when the form goes away. The password is only in "secret", which is never saved, and nothing can be copied from its field.
+     */
     @Composable
-    private fun PasswordForm(name: String, onName: (String) -> Unit, error: String) {
+    private fun PasswordForm(name: String, onName: (String) -> Unit, error: String, busy: Boolean) {
         val secret = remember { TextFieldState() }
         var shown by remember { mutableStateOf(false) }
         fun signIn() {
             if (name.isBlank() || secret.text.isEmpty()) return
             val password = CharArray(secret.text.length) { secret.text[it] }
-            secret.clearText()
             SteamSignIn.start(this, name.trim(), password)
         }
+        val autofill = LocalAutofillManager.current
+        LaunchedEffect(busy) { if (!busy) { secret.clearText(); autofill?.cancel() } } // refused: nothing to save
         val field = Modifier.widthIn(max = 480.dp).fillMaxWidth()
         if (error.isNotEmpty()) ErrorBanner(error)
         OutlinedTextField(
-            name, onName, field.semantics { contentType = ContentType.Username }, label = { Text("Steam account name") }, singleLine = true,
+            name, onName, field.semantics { contentType = ContentType.Username }, enabled = !busy, label = { Text("Steam account name") }, singleLine = true,
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next)
         )
         OutlinedSecureTextField(
-            secret, field.semantics { contentType = ContentType.Password }, label = { Text("Password") },
+            secret, field.semantics { contentType = ContentType.Password }, enabled = !busy, label = { Text("Password") },
             textObfuscationMode = if (shown) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
             trailingIcon = {
                 IconButton(onClick = { shown = !shown }) {
@@ -284,7 +292,7 @@ class SteamSignInActivity : ComponentActivity() {
         )
         Text("Your password goes only to Steam. PanPlay does not keep it.", style = MaterialTheme.typography.bodySmall)
         if (StoreDemo.on) Text(StoreDemo.SIGN_IN, style = MaterialTheme.typography.bodySmall)
-        Button(onClick = ::signIn, enabled = name.isNotBlank() && secret.text.isNotEmpty(), modifier = field.heightIn(min = 48.dp)) { Text("Sign in") }
+        Button(onClick = ::signIn, enabled = !busy && name.isNotBlank() && secret.text.isNotEmpty(), modifier = field.heightIn(min = 48.dp)) { Text("Sign in") }
     }
 
     @Composable

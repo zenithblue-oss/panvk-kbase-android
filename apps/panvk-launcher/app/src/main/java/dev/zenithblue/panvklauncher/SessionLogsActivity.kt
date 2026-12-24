@@ -22,10 +22,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -39,9 +41,13 @@ import java.util.Locale
 class SessionLogsActivity : ComponentActivity() {
     companion object {
         const val EXTRA_DIR = "dir"
-        fun open(ctx: Context, dirName: String? = null) {
+        private const val EXTRA_SESSION = "session"
+
+        /** [session]: the page opens by itself after this one, and closes when the next one starts. Null: the user opens it. */
+        fun open(ctx: Context, dirName: String? = null, session: Int? = null) {
             ctx.startActivity(Intent(ctx, SessionLogsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply {
                 if (dirName != null) putExtra(EXTRA_DIR, dirName)
+                if (session != null) putExtra(EXTRA_SESSION, session)
             })
         }
 
@@ -74,6 +80,7 @@ class SessionLogsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val want = intent?.getStringExtra(EXTRA_DIR)
         uploadEndpoint = resolveUploadEndpoint(this, intent?.getStringExtra("uploadEndpoint"))
+        if (intent.hasExtra(EXTRA_SESSION)) lifecycleScope.launch { GameSession.awaitNext(intent.getIntExtra(EXTRA_SESSION, 0)); finish() }
         setContent {
             PanvkTheme(mode = UiPrefs.theme(this), dynamic = UiPrefs.dynamic(this)) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -129,29 +136,26 @@ class SessionLogsActivity : ComponentActivity() {
             if (d == null || sum == null) { item { Text("No sessions recorded yet.") }; return@LazyColumn }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { uploadState.startFlow(d) },
                             enabled = !isBusy,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) { Text("Send to cloud", maxLines = 1) }
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) { Text("Send to cloud") }
                         val perfId = if (sum.isNull("perfId")) null else sum.optString("perfId")
                         if (perfId != null && PerfRecorder.summary(ctx, perfId).length() > 0) OutlinedButton(
                             onClick = { PerfReportActivity.open(ctx, id = perfId) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) { Text("Performance", maxLines = 1) }
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) { Text("Performance") }
                         OutlinedButton(
                             onClick = { share(ctx, d) { isSharing = it } },
                             enabled = !isBusy,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = "Share as ZIP" },
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) { Text("Share as ZIP", maxLines = 1) }
+                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Share as ZIP" }
+                        ) { Text("Share as ZIP") }
                     }
                     Box {
                         OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Session: ${d.name}", maxLines = 1)
+                            Text("Session: ${d.name}", textAlign = TextAlign.Center)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             sessions.forEach { s -> DropdownMenuItem(text = { Text(s.name) }, onClick = { cur = s; menu = false }) }

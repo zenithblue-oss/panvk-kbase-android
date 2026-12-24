@@ -152,7 +152,7 @@ object SessionLogs {
         save("device.txt", deviceText(ctx, sc, tomb))
         save("config.txt", configText(ctx, sc, exePath, run))
 
-        val dur = ((run?.endMs?.takeIf { it > 0 } ?: now) - (run?.startMs ?: startMs)) / 1000
+        val dur = (endMs - (run?.startMs ?: startMs)) / 1000 // not the end of the started exe: it can be a launcher that ends at once
         val uniq = errors.distinct()
 
         val manifestInfo = try {

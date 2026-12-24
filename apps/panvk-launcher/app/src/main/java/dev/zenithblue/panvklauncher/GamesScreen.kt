@@ -81,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -277,6 +278,7 @@ fun GamesScreen(
                 },
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                 text = { Text("Add game") },
+                expanded = LocalConfiguration.current.screenWidthDp >= 600, // on a phone the text would lie on Play buttons
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp)
@@ -344,6 +346,8 @@ fun GamesScreen(
 @Composable
 private fun RunningBanner(name: String?, onStop: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    var ask by remember { mutableStateOf(false) }
+    if (ask) StopGameDialog(name ?: "Wine", { ask = false }, onStop)
     Card(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
         colors = CardDefaults.cardColors(containerColor = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer)
@@ -355,7 +359,8 @@ private fun RunningBanner(name: String?, onStop: () -> Unit) {
                 Text("Running", style = MaterialTheme.typography.labelMedium)
                 Text(name ?: "Wine", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = onStop, modifier = Modifier.heightIn(min = 48.dp)) {
+            // While Windows files are made or updated, no game has progress to lose.
+            TextButton(onClick = { if (ContainerManager.updating || ContainerManager.isSettingUp()) onStop() else ask = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Stop, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text("Stop")

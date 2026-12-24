@@ -43,7 +43,6 @@ object ContainerManager {
     /** Last real (non-registry) Wine run: log file, env, exit code. Read by [SessionLogs] after the run returns. */
     class RunInfo(val logFile: File, val startMs: Long, val command: List<String>, val env: Map<String, String>) { // command: as shown, see SecretArgs
         @Volatile var exit: Int = Int.MIN_VALUE
-        @Volatile var endMs: Long = 0
     }
     @Volatile var lastRun: RunInfo? = null
 
@@ -1238,7 +1237,7 @@ object ContainerManager {
                 }
             }
             val exitCode = process.waitFor()
-            info.exit = exitCode; info.endMs = System.currentTimeMillis()
+            info.exit = exitCode
             val exitMsg = "exit=$exitCode"
             log(exitMsg)
             onLine(exitMsg)

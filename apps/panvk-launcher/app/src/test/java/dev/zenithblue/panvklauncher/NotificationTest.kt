@@ -2,6 +2,10 @@
 package dev.zenithblue.panvklauncher
 
 import android.app.NotificationManager
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,6 +39,17 @@ class NotificationTest {
         assertFalse("the next game is being prepared", logsMayOpen(starts = 1, running = false))
         assertFalse("the next game runs", logsMayOpen(starts = 1, running = true))
         assertFalse("Wine Explorer or a test loop runs", logsMayOpen(starts = 0, running = true))
+    }
+
+    @Test fun oldLogsPageClosesWithTheNextGame() = runBlocking {
+        val ended = GameSession.count.value
+        for (session in listOf(ended, ended + 5)) { // the second: from before a restart of the app
+            val page = launch(start = CoroutineStart.UNDISPATCHED) { GameSession.awaitNext(session) }
+            assertTrue("no new game", page.isActive)
+            GameSession.set(null, "/next.exe")
+            withTimeout(5000) { page.join() }
+        }
+        withTimeout(5000) { GameSession.awaitNext(ended) } // the game started before the page was there
     }
 
     @Test fun logsOfTheNextGameStay() {

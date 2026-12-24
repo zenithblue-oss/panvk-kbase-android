@@ -473,9 +473,9 @@ fun LauncherApp(
                 launcherLog.append("Run error: ${t.message}\n")
                 mainHandler.post { addLog("Run error: ${t.message}") }
             } finally {
+                val endMs = System.currentTimeMillis() // the next line can take some seconds
                 PerfRecorder.finish(context)
                 DisplayServer.launchOverride = null
-                val endMs = System.currentTimeMillis() // no other game can start before the next line
                 GameSession.starts.decrementAndGet() // after what the next start sets again
                 if (exePath == SteamClient.setup(context).path) SteamClient.entry(context)
                 // Render API the run really used (DXVK/vkd3d logs, GL loads), shown on the next launch card.
@@ -490,7 +490,8 @@ fun LauncherApp(
                 if (!gaming && !refused && !ContainerProblem.open && !GameService.swiped) try { // not over the dialog
                     val dir = SessionLogs.collect(context, sc, exePath, startMs, launcherLog.toString(), launched, endMs)
                     mainHandler.post {
-                        if (logsMayOpen(GameSession.starts.get(), ContainerManager.isRunning() && !ContainerManager.isSettingUp())) SessionLogsActivity.open(context, dir.name)
+                        val session = GameSession.count.value // read first: a start from here on closes the page
+                        if (logsMayOpen(GameSession.starts.get(), ContainerManager.isRunning() && !ContainerManager.isSettingUp())) SessionLogsActivity.open(context, dir.name, session)
                         else addLog("Saved the session logs ${dir.name}. They do not open over the running game.")
                     }
                 } catch (t: Throwable) {

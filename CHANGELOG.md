@@ -31,6 +31,7 @@
 - Fixed: PanPlay crashed when a game was started within about a second after "Stop game".
 - Fixed: deleting in Android's Files app followed links into Download and the shared storage.
 - Fixed: PanPlay's log recorded the keys pressed in games, and session reports included it. Keys are no longer recorded, and the old logs are deleted at the first start.
+- Fixed: the session logs page could cover the next game, cut its buttons on narrow screens, and counted only the launcher of some games as the duration.
 - **Picture:** the EGL present path uses three buffers per window and a GPU fence, to prevent shifted lines on some phones.
 
 ### PanProbe 1.4.0 (versionCode 22)

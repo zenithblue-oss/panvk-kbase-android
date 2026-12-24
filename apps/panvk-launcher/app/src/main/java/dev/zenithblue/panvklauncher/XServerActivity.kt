@@ -62,6 +62,9 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.winlator.core.XLog
 import com.winlator.widget.TouchpadView
 import com.winlator.widget.XServerView
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -75,6 +78,16 @@ object GameSession {
 
     fun set(sc: Shortcut?, exe: String) {
         shortcutId = sc?.id; name = sc?.name ?: File(exe).nameWithoutExtension; exePath = exe; launchFps = sc?.fpsLimit ?: 0
+        count.update { it + 1 }
+    }
+
+    /** Sessions since the app started. */
+    val count = MutableStateFlow(0)
+
+    /** Returns when a session newer than number [session] of [count] starts, or at once if it has. */
+    suspend fun awaitNext(session: Int) {
+        val last = minOf(session, count.value) // a new process counts from 0 again
+        count.first { it > last }
     }
 
     /** Starts from the launcher that have not ended, also while [ContainerManager] is not running yet. */
@@ -351,7 +364,7 @@ private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsCha
 
     if (editing && id != null) {
         GameControllerEditor(id, GameSession.name, GameSession.exePath) { editing = false; reload() }
-        if (askStop) StopGameDialog({ onAskStop(false) }, onStop)
+        if (askStop) StopGameDialog(GameSession.name, { onAskStop(false) }, onStop)
         return
     }
     var customFps by remember { mutableStateOf(false) }
@@ -452,17 +465,17 @@ private fun InGameMenu(hidden: Boolean, onHide: (Boolean) -> Unit, onControlsCha
             }
         }
         if (customFps) FpsCustomDialog(fps, ::setFps) { customFps = false }
-        if (askStop) StopGameDialog({ onAskStop(false) }, onStop)
+        if (askStop) StopGameDialog(GameSession.name, { onAskStop(false) }, onStop)
     }
 }
 
 @Composable
-private fun StopGameDialog(onDismiss: () -> Unit, onStop: () -> Unit) {
+internal fun StopGameDialog(name: String, onDismiss: () -> Unit, onStop: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Stop, contentDescription = null, tint = cs.error) },
-        title = { Text("Stop ${GameSession.name}?") },
+        title = { Text("Stop $name?") },
         text = { Text("Unsaved progress is lost.") },
         confirmButton = {
             TextButton(onClick = { onDismiss(); onStop() }, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text("Stop game") }

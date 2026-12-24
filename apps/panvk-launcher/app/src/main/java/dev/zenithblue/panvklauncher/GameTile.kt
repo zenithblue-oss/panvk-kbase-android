@@ -176,7 +176,7 @@ fun GameRow(title: String, lines: List<String>, modifier: Modifier = Modifier, t
             val height = with(LocalDensity.current) { (ceil(type.titleSmall.lineHeight.toPx()) * titleLines + ceil(type.bodySmall.lineHeight.toPx()) * lines.size).toDp() }
             Column(Modifier.weight(1f).heightIn(min = height), verticalArrangement = Arrangement.Center) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }
             Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, content = buttons)
         }
