@@ -13,7 +13,7 @@ class SettingsPagesTest {
 
     @Test fun everyTabHasItsPages() {
         assertEquals(SETTINGS.size, SETTINGS.map { it.id }.toSet().size)
-        for (t in SettingsTab.entries) SETTINGS.filter { it.tab == t }.let { assertTrue(t.title, it.isNotEmpty() && (it.size == 1 || it.none { e -> e.direct })) }
+        for (t in SettingsTab.entries) SETTINGS.filter { it.tab == t }.let { assertTrue(t.title, it.isNotEmpty() && (it.size == 1 || !it[0].direct)) }
         assertEquals(ContentManager.CATALOG.map { COMPONENT + it.type } + listOf("audio", "own"), SETTINGS.filter { it.tab == SettingsTab.COMPONENTS }.map { it.id })
         assertEquals(listOf("About", "License"), SettingsTab.entries.takeLast(2).map { it.title })
         assertTrue(SETTINGS_LINKS.keys.all { l -> SETTINGS.any { it.id == l && it.tab == SettingsTab.ABOUT } })
@@ -22,6 +22,7 @@ class SettingsPagesTest {
     @Test fun searchFindsPages() {
         assertTrue("drivers" in ids("gpu"))
         assertTrue("overlay" in ids("vibration"))
+        for (s in listOf("multiplayer", "player 2", "four controllers")) assertEquals(s, listOf("players"), ids(s))
         assertEquals(ids("haptic"), ids("  H\u00c1PTIC "))
         assertTrue(COMPONENT + "VKD3D" in ids("directx 12"))
         assertEquals(listOf("appearance"), ids("dark"))

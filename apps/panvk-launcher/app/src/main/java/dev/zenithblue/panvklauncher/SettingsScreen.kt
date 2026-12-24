@@ -225,7 +225,7 @@ internal fun OverlayFields(onChange: () -> Unit = {}) {
             ) { Text(label) }
         }
     }
-    SwitchRow("Game vibration", "The phone vibrates when the game rumbles its Xbox pad. Off while a physical controller is connected.", rumble,
+    SwitchRow("Game vibration", "Controllers, or the phone for the touch controls, vibrate when the game rumbles its Xbox pad. For one player: Settings, Controller.", rumble,
         { rumble = it; OverlayPrefs.setGameRumble(ctx, it) })
 }
 

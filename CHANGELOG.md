@@ -14,6 +14,8 @@
   Game rumble can vibrate the phone.
 - **In-game menu:** a new panel beside the game with the pages Quick, Display, Controls, Performance and Session. It shows the live FPS,
   can show and hide MangoHud, and can fill the screen.
+- **Up to four players:** each controller is an Xbox controller of its own in the game, with its own vibration. Settings > Controller shows
+  the four players, and there you can assign, swap and remove controllers and the touch controls. Before, all controllers were player 1.
 - **Games page:** a search field, and a switch between grid and list. The app remembers the choice.
 - **Game page:** a tap on a game opens a page with Play and its statistics, such as the play time (counted from this version on). The
   settings of the game are on pages of their own and are saved at once.

@@ -15,7 +15,6 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -208,23 +207,6 @@ fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
             confirmButton = { TextButton(onClick = { TouchLayouts.delete(ctx, e.ref); deletingLayout = null; touchRev++ }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { deletingLayout = null }) { Text("Cancel") } }
         )
-    }
-}
-
-/** The physical controller. */
-@Composable
-fun PadCard() {
-    var padName by remember { mutableStateOf(GamepadBridge.physicalName()) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); padName = GamepadBridge.physicalName() } }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.SportsEsports, contentDescription = null)
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(padName ?: "No controller connected", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (padName != null) "Physical controller connected" else "Connect one by USB or Bluetooth", style = MaterialTheme.typography.bodySmall)
-            }
-        }
     }
 }
 
