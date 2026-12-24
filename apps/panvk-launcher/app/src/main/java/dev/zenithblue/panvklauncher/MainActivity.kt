@@ -7,8 +7,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.clickable
@@ -25,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +65,12 @@ class MainActivity : ComponentActivity() {
             var themeMode by remember { mutableStateOf(UiPrefs.theme(this@MainActivity)) }
             var dynamicColor by remember { mutableStateOf(UiPrefs.dynamic(this@MainActivity)) }
             PanvkTheme(mode = themeMode, dynamic = dynamicColor) {
+                val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                DisposableEffect(dark) {
+                    val bars = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x66000000)
+                    enableEdgeToEdge(bars, bars)
+                    onDispose {}
+                }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

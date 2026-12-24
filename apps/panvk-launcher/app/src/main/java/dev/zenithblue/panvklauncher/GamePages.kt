@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -43,7 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -172,7 +170,7 @@ fun GamePages(
     val audio = remember(g.audio, g.components, busy) { GameAudio.describe(ctx, GameAudio.resolve(ctx, g.audio), g.components) }
     val audioWarning = if (audio.missing) "${audio.name} is not installed: the game runs without sound." else null
 
-    Scaffold(topBar = {
+    GlassPage(bar = {
         TopAppBar(
             title = {
                 page?.let {
@@ -182,122 +180,121 @@ fun GamePages(
                     }
                 }
             },
-            navigationIcon = { BackButton { if (page != null) page = null else onClose() } }
+            navigationIcon = { BackButton { if (page != null) page = null else onClose() } },
+            colors = glassBarColors()
         )
-    }, containerColor = MaterialTheme.colorScheme.surface) { inner ->
-        Box(Modifier.fillMaxSize().padding(inner)) {
-            scroll.SaveableStateProvider(page?.name ?: "") {
-                when (page) {
-                    null -> {
-                        val problems = remember(info, g.components) {
-                            info.missing.map { "${it.label} is not installed. Install it in Settings, Components." } +
-                                listOfNotNull(
-                                    "Executable not found on this device.".takeIf { !info.exeExists },
-                                    if (info.arch == "i386") ContainerManager.wow64Problem(ctx, g.components) else null
-                                )
-                        }
-                        val touch = remember(ctlRev, page) { TouchLayouts.options(ctx, g.id).toMap()[TouchLayouts.assignment(ctx, g.id)] }
-                        LaunchPage(
-                            g, session.takeIf { builtin }, busy, runningName, problems, listOfNotNull(driverWarning, apiWarning, audioWarning), onStop,
-                            onPlay = { onPlay(g.copy(driver = driverId, fex = mode)) }
-                        ) {
-                            GamePage.entries.filter { !builtin || it != GamePage.MANAGE }.forEach { p ->
-                                FolderCard(p.title, listOf(when (p) {
-                                    GamePage.GRAPHICS -> graphicsLine(g, detected, defaultResolution)
-                                    GamePage.COMPATIBILITY -> compatibilityLine(g, info.wine, mode)
-                                    GamePage.CONTROLS -> listOfNotNull(info.controller.name, touch?.let { "Touch: $it" }).joinToString("  ·  ")
-                                    GamePage.AUDIO -> audioLine(g, audio)
-                                    GamePage.FILES -> File(info.exePath).name
-                                    GamePage.MANAGE -> "Name, program, copy, delete"
-                                }), p.icon) { page = p }
-                            }
+    }) {
+        scroll.SaveableStateProvider(page?.name ?: "") {
+            when (page) {
+                null -> {
+                    val problems = remember(info, g.components) {
+                        info.missing.map { "${it.label} is not installed. Install it in Settings, Components." } +
+                            listOfNotNull(
+                                "Executable not found on this device.".takeIf { !info.exeExists },
+                                if (info.arch == "i386") ContainerManager.wow64Problem(ctx, g.components) else null
+                            )
+                    }
+                    val touch = remember(ctlRev, page) { TouchLayouts.options(ctx, g.id).toMap()[TouchLayouts.assignment(ctx, g.id)] }
+                    LaunchPage(
+                        g, session.takeIf { builtin }, busy, runningName, problems, listOfNotNull(driverWarning, apiWarning, audioWarning), onStop,
+                        onPlay = { onPlay(g.copy(driver = driverId, fex = mode)) }
+                    ) {
+                        GamePage.entries.filter { !builtin || it != GamePage.MANAGE }.forEach { p ->
+                            FolderCard(p.title, listOf(when (p) {
+                                GamePage.GRAPHICS -> graphicsLine(g, detected, defaultResolution)
+                                GamePage.COMPATIBILITY -> compatibilityLine(g, info.wine, mode)
+                                GamePage.CONTROLS -> listOfNotNull(info.controller.name, touch?.let { "Touch: $it" }).joinToString("  ·  ")
+                                GamePage.AUDIO -> audioLine(g, audio)
+                                GamePage.FILES -> File(info.exePath).name
+                                GamePage.MANAGE -> "Name, program, copy, delete"
+                            }), p.icon) { page = p }
                         }
                     }
-                    GamePage.GRAPHICS -> PageList {
-                        item {
-                            SettingsCard {
-                                ResolutionField("Resolution", g.resolution, { v -> edit { it.copy(resolution = v) } }, defaultLabel = "Default ($defaultResolution)")
-                                FpsLimitField(g.fpsLimit) { v -> edit { it.copy(fpsLimit = v) } }
-                                DropdownField(
-                                    "PanVK driver", ComponentChoice.driverOptions("Default (${DriverManager.chosen(ctx, drivers, "")?.label ?: "not installed"})", drivers, driverId),
-                                    driverId, { v -> edit { it.copy(driver = v) } }
-                                )
-                                driverWarning?.let { Note(it, error = true) }
-                                DropdownField("Render API", RenderApi.options, g.renderApi, { v -> edit { it.copy(renderApi = v) } })
-                                Note(detected?.let { if (g.renderApi == RenderApi.AUTO) it.auto else "Detected: ${it.text}" } ?: "Detected: scanning…")
-                                apiWarning?.let { Note(it, error = true) }
-                                val global = remember { DisplayServer.presentOptions.first { it.first == DisplayServer.present(ctx) }.second }
-                                DropdownField("Present path", listOf("" to "Global ($global)") + DisplayServer.presentOptions, g.present, { v -> edit { it.copy(present = v) } })
-                            }
-                        }
-                        if (!builtin) item { SettingsCard { Overlays(g) { key, v -> edit { it.copy(env = if (v.isEmpty()) it.env - key else it.env + (key to v)) } } } }
-                        item {
-                            SettingsCard { ComponentChoiceFields(listOf("DXVK", "VKD3D", RenderApi.MESA_TYPE, MangoHudSettings.TYPE), g.components) { v -> edit { it.copy(components = v) } } }
-                        }
-                        item {
-                            InUse {
-                                if (driver != null) InfoRow("PanVK driver", driver.label, driver.buildId.ifEmpty { withoutBuildDate(driver.driverVersion) })
-                                else InfoRow("PanVK driver", driverId.ifEmpty { DriverManager.getSelectedDriverId(ctx) }, "not installed", subIsError = true)
-                                InfoRow(info.dxvk.label, info.dxvk.name, info.dxvk.version + if (info.dxvkEnabled) " · on" else " · off", subIsError = info.dxvk.missing)
-                                InfoRow("Detected API", detected?.text ?: "scanning…", detected?.suggested?.takeIf { it != RenderApi.AUTO }?.let { "suggests " + RenderApi.label(it).substringBefore(" (") } ?: "")
-                                if (g.lastApi.isNotEmpty()) InfoRow("Last run used", g.lastApi)
-                            }
+                }
+                GamePage.GRAPHICS -> PageList {
+                    item {
+                        SettingsCard {
+                            ResolutionField("Resolution", g.resolution, { v -> edit { it.copy(resolution = v) } }, defaultLabel = "Default ($defaultResolution)")
+                            FpsLimitField(g.fpsLimit) { v -> edit { it.copy(fpsLimit = v) } }
+                            DropdownField(
+                                "PanVK driver", ComponentChoice.driverOptions("Default (${DriverManager.chosen(ctx, drivers, "")?.label ?: "not installed"})", drivers, driverId),
+                                driverId, { v -> edit { it.copy(driver = v) } }
+                            )
+                            driverWarning?.let { Note(it, error = true) }
+                            DropdownField("Render API", RenderApi.options, g.renderApi, { v -> edit { it.copy(renderApi = v) } })
+                            Note(detected?.let { if (g.renderApi == RenderApi.AUTO) it.auto else "Detected: ${it.text}" } ?: "Detected: scanning…")
+                            apiWarning?.let { Note(it, error = true) }
+                            val global = remember { DisplayServer.presentOptions.first { it.first == DisplayServer.present(ctx) }.second }
+                            DropdownField("Present path", listOf("" to "Global ($global)") + DisplayServer.presentOptions, g.present, { v -> edit { it.copy(present = v) } })
                         }
                     }
-                    GamePage.COMPATIBILITY -> PageList {
-                        item {
-                            SettingsCard {
-                                // Box64 (WowBox64) only emulates 32-bit WoW64 processes; 64-bit games always use FEX.
-                                val box = Box64Presets.isBox(mode)
-                                DropdownField(
-                                    "32-bit translator", listOf("FEX" to "FEX (default)", "Box64" to "Box64"), if (box) "Box64" else "FEX",
-                                    { v -> edit { it.copy(fex = if (v == "Box64") Box64Presets.modes[0] else FexPresets.DEFAULT) } }, enabled = info.arch == "i386"
-                                )
-                                if (info.arch != "i386") Note("64-bit games always use FEX.")
-                                DropdownField(
-                                    if (box) "Box64 mode" else "FEX mode", (if (box) Box64Presets.modes else FexPresets.modes).map { it to it }, mode, { v -> edit { it.copy(fex = v) } }
-                                )
-                                Note(if (box) Box64Presets.hint(mode) else FexPresets.hint(mode))
-                                if (!builtin) DropdownField("Architecture", ARCHES.map { it to it }, g.arch, { v -> edit { ShortcutStore.ensureMeta(ctx, it.copy(arch = v)) } })
-                            }
-                        }
-                        if (!builtin) item { SettingsCard { StartFields(g) { change -> edit(change) } } }
-                        item { SettingsCard { ComponentChoiceFields(listOf("Proton", "FEXCore", "Box64"), g.components) { v -> edit { it.copy(components = v) } } } }
-                        item {
-                            InUse {
-                                listOf(info.rootfs, info.wine, info.fex).forEach { InfoRow(it.label, it.name, it.version, subIsError = it.missing) }
-                                InfoRow("Architecture", info.arch)
-                            }
+                    if (!builtin) item { SettingsCard { Overlays(g) { key, v -> edit { it.copy(env = if (v.isEmpty()) it.env - key else it.env + (key to v)) } } } }
+                    item {
+                        SettingsCard { ComponentChoiceFields(listOf("DXVK", "VKD3D", RenderApi.MESA_TYPE, MangoHudSettings.TYPE), g.components) { v -> edit { it.copy(components = v) } } }
+                    }
+                    item {
+                        InUse {
+                            if (driver != null) InfoRow("PanVK driver", driver.label, driver.buildId.ifEmpty { withoutBuildDate(driver.driverVersion) })
+                            else InfoRow("PanVK driver", driverId.ifEmpty { DriverManager.getSelectedDriverId(ctx) }, "not installed", subIsError = true)
+                            InfoRow(info.dxvk.label, info.dxvk.name, info.dxvk.version + if (info.dxvkEnabled) " · on" else " · off", subIsError = info.dxvk.missing)
+                            InfoRow("Detected API", detected?.text ?: "scanning…", detected?.suggested?.takeIf { it != RenderApi.AUTO }?.let { "suggests " + RenderApi.label(it).substringBefore(" (") } ?: "")
+                            if (g.lastApi.isNotEmpty()) InfoRow("Last run used", g.lastApi)
                         }
                     }
-                    GamePage.CONTROLS -> PageList {
-                        item { SettingsCard { Controls(g, info.exePath, choices = !builtin, ctlRev) { ctlRev++ } } }
-                        item { InUse { InfoRow(info.controller.label, info.controller.name, info.controller.version) } }
-                    }
-                    GamePage.AUDIO -> PageList {
-                        item {
-                            SettingsCard {
-                                val default = remember { GameAudio.label(GameAudio.defaultDriver(ctx)) }
-                                DropdownField("Audio driver", listOf("" to "Default ($default)") + GameAudio.drivers, g.audio, { v -> edit { it.copy(audio = v) } })
-                                audioWarning?.let { Note(it, error = true) }
-                            }
+                }
+                GamePage.COMPATIBILITY -> PageList {
+                    item {
+                        SettingsCard {
+                            // Box64 (WowBox64) only emulates 32-bit WoW64 processes; 64-bit games always use FEX.
+                            val box = Box64Presets.isBox(mode)
+                            DropdownField(
+                                "32-bit translator", listOf("FEX" to "FEX (default)", "Box64" to "Box64"), if (box) "Box64" else "FEX",
+                                { v -> edit { it.copy(fex = if (v == "Box64") Box64Presets.modes[0] else FexPresets.DEFAULT) } }, enabled = info.arch == "i386"
+                            )
+                            if (info.arch != "i386") Note("64-bit games always use FEX.")
+                            DropdownField(
+                                if (box) "Box64 mode" else "FEX mode", (if (box) Box64Presets.modes else FexPresets.modes).map { it to it }, mode, { v -> edit { it.copy(fex = v) } }
+                            )
+                            Note(if (box) Box64Presets.hint(mode) else FexPresets.hint(mode))
+                            if (!builtin) DropdownField("Architecture", ARCHES.map { it to it }, g.arch, { v -> edit { ShortcutStore.ensureMeta(ctx, it.copy(arch = v)) } })
                         }
-                        item { SettingsCard { ComponentChoiceFields(listOf("PulseAudio", "ALSA"), g.components) { v -> edit { it.copy(components = v) } } } }
-                        item { InUse { InfoRow(audio.label, audio.name, audio.version, subIsError = audio.missing) } }
                     }
-                    GamePage.FILES -> PageList {
-                        item { FolderCard("Session logs", listOf("The logs of the last runs, to read and share"), Icons.Rounded.History) { SessionLogsActivity.open(ctx) } }
-                        item {
-                            FolderCard("Last session performance", listOf("FPS, frame times, load and temperatures"), Icons.Rounded.Speed) { PerfReportActivity.open(ctx, game = g.name) }
+                    if (!builtin) item { SettingsCard { StartFields(g) { change -> edit(change) } } }
+                    item { SettingsCard { ComponentChoiceFields(listOf("Proton", "FEXCore", "Box64"), g.components) { v -> edit { it.copy(components = v) } } } }
+                    item {
+                        InUse {
+                            listOf(info.rootfs, info.wine, info.fex).forEach { InfoRow(it.label, it.name, it.version, subIsError = it.missing) }
+                            InfoRow("Architecture", info.arch)
                         }
-                        item { InUse { InfoRow("Executable", info.exePath, if (info.exeExists) "" else "not found", subIsError = true) } }
                     }
-                    GamePage.MANAGE -> PageList {
-                        item { FolderCard("Name and program", listOf(g.name), Icons.Rounded.Edit) { onEdit(g) } }
-                        item { FolderCard("Duplicate", listOf("A second entry with the same settings"), Icons.Rounded.ContentCopy) { onDuplicate(g) } }
-                        item {
-                            FolderCard("Delete", listOf(if (g.store.isEmpty()) "Removes the shortcut only. The game files stay." else "Asks first what to delete"), Icons.Rounded.DeleteOutline) { onDelete(g) }
+                }
+                GamePage.CONTROLS -> PageList {
+                    item { SettingsCard { Controls(g, info.exePath, choices = !builtin, ctlRev) { ctlRev++ } } }
+                    item { InUse { InfoRow(info.controller.label, info.controller.name, info.controller.version) } }
+                }
+                GamePage.AUDIO -> PageList {
+                    item {
+                        SettingsCard {
+                            val default = remember { GameAudio.label(GameAudio.defaultDriver(ctx)) }
+                            DropdownField("Audio driver", listOf("" to "Default ($default)") + GameAudio.drivers, g.audio, { v -> edit { it.copy(audio = v) } })
+                            audioWarning?.let { Note(it, error = true) }
                         }
+                    }
+                    item { SettingsCard { ComponentChoiceFields(listOf("PulseAudio", "ALSA"), g.components) { v -> edit { it.copy(components = v) } } } }
+                    item { InUse { InfoRow(audio.label, audio.name, audio.version, subIsError = audio.missing) } }
+                }
+                GamePage.FILES -> PageList {
+                    item { FolderCard("Session logs", listOf("The logs of the last runs, to read and share"), Icons.Rounded.History) { SessionLogsActivity.open(ctx) } }
+                    item {
+                        FolderCard("Last session performance", listOf("FPS, frame times, load and temperatures"), Icons.Rounded.Speed) { PerfReportActivity.open(ctx, game = g.name) }
+                    }
+                    item { InUse { InfoRow("Executable", info.exePath, if (info.exeExists) "" else "not found", subIsError = true) } }
+                }
+                GamePage.MANAGE -> PageList {
+                    item { FolderCard("Name and program", listOf(g.name), Icons.Rounded.Edit) { onEdit(g) } }
+                    item { FolderCard("Duplicate", listOf("A second entry with the same settings"), Icons.Rounded.ContentCopy) { onDuplicate(g) } }
+                    item {
+                        FolderCard("Delete", listOf(if (g.store.isEmpty()) "Removes the shortcut only. The game files stay." else "Asks first what to delete"), Icons.Rounded.DeleteOutline) { onDelete(g) }
                     }
                 }
             }

@@ -182,57 +182,52 @@ fun StorePage(
                 }
             }
         }
-    }) { m ->
-        Column(m) {
-            // Not in the grid: there they would be above what the user has scrolled to.
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                error?.takeIf { any || signedIn != true }?.let { ErrorBanner(it, onDismiss = { error = null }, Modifier.padding(top = 8.dp)) }
+    }, below = {
+        // Not in the grid: there it would be above what the user has scrolled to.
+        error?.takeIf { any || signedIn != true }?.let { ErrorBanner(it, onDismiss = { error = null }, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) }
+    }) {
+        GameGrid(state = grid) {
+            if (header != null) wide("header") { header() }
+            if (signedIn == false && store != null && local != null && client != null) wide("sign-in") {
+                val button = @Composable { Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign in") } }
+                // With games on the device, those are what the page is for.
+                if (any) StoreRow(brand, "Not signed in", "Sign in to see all games that you own.") { button() }
+                else EmptyState(ImageVector.vectorResource(brand.icon), "Sign in to ${brand.title}", "See the games that you own and install them on this device.") { button() }
             }
-            Box {
-                GameGrid(state = grid) {
-                    if (header != null) wide("header") { header() }
-                    if (signedIn == false && store != null && local != null && client != null) wide("sign-in") {
-                        val button = @Composable { Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign in") } }
-                        // With games on the device, those are what the page is for.
-                        if (any) StoreRow(brand, "Not signed in", "Sign in to see all games that you own.") { button() }
-                        else EmptyState(ImageVector.vectorResource(brand.icon), "Sign in to ${brand.title}", "See the games that you own and install them on this device.") { button() }
-                    }
-                    if (any || first) {
-                        wide("search") {
-                            // One line where the search field keeps a useful width beside the filters, else two.
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(1f, fill = false).widthIn(min = 320.dp)) { SearchRow(search, { search = it }, enabled = any) }
-                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, enabled = any, label = { Text(f.label) }, modifier = Modifier.heightIn(min = 48.dp)) }
-                                }
-                            }
+            if (any || first) {
+                wide("search") {
+                    // One line where the search field keeps a useful width beside the filters, else two.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f, fill = false).widthIn(min = 320.dp)) { SearchRow(search, { search = it }, enabled = any) }
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, enabled = any, label = { Text(f.label) }, modifier = Modifier.heightIn(min = 48.dp)) }
                         }
-                    }
-                    items(entries, key = { "g-" + it.id }, contentType = { "game" }) { e ->
-                        StoreTile(brand, e, wineBusy, onOpen = { open = e.id }, onContinue = { install(e) }, onPlay = ::play, onPlayClient = ::playClient)
-                    }
-                    if (ghosts) items(12, contentType = { "ghost" }) { GhostTile() }
-                    when {
-                        entries.isNotEmpty() || first -> {}
-                        any -> wide("nothing") { NothingFound(search) { search = ""; filter = GameFilter.ALL } }
-                        signedIn == false || local == null || client == null -> {}
-                        store == null -> wide("empty") {
-                            EmptyState(Icons.Rounded.SportsEsports, "No ${brand.title} games yet", "A game that you install inside ${brand.title} shows here with its own Play button.")
-                        }
-                        signedIn == null -> {}
-                        error != null -> wide("offline") {
-                            EmptyState(Icons.Rounded.CloudOff, "Your games are not loaded", error.orEmpty()) { Button(onClick = { reload++ }) { Text("Try again") } }
-                        }
-                        else -> wide("empty") { EmptyState(Icons.Rounded.SportsEsports, "No Windows games", "This account has no games for Windows. Tap “Load again” in the menu after you get a game on ${brand.title}'s website.") }
                     }
                 }
-                // Over the grid, so that nothing moves when the list is there.
-                if (loading) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Surface(Modifier.align(Alignment.BottomCenter).padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.inverseSurface) {
-                        Text("Loading your ${brand.title} library…", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
-                    }
+            }
+            items(entries, key = { "g-" + it.id }, contentType = { "game" }) { e ->
+                StoreTile(brand, e, wineBusy, onOpen = { open = e.id }, onContinue = { install(e) }, onPlay = ::play, onPlayClient = ::playClient)
+            }
+            if (ghosts) items(12, contentType = { "ghost" }) { GhostTile() }
+            when {
+                entries.isNotEmpty() || first -> {}
+                any -> wide("nothing") { NothingFound(search) { search = ""; filter = GameFilter.ALL } }
+                signedIn == false || local == null || client == null -> {}
+                store == null -> wide("empty") {
+                    EmptyState(Icons.Rounded.SportsEsports, "No ${brand.title} games yet", "A game that you install inside ${brand.title} shows here with its own Play button.")
                 }
+                signedIn == null -> {}
+                error != null -> wide("offline") {
+                    EmptyState(Icons.Rounded.CloudOff, "Your games are not loaded", error.orEmpty()) { Button(onClick = { reload++ }) { Text("Try again") } }
+                }
+                else -> wide("empty") { EmptyState(Icons.Rounded.SportsEsports, "No Windows games", "This account has no games for Windows. Tap “Load again” in the menu after you get a game on ${brand.title}'s website.") }
+            }
+        }
+        // Over the grid, so that nothing moves when the list is there.
+        if (loading) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = LocalBarHeight.current))
+            Surface(Modifier.align(Alignment.BottomCenter).padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.inverseSurface) {
+                Text("Loading your ${brand.title} library…", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

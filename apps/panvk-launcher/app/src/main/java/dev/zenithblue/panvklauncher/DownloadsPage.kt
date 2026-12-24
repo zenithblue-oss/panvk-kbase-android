@@ -79,9 +79,9 @@ fun DownloadsPage(wineBusy: Boolean, onLaunch: (Shortcut) -> Unit, onStores: () 
         }
     }
 
-    StoreScaffold(null, onBack, title = "Downloads") { m ->
+    StoreScaffold(null, onBack, title = "Downloads") {
         val all = queue.all
-        PageList(m) {
+        PageList {
             error?.let { item(key = "error") { ErrorBanner(it, onDismiss = { error = null }) } }
             item(key = "head") { Head(queue) }
             if (all.isEmpty()) item(key = "empty") { EmptyState(Icons.Rounded.DownloadDone, "No downloads", "Games that you install from a store show here while they load.") {

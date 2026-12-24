@@ -16,6 +16,7 @@
 - **Game page:** a tap on a game opens a page with Play and its statistics, such as the play time (counted from this version on). The
   settings of the game are on pages of their own and are saved at once.
 - **Settings:** the bar at the bottom is gone. The app opens with the games, and its top bar has buttons for downloads and settings.
+  The top bar is frosted glass: the page scrolls below it.
   The settings have tabs for drivers, components, controller, graphics, Wine, logs and general, a search over all of them, and new tabs
   About and License.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,

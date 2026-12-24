@@ -3,11 +3,9 @@ package dev.zenithblue.panvklauncher
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
@@ -21,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -149,46 +148,46 @@ fun SettingsPages(
     val page = view.page
     if (page != null) {
         val title = remember(page) { SETTINGS.firstOrNull { it.id == page }?.title ?: licenseOf(ctx, page).title }
-        Scaffold(topBar = {
+        GlassPage(bar = {
             TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackButton { view.back() } },
-                actions = { if (running) StatusPill("Running", Tone.Accent, Modifier.padding(end = 12.dp)); bar(page) }
+                actions = { if (running) StatusPill("Running", Tone.Accent, Modifier.padding(end = 12.dp)); bar(page) },
+                colors = glassBarColors()
             )
-        }, containerColor = MaterialTheme.colorScheme.surface) { inner ->
-            Box(Modifier.fillMaxSize().padding(inner)) { if (page.startsWith(LICENSE)) LicenseText(licenseOf(ctx, page)) else content(page) }
-        }
+        }) { if (page.startsWith(LICENSE)) LicenseText(licenseOf(ctx, page)) else content(page) }
         return
     }
 
     val short = LocalConfiguration.current.screenHeightDp < 480 // a phone in landscape: the search goes into the top bar
-    Scaffold(topBar = {
+    GlassPage(bar = {
         TopAppBar(
             title = { if (short) SettingsSearch(Modifier.padding(end = 8.dp)) else Text("Settings") },
             navigationIcon = { BackButton { view.close() } },
             actions = { if (running) StatusPill("Running", Tone.Accent, Modifier.padding(end = 12.dp)) },
-            expandedHeight = if (short) searchBarHeight() else TopAppBarDefaults.TopAppBarExpandedHeight
+            expandedHeight = if (short) searchBarHeight() else TopAppBarDefaults.TopAppBarExpandedHeight,
+            colors = glassBarColors()
         )
-    }, containerColor = MaterialTheme.colorScheme.surface) { inner ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(inner)) {
+        BoxWithConstraints {
             val side = pageSide(maxWidth)
             Column {
                 if (!short) SettingsSearch(Modifier.padding(horizontal = side).padding(bottom = 4.dp))
-                PrimaryScrollableTabRow(view.tab.ordinal, scrollState = tabScroll, edgePadding = side, containerColor = MaterialTheme.colorScheme.surface) {
+                PrimaryScrollableTabRow(view.tab.ordinal, scrollState = tabScroll, edgePadding = side, containerColor = Color.Transparent, divider = {}) {
                     SettingsTab.entries.forEach { t ->
                         Tab(view.tab == t, { focus.clearFocus(); view.show(t) }, text = { Text(t.title, maxLines = 1) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (view.search.isNotBlank()) SearchResults { open(it) }
-                else pages.SaveableStateProvider(view.tab.name) {
-                    val cards = SETTINGS.filter { it.tab == view.tab }
-                    if (view.tab == SettingsTab.LICENSE) LicenseList { view.page = LICENSE + it }
-                    else if (cards[0].direct) content(cards[0].id)
-                    else PageList {
-                        top[view.tab]?.let { item { it() } }
-                        items(cards, key = { it.id }) { e -> FolderCard(e.title, listOf(state(e.id) ?: e.about), e.icon) { open(e) } }
-                    }
-                }
+            }
+        }
+    }) {
+        if (view.search.isNotBlank()) SearchResults { open(it) }
+        else pages.SaveableStateProvider(view.tab.name) {
+            val cards = SETTINGS.filter { it.tab == view.tab }
+            if (view.tab == SettingsTab.LICENSE) LicenseList { view.page = LICENSE + it }
+            else if (cards[0].direct) content(cards[0].id)
+            else PageList {
+                top[view.tab]?.let { item { it() } }
+                items(cards, key = { it.id }) { e -> FolderCard(e.title, listOf(state(e.id) ?: e.about), e.icon) { open(e) } }
             }
         }
     }

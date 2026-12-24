@@ -64,7 +64,7 @@ fun PageList(
         val side = pageSide(maxWidth)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = side, end = side, top = LocalBarHeight.current + 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content
         )

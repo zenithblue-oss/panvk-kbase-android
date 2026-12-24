@@ -22,8 +22,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,28 +64,27 @@ fun StoresPage(busy: Boolean, onRunExe: (String) -> Unit, onLaunch: (Shortcut) -
         if (DownloadsView.open && !onlyDownloads) DownloadsView.open = false
         else if (open == null) { DownloadsView.open = false; onDismiss() } else open = null
     }
-    Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            val brand = open
-            if (DownloadsView.open) DownloadsPage(busy, onLaunch, onStores = { onlyDownloads = false; DownloadsView.open = false; open = null }, back)
-            else pages.SaveableStateProvider(brand?.id ?: "") {
-                when (brand) {
-                    null -> StoreList(back) { open = it }
-                    StoreBrand.STEAM -> StorePage(brand, busy, onLaunch, back, clientGames = SteamGames::list) { SteamSection(busy, onRunExe, onLaunch) }
-                    else -> StorePage(brand, busy, onLaunch, back)
-                }
+    FullScreenDialog(back) {
+        val brand = open
+        if (DownloadsView.open) DownloadsPage(busy, onLaunch, onStores = { onlyDownloads = false; DownloadsView.open = false; open = null }, back)
+        else pages.SaveableStateProvider(brand?.id ?: "") {
+            when (brand) {
+                null -> StoreList(back) { open = it }
+                StoreBrand.STEAM -> StorePage(brand, busy, onLaunch, back, clientGames = SteamGames::list) { SteamSection(busy, onRunExe, onLaunch) }
+                else -> StorePage(brand, busy, onLaunch, back)
             }
         }
     }
 }
 
-/** Icon and name of the store, the way back and [actions]. */
+/** Icon and name of the store, the way back and [actions]. [below]: more in the bar, below them. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StoreScaffold(
-    brand: StoreBrand?, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, title: String = brand?.title ?: "Stores", content: @Composable (Modifier) -> Unit
-) = Scaffold(
-    topBar = {
+    brand: StoreBrand?, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, title: String = brand?.title ?: "Stores",
+    below: @Composable () -> Unit = {}, content: @Composable BoxScope.() -> Unit
+) = GlassPage(
+    bar = {
         TopAppBar(
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -96,10 +93,13 @@ fun StoreScaffold(
                 }
             },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
-            actions = { if (!DownloadsView.open) DownloadsIcon(); actions() }
+            actions = { if (!DownloadsView.open) DownloadsIcon(); actions() },
+            colors = glassBarColors()
         )
-    }
-) { pad -> content(Modifier.padding(pad)) }
+        below()
+    },
+    content = content
+)
 
 @Composable
 private fun StoreList(onBack: () -> Unit, onOpen: (StoreBrand) -> Unit) {
@@ -112,8 +112,8 @@ private fun StoreList(onBack: () -> Unit, onOpen: (StoreBrand) -> Unit) {
             }
         }
     }
-    StoreScaffold(null, onBack) { m ->
-        PageList(m) {
+    StoreScaffold(null, onBack) {
+        PageList {
             StoreBrand.entries.forEach { b -> item(key = b.id) { StoreCard(b, states[b] ?: "…") { onOpen(b) } } }
         }
     }
