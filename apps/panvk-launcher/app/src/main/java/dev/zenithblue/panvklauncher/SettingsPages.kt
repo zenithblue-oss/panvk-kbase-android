@@ -3,11 +3,16 @@ package dev.zenithblue.panvklauncher
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -18,12 +23,16 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -217,14 +226,18 @@ private fun SearchResults(onOpen: (SettingsEntry) -> Unit) {
 fun AboutCard() {
     val ctx = LocalContext.current
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(16.dp)) {
-            Text("PanPlay", style = MaterialTheme.typography.headlineSmall)
+        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(96.dp).clip(MaterialTheme.shapes.extraLarge).background(colorResource(R.color.ic_launcher_background)), contentAlignment = Alignment.Center) {
+                Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = "PanPlay logo", modifier = Modifier.requiredSize(162.dp))
+            }
+            Text("PanPlay", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineSmall)
+            Text("Version ${getAppVersion(ctx)} (${getAppVersionCode(ctx)})", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Made by zenithblue", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge)
             Text(
                 "PanPlay starts Windows games on Android devices with a Mali GPU. It runs them with Wine (Proton) and FEX, " +
                     "and draws them with the bundled Vulkan driver Mesa PanVK.",
-                Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                Modifier.fillMaxWidth().padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            InfoRow("Version", "${getAppVersion(ctx)} (${getAppVersionCode(ctx)})", labelWidth = 124)
             InfoRow("Bundled driver", remember { DriverManager.bundledDriver(ctx).label }, labelWidth = 124)
         }
     }

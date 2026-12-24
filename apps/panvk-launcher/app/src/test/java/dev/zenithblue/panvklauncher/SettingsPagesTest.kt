@@ -27,6 +27,7 @@ class SettingsPagesTest {
         assertEquals(listOf("appearance"), ids("dark"))
         assertTrue("license" in ids("licence"))
         assertTrue("container" in ids("wine saves"))
+        assertTrue("github" in ids("zenithblue"))
         assertTrue(ids("zebra").isEmpty())
     }
 
