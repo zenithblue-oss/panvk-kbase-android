@@ -151,6 +151,7 @@ it to run it there.
 
 Host checks: `tests/panprobe/perf_stats_test.c`, `tests/panprobe/PerfRulesTest.kt` (the build
 lines are in the files).
+Check of the result-zip checker `verify_zip.py`: `python3 tests/panprobe/test_verify_zip.py`.
 
 ### 4. Run PanPlay Benchmarks, Feature Levels & Driver A/B (vs `v26.3.1`)
 

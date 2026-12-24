@@ -1,20 +1,47 @@
 #!/usr/bin/env python3
 """Check a PanProbe share/upload zip (stdlib only). Exit 1 on any failure.
 
-usage: verify_zip.py <panprobe-*.zip> [--expect N]   (N = suite test count, default 36)
+usage: verify_zip.py <panprobe-*.zip> [--expect N] [--driver ID]
+  Default: the results must be exactly the tests in the app's testCases list (MainActivity.kt).
+  --expect N   check only the number of results: older zips, single tests, or a full game loop
+               (it leaves out wait_latency)
+  --driver ID  the driver must match: start of its .so SHA-256 or build ID, or text in driverInfo
 """
+import hashlib
 import json
+import re
 import sys
 import zipfile
+import zlib
+from pathlib import Path
 
+APP = Path(__file__).resolve().parents[2] / "apps/panvk-test/app/src/main/java/dev/zenithblue/panvktest/MainActivity.kt"
 CHECKERS = {"dxvk": "dxvk_reqs", "bachata_s4": "bachata_reqs", "vkd3d": "vkd3d_reqs"}
-STATUSES = {"PASS", "FAIL", "SKIP", "CRASH", "TIMEOUT"}
+OK_STATUSES = {"PASS", "SKIP"}  # SKIP: the driver does not advertise what the test needs
+
+
+def suite_tests():
+    """Test names from the app source, in run order."""
+    src = APP.read_text()
+    consts = dict(re.findall(r'const val (\w+) = "(\w+)"', src))
+    block = re.search(r"val testCases = listOf\(\n(.*?)\n    \)\n", src, re.S).group(1)
+    return [lit or consts[const] for lit, const in re.findall(r'^\s*TestCase\((?:"(\w+)"|(\w+))', block, re.M)]
 
 
 def main(argv):
     if len(argv) < 2:
         sys.exit(__doc__)
-    expect = int(argv[argv.index("--expect") + 1]) if "--expect" in argv else 36
+    try:
+        return verify(argv)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, json.JSONDecodeError, UnicodeDecodeError) as e:
+        return report([f"broken zip: {e}"])
+
+
+def verify(argv):
+    expect = int(argv[argv.index("--expect") + 1]) if "--expect" in argv else None
+    driver = argv[argv.index("--driver") + 1] if "--driver" in argv else None
+    if driver == "":
+        sys.exit("--driver is empty")
     zf = zipfile.ZipFile(argv[1])
     names = set(zf.namelist())
     errs = []
@@ -58,13 +85,19 @@ def main(argv):
     manifest = load("manifest.json")
     for label, doc in (("summary.json", summary), ("manifest.json", manifest)):
         res = doc.get("results") or []
-        check(len(res) == expect, f"{label}: {len(res)} results, expected {expect}")
         seen = [r.get("name") for r in res]
+        if expect is not None:
+            check(len(res) == expect, f"{label}: {len(res)} results, expected {expect}")
+        else:
+            suite = suite_tests()
+            missing, unknown = [t for t in suite if t not in seen], [t for t in seen if t not in suite]
+            check(not missing, f"{label}: missing tests {missing}")
+            check(not unknown, f"{label}: tests not in the app's list {unknown}")
         check(len(set(seen)) == len(seen), f"{label}: duplicate test names")
         for r in res:
             n, st, log = r.get("name"), r.get("status"), r.get("log")
             check(bool(n), f"{label}: result without name")
-            check(st in STATUSES, f"{label}: {n} status {st!r}")
+            check(st in OK_STATUSES, f"{label}: {n} status {st!r}")
             if check(bool(log), f"{label}: {n} has no log"):
                 check(size(f"{run}/{log}") > 0, f"{label}: {n} log {run}/{log} missing/empty")
     check([r.get("name") for r in summary.get("results", [])] == [r.get("name") for r in manifest.get("results", [])],
@@ -72,7 +105,7 @@ def main(argv):
 
     # 4. driver-load.json: driver identity + load result, listed in the manifest.
     dl = load("driver-load.json")
-    check(dl.get("source") in {"bundled", "imported", "downloaded", "system"}, f"driver-load.json: source {dl.get('source')!r}")
+    check(dl.get("source") in {"bundled", "bundled-rc4", "bundled-rc5", "imported", "downloaded", "system"}, f"driver-load.json: source {dl.get('source')!r}")
     sha = dl.get("soSha256")
     check(isinstance(sha, str) and len(sha) == 64, "driver-load.json: soSha256 missing/not 64 hex")
     check(isinstance(dl.get("loadSuccess"), bool), "driver-load.json: loadSuccess not bool")
@@ -81,7 +114,18 @@ def main(argv):
     if dl.get("loadSuccess") is False:
         check(bool(dl.get("loadError")), "driver-load.json: load failed but no loadError")
     check("driver-load.json" in {f.get("path") for f in manifest.get("files", [])}, "manifest.json: driver-load.json not listed")
-    print(f"driver-load: source={dl.get('source')} loaded={dl.get('loadSuccess')} sha={str(sha)[:12]} "
+    for f in manifest.get("files", []):
+        path = f.get("path")
+        if check(path in names, f"manifest.json: {path} not in the zip") and "sha256" in f:
+            check(hashlib.sha256(zf.read(path)).hexdigest() == f["sha256"], f"{path}: SHA-256 differs from manifest.json")
+    # Zips of older app versions have no matchesPin and can name the pinned release here instead of the real driver.
+    if (dl.get("bundledRelease") or {}).get("matchesPin") is False:
+        named = manifest.get("driver", {}).get("driverVersion")
+        check(named == str(dl.get("driverInfo")).removeprefix("Mesa "), f"manifest.json: driverVersion {named!r} is not driverInfo {dl.get('driverInfo')!r}")
+    if driver:
+        check(any(str(dl.get(k)).startswith(driver.lower()) for k in ("soSha256", "buildId")) or driver in str(dl.get("driverInfo")),
+              f"driver-load.json: driver is not {driver}")
+    print(f"driver-load: {dl.get('driverInfo')} source={dl.get('source')} loaded={dl.get('loadSuccess')} sha={str(sha)[:12]} "
           f"buildId={str(dl.get('buildId'))[:12]} kbase={dl.get('kbaseUapi')}")
 
     counts = {}

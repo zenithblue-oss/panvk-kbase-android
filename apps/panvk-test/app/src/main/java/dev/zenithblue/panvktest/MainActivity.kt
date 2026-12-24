@@ -801,7 +801,7 @@ class MainActivity : ComponentActivity() {
                     put("driverVersion", optVal("driverVersion"))
                     put("driverInfo", optVal("driverInfo"))
                     if (bundledMeta != null) put("bundledRelease", JSONObject().apply {
-                        for (k in listOf("id", "name", "packageVersion", "displayVersion", "sourceCommit", "buildId"))
+                        for (k in listOf("id", "name", "packageVersion", "displayVersion", "sourceCommit", "buildId", "matchesPin"))
                             put(k, bundledMeta.opt(k) ?: JSONObject.NULL)
                         put("expectedSha256", bundledMeta.optJSONObject("release")?.opt("sha256") ?: JSONObject.NULL)
                     })
@@ -1620,11 +1620,11 @@ class MainActivity : ComponentActivity() {
                                 val rel = meta.optJSONObject("release")
                                 val text = buildString {
                                     append(meta.optString("name"))
-                                    meta.optString("driverInfo").takeIf { it.isNotEmpty() }?.let { append("\ndriverInfo: ").append(it) }
+                                    meta.optString("driverInfo").takeIf { it.isNotEmpty() }?.let { append("\ndriverInfo: ").append(withoutBuildDate(it)) }
                                     rel?.optString("sha256")?.takeIf { it.isNotEmpty() }?.let { append("\nsha256: ").append(it.take(16)).append("...") }
                                     meta.optString("buildId").takeIf { it.isNotEmpty() }?.let { append("\nbuild-id: ").append(it.take(12)) }
-                                    append("\npinned release: ").append(meta.optString("displayVersion"))
-                                    if (!meta.optBoolean("matchesPin", true)) append(" (this .so differs from the pin)")
+                                    if (meta.optBoolean("matchesPin", true)) append("\npinned release: ").append(withoutBuildDate(meta.optString("displayVersion")))
+                                    else append("\nnot the pinned release")
                                 }
                                 Text(
                                     text = text,

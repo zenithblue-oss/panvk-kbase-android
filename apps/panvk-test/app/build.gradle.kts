@@ -92,11 +92,18 @@ val prepareBundledDrivers = tasks.register("prepareBundledDrivers") {
             if (sha != pinSha) {
                 logger.warn("WARNING: $slot .so ${so.absolutePath} sha256 $sha != pinned $pinSha in bundled-drivers.json; " +
                     "the APK asset is derived from the actual .so (driverInfo='$info'), not from the pin.")
+                // The pin's names describe another build: name this .so by what it reports.
+                val real = info?.removePrefix("Mesa ") ?: "unknown"
+                m["displayVersion"] = real
+                m["packageVersion"] = real.substringBefore(" (")
+                m.remove("id")
+                m.remove("build")
             }
             so.copyTo(File(genJniDir, pin["soName"] as String), overwrite = true)
             outDrivers[slot] = m
         }
-        val out = linkedMapOf<String, Any?>("packageVersion" to pinned["packageVersion"], "derivedFromSo" to true, "drivers" to outDrivers)
+        // Top level: the version the update check (DriverUpdate) takes as installed.
+        val out = linkedMapOf<String, Any?>("packageVersion" to (outDrivers["rc5"] as Map<*, *>)["packageVersion"], "derivedFromSo" to true, "drivers" to outDrivers)
         File(genAssetsDir, "bundled-driver.json").writeText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(out)))
     }
 }
@@ -119,8 +126,8 @@ android {
         providers.gradleProperty("panprobeSuffix").orNull?.let { applicationIdSuffix = "." + it.lowercase().replace(Regex("[^a-z0-9_]"), "_") }
         minSdk = 29
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.3.2"
+        versionCode = 22
+        versionName = "1.4.0"
 
         ndk {
             abiFilters.add("arm64-v8a")
