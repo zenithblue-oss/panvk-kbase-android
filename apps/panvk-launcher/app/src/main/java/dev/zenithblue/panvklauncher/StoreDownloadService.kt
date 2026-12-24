@@ -75,11 +75,12 @@ class StoreDownloadService : Service() {
             if (pausedAll) queue.pauseAll() else queue.pause(it)
         }
         last = startId
+        val first = queue.running?.key.orEmpty() // it can end before the loop below sees it, and its reason must be shown
         if (follow?.isActive != true) follow = scope.launch {
             // No time limit: a large game can take hours, and onDestroy always releases it.
             @Suppress("WakelockTimeout")
             if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PanPlay:download").apply { acquire() }
-            var key = ""
+            var key = first
             while (true) {
                 key = queue.running?.key ?: break
                 manager.notify(ID, notification(queue))
