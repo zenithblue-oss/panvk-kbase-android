@@ -16,6 +16,8 @@
   your setting stays. Switch them on in Settings > Graphics, or for one game in its menu under Edit. Performance reports work without them.
 - **Bundled driver:** Mesa PanVK 27.0.0-devel (was 26.3.0-devel). It offers `VK_KHR_maintenance10` only on Mali v10 and later: with it,
   DXVK 3.2.1, which can be downloaded in Components, drew small black blocks in a D3D9 game on a Mali-G57 (v9).
+- **Mali v7:** Direct3D 12 feature level 12_1 now draws correctly on Mali v7 (tested on a G52): programs that use rasterizer ordered
+  views gave wrong pictures with the earlier 27.0.0 test driver.
 - **Mali-G715:** games should now start on Pixel phones with this GPU and kernel interface (kbase uAPI) 1.38, where driver 26.3.1
   could not create a Vulkan device. Tested on one Pixel 9 with Android 16, in PanProbe only: 27.0.0 passes all 49 tests there, and
   26.3.1 cannot create the device. PanPlay and games have not run on a Pixel with this driver. Heavy scenes can be much slower there,
@@ -50,6 +52,9 @@
   format (ASTC 4x4). They need only about a quarter of the memory (calculated), but the upload takes longer: on a Mali-G57 about 134 ms
   of GPU time for a 2048x2048 texture with mips, instead of 13 ms with 26.3.1. D3D11 and D3D12 games may therefore load longer or stutter
   when new textures appear; we have not measured this in a game. A faster encoder is planned for a later driver.
+- **Feature level 12_1 on Mali v6 (G71, G72):** The same repair is in the driver, but it is not yet tested on a v6 device.
+- **Mali v9 (for example G57):** Resolving a multisampled image in a pass without any draw leaves the result empty.
+- **Mali v6 and v7:** Programs that use rasterizer ordered views run somewhat slower with the repair.
 
 ## Unreleased (115)
 
