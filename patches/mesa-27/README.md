@@ -48,9 +48,14 @@ ID; `sources.lock` still pins the 26.3 series.
   26.3.1. With it, DXVK copies the render target inside the render pass, and
   Need for Speed (D3D9) had small black 2x2 blocks on a Mali-G57 in 27 of 28
   pictures, without it in 0 of 64. Only v9 was measured; v6 and v7 are a
-  precaution. The likely cause is still in the driver: on v9 a shader that
-  reads a color attachment inside a pass and does not write it may read too
-  early, also without this extension.
+  precaution. `0017` repairs the cause. The extension stays hidden because
+  the game had about 5 % less fps with it, also when repaired (two passes
+  against four).
+- `0017-…`: on v9, a fragment shader that reads a color attachment and does not
+  write it waits for older fragments of the same pixel. Before, it used a wait
+  that only exists since v10. Confirmed on a Mali-G57 with the extension on:
+  blocks in 0 of 16 pictures, with the old wait in 16 of 16. v6 and v7 already
+  wait, by the source; they have not run this path.
 
 There is no `0013`: it was a draft that `0011` made unnecessary.
 

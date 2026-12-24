@@ -6,12 +6,9 @@ image. In Need for Speed (D3D9) on a Mali-G57 (v9) the picture then had small
 black 2x2 blocks. 26.3.1 did not offer the extension and had none. On a v11
 GPU the same game has no blocks with the extension.
 
-That the extension triggers the fault is tested. The likely cause, found by
-reading the code only, is the wait before the tile read: read-only color uses
-the flow wait_resource, which exists since v10. Another app that reads a color
-attachment inside a pass and does not write it can meet the same fault on v9
-without this extension, through VK_KHR_dynamic_rendering_local_read or
-subpasses.
+The cause is a wrong wait before the tile read on v9. 0017 repairs it, also for
+apps that read the tile without this extension. The extension stays hidden
+because the game ran about 5 % slower with it (two passes against four).
 
 v6 and v7 have not run this path. They do not offer the extension either now,
 as in 26.3.1. v10 and later are unchanged.
