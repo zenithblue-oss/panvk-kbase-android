@@ -237,7 +237,9 @@ measured per pass. Five pairs, the order changes from pair to pair. All passes a
 
 Log: `v11-1.4.0-d3d11.txt`.
 
-## Final driver of 1.4.0: `606a8c03`
+## First driver of 1.4.0: `606a8c03`, replaced
+
+The first driver of 1.4.0 (`git-200662244a`, sha256 `606a8c03`) drew small black blocks in a D3D9 game on a Mali-G57. This was found before any release. Measured on that GPU: with `VK_KHR_maintenance10` the blocks were in 27 of 28 pictures, without it in 0 of 32; in a setting that makes more of them, in 16 of 16 and in 0 of 32. The corrected driver offers the extension only on v10 and later. 1.4.0 has the driver `git-f8db14390b`, sha256 `8a4511b6`, instead. The results here are not from that driver.
 
 `Mesa 27.0.0-devel (git-200662244a)`, sha256 `606a8c03`. The source differs from `85a9d4f4` only in the driver name.
 
@@ -259,7 +261,7 @@ Reported by the PanProbe session, logs not read by us: test copies of PanPlay an
 each. On v11 `fl12_1`, `fl12_0` and the D3D11 cube pass, `fl12_0_exec` 60 of 60, `fl12_1_exec` 46 of 46. On v9 the same tests
 pass, `fl12_1` with 17.1 fps and `fl12_0` with 21.6 fps.
 
-Limits: no real game has run with this driver yet. The other archs have only run older builds, with direct tests.
+Limits: no real game had run with this driver when this was written. The other archs have only run older builds, with direct tests.
 
 ## v9: Bindless Sponza
 
@@ -300,4 +302,4 @@ The highest created level is 12_1. The same list is on the screen (`v9-fl12_2-1.
 - The cause of the old failures of `fl12_0` and `fl12_1`: probably old CPU cache lines, not proven. All runs with 1.4.0 pass.
 - D3D9 speed of `85a9d4f4` against `b5401628`.
 - `fl12_1` on v11 is about 4 % slower than at 08:11 on 2026-12-24, with both drivers.
-- A real game with `606a8c03`.
+- Other games, and Mali v9 GPUs other than the G57, with the corrected driver.

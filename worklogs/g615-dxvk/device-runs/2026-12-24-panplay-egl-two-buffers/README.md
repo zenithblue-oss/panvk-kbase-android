@@ -74,7 +74,9 @@ One pass and one picture per mode. The activity was recreated 2 s after the last
 the Mali-G615 phone.
 - Do not compare these fps with the table above: other driver, and no fans then.
 
-## Short checks of the final builds
+## Short checks of the builds with the first driver
+
+The first driver of 1.4.0 (`git-200662244a`, sha256 `606a8c03`) drew small black blocks in a D3D9 game on a Mali-G57. This was found before any release. Measured on that GPU: with `VK_KHR_maintenance10` the blocks were in 27 of 28 pictures, without it in 0 of 32; in a setting that makes more of them, in 16 of 16 and in 0 of 32. The corrected driver offers the extension only on v10 and later. 1.4.0 has the driver `git-f8db14390b`, sha256 `8a4511b6`, instead. The results here are not from that driver.
 
 PanPlay on the same phone, 09:27 to 09:28, with the same APK and driver as in the last table, three buffers, one run per scene:
 
