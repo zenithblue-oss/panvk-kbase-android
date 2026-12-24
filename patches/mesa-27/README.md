@@ -86,10 +86,17 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-f8db14390b)`, sha256 `8a4511b6`, with `0001` to `0018`. It
-has not run on a device yet. On v6, v7 and v9 only its name differs from the one before it, `2b8c3e54` with `0001` to `0017`. That one
-passed on 2026-12-24: PanProbe 49 of 49 on a Mali-G615, and Need for Speed twice on a Mali-G57 with blocks in 0 of 32 pictures,
-30.4 and 30.0 fps, level with 26.3.1. On v10 to v14 only the name of `2b8c3e54` differs
+The driver for PanPlay and PanProbe 1.4.0 is `Mesa 27.0.0-devel (git-f8db14390b)`, sha256 `8a4511b6`, with `0001` to `0018`. It ran on
+2026-12-24 in the final 1.4.0 test apps:
+
+- Mali-G57 (v9): PanProbe 49 of 49. Need for Speed, main menu, one pass: blocks in 0 of 16 pictures, 30.3 fps. Our 12_1 scene passed.
+- Mali-G615 (v11), one pass each: our 12_1 scene 101.5 fps, 12_0 118.6 fps, D3D9 cube 119.8 fps. The queue layout is unchanged
+  (112 bytes, 3 CS). PanProbe has not run there with this file; it passed 49 of 49 with `2b8c3e54`.
+- Mali-G615 with `PANVK_KBASE_TILER_IR=0`, the layout that `0018` uses from uAPI 1.34 on, one pass each: 12_1 scene 48.8 instead of
+  98.3 fps, 12_0 107.0 instead of 119.3 fps, D3D11 cube 230.8 instead of 252.6 fps. No device lost. Not run on a Pixel.
+
+On v6, v7 and v9 only its name differs from the one before it, `2b8c3e54` with `0001` to `0017`. That one passed Need for Speed
+twice on a Mali-G57, with blocks in 0 of 32 pictures, 30.4 and 30.0 fps. On v10 to v14 only the name of `2b8c3e54` differs
 from the driver with `0001` to `0015` (`85a9d4f4`, or `606a8c03` with another name).
 
 The `fl12_*` results on v9 and v11 and our 3D scenes on v11 are from the driver
