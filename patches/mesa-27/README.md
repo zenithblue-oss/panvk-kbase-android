@@ -148,6 +148,9 @@ ID; `sources.lock` still pins the 26.3 series.
   cannot sample, and not for vkd3d-proton, whose placed textures would get fitted
   blocks. A readback is no longer bit exact there. `PANVK_BC_RAW=plane` brings the
   old behaviour back. Not run on a device yet.
+- `0046-…`: new option `PANVK_BC_ALIAS=small`, off by default: BC1 to BC5 images with
+  `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) may take the small
+  storage path. Not run on a device yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
