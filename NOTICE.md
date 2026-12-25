@@ -136,3 +136,15 @@ together with `LICENSES/Apache-2.0.txt`.
 The facts on the stores' interfaces come from the unofficial GOG API documentation
 (https://gogapidocs.readthedocs.io), egs-api (MIT, https://docs.rs/egs-api) and node-steam-user (MIT).
 The store icons are from Simple Icons (CC0-1.0).
+
+## 10. Windows files in the PanPlay APK — VENDORED
+
+They are in `apps/panvk-launcher/app/src/main/assets/deps/`. PanPlay copies them into the Wine container.
+
+- `x64/` and `x86/`: `mfc140.dll`, `mfc140u.dll` and `mfc140enu.dll`, version 14.44.35211.0, copyright (c) Microsoft
+  Corporation. They are unmodified files from the Microsoft Visual C++ Redistributable, under Microsoft's own terms.
+  The MIT license of this repository does not cover them.
+- `ddraw/ddraw.dll`: cnc-ddraw 7.1.0.0 (MIT, copyright (c) 2022 github.com/FunkyFr3sh),
+  https://github.com/FunkyFr3sh/cnc-ddraw commit `541b5de`. The license text is in `components-NOTICE.txt`.
+- `x86/d3dcompiler_43.dll` and `x86/wined3d.dll`: Wine 11.19 (LGPL-2.1-or-later); source and the one change are in
+  `components-NOTICE.txt`.

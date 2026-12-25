@@ -50,6 +50,8 @@ class SettingsPagesTest {
         assertEquals("Zlib", of("DXVK 3.1.1").license)
         assertEquals("MIT", of("FEX 2611.1").license)
         assertEquals("CC0-1.0", of("Store icons").license)
+        assertEquals("MIT", of("cnc-ddraw 7.1.0.0").license)
+        assertEquals("Microsoft's own terms", of("Microsoft Foundation Classes").license)
         assertEquals("MIT, BSD-3-Clause, Apache-2.0", of("Libraries for the Steam library").license)
         assertTrue(all.filter { it.text.isNotEmpty() }.all { it.license.isNotEmpty() })
         // Nothing of the file is lost: a title without a text stands in the list, any other in the first paragraph.
