@@ -8,20 +8,23 @@ PANVK_MEM_LOG (or PANVK_DEBUG=mem) shows in addition, live/peak in KiB:
 - panvk-mem-bc-refused: the memory of the emulated images that miss the lowmem
   path, by the reasons for it: sparse, alias, texel_view, disjoint, linear,
   host_copy, external, sign (BC4/BC5 that may be viewed with the other sign), 3d,
-  other (format, size or PANVK_BC_MODE). An image with several reasons counts once,
-  under all of them ("alias+sign"). So "alias" alone means that nothing else was in
-  the way.
+  other (format, size, or no small path on this GPU or with this PANVK_BC_MODE).
+  An image with several reasons counts once, under all of them ("alias+sign").
+  For BC1 to BC5 "alias" alone means that nothing else was in the way. For BC6H
+  and BC7 the format or the size may be a further reason, which shows only when it
+  is the only one.
 
 Sparse images do not appear: the counters work at vkBindImageMemory.
 
-panvk_bc_lowmem_allowed() returns the reasons now. It decides as before.
+panvk_bc_lowmem_allowed() returns the reasons now, also for images that are not
+2D, which never had the small path. The decision is the same as before.
 
 Tested GPU: none yet.
 
 Generated-by: LLM
 ---
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index b154eb49566..ab56e9fde7f 100644
+index b154eb49566..f1efe2daa6f 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -855,13 +855,22 @@ panvk_image_bc_account(struct panvk_image *image, bool bind)
@@ -52,7 +55,7 @@ index b154eb49566..ab56e9fde7f 100644
  }
  
  /* Report the VA ranges of a bound non-sparse image. Disjoint images can place
-@@ -908,25 +917,31 @@ panvk_image_get_sparse_size(const struct panvk_image *image)
+@@ -908,25 +917,33 @@ panvk_image_get_sparse_size(const struct panvk_image *image)
   * memory nothing but panvk touches. Sparse, aliased, disjoint, external and
   * host-transfer images, images with uncompressed (block-texel) views, and
   * BC4/BC5 images that may be viewed with the other signedness keep the
@@ -97,10 +100,12 @@ index b154eb49566..ab56e9fde7f 100644
 +      reasons |= PANVK_BC_REFUSED_HOST_COPY;
 +   if (vk_find_struct_const(info->pNext, EXTERNAL_MEMORY_IMAGE_CREATE_INFO))
 +      reasons |= PANVK_BC_REFUSED_EXTERNAL;
++   if (image->vk.image_type != VK_IMAGE_TYPE_2D)
++      reasons |= PANVK_BC_REFUSED_3D;
  
     if ((image->vk.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
         image->vk.format >= VK_FORMAT_BC4_UNORM_BLOCK &&
-@@ -935,14 +950,14 @@ panvk_bc_lowmem_allowed(const struct panvk_image *image,
+@@ -935,14 +952,14 @@ panvk_bc_lowmem_allowed(const struct panvk_image *image,
           vk_find_struct_const(info->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
  
        if (!list || !list->viewFormatCount)
@@ -119,7 +124,7 @@ index b154eb49566..ab56e9fde7f 100644
  }
  
  static VkResult panvk_bc_raw_create(struct panvk_device *dev,
-@@ -1079,8 +1094,10 @@ panvk_image_init(struct panvk_image *image,
+@@ -1079,8 +1096,10 @@ panvk_image_init(struct panvk_image *image,
     image->bc_emul = panvk_bc_format_emulated(phys_dev, image->vk.format);
     /* Decided on the application's flags and usage, before the meta
      * adjustments below add MUTABLE/BLOCK_TEXEL_VIEW_COMPATIBLE. */
@@ -131,14 +136,13 @@ index b154eb49566..ab56e9fde7f 100644
     const bool bc7_astc =
        lowmem && panvk_bc_bc7_astc(phys_dev, image->vk.format);
     const VkFormat lm_format = bc7_astc
-@@ -1163,6 +1180,10 @@ panvk_image_init(struct panvk_image *image,
+@@ -1163,6 +1182,9 @@ panvk_image_init(struct panvk_image *image,
           image->bc_raw_store = raw_store;
        }
     }
-+   if (image->bc_emul && !image->bc_lowmem && !image->bc_refused)
-+      image->bc_refused = image->vk.image_type == VK_IMAGE_TYPE_3D
-+                             ? PANVK_BC_REFUSED_3D
-+                             : PANVK_BC_REFUSED_OTHER;
++   if (image->bc_emul && !image->bc_lowmem &&
++       (!image->bc_refused || !panvk_bc_lowmem_enabled(phys_dev)))
++      image->bc_refused |= PANVK_BC_REFUSED_OTHER;
     if (panvk_bc_xcoded(image)) {
        struct panvk_device *dev = to_panvk_device(image->vk.base.device);
  
