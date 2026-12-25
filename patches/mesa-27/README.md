@@ -201,6 +201,10 @@ ID; `sources.lock` still pins the 26.3 series.
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
   changed on v6 to v10. A copy of an image whose blocks were written through another
   image on its memory shows the old picture. Not run on a device yet.
+- `0062-…`: v6, v7 and v9: the jobs of a batch keep the largest number of instances of
+  workgroup memory. Before, a small dispatch or the driver's kernel for an indirect
+  dispatch set it back, so an indirect dispatch ran one group per core at once. No
+  option. Not run on a GPU yet.
 - `0064-…`: v10 and later: one cache of the device holds idle blocks of workgroup
   memory above 64 KiB, at most `PANVK_WLS_CACHE_MB` (default 32, 0 keeps nothing).
   Before, every command pool kept its own, 792 MiB in the menu of Ghostwire: Tokyo
