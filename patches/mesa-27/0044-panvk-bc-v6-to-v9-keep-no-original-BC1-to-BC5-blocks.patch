@@ -16,8 +16,8 @@ Programs with the Vulkan engine name "vkd3d" (vkd3d-proton) keep
 the originals on v6 to v9. Its placed textures have VK_IMAGE_CREATE_ALIAS_BIT, so
 they miss the small path, and without the exception a normal Direct3D 12 copy from a
 committed to a placed texture would write fitted blocks. For BC1 to BC5 it is exact on
-v6 to v9 today. BC7 is not part of this: stored as ASTC it keeps no originals there
-already, with every program. Correct pictures go before memory. The memory log names
+v6 to v9 today. BC7 is not part of this: stored as ASTC and from 64 KiB on, it keeps no
+originals there already, with every program. Correct pictures go before memory. The memory log names
 these images "vkd3d" in panvk-mem-bc-refused.
 
 PANVK_BC_RAW, when set, wins over the engine name: lazy drops the originals in every
