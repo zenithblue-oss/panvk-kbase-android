@@ -149,6 +149,18 @@ ID; `sources.lock` still pins the 26.3 series.
   `WRITE_MASK_0` of our D3D11 test scene passes in 2 of 2 rounds on a Mali-G72 and
   failed in 2 of 2 before, measured with a test driver. Not tested with a depth or
   stencil target.
+- `0054-…`: v10 and later: a command buffer reuses the workgroup memory of
+  dispatches that have ended, after a barrier that waits for them or, above
+  `PANVK_WLS_BUDGET_MB` (default 16, 0 never), after a wait of the driver. Before,
+  every dispatch had its own block, 884 MiB in Ghostwire: Tokyo on a Mali-G615.
+  `PANVK_WLS_REUSE=0` turns it off. Not run on a GPU yet.
+- `0055-…`: a request for workgroup or stack memory above 64 KiB takes the smallest
+  free block of its command pool that is large enough, not the first one. Smaller
+  requests no longer take a large block. All archs, no option. Not run on a GPU yet.
+- `0064-…`: v10 and later: one cache of the device holds idle blocks of workgroup
+  memory above 64 KiB, at most `PANVK_WLS_CACHE_MB` (default 32, 0 keeps nothing).
+  Before, every command pool kept its own, 792 MiB in the menu of Ghostwire: Tokyo
+  on a Mali-G615. `PANVK_WLS_CACHE=0` turns it off. Not run on a GPU yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -157,12 +169,13 @@ name of the driver.
 There is no `0013`: it was a draft that `0011` made unnecessary. `0042` to `0052` are
 missing here because two other branches (`bcn-memory`, `driver-memory`) use these
 numbers. They are merged after this release.
+`0056` to `0063` are not here either.
 
 ## Apply
 
 ```sh
 git checkout 3d8cf514edb55209111fbda3dbc6d6cb48717af0
-git apply /path/to/patches/mesa-27/00[0-5][0-9]-*.patch
+git apply /path/to/patches/mesa-27/00[0-6][0-9]-*.patch
 ```
 
 The driver reports `Mesa 27.0.0-devel (git-<commit>)`, without a date. `<commit>` is
@@ -171,7 +184,7 @@ Mesa commit. It has 10 characters, the limit of `bin/git_sha1_gen.py`; with 8 it
 like a date. Set it for the build, or Mesa puts its own commit there:
 
 ```sh
-export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[0-5][0-9]-*.patch' | cut -c1-10)
+export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[0-6][0-9]-*.patch' | cut -c1-10)
 ```
 
 ## State per arch
