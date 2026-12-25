@@ -213,6 +213,13 @@ ID; `sources.lock` still pins the 26.3 series.
   memory above 64 KiB, at most `PANVK_WLS_CACHE_MB` (default 32, 0 keeps nothing).
   Before, every command pool kept its own, 792 MiB in the menu of Ghostwire: Tokyo
   on a Mali-G615. `PANVK_WLS_CACHE=0` turns it off. Not run on a GPU yet.
+- `0066-…`: new option `PANVK_BC_SIGN_VIEWS=1`, off by default: an emulated BC4 or BC5
+  image that may get views of both signs holds a decoded texture for each, so a SNORM view
+  of a UNORM image shows right texels. Such images take 67 % more memory on v10 and later,
+  80 to 89 % more on v6 to v9 (calculated), and each upload decodes twice. Without the
+  option one log line names the first image that would need it. The fault is shown on a
+  Mali-G615 (v11) with `git-0fd4d9ddda`: 24 of 72 cases fail, exactly the views of the other
+  sign. The repair has not run on a device yet.
 - `0067-…`: v6, v7 and v9: the blocks of the device for thread and workgroup memory do
   not cross a 4 GiB boundary, where the GPU would compute a wrong address. Found by
   reading, not seen on these GPUs. No option. Not run on a GPU yet.
@@ -245,7 +252,7 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above. It is built
+The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0066`. It is built
 and has not run on a device yet. Everything below is about older drivers.
 
 The driver before it was `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a
@@ -316,7 +323,8 @@ run them too.
   `BC6H_TYPELESS` is decoded as unsigned.
 - A view of the opposite sign on an emulated BC4 or BC5 image reads the texels with the
   sign of the image. DXVK creates typeless textures so that this can happen; no game is
-  known to do it. `PANVK_BC_SIGN_VIEWS=1`, which repairs it, is not in this driver.
+  known to do it. `PANVK_BC_SIGN_VIEWS=1` (`0066`) is meant to repair it, except for
+  sparse and 3D images; it has not run on a device yet.
 
 ## Other directories
 

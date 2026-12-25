@@ -144,6 +144,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_BC_RAW_PIN` | `0` | Pin raw BC data after this many reloads (`0` = never) |
 | `PANVK_BC_RAW_RESERVE` | `512` | Mesa 27: free storage (MiB) that the spill file leaves. With less, the original blocks stay in memory. `0` for no reserve |
 | `PANVK_BC_RAW_STALE` | `1` | Raw BC staleness tracking. Gone since Mesa 27 `0043` |
+| `PANVK_BC_SIGN_VIEWS` | `0` | Mesa 27: `1` lets an emulated BC4 or BC5 image show right texels in views of the other sign (SNORM of UNORM and back). Such images take 67 % more memory on v10 and later, 80 to 89 % more on v6 to v9 |
 | `PANVK_BC_XC_FIXED` | `1` | Fixed transcoder path |
 | `PANVK_GPU_PRERAST_ARENA` | lazy | `eager` commits the `gpu_prerast` arena at device creation |
 | `PANVK_GS_PT_SKIP` | `1` | Skip pass-through geometry shaders |
