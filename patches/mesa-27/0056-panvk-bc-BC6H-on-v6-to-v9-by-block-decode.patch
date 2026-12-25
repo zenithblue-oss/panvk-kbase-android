@@ -35,7 +35,8 @@ On ALL architectures:
 - The raw store leaves 512 MiB of the storage free (PANVK_BC_RAW_RESERVE=<MiB>, 0 for
   none). With less, the blocks stay in memory, and the log says so once. The next
   command buffer that uses such an image tries again. Before, only a failed write kept
-  them in memory. This concerns BC6H and AFRC BC7 on v10 and later by default.
+  them in memory. The question for the free space (fstatvfs) runs under the lock of all
+  raw stores, once per spill. This concerns BC6H and AFRC BC7 on v10 and later by default.
 - PANVK_DEBUG=bc_wide implies PANVK_BC_BC6H_DECODE=fragment. The block decoder writes 4
   bytes per texel for unsigned BC6H, and bc_wide made the image one of 8 bytes: a wrong
   picture (by reading).
@@ -43,7 +44,8 @@ On ALL architectures:
 - The memory log counts BC6H_UF and BC6H_SF in place of BC6.
 
 Tested GPU: none yet. Compiled as a syntax check of the changed files. The tests are
-"spill" and "bc_decode" of work/bcn-alias-test, on a Mali device below v10.
+"spill" of the program bc_alias in work/bcn-alias-test, and bc_alias without a mode for
+small images, on a Mali device below v10.
 
 Generated-by: LLM
 ---

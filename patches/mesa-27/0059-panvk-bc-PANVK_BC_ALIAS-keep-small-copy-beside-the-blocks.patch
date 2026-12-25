@@ -11,8 +11,9 @@ copy, the layout that images below 64 KiB have today. Bits per texel, original i
   BC2, BC3         40                20, 24              16
   BC4              36                12                  8
   BC5              40                24                  16
-  BC6H             72                40, signed 72       as exact; unsigned 16 with
-                                                         PANVK_BC_BC6H=astc on v10+
+  BC6H             72                40, signed 72       40, signed 72; unsigned 16 with
+                                                         PANVK_BC_BC6H=astc. On v6 to v9
+                                                         both need 0056, else as exact
   BC7              40                16                  as exact; 16 on v11+ without AFRC
 
 The default is still "exact", the behaviour without this patch. Which value becomes the
@@ -36,19 +37,22 @@ v11 and later with PANVK_BC_AFRC=0.
 An image with a further reason against the small path (sparse, block-texel view, 3D,
 external, linear, host copy, other sign) stays as it is.
 
-On v6 to v9 the exception of 0044 for vkd3d-proton stays with "keep": committed images
-keep their originals, because a copy from one without them to a placed image would
-write fitted blocks. Only "small" ends it.
+On v6 to v9 the exception of 0044 for vkd3d-proton stays with "keep": committed BC1 to
+BC5 images keep their originals, because a copy from one without them to a placed image
+would write fitted blocks. Only "small" ends it. It never covered BC7: a committed BC7
+image from 64 KiB on has no originals there, and such a copy writes fitted blocks.
 
 What is the same as with "exact": copies to memory give the original blocks bit by bit
-if nothing but uploads wrote them, and a write through another image on the same memory,
-for example R32G32B32A32_UINT, reaches the blocks but not the picture that is sampled.
+if nothing but uploads wrote them, and a write through a LINEAR image on the same memory,
+for example R32G32B32A32_UINT, reaches the blocks but not the picture that is sampled. An
+OPTIMAL image of such a format is U-interleaved in tiles of 16x16, while the blocks lie in
+a linear plane: what is written through it lands in the wrong places, with "exact" too.
 
 What is worse than with "exact":
 - The picture has the loss of the ETC2, EAC or ASTC copy, as Direct3D 11 games have it.
 - STALE COPIES. A copy between two BC images with the same small format moves the small
   copy and the blocks, each on its own (bc_copy_shadow_ok()). After a write through a
-  UINT alias the small copy of the source is old, and the destination gets that old
+  linear UINT alias the small copy of the source is old, and the destination gets that old
   picture together with the new blocks. With "exact" the destination was decoded from
   the new blocks and showed them. An upload, or a copy from an image that is not BC,
   into the BC image itself makes both parts agree again. Copies to memory are right in
