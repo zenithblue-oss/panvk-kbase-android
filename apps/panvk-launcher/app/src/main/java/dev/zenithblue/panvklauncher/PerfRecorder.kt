@@ -223,28 +223,25 @@ internal class GameProcs {
 
     fun read(): Load {
         val nowNs = System.nanoTime(); val dt = (nowNs - lastNs) / 1e9; lastNs = nowNs
-        // Game processes: own-uid descendants of the app, plus wine*/wineserver (daemonised, reparented).
-        val info = HashMap<Int, Triple<Int, String, Long>>() // pid -> (ppid, comm, utime+stime)
+        // All other processes with our uid: what a game or its starter starts in Wine is no child of ours, and has any name.
+        val game = HashMap<Int, Long>() // pid -> utime+stime
         File("/proc").list()?.forEach { n ->
             val pid = n.toIntOrNull() ?: return@forEach
             if (pid == me) return@forEach
             try {
                 if (Os.stat("/proc/$pid").st_uid != uid) return@forEach
                 val st = File("/proc/$pid/stat").readText()
-                val rp = st.lastIndexOf(')')
-                val f = st.substring(rp + 2).split(' ')
-                info[pid] = Triple(f[1].toInt(), st.substring(st.indexOf('(') + 1, rp), f[11].toLong() + f[12].toLong())
+                val f = st.substring(st.lastIndexOf(')') + 2).split(' ')
+                game[pid] = f[11].toLong() + f[12].toLong()
             } catch (_: Throwable) {}
         }
-        fun desc(p: Int): Boolean { var x = p; repeat(24) { x = info[x]?.first ?: return false; if (x == me) return true }; return false }
-        val game = info.filter { (p, v) -> v.second.startsWith("wine") || desc(p) }
         var dTicks = 0L; var rssKb = 0L
         for ((p, v) in game) {
-            dTicks += (v.third - (ticks[p] ?: 0L)).coerceAtLeast(0) // new pid: counts since its start
+            dTicks += (v - (ticks[p] ?: 0L)).coerceAtLeast(0) // new pid: counts since its start
             try { File("/proc/$p/status").useLines { l -> l.firstOrNull { it.startsWith("VmRSS:") }?.let { rssKb += it.filter(Char::isDigit).toLong() } } } catch (_: Throwable) {}
         }
         val first = ticks.isEmpty()
-        ticks.clear(); game.forEach { (p, v) -> ticks[p] = v.third }
+        ticks.clear(); ticks.putAll(game)
         return Load(game.size, if (first || dt <= 0) Double.NaN else dTicks / 100.0 / dt, rssKb) // CLK_TCK = 100
     }
 }
