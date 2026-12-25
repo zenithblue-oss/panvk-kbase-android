@@ -194,16 +194,28 @@ on_segv(int sig)
    _exit(139);
 }
 
-/* ---- bc_decode <icd> <outdir> paths ----
- * Copies, readback and aliasing of BC1-BC5 images with a picture in them.
- * Copies between images of one format must keep every sampled bit. A readback
- * may be inexact (PANVK_BC_RAW=lazy): its loss is printed. */
-#define PW 252u /* 63x47 blocks: levels of odd sizes */
-#define PH 188u
-#define PMIPS 3
+/* ---- bc_decode <icd> <outdir> paths|order ----
+ * paths: copies, readback and aliasing of BC1-BC5 images with a picture in
+ * them. Copies between images of one format must keep every sampled bit. A
+ * readback may be inexact (PANVK_BC_RAW=lazy), its loss is printed and
+ * limited.
+ * order: a copy and an upload into one image, submitted in another order than
+ * recorded. */
+#define PW 508u /* 127x95 blocks: over 64 KiB in every format, odd levels */
+#define PH 380u
+#define PMIPS 9 /* down to 1x1 */
+#define MIN_DB 30.0
+
+struct tex {
+   VkImage i;
+   VkDeviceMemory m;
+   VkFormat f;
+   uint32_t w, h, mips, layers;
+};
 
 struct ctx {
    VkQueue q;
+   VkCommandPool pool;
    VkCommandBuffer cb;
    VkFence fence;
    VkPipeline pipe;
@@ -213,6 +225,19 @@ struct ctx {
    VkSampler smp;
    struct buf out;
 };
+
+static uint32_t
+max1(uint32_t v)
+{
+   return v ? v : 1;
+}
+
+static uint32_t
+blk_B(VkFormat f)
+{
+   return f <= VK_FORMAT_BC1_RGBA_SRGB_BLOCK || f == VK_FORMAT_BC4_UNORM_BLOCK ||
+                f == VK_FORMAT_BC4_SNORM_BLOCK ? 8 : 16;
+}
 
 static void
 rec(struct ctx *c)
@@ -225,7 +250,7 @@ rec(struct ctx *c)
 }
 
 static void
-run(struct ctx *c)
+end(struct ctx *c)
 {
    VkMemoryBarrier hb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                          .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
@@ -233,77 +258,151 @@ run(struct ctx *c)
    vkCmdPipelineBarrier(c->cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                         VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hb, 0, NULL, 0, NULL);
    CK(vkEndCommandBuffer(c->cb), "End");
+}
+
+static void
+submit(struct ctx *c, VkCommandBuffer cb)
+{
    VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                       .commandBufferCount = 1,
-                      .pCommandBuffers = &c->cb};
+                      .pCommandBuffers = &cb};
    CK(vkResetFences(dev, 1, &c->fence), "ResetFence");
    CK(vkQueueSubmit(c->q, 1, &si, c->fence), "Submit");
    CK(vkWaitForFences(dev, 1, &c->fence, VK_TRUE, 10000000000ull), "Wait");
 }
 
-/* Tightly packed whole-level regions of all levels; returns the bytes. */
+static void
+run(struct ctx *c)
+{
+   end(c);
+   submit(c, c->cb);
+}
+
+/* An image in GENERAL layout, on the memory of 'on' if that is set. */
+static struct tex
+mktex(struct ctx *c, VkFormat f, uint32_t w, uint32_t h, uint32_t mips,
+      uint32_t layers, VkImageCreateFlags flags, VkImageUsageFlags usage,
+      const struct tex *on, uint32_t *size)
+{
+   struct tex t = {.f = f, .w = w, .h = h, .mips = mips, .layers = layers};
+   VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                           .flags = flags,
+                           .imageType = VK_IMAGE_TYPE_2D,
+                           .format = f,
+                           .extent = {w, h, 1},
+                           .mipLevels = mips,
+                           .arrayLayers = layers,
+                           .samples = VK_SAMPLE_COUNT_1_BIT,
+                           .tiling = VK_IMAGE_TILING_OPTIMAL,
+                           .usage = usage,
+                           .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+   CK(vkCreateImage(dev, &ci, NULL, &t.i), "CreateTex");
+   VkMemoryRequirements mr;
+   vkGetImageMemoryRequirements(dev, t.i, &mr);
+   if (size)
+      *size = mr.size;
+   if (!on) {
+      VkMemoryAllocateInfo ai = {
+         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+         .allocationSize = mr.size,
+         .memoryTypeIndex = dev_mi};
+      CK(vkAllocateMemory(dev, &ai, NULL, &t.m), "AllocTex");
+   }
+   CK(vkBindImageMemory(dev, t.i, on ? on->m : t.m, 0), "BindTex");
+   rec(c);
+   barrier(c->cb, &t.i, 1, VK_IMAGE_LAYOUT_UNDEFINED);
+   run(c);
+   return t;
+}
+
+static void
+rmtex(struct tex *t)
+{
+   vkDestroyImage(dev, t->i, NULL);
+   vkFreeMemory(dev, t->m, NULL);
+}
+
+static void
+rmbuf(struct buf *b)
+{
+   vkDestroyBuffer(dev, b->b, NULL);
+   vkFreeMemory(dev, b->m, NULL);
+}
+
+/* Tightly packed regions, one per level with all layers; returns the bytes. */
 static uint32_t
-level_regions(VkBufferImageCopy *r, uint32_t bb)
+regions(const struct tex *t, VkBufferImageCopy *r)
 {
    uint32_t off = 0;
-   for (uint32_t l = 0; l < PMIPS; l++) {
+   for (uint32_t l = 0; l < t->mips; l++) {
+      const uint32_t w = max1(t->w >> l), h = max1(t->h >> l);
       r[l] = (VkBufferImageCopy){
          .bufferOffset = off,
-         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1},
-         .imageExtent = {PW >> l, PH >> l, 1}};
-      off += (((PW >> l) + 3) / 4) * (((PH >> l) + 3) / 4) * bb;
+         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, t->layers},
+         .imageExtent = {w, h, 1}};
+      off += ((w + 3) / 4) * ((h + 3) / 4) * blk_B(t->f) * t->layers;
    }
    return off;
 }
 
 static void
-upload(struct ctx *c, struct buf *b, VkImage i, uint32_t bb)
+cmd_upload(VkCommandBuffer cb, const struct buf *b, const struct tex *t)
 {
    VkBufferImageCopy r[PMIPS];
-   level_regions(r, bb);
-   rec(c);
-   vkCmdCopyBufferToImage(c->cb, b->b, i, VK_IMAGE_LAYOUT_GENERAL, PMIPS, r);
-   run(c);
+   regions(t, r);
+   vkCmdCopyBufferToImage(cb, b->b, t->i, VK_IMAGE_LAYOUT_GENERAL, t->mips, r);
 }
 
 static void
-readback(struct ctx *c, VkImage i, struct buf *b, uint32_t bb)
+cmd_readback(VkCommandBuffer cb, const struct tex *t, const struct buf *b)
 {
    VkBufferImageCopy r[PMIPS];
-   level_regions(r, bb);
-   rec(c);
-   vkCmdCopyImageToBuffer(c->cb, i, VK_IMAGE_LAYOUT_GENERAL, b->b, PMIPS, r);
-   run(c);
+   regions(t, r);
+   vkCmdCopyImageToBuffer(cb, t->i, VK_IMAGE_LAYOUT_GENERAL, b->b, t->mips, r);
 }
 
+/* All levels of dst from src, whose level 'first' has the size of dst. */
 static void
-copy(struct ctx *c, VkImage src, VkImage dst, uint32_t n, const VkImageCopy *r)
+cmd_copy(VkCommandBuffer cb, const struct tex *src, uint32_t first,
+         const struct tex *dst)
 {
-   rec(c);
-   vkCmdCopyImage(c->cb, src, VK_IMAGE_LAYOUT_GENERAL, dst,
-                  VK_IMAGE_LAYOUT_GENERAL, n, r);
-   run(c);
+   VkImageCopy r[PMIPS];
+   for (uint32_t l = 0; l < dst->mips; l++)
+      r[l] = (VkImageCopy){
+         .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l + first, 0, dst->layers},
+         .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, dst->layers},
+         .extent = {max1(dst->w >> l), max1(dst->h >> l), 1}};
+   vkCmdCopyImage(cb, src->i, VK_IMAGE_LAYOUT_GENERAL, dst->i,
+                  VK_IMAGE_LAYOUT_GENERAL, dst->mips, r);
 }
 
-static void
-to_general(struct ctx *c, VkImage i)
+#define DO(c, cmd)                                                             \
+   do {                                                                        \
+      rec(c);                                                                  \
+      cmd;                                                                     \
+      run(c);                                                                  \
+   } while (0)
+
+/* Texels before a level (and all of them for level t->mips). */
+static uint32_t
+texel_off(const struct tex *t, uint32_t level)
 {
-   rec(c);
-   barrier(c->cb, &i, 1, VK_IMAGE_LAYOUT_UNDEFINED);
-   run(c);
+   uint32_t n = 0;
+   for (uint32_t l = 0; l < level; l++)
+      n += max1(t->w >> l) * max1(t->h >> l) * t->layers;
+   return n;
 }
 
-/* RGBA float texels of a level that is w x h. */
+/* RGBA float texels of all levels and layers. */
 static float *
-texels(struct ctx *c, VkImage i, VkFormat f, uint32_t lvl, uint32_t w, uint32_t h)
+texels(struct ctx *c, const struct tex *t)
 {
    VkImageViewCreateInfo vci = {
       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-      .image = i,
+      .image = t->i,
       .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
-      .format = f,
-      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0,
-                           VK_REMAINING_MIP_LEVELS, 0, 1}};
+      .format = t->f,
+      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, t->mips, 0, t->layers}};
    VkImageView v;
    CK(vkCreateImageView(dev, &vci, NULL, &v), "View");
    VkDescriptorSetAllocateInfo ai = {
@@ -334,277 +433,383 @@ texels(struct ctx *c, VkImage i, VkFormat f, uint32_t lvl, uint32_t w, uint32_t 
    vkCmdBindPipeline(c->cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipe);
    vkCmdBindDescriptorSets(c->cb, VK_PIPELINE_BIND_POINT_COMPUTE, c->pl, 0, 1,
                            &ds, 0, NULL);
-   int32_t pc[5] = {lvl, 0, w, h, 0};
-   vkCmdPushConstants(c->cb, c->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 20, pc);
-   vkCmdDispatch(c->cb, (w + 7) / 8, (h + 7) / 8, 1);
+   for (uint32_t l = 0; l < t->mips; l++) {
+      const uint32_t w = max1(t->w >> l), h = max1(t->h >> l);
+      for (uint32_t y = 0; y < t->layers; y++) {
+         int32_t pc[5] = {l, y, w, h, texel_off(t, l) + y * w * h};
+         vkCmdPushConstants(c->cb, c->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 20, pc);
+         vkCmdDispatch(c->cb, (w + 7) / 8, (h + 7) / 8, 1);
+      }
+   }
    run(c);
    vkDestroyImageView(dev, v, NULL);
-   float *r = malloc(w * h * 16);
-   memcpy(r, c->out.p, w * h * 16);
+   const size_t size = texel_off(t, t->mips) * 16;
+   float *r = malloc(size);
+   memcpy(r, c->out.p, size);
    return r;
 }
 
-/* Are w x h texels at (ax, ay) of a and at (bx, by) of b equal? as, bs: texels
- * in a row. */
-static int
-same(const float *a, uint32_t as, uint32_t ax, uint32_t ay, const float *b,
-     uint32_t bs, uint32_t bx, uint32_t by, uint32_t w, uint32_t h)
-{
-   for (uint32_t y = 0; y < h; y++)
-      if (memcmp(a + 4 * ((ay + y) * as + ax), b + 4 * ((by + y) * bs + bx),
-                 w * 16))
-         return 0;
-   return 1;
-}
-
-/* PSNR of level 0 over the nc channels the format has; largest error in 1/255. */
+/* PSNR of n texels over the channels that the format has. */
 static double
-psnr(const float *a, const float *b, int nc, int snorm, double *worst)
+psnr(const float *a, const float *b, uint32_t n, VkFormat f)
 {
+   const int nc = f >= VK_FORMAT_BC5_UNORM_BLOCK        ? 2
+                  : f >= VK_FORMAT_BC4_UNORM_BLOCK      ? 1
+                  : f >= VK_FORMAT_BC1_RGBA_UNORM_BLOCK ? 4
+                                                        : 3;
+   const int snorm =
+      f == VK_FORMAT_BC4_SNORM_BLOCK || f == VK_FORMAT_BC5_SNORM_BLOCK;
    double sq = 0;
-   *worst = 0;
-   for (uint32_t i = 0; i < PW * PH * 4; i++) {
-      if ((int)(i % 4) >= nc)
-         continue;
-      const double e = fabs(a[i] - b[i]) / (snorm ? 2 : 1);
-      sq += e * e;
-      *worst = fmax(*worst, e * 255);
+   for (uint32_t i = 0; i < n * 4; i++) {
+      if ((int)(i % 4) < nc) {
+         const double e = (a[i] - b[i]) / (snorm ? 2 : 1);
+         sq += e * e;
+      }
    }
-   return sq ? 10 * log10(PW * PH * nc / sq) : INFINITY;
+   return sq ? 10 * log10((double)n * nc / sq) : INFINITY;
 }
 
+/* Blocks of a picture in the layout of regions(). */
 static void
-picture(VkFormat f, int kind, uint32_t *w)
+picture(const struct tex *im, int kind, uint32_t *w)
 {
+   const VkFormat f = im->f;
    const uint32_t flip =
       f == VK_FORMAT_BC4_SNORM_BLOCK || f == VK_FORMAT_BC5_SNORM_BLOCK ? 0x8080
                                                                        : 0;
-   for (uint32_t l = 0; l < PMIPS; l++)
-      for (uint32_t by = 0; by < ((PH >> l) + 3) / 4; by++)
-         for (uint32_t bx = 0; bx < ((PW >> l) + 3) / 4; bx++) {
-            int rgb[16][3], ch[4][16];
+   for (uint32_t l = 0; l < im->mips; l++) {
+      const uint32_t bw = (max1(im->w >> l) + 3) / 4;
+      const uint32_t bh = (max1(im->h >> l) + 3) / 4;
+      for (uint32_t b = 0; b < bw * bh * im->layers; b++) {
+         const uint32_t bx = b % bw, by = b / bw % bh, layer = b / bw / bh;
+         int rgb[16][3], ch[4][16];
+         for (int t = 0; t < 16; t++)
+            for (int k = 0; k < 4; k++) {
+               ch[k][t] = pic(kind, ((bx * 4 + t % 4) << l) + layer * 1000,
+                              (by * 4 + t / 4) << l, k);
+               if (k < 3)
+                  rgb[t][k] = ch[k][t];
+            }
+         if (f >= VK_FORMAT_BC4_UNORM_BLOCK) {
+            for (int k = 0; k < (f >= VK_FORMAT_BC5_UNORM_BLOCK ? 2 : 1); k++) {
+               bc4_enc(ch[k], w, w + 1);
+               *w ^= flip;
+               w += 2;
+            }
+            continue;
+         }
+         if (f >= VK_FORMAT_BC3_UNORM_BLOCK) {
+            bc4_enc(ch[3], w, w + 1);
+            w += 2;
+         } else if (f >= VK_FORMAT_BC2_UNORM_BLOCK) {
+            w[0] = w[1] = 0;
             for (int t = 0; t < 16; t++)
-               for (int k = 0; k < 4; k++) {
-                  ch[k][t] = pic(kind, (bx * 4 + t % 4) << l,
-                                 (by * 4 + t / 4) << l, k);
-                  if (k < 3)
-                     rgb[t][k] = ch[k][t];
-               }
-            if (f >= VK_FORMAT_BC4_UNORM_BLOCK) {
-               for (int k = 0; k < (f >= VK_FORMAT_BC5_UNORM_BLOCK ? 2 : 1); k++) {
-                  bc4_enc(ch[k], w, w + 1);
-                  *w ^= flip;
-                  w += 2;
-               }
-               continue;
-            }
-            if (f >= VK_FORMAT_BC3_UNORM_BLOCK) {
-               bc4_enc(ch[3], w, w + 1);
-               w += 2;
-            } else if (f >= VK_FORMAT_BC2_UNORM_BLOCK) {
-               w[0] = w[1] = 0;
-               for (int t = 0; t < 16; t++)
-                  w[t / 8] |= (uint32_t)(ch[3][t] / 17) << (t % 8 * 4);
-               w += 2;
-            }
-            bc1_enc(rgb, w, w + 1);
+               w[t / 8] |= (uint32_t)(ch[3][t] / 17) << (t % 8 * 4);
             w += 2;
          }
+         bc1_enc(rgb, w, w + 1);
+         w += 2;
+      }
+   }
+}
+
+/* 13x11 blocks of src, level 0, layer 0 at (20, 12), into the last layer of
+ * dst at (36, 28); the same with their texels a and b. */
+static void
+cmd_part(VkCommandBuffer cb, const struct tex *src, const struct tex *dst,
+         const float *a, float *b)
+{
+   const VkImageCopy r = {
+      .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .srcOffset = {20, 12, 0},
+      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, dst->layers - 1, 1},
+      .dstOffset = {36, 28, 0},
+      .extent = {52, 44, 1}};
+   vkCmdCopyImage(cb, src->i, VK_IMAGE_LAYOUT_GENERAL, dst->i,
+                  VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+   for (uint32_t y = 0; y < 44; y++)
+      memcpy(b + 4 * ((dst->layers - 1) * dst->w * dst->h +
+                      (28 + y) * dst->w + 36),
+             a + 4 * ((12 + y) * src->w + 20), 52 * 16);
 }
 
 #define PASS(x) ((x) ? "PASS" : "FAIL")
+#define USAGE                                                                  \
+   (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |             \
+    VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
 
 static int
-paths(struct ctx *c)
+paths_format(struct ctx *c, VkFormat f, const char *name)
 {
-   const VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT |
-                               VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                               VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-   const uint32_t w1 = PW >> 1, h1 = PH >> 1;
+   uint32_t size, alias_size;
+   /* x: the picture. y, z: copies. n: a copy that cannot be read back. m: its
+    * level 0 is level 1 of x. v: a view of its blocks as texels is allowed.
+    * t: one 32 bit texel per block. a0, a1: two images on one memory. */
+   struct tex x = mktex(c, f, PW, PH, PMIPS, 2, 0, USAGE, NULL, &size);
+   struct tex y = mktex(c, f, PW, PH, PMIPS, 2, 0, USAGE, NULL, NULL);
+   struct tex z = mktex(c, f, PW, PH, PMIPS, 2, 0, USAGE, NULL, NULL);
+   struct tex n = mktex(c, f, PW, PH, PMIPS, 2, 0,
+                        USAGE & ~VK_IMAGE_USAGE_TRANSFER_SRC_BIT, NULL, NULL);
+   struct tex m = mktex(c, f, PW / 2, PH / 2, PMIPS - 1, 2, 0, USAGE, NULL, NULL);
+   struct tex v = mktex(c, f, PW, PH, PMIPS, 2,
+                        VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT |
+                           VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT,
+                        USAGE, NULL, NULL);
+   struct tex t = mktex(c, blk_B(f) == 8 ? VK_FORMAT_R32G32_UINT
+                                         : VK_FORMAT_R32G32B32A32_UINT,
+                        (PW + 3) / 4, (PH + 3) / 4, 1, 1, 0, USAGE, NULL, NULL);
+   struct tex a0 = mktex(c, f, PW, PH, PMIPS, 2, VK_IMAGE_CREATE_ALIAS_BIT,
+                         USAGE, NULL, &alias_size);
+   struct tex a1 = mktex(c, f, PW, PH, PMIPS, 2, VK_IMAGE_CREATE_ALIAS_BIT,
+                         USAGE, &a0, NULL);
+   VkBufferImageCopy lv[PMIPS];
+   const uint32_t bytes = regions(&x, lv);
+   const uint32_t bytes0 = lv[1].bufferOffset / 2; /* level 0, layer 0 */
+   const uint32_t all = texel_off(&x, PMIPS);
+   const size_t all_B = all * 16, one_B = PW * PH * 16;
+   struct buf in = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+   struct buf in2 = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+   struct buf back = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+   uint8_t *blocks = malloc(bytes);
    int fails = 0;
 
-   c->out = mkbuf(PW * PH * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-   for (unsigned fi = 0; fi < sizeof(fmts) / sizeof(fmts[0]); fi++) {
-      const VkFormat f = fmts[fi].f;
-      const char *name = fmts[fi].name;
-      if (f > VK_FORMAT_BC5_SNORM_BLOCK || strstr(name, "SRGB"))
-         continue;
-      const int snorm = strstr(name, "SNORM") != NULL;
-      const uint32_t bb = (f <= VK_FORMAT_BC1_RGBA_SRGB_BLOCK ||
-                           f == VK_FORMAT_BC4_UNORM_BLOCK ||
-                           f == VK_FORMAT_BC4_SNORM_BLOCK) ? 8 : 16;
-      const int nc = f >= VK_FORMAT_BC5_UNORM_BLOCK        ? 2
-                     : f >= VK_FORMAT_BC4_UNORM_BLOCK      ? 1
-                     : f >= VK_FORMAT_BC1_RGBA_UNORM_BLOCK ? 4
-                                                           : 3;
-      VkBufferImageCopy lv[PMIPS];
-      const uint32_t size = level_regions(lv, bb);
-      const uint32_t size0 = lv[1].bufferOffset;
-      struct buf in = mkbuf(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-      struct buf in2 = mkbuf(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-      struct buf back = mkbuf(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                       VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-      picture(f, 0, in.p);
-      picture(f, 2, in2.p);
+   picture(&x, 0, in.p);
+   picture(&x, 2, in2.p);
+   DO(c, cmd_upload(c->cb, &in, &x));
+   float *xt = texels(c, &x);
 
-      /* X: the picture. Y, Z: copies. N: a copy that cannot be read back.
-       * M: a texture whose level 0 is level 1 of X. T: one 32 bit texel per
-       * block. A0, A1: two images on one memory. */
-      enum { X, Y, Z, N, M, T, A0, A1, COUNT };
-      struct img i[COUNT] = {0};
-      for (unsigned k = X; k <= N; k++)
-         i[k] = mkimg(f, PW, PH, PMIPS, 1,
-                      k == N ? u & ~VK_IMAGE_USAGE_TRANSFER_SRC_BIT : u);
-      i[M] = mkimg(f, w1, h1, 1, 1, u);
-      i[T] = mkimg(bb == 8 ? VK_FORMAT_R32G32_UINT : VK_FORMAT_R32G32B32A32_UINT,
-                   (PW + 3) / 4, (PH + 3) / 4, 1, 1, u);
-      VkMemoryRequirements mr, amr;
-      vkGetImageMemoryRequirements(dev, i[X].i, &mr);
+   /* Whole copies from image to image, three in a row. */
+   struct tex *const row[] = {&x, &y, &z, &n};
+   int chain = 1;
+   for (int k = 1; k < 4; k++) {
+      DO(c, cmd_copy(c->cb, row[k - 1], 0, row[k]));
+      float *p = texels(c, row[k]);
+      chain &= !memcmp(p, xt, all_B);
+      free(p);
+   }
 
-      VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                              .flags = VK_IMAGE_CREATE_ALIAS_BIT,
-                              .imageType = VK_IMAGE_TYPE_2D,
-                              .format = f,
-                              .extent = {PW, PH, 1},
-                              .mipLevels = PMIPS,
-                              .arrayLayers = 1,
-                              .samples = VK_SAMPLE_COUNT_1_BIT,
-                              .tiling = VK_IMAGE_TILING_OPTIMAL,
-                              .usage = u};
-      CK(vkCreateImage(dev, &ci, NULL, &i[A0].i), "Alias0");
-      CK(vkCreateImage(dev, &ci, NULL, &i[A1].i), "Alias1");
-      vkGetImageMemoryRequirements(dev, i[A0].i, &amr);
-      VkMemoryAllocateInfo mai = {
-         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-         .allocationSize = amr.size,
-         .memoryTypeIndex = dev_mi};
-      CK(vkAllocateMemory(dev, &mai, NULL, &i[A0].m), "AllocAlias");
-      CK(vkBindImageMemory(dev, i[A0].i, i[A0].m, 0), "BindAlias0");
-      CK(vkBindImageMemory(dev, i[A1].i, i[A0].m, 0), "BindAlias1");
-      for (unsigned k = 0; k < COUNT; k++)
-         to_general(c, i[k].i);
+   /* A streaming system moves the smaller levels into a smaller texture. */
+   DO(c, cmd_copy(c->cb, &x, 1, &m));
+   float *mt = texels(c, &m);
+   const int move = !memcmp(mt, xt + 4 * texel_off(&x, 1),
+                            texel_off(&m, m.mips) * 16);
 
-      upload(c, &in, i[X].i, bb);
-      float *x0 = texels(c, i[X].i, f, 0, PW, PH);
-      float *x1 = texels(c, i[X].i, f, 1, w1, h1);
+   /* A part of x over another picture. */
+   DO(c, cmd_upload(c->cb, &in2, &y));
+   float *yt = texels(c, &y);
+   DO(c, cmd_part(c->cb, &x, &y, xt, yt));
+   float *pt = texels(c, &y);
+   const int part = !memcmp(pt, yt, all_B);
 
-      /* Whole copies from image to image, three in a row. */
-      VkImageCopy ic[PMIPS];
-      for (uint32_t l = 0; l < PMIPS; l++)
-         ic[l] = (VkImageCopy){
-            .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1},
-            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1},
-            .extent = {PW >> l, PH >> l, 1}};
-      int chain = 1;
-      for (unsigned k = Y; k <= N; k++) {
-         copy(c, i[k - 1].i, i[k].i, PMIPS, ic);
-         float *t0 = texels(c, i[k].i, f, 0, PW, PH);
-         float *t1 = texels(c, i[k].i, f, 1, w1, h1);
-         chain &= same(x0, PW, 0, 0, t0, PW, 0, 0, PW, PH) &&
-                  same(x1, w1, 0, 0, t1, w1, 0, 0, w1, h1);
-         free(t0);
-         free(t1);
+   /* Blocks from a 32 bit image into a BC image: must be as uploaded. */
+   const VkBufferImageCopy tr = {
+      .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .imageExtent = {t.w, t.h, 1}};
+   VkImageCopy tc = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                     .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                     .extent = {t.w, t.h, 1}};
+   DO(c, vkCmdCopyBufferToImage(c->cb, in.b, t.i, VK_IMAGE_LAYOUT_GENERAL, 1,
+                                &tr));
+   DO(c, cmd_upload(c->cb, &in2, &z));
+   DO(c, vkCmdCopyImage(c->cb, t.i, VK_IMAGE_LAYOUT_GENERAL, z.i,
+                        VK_IMAGE_LAYOUT_GENERAL, 1, &tc));
+   float *zt = texels(c, &z);
+   const int from = !memcmp(zt, xt, one_B);
+
+   /* And back: the same blocks as a copy to a buffer gives. */
+   tc.extent = (VkExtent3D){PW, PH, 1};
+   DO(c, vkCmdCopyImage(c->cb, x.i, VK_IMAGE_LAYOUT_GENERAL, t.i,
+                        VK_IMAGE_LAYOUT_GENERAL, 1, &tc));
+   DO(c, vkCmdCopyImageToBuffer(c->cb, t.i, VK_IMAGE_LAYOUT_GENERAL, back.b, 1,
+                                &tr));
+   memcpy(blocks, back.p, bytes0);
+   DO(c, cmd_readback(c->cb, &x, &back));
+   const int to = !memcmp(blocks, back.p, bytes0);
+   const int exact = !memcmp(in.p, back.p, bytes);
+
+   /* To an image off the small path and back. */
+   DO(c, cmd_copy(c->cb, &x, 0, &v));
+   float *vt = texels(c, &v);
+   const double v_db = psnr(xt, vt, all, f);
+   DO(c, cmd_upload(c->cb, &in2, &z));
+   DO(c, cmd_copy(c->cb, &v, 0, &z));
+   float *wt = texels(c, &z);
+   const double w_db = psnr(xt, wt, all, f);
+   const int view = v_db >= MIN_DB && w_db >= MIN_DB;
+
+   /* Loss after 1 to 4 readbacks, each uploaded again. */
+   double g_db[4];
+   for (int g = 0; g < 4; g++) {
+      DO(c, cmd_upload(c->cb, &back, &z));
+      float *p = texels(c, &z);
+      g_db[g] = psnr(xt, p, all, f);
+      free(p);
+      DO(c, cmd_readback(c->cb, &z, &back));
+   }
+   printf("PATH %s size=%u chain=%s move=%s part=%s from_uint=%s to_uint=%s "
+          "texel_view=%s %.1f/%.1fdB readback=%s %s "
+          "rounds=%.1f/%.1f/%.1f/%.1fdB\n",
+          name, size, PASS(chain), PASS(move), PASS(part), PASS(from), PASS(to),
+          PASS(view), v_db, w_db, exact ? "exact" : "fitted",
+          PASS(g_db[0] >= MIN_DB), g_db[0], g_db[1], g_db[2], g_db[3]);
+   fails += !chain + !move + !part + !from + !to + !view + !(g_db[0] >= MIN_DB);
+
+   /* What one alias writes, by an upload or a copy, the other samples and
+    * reads. */
+   DO(c, cmd_upload(c->cb, &in, &a0));
+   float *a0t = texels(c, &a0), *a1t = texels(c, &a1);
+   const double a_db = psnr(xt, a1t, all, f);
+   const int whole = !memcmp(a0t, a1t, all_B) && a_db >= MIN_DB;
+   DO(c, cmd_upload(c->cb, &in2, &a1));
+   DO(c, cmd_copy(c->cb, &x, 0, &a1));
+   float *b0t = texels(c, &a0), *b1t = texels(c, &a1);
+   const double b_db = psnr(xt, b0t, all, f);
+   const int copied = !memcmp(b0t, b1t, all_B) && b_db >= MIN_DB;
+   DO(c, cmd_readback(c->cb, &a0, &back));
+   memcpy(blocks, back.p, bytes);
+   DO(c, cmd_readback(c->cb, &a1, &back));
+   const int rb = !memcmp(blocks, back.p, bytes);
+   printf("ALIAS %s size=%u upload=%s copy=%s readback=%s "
+          "vs_plain=%.1f/%.1fdB\n", name, alias_size, PASS(whole), PASS(copied),
+          PASS(rb), a_db, b_db);
+   fails += !whole + !copied + !rb;
+
+   float *fl[] = {xt, mt, yt, pt, zt, vt, wt, a0t, a1t, b0t, b1t};
+   for (unsigned k = 0; k < sizeof(fl) / sizeof(fl[0]); k++)
+      free(fl[k]);
+   free(blocks);
+   struct tex *im[] = {&x, &y, &z, &n, &m, &v, &t, &a1, &a0};
+   for (unsigned k = 0; k < sizeof(im) / sizeof(im[0]); k++)
+      rmtex(im[k]);
+   rmbuf(&in);
+   rmbuf(&in2);
+   rmbuf(&back);
+   return fails;
+}
+
+/* A copies picture 0 from S into D, B uploads picture 2 into D, R reads D back
+ * and copies it to E. D must hold what the last submitted writer wrote, when it
+ * is sampled, read back or copied: PASS, or OLD if it is the picture of the
+ * other writer. */
+static int
+order_format(struct ctx *c, VkFormat f, const char *name, int alias)
+{
+   /* Recorded and submitted in these orders. */
+   static const char *const orders[][2] = {
+      {"ABR", "BAR"}, {"ABR", "ABR"}, {"ABR", "ABAR"}, {"BAR", "BAR"},
+      {"BAR", "ABR"}, {"BRA", "BAR"}, {"ARB", "ABR"},
+   };
+   /* alias: a control case, D is as large as S and has
+    * VK_IMAGE_CREATE_ALIAS_BIT. Otherwise D takes level 1 of S and stays below
+    * 64 KiB. */
+   const uint32_t lvl = !alias, w = PW >> lvl, h = PH >> lvl, n = w * h;
+   const VkImageUsageFlags no_read = USAGE & ~VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+   struct tex src = mktex(c, f, PW, PH, 2, 1, 0, USAGE, NULL, NULL);
+   struct tex probe = mktex(c, f, w, h, 1, 1, 0, no_read, NULL, NULL);
+   VkBufferImageCopy lv[2];
+   struct buf in = mkbuf(regions(&src, lv), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+   const uint32_t bytes = regions(&probe, lv);
+   struct buf up = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+   struct buf back = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+   int fails = 0;
+
+   picture(&src, 0, in.p);
+   picture(&probe, 2, up.p);
+   DO(c, cmd_upload(c->cb, &in, &src));
+   float *st = texels(c, &src), *a = st + 4 * texel_off(&src, lvl);
+   DO(c, cmd_upload(c->cb, &up, &probe));
+   float *b = texels(c, &probe);
+
+   VkCommandBuffer cbs[3], keep = c->cb;
+   VkCommandBufferAllocateInfo ai = {
+      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+      .commandPool = c->pool,
+      .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+      .commandBufferCount = 3};
+   CK(vkAllocateCommandBuffers(dev, &ai, cbs), "OrderCBs");
+
+#define CB(p) cbs[*(p) == 'A' ? 0 : *(p) == 'B' ? 1 : 2]
+   for (unsigned o = 0; o < sizeof(orders) / sizeof(orders[0]); o++) {
+      struct tex d = mktex(c, f, w, h, 1, 1,
+                           alias ? VK_IMAGE_CREATE_ALIAS_BIT : 0, USAGE, NULL,
+                           NULL);
+      struct tex e = mktex(c, f, w, h, 1, 1, 0, no_read, NULL, NULL);
+      const float *want = NULL, *other = NULL;
+
+      for (const char *p = orders[o][0]; *p; p++) {
+         c->cb = CB(p);
+         rec(c);
+         if (*p == 'A') {
+            cmd_copy(c->cb, &src, lvl, &d);
+         } else if (*p == 'B') {
+            cmd_upload(c->cb, &up, &d);
+         } else {
+            cmd_readback(c->cb, &d, &back);
+            cmd_copy(c->cb, &d, 0, &e);
+         }
+         end(c);
+      }
+      c->cb = keep;
+      for (const char *p = orders[o][1]; *p; p++) {
+         submit(c, CB(p));
+         if (*p != 'R') {
+            want = *p == 'A' ? a : b;
+            other = *p == 'A' ? b : a;
+         }
       }
 
-      /* A streaming system moves a level into a smaller texture. */
-      ic[1].dstSubresource.mipLevel = 0;
-      copy(c, i[X].i, i[M].i, 1, &ic[1]);
-      float *m0 = texels(c, i[M].i, f, 0, w1, h1);
-      const int move = same(x1, w1, 0, 0, m0, w1, 0, 0, w1, h1);
-
-      /* 13x11 blocks of X over another picture in Y. */
-      upload(c, &in2, i[Y].i, bb);
-      float *y0 = texels(c, i[Y].i, f, 0, PW, PH);
-      ic[0].srcOffset = (VkOffset3D){20, 12, 0};
-      ic[0].dstOffset = (VkOffset3D){36, 28, 0};
-      ic[0].extent = (VkExtent3D){52, 44, 1};
-      copy(c, i[X].i, i[Y].i, 1, &ic[0]);
-      float *p0 = texels(c, i[Y].i, f, 0, PW, PH);
-      const int part = same(x0, PW, 20, 12, p0, PW, 36, 28, 52, 44) &&
-                       same(y0, PW, 0, 0, p0, PW, 0, 0, PW, 28) &&
-                       same(y0, PW, 0, 28, p0, PW, 0, 28, 36, 44) &&
-                       same(y0, PW, 88, 28, p0, PW, 88, 28, PW - 88, 44) &&
-                       same(y0, PW, 0, 72, p0, PW, 0, 72, PW, PH - 72);
-
-      /* Blocks from a 32 bit image into a BC image: must be as uploaded. */
-      const VkBufferImageCopy tc = {
-         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-         .imageExtent = {(PW + 3) / 4, (PH + 3) / 4, 1}};
-      VkImageCopy tb = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                        .extent = tc.imageExtent};
-      rec(c);
-      vkCmdCopyBufferToImage(c->cb, in.b, i[T].i, VK_IMAGE_LAYOUT_GENERAL, 1,
-                             &tc);
-      run(c);
-      copy(c, i[T].i, i[Z].i, 1, &tb);
-      float *z0 = texels(c, i[Z].i, f, 0, PW, PH);
-      const int from = same(x0, PW, 0, 0, z0, PW, 0, 0, PW, PH);
-
-      /* And back: the same blocks as a copy to a buffer gives. */
-      tb.extent = (VkExtent3D){PW, PH, 1};
-      copy(c, i[X].i, i[T].i, 1, &tb);
-      rec(c);
-      vkCmdCopyImageToBuffer(c->cb, i[T].i, VK_IMAGE_LAYOUT_GENERAL, back.b, 1,
-                             &tc);
-      run(c);
-      void *blocks = malloc(size);
-      memcpy(blocks, back.p, size0);
-      readback(c, i[X].i, &back, bb);
-      const int to = !memcmp(blocks, back.p, size0);
-      const int exact = !memcmp(in.p, back.p, size);
-      printf("PATH %s size=%u chain=%s move=%s part=%s from_uint=%s to_uint=%s "
-             "readback=%s", name, (unsigned)mr.size, PASS(chain), PASS(move),
-             PASS(part), PASS(from), PASS(to), exact ? "exact" : "fitted");
-      fails += !chain + !move + !part + !from + !to;
-
-      /* Loss after 1 to 4 readbacks, each uploaded again. */
-      for (int g = 1; g <= 4 && !exact; g++) {
-         upload(c, &back, i[Z].i, bb);
-         float *g0 = texels(c, i[Z].i, f, 0, PW, PH);
-         double worst, db = psnr(x0, g0, nc, snorm, &worst);
-         printf(" gen%d=%.1fdB/%.0f", g, db, worst);
-         free(g0);
-         readback(c, i[Z].i, &back, bb);
+      static const char *const what[3] = {"D", "readback", "E"};
+      float *got[3];
+      got[0] = texels(c, &d);
+      DO(c, cmd_upload(c->cb, &back, &probe));
+      got[1] = texels(c, &probe);
+      got[2] = texels(c, &e);
+      printf("ORDER %s %s record=%s submit=%s", name, alias ? "alias" : "small",
+             orders[o][0], orders[o][1]);
+      for (int k = 0; k < 3; k++) {
+         const double db = psnr(want, got[k], n, f);
+         const int ok = db >= MIN_DB;
+         printf(" %s=%s %.1fdB", what[k],
+                ok                                         ? "PASS"
+                : psnr(other, got[k], n, f) >= MIN_DB ? "OLD"
+                                                           : "FAIL",
+                db);
+         fails += !ok;
+         free(got[k]);
       }
       printf("\n");
-
-      /* What one alias writes, whole or in part, the other must sample and
-       * read back. */
-      upload(c, &in, i[A0].i, bb);
-      float *a0 = texels(c, i[A0].i, f, 0, PW, PH);
-      float *a1 = texels(c, i[A1].i, f, 0, PW, PH);
-      const int seen = same(a0, PW, 0, 0, a1, PW, 0, 0, PW, PH);
-      double worst, db = psnr(x0, a0, nc, snorm, &worst);
-      copy(c, i[X].i, i[A1].i, 1, &ic[0]);
-      float *b0 = texels(c, i[A0].i, f, 0, PW, PH);
-      float *b1 = texels(c, i[A1].i, f, 0, PW, PH);
-      const int seen2 = same(b0, PW, 0, 0, b1, PW, 0, 0, PW, PH) &&
-                        !same(b0, PW, 0, 0, a0, PW, 0, 0, PW, PH);
-      readback(c, i[A0].i, &back, bb);
-      memcpy(blocks, back.p, size);
-      readback(c, i[A1].i, &back, bb);
-      const int rb = !memcmp(blocks, back.p, size);
-      printf("ALIAS %s size=%u whole=%s part=%s readback=%s "
-             "vs_plain=%.1fdB/%.0f\n", name, (unsigned)amr.size, PASS(seen),
-             PASS(seen2), PASS(rb), db, worst);
-      fails += !seen + !seen2 + !rb;
-
-      float *fl[] = {x0, x1, m0, y0, p0, z0, a0, a1, b0, b1};
-      for (unsigned k = 0; k < sizeof(fl) / sizeof(fl[0]); k++)
-         free(fl[k]);
-      free(blocks);
-      for (unsigned k = 0; k < COUNT; k++)
-         vkDestroyImage(dev, i[k].i, NULL);
-      for (unsigned k = 0; k < COUNT; k++)
-         vkFreeMemory(dev, i[k].m, NULL);
-      struct buf *bufs[] = {&in, &in2, &back};
-      for (unsigned k = 0; k < 3; k++) {
-         vkDestroyBuffer(dev, bufs[k]->b, NULL);
-         vkFreeMemory(dev, bufs[k]->m, NULL);
-      }
+      rmtex(&d);
+      rmtex(&e);
    }
-   printf("BC_PATHS_FAILS=%d\n", fails);
+   free(st);
+   free(b);
+   rmtex(&src);
+   rmtex(&probe);
+   rmbuf(&in);
+   rmbuf(&up);
+   rmbuf(&back);
+   return fails;
+}
+
+static int
+extra(struct ctx *c, const char *mode)
+{
+   const int order = !strcmp(mode, "order");
+   int fails = 0;
+
+   c->out = mkbuf(PW * PH * 16 * 3, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+   for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
+      if (fmts[i].f > VK_FORMAT_BC5_SNORM_BLOCK || strstr(fmts[i].name, "SRGB"))
+         continue;
+      if (order)
+         fails += order_format(c, fmts[i].f, fmts[i].name, 0) +
+                  order_format(c, fmts[i].f, fmts[i].name, 1);
+      else
+         fails += paths_format(c, fmts[i].f, fmts[i].name);
+   }
+   printf("BC_%s_FAILS=%d\n", order ? "ORDER" : "PATHS", fails);
    return fails ? 1 : 0;
 }
 
@@ -614,7 +819,7 @@ main(int argc, char **argv)
    signal(SIGSEGV, on_segv);
    signal(SIGABRT, on_segv);
    if (argc < 3) {
-      printf("usage: %s <icd.so> <outdir> [paths]\n", argv[0]);
+      printf("usage: %s <icd.so> <outdir> [paths|order]\n", argv[0]);
       return 2;
    }
    const char *outdir = argv[2];
@@ -624,8 +829,7 @@ main(int argc, char **argv)
     * the first read-back of an image without them is skipped), so ask for
     * them up front like any app that reads BC images back. An explicit
     * PANVK_BC_RAW from the environment wins. */
-   const int only_paths = argc > 3 && !strcmp(argv[3], "paths");
-   if (!only_paths)
+   if (argc < 4)
       setenv("PANVK_BC_RAW", "store", 0);
    void *h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
    if (!h) {
@@ -814,9 +1018,10 @@ main(int argc, char **argv)
       return 0;
    }
 
-   if (only_paths)
-      return paths(&(struct ctx){.q = q, .cb = cb, .fence = fence, .pipe = pipe,
-                                 .pl = pl, .dsl = dsl, .dp = dp, .smp = smp});
+   if (argc > 3)
+      return extra(&(struct ctx){.q = q, .pool = pool, .cb = cb, .fence = fence,
+                                 .pipe = pipe, .pl = pl, .dsl = dsl, .dp = dp,
+                                 .smp = smp}, argv[3]);
 
    int fails = 0;
    for (unsigned fi = 0; fi < sizeof(fmts) / sizeof(fmts[0]); fi++) {
