@@ -205,9 +205,6 @@ ID; `sources.lock` still pins the 26.3 series.
   memory above 64 KiB, at most `PANVK_WLS_CACHE_MB` (default 32, 0 keeps nothing).
   Before, every command pool kept its own, 792 MiB in the menu of Ghostwire: Tokyo
   on a Mali-G615. `PANVK_WLS_CACHE=0` turns it off. Not run on a GPU yet.
-- `0065-…`: a BC image that is created in the layout `ZERO_INITIALIZED` and read back
-  before its first recorded upload runs gives zeros, no old memory. Found by reading,
-  not yet shown on a device.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
