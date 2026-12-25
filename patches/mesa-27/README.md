@@ -204,8 +204,7 @@ ID; `sources.lock` still pins the 26.3 series.
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
   changed on v6 to v10. A copy of an image whose blocks were written through another
   image on its memory shows the old picture. In D3D12 games vkd3d-proton creates every BC
-  texture as MUTABLE without a format list, so BC4 and BC5 stay refused for 'sign' there
-  and `PANVK_BC_ALIAS` saves nothing for them; the other BC formats can gain. Not run on a
+  texture as MUTABLE without a format list, so BC4 and BC5 need `0068` too. Not run on a
   device yet.
 - `0062-…`: v6, v7 and v9: the jobs of a batch keep the largest number of instances of
   workgroup memory. Before, a small dispatch or the driver's kernel for an indirect
@@ -225,6 +224,11 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0067-…`: v6, v7 and v9: the blocks of the device for thread and workgroup memory do
   not cross a 4 GiB boundary, where the GPU would compute a wrong address. Found by
   reading, not seen on these GPUs. No option. Not run on a GPU yet.
+- `0068-…`: `PANVK_BC_ALIAS=keep` also covers BC4 and BC5 images that may get a view of the
+  other sign, as vkd3d-proton creates all of them. Calculated: BC4 8 bits per texel in place
+  of 12 (v10 and later) or 36 (v6 to v9), BC5 16 in place of 24 or 40. A view of the other
+  sign stays wrong as before. No change by default, with `small`, for images without the
+  alias flag and with `PANVK_BC_SIGN_VIEWS=1`. Not run on a device yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -254,7 +258,7 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0066`. It is built
+The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0066` and `0068`. It is built
 and has not run on a device yet. Everything below is about older drivers.
 
 The driver before it was `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a
