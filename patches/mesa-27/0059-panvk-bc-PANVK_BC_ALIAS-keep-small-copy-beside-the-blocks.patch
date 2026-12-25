@@ -13,7 +13,7 @@ copy, the layout that images below 64 KiB have today. Bits per texel, original i
   BC5              40                24                  16
   BC6H             72                40, signed 72       as exact; unsigned 16 with
                                                          PANVK_BC_BC6H=astc on v10+
-  BC7              40                16                  16
+  BC7              40                16                  as exact; 16 on v11+ without AFRC
 
 The default is still "exact", the behaviour without this patch. Which value becomes the
 default is decided after the tests on devices.
@@ -28,10 +28,10 @@ PANVK_BC_ALIAS:
 - small (0046): BC1 to BC5 as before. BC6H and BC7 now take the small path as with
   keep. PANVK_BC_RAW=store or plane still turns "small" off for all formats.
 
-BC7 stays as with "exact" on v9 and v10: its ASTC encoder takes 134 ms on a Mali-G57
+BC7 stays as with "exact" on v6 to v10: its ASTC encoder takes 134 ms on a Mali-G57
 for 2048x2048 with mips, 12.6 ms before, and its upload as a placed texture is not
-measured. With AFRC (v11 and later) BC7 has nothing to gain. That leaves v6 and v7,
-where that upload is not measured either, and v11 and later with PANVK_BC_AFRC=0.
+measured on any of them. With AFRC (v11 and later) BC7 has nothing to gain. That leaves
+v11 and later with PANVK_BC_AFRC=0.
 
 An image with a further reason against the small path (sparse, block-texel view, 3D,
 external, linear, host copy, other sign) stays as it is.
@@ -139,7 +139,7 @@ index eb9e621f1fb..315c4f3b44f 100644
  
 +/* BC7 with an AFRC shadow gains nothing on the lowmem path. The ASTC encoder is
 + * too slow for textures that a game streams (134 ms against 12.6 ms for
-+ * 2048x2048 on the G57): off on v9 and v10 until its upload is measured. */
++ * 2048x2048 on the G57): off before v11 until its upload is measured. */
 +static bool
 +panvk_bc_alias_can_keep(const struct panvk_physical_device *phys_dev,
 +                        VkFormat format)
@@ -148,7 +148,7 @@ index eb9e621f1fb..315c4f3b44f 100644
 +
 +   if (format != VK_FORMAT_BC7_UNORM_BLOCK && format != VK_FORMAT_BC7_SRGB_BLOCK)
 +      return true;
-+   return arch != 9 && arch != 10 && panvk_bc_bc7_astc(phys_dev, format);
++   return arch > 10 && panvk_bc_bc7_astc(phys_dev, format);
 +}
 +
  VkResult

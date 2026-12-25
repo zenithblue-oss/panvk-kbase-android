@@ -162,7 +162,7 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default: BC images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
-  changed on v9 and v10. A copy of an image whose blocks were written through another
+  changed on v6 to v10. A copy of an image whose blocks were written through another
   image on its memory shows the old picture. Not run on a device yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
