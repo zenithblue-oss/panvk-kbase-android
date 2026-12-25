@@ -47,6 +47,7 @@
 - Fixed: with Render API "Auto", Ren'Py games and games that use OpenGL through their own DLLs did not start. They now get OpenGL.
 - Fixed: games with the Xbox pad layout sometimes hung at the start and never appeared.
 - Fixed: clicks and keys that did not reach games with raw input or a clipped cursor.
+- Fixed: a game that opens a web page at its start got an empty browser window over it. Web pages that games open are now only noted in the log.
 - Fixed: a black picture after Android recreated the game screen.
 - Fixed: PanPlay crashed when a game was started within about a second after "Stop game".
 - Fixed: deleting in Android's Files app followed links into Download and the shared storage.

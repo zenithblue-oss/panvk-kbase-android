@@ -1382,7 +1382,7 @@ object ContainerManager {
                 onLine("PanPlay could not switch between FEX and Box64: ${e.message}. The game was not started. Maybe the storage is full.")
                 return -1
             }
-            setX11Driver(ctx, onLine)
+            setUserReg(ctx, onLine)
             audioEnv.set(GameAudio.start(ctx, GameAudio.resolve(ctx, launchOpts.get()?.audio),
                 File(containerDir, ".wine").absolutePath, onLine))
             val secret = if (opts.signIn) EpicApi.startArgs(ctx, File(args.first()), onLine) else SecretArgs.NONE
@@ -1753,20 +1753,30 @@ object ContainerManager {
     private const val X11_KEY = """[Software\\Wine\\X11 Driver]"""
     private val X11_VALUES = listOf("\"GrabPointer\"=\"N\"", "\"UseEGL\"=\"Y\"")
 
+    // Wine's winebrowser.exe gets every web link that a program opens. It runs the first of "Browsers" that starts, else its own Internet
+    // Explorer: an empty window over the game with only the link, because mshtml is off ([defaultDllOverrides]). This one prints the
+    // address into the log, without the part after ? or # that can hold sign-in codes. No comma: it separates browsers.
+    private const val BROWSER_KEY = """[Software\\Wine\\WineBrowser]"""
+    internal const val BROWSER_VALUE = """"Browsers"="/system/bin/sh -c \"echo Web page not opened: ${'$'}{1%%[?#]*}\" sh""""
+
     /** True if this user.reg text has our winex11 values. The last line of a value counts, as when Wine loads the file. */
-    fun hasX11Values(userReg: String): Boolean {
+    fun hasX11Values(userReg: String) = hasValues(userReg, X11_KEY, X11_VALUES)
+
+    private fun hasValues(userReg: String, key: String, values: List<String>): Boolean {
         var inKey = false
-        val lines = userReg.lines().filter { l -> if (l.startsWith("[")) inKey = l.startsWith(X11_KEY, true); inKey }
-        return X11_VALUES.all { v -> lines.lastOrNull { it.startsWith(v.substringBefore('=') + "=", true) } == v }
+        val lines = userReg.lines().filter { l -> if (l.startsWith("[")) inKey = l.startsWith(key, true); inKey }
+        return values.all { v -> lines.lastOrNull { it.startsWith(v.substringBefore('=') + "=", true) } == v }
     }
 
     /** Appended to user.reg directly, for the same reason as in [selectWow64Emulator]; Wine merges a repeated key. */
-    private fun setX11Driver(ctx: Context, onLine: (String) -> Unit) {
+    private fun setUserReg(ctx: Context, onLine: (String) -> Unit) {
         try {
             val reg = File(prefixDir(ctx), ".wine/user.reg")
-            if (!hasX11Values(reg.readText(Charsets.ISO_8859_1))) reg.appendText("\n$X11_KEY\n" + X11_VALUES.joinToString("\n") + "\n")
+            val text = reg.readText(Charsets.ISO_8859_1)
+            for ((key, values) in listOf(X11_KEY to X11_VALUES, BROWSER_KEY to listOf(BROWSER_VALUE)))
+                if (!hasValues(text, key, values)) reg.appendText("\n$key\n" + values.joinToString("\n") + "\n")
         } catch (e: Exception) {
-            onLine("Wine GrabPointer=N / UseEGL=Y not set (${e.message}); mouse clicks may stall in fullscreen games, OpenGL games will not render.")
+            onLine("Wine GrabPointer=N / UseEGL=Y not set (${e.message}); mouse clicks may stall in fullscreen games, OpenGL games will not render, web links open an empty window.")
         }
     }
 
