@@ -18,6 +18,11 @@
   own Windows files and shares the saves in the user folders.
 - **Damaged Windows files:** PanPlay offers to repair the Wine container in place, or to make new Windows files. Saves and settings
   in Documents and AppData come along; the rest stays in a folder `old-N` of the container. PanPlay no longer deletes a used container.
+- **Game requirements:** a page in Settings > Wine, also on the page of a game under Compatibility. It loads .NET (Wine Mono), OpenAL, PhysX,
+  Visual C++ 2005 to 2022 and the DirectX files of June 2010 from the makers' own servers, checks them, and installs them into the Windows files
+  that you choose. You see the maker's license first. Nothing changes for containers without them, and each one that replaces a file of Proton
+  has a switch to turn it off again. They have not been tested with many games yet.
+- **Missing Windows files:** when a game ends with exit code 53 and the log names a missing DLL, PanPlay says which one, with a button to that page.
 - **Bundled components:** FEX 2611.1 (was 2609.1), Box64 0.4.5-2 (was 0.4.5). DXVK stays at 3.1.1-5.
 - **Touch controls:** layouts can be edited, imported and exported, for all games and per game. Keyboard and mouse is the default.
   Game rumble can vibrate the phone.

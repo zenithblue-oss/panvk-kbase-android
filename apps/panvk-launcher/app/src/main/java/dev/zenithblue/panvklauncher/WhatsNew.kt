@@ -28,6 +28,8 @@ object WhatsNew {
         "The stores have not approved PanPlay and could limit your account: you use them at your own risk. Older GOG games cannot be installed yet, games with anti-cheat may not start, and some Epic games need your approval in the browser",
         "Choose the versions of DXVK, vkd3d-proton, FEX, Box64 and Proton, for all games or for one game. Download other versions in Settings, Components",
         "Damaged Windows files can be repaired, or made new. Your saves are kept",
+        "Game requirements: install .NET (Wine Mono), OpenAL, PhysX, Visual C++ and DirectX files from their makers, for games that need them. New, and not tested with many games yet. In Settings, Wine",
+        "When a game ends because a Windows file is missing, PanPlay names the file",
         "Newer FEX 2611.1 and Box64 0.4.5-2",
         "New touch controls: edit, import and export layouts, for all games or for one game",
         "Changed how the picture reaches the screen, to prevent shifted lines on some phones",
