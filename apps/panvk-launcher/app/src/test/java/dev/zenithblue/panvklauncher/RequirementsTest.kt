@@ -114,6 +114,21 @@ class RequirementsTest {
         assertEquals("", Requirements.overrides(prefix)) // mscoree=d of every start stays
     }
 
+    @Test fun unpacksAZipAndNeedsNoOverride() {
+        val al = Requirements.find("openal")!!
+        val zip = File(prefix, "oalinst.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { z -> z.putNextEntry(java.util.zip.ZipEntry("oalinst.exe")); z.write(1); z.closeEntry() }
+        assertNull(Requirements.install(prefix, al, listOf(zip)) { args ->
+            assertEquals(listOf("C:\\panplay-install\\oalinst.exe", "/s"), args)
+            assertTrue(File(stage, "oalinst.exe").isFile)
+            for (d in listOf("system32", "syswow64")) file("$d/OpenAL32.dll", "maker's")
+            0
+        })
+        assertEquals(Requirements.State.INSTALLED, Requirements.state(prefix, al))
+        assertEquals("", Requirements.overrides(prefix))
+        assertFalse(stage.exists())
+    }
+
     @Test fun directxKeepsWinesSound() {
         val dx = Requirements.find("directx")!!
         for (o in listOf(dx.on, dx.off)) assertTrue(o, o.substringAfterLast(';').let { "xaudio2_7" in it && it.endsWith("=b,n") })
