@@ -28,6 +28,18 @@ class GlassPageTest {
         }
     }
 
+    /** The loading page and the exit page over the art of a game. */
+    @Test
+    fun sessionPagesStayReadableOverAnyArt() {
+        val cs = DarkScheme
+        for (art in listOf(0xFFFFFFFF, 0xFFFF0000, 0xFFFFFF00, 0xFF808080, 0xFF505050, 0xFF000000)) {
+            val dim = artDim(intArrayOf(0xFF000000.toInt(), art.toInt()))
+            assertTrue(dim in 0.4f..0.7f) // the art can still be seen
+            val b = Color.Black.copy(alpha = dim).compositeOver(Color(art)).luminance() + 0.05f
+            for (text in listOf(cs.onSurface, cs.onSurfaceVariant, cs.primary, cs.error)) assertTrue("$text over ${art.toString(16)}", (text.luminance() + 0.05f) / b >= 4.5f)
+        }
+    }
+
     @Test
     fun theSystemBlursOnlyWhenItCanAndMay() {
         assertEquals(Glass.SYSTEM, glassWay(supported = true, on = true, picture = false))

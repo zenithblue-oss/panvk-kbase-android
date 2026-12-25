@@ -14,7 +14,9 @@
   Game rumble can vibrate the phone.
 - **In-game menu:** a new panel beside the game with the pages Quick, Display, Controls, Performance and Session. It shows the live FPS,
   can show and hide MangoHud, and can fill the screen. It is frosted glass over the game.
-  Its switch "FPS overlay" shows one small line with the FPS and the battery temperature, for every game and graphics API, at once.
+  Its switch "Performance overlay" shows a small panel for every game and graphics API, at once: the FPS with a graph of the last minute,
+  the battery temperature, the GPU load, and the CPU and RAM that the game and Wine use. Without a GPU load from the driver, that value
+  is left out. At the top of the menu is the cover of a store game; before, Steam games had the icon of Steam there.
 - **Up to four players:** each controller is an Xbox controller of its own in the game, with its own vibration. Settings > Controller shows
   the four players, and there you can assign, swap and remove controllers and the touch controls. The in-game menu shows the players too.
   Before, all controllers were player 1.
@@ -40,7 +42,8 @@
 - **Running game:** a notification shows the game, its running time, the container, the graphics driver and the DirectX or OpenGL versions, with
   "Return to game" and "Stop game". It also keeps the game alive in the background. Swiping PanPlay away stops the game.
 - **Start and end of a game:** a page shows what the start is doing until the game has its first picture, and one shows how it ends. The session
-  logs follow without the Games page in between. With Gaming mode on, a crash is explained there, with a button for the logs.
+  logs follow without the Games page in between. For store games the art of the game fills the background of both pages. With Gaming mode
+  on, a crash is explained there, with a button for the logs.
 - **Session logs:** a list of the runs per game. Each run has a summary in plain words, its errors and warnings (repeated ones once), its files
   and its settings. The log viewer has a search, filters and line numbers, and reads large files in parts. A run can be deleted.
 - **Backup:** logs and session reports are no longer part of Android's backup.

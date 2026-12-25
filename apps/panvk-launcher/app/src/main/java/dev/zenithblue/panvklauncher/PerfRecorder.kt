@@ -160,41 +160,16 @@ object PerfRecorder {
     // ---- sampler -----------------------------------------------------------------------------------------------
 
     private fun sampleLoop(ctx: Context, s: Session) {
-        val uid = Process.myUid(); val me = Process.myPid()
+        val procs = GameProcs()
         val cores = Runtime.getRuntime().availableProcessors()
         val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val ticks = HashMap<Int, Long>()
-        var lastNs = System.nanoTime()
         var lastCpu: LongArray? = null
         try {
             s.sys.bufferedWriter().use { w ->
                 w.write(SYS_HEADER); w.newLine()
                 while (!s.stop) {
                     try { Thread.sleep(1000) } catch (_: InterruptedException) { if (s.stop) break }
-                    val nowNs = System.nanoTime(); val dt = (nowNs - lastNs) / 1e9; lastNs = nowNs
-                    // Game processes: own-uid descendants of the app, plus wine*/wineserver (daemonised, reparented).
-                    val info = HashMap<Int, Triple<Int, String, Long>>() // pid -> (ppid, comm, utime+stime)
-                    File("/proc").list()?.forEach { n ->
-                        val pid = n.toIntOrNull() ?: return@forEach
-                        if (pid == me) return@forEach
-                        try {
-                            if (Os.stat("/proc/$pid").st_uid != uid) return@forEach
-                            val st = File("/proc/$pid/stat").readText()
-                            val rp = st.lastIndexOf(')')
-                            val f = st.substring(rp + 2).split(' ')
-                            info[pid] = Triple(f[1].toInt(), st.substring(st.indexOf('(') + 1, rp), f[11].toLong() + f[12].toLong())
-                        } catch (_: Throwable) {}
-                    }
-                    fun desc(p: Int): Boolean { var x = p; repeat(24) { x = info[x]?.first ?: return false; if (x == me) return true }; return false }
-                    val game = info.filter { (p, v) -> v.second.startsWith("wine") || desc(p) }
-                    var dTicks = 0L; var rssKb = 0L
-                    for ((p, v) in game) {
-                        dTicks += (v.third - (ticks[p] ?: 0L)).coerceAtLeast(0) // new pid: counts since its start
-                        try { File("/proc/$p/status").useLines { l -> l.firstOrNull { it.startsWith("VmRSS:") }?.let { rssKb += it.filter(Char::isDigit).toLong() } } } catch (_: Throwable) {}
-                    }
-                    val first = ticks.isEmpty()
-                    ticks.clear(); game.forEach { (p, v) -> ticks[p] = v.third }
-                    val coresBusy = if (first || dt <= 0) Double.NaN else dTicks / 100.0 / dt // CLK_TCK = 100
+                    val load = procs.read()
 
                     var sysCpu = Double.NaN
                     try {
@@ -220,9 +195,9 @@ object PerfRecorder {
 
                     fun d(v: Double?) = if (v == null || v.isNaN()) "" else String.format(java.util.Locale.US, "%.1f", v)
                     w.write(listOf(
-                        System.currentTimeMillis().toString(), game.size.toString(),
-                        d(if (coresBusy.isNaN()) null else coresBusy / cores * 100), d(coresBusy), d(sysCpu),
-                        d(rssKb / 1024.0), d(avail), d(temp), d(ua?.let { it / 1000.0 }), d(power),
+                        System.currentTimeMillis().toString(), load.procs.toString(),
+                        d(load.cores / cores * 100), d(load.cores), d(sysCpu),
+                        d(load.rssKb / 1024.0), d(avail), d(temp), d(ua?.let { it / 1000.0 }), d(power),
                         d(freqs.maxOrNull()), d(gpuFreq), d(gpuUtil), freqs.joinToString("|") { it.toLong().toString() }
                     ).joinToString(","))
                     w.newLine(); w.flush()
@@ -234,4 +209,42 @@ object PerfRecorder {
     /** First number in a small sysfs file, or null (missing / permission denied). */
     private fun num(f: File): Double? = try { Regex("-?\\d+(\\.\\d+)?").find(f.readText())?.value?.toDouble() } catch (_: Throwable) { null }
     private fun toMhz(v: Double) = if (v > 1e8) v / 1e6 else if (v > 1e5) v / 1e3 else v
+}
+
+/** What the game and Wine use, from their entries in /proc; Android hides the load of the whole device. Each reader has its own. */
+internal class GameProcs {
+    /** [cores]: how many were busy since the last [read], NaN the first time. */
+    class Load(val procs: Int, val cores: Double, val rssKb: Long)
+
+    private val uid = Process.myUid()
+    private val me = Process.myPid()
+    private val ticks = HashMap<Int, Long>()
+    private var lastNs = System.nanoTime()
+
+    fun read(): Load {
+        val nowNs = System.nanoTime(); val dt = (nowNs - lastNs) / 1e9; lastNs = nowNs
+        // Game processes: own-uid descendants of the app, plus wine*/wineserver (daemonised, reparented).
+        val info = HashMap<Int, Triple<Int, String, Long>>() // pid -> (ppid, comm, utime+stime)
+        File("/proc").list()?.forEach { n ->
+            val pid = n.toIntOrNull() ?: return@forEach
+            if (pid == me) return@forEach
+            try {
+                if (Os.stat("/proc/$pid").st_uid != uid) return@forEach
+                val st = File("/proc/$pid/stat").readText()
+                val rp = st.lastIndexOf(')')
+                val f = st.substring(rp + 2).split(' ')
+                info[pid] = Triple(f[1].toInt(), st.substring(st.indexOf('(') + 1, rp), f[11].toLong() + f[12].toLong())
+            } catch (_: Throwable) {}
+        }
+        fun desc(p: Int): Boolean { var x = p; repeat(24) { x = info[x]?.first ?: return false; if (x == me) return true }; return false }
+        val game = info.filter { (p, v) -> v.second.startsWith("wine") || desc(p) }
+        var dTicks = 0L; var rssKb = 0L
+        for ((p, v) in game) {
+            dTicks += (v.third - (ticks[p] ?: 0L)).coerceAtLeast(0) // new pid: counts since its start
+            try { File("/proc/$p/status").useLines { l -> l.firstOrNull { it.startsWith("VmRSS:") }?.let { rssKb += it.filter(Char::isDigit).toLong() } } } catch (_: Throwable) {}
+        }
+        val first = ticks.isEmpty()
+        ticks.clear(); game.forEach { (p, v) -> ticks[p] = v.third }
+        return Load(game.size, if (first || dt <= 0) Double.NaN else dTicks / 100.0 / dt, rssKb) // CLK_TCK = 100
+    }
 }

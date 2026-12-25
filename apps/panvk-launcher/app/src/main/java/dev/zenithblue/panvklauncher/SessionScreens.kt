@@ -2,6 +2,7 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -9,8 +10,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +53,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -64,9 +74,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val LATE_MS = 30_000L
 private const val FADE_MS = 200
@@ -130,12 +142,32 @@ private fun title(v: SessionView) = when (v.phase) {
 
 @Composable
 private fun SessionPage(v: SessionView) {
+    val ctx = LocalContext.current
+    val store = v.game?.store.orEmpty()
+    val id = v.game?.storeId.orEmpty()
+    // At once if the cover is in memory: the exit page, and this page on the screen of the game, have the art in their first frame.
+    // It goes with the page; the cover itself stays in memory for the in-game menu.
+    var art by remember(store, id) { mutableStateOf(Covers.cached(store, id)?.let(::sessionArt)) }
+    var sought by remember(store, id) { mutableStateOf(art != null || store.isEmpty()) }
+    LaunchedEffect(store, id) {
+        if (!sought) { art = withContext(Dispatchers.IO) { Covers.local(ctx, store, id)?.let(::sessionArt) }; sought = true }
+    }
+    val fade by animateFloatAsState(if (art == null) 0f else 1f, tween(250))
     val focus = remember { FocusRequester() }
     LaunchedEffect(v.phase) { runCatching { focus.requestFocus() } } // no key goes to the page below
     BackHandler { if (v.phase == SessionPhase.RESULT) SessionFlow.clear(v.id) }
-    Surface(Modifier.fillMaxSize().semantics { paneTitle = title(v) }, color = MaterialTheme.colorScheme.surface) {
+    // Art is dimmed with black, so its page is dark in the light theme too.
+    PanvkTheme(mode = if (store.isEmpty()) UiPrefs.theme(ctx) else "dark", dynamic = UiPrefs.dynamic(ctx)) { Surface(
+        Modifier.fillMaxSize().semantics { paneTitle = title(v) }, color = MaterialTheme.colorScheme.surface
+    ) {
+        art?.let {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade }) {
+                Image(it.back, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = it.dim)))
+            }
+        }
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
-            val picture: @Composable (Modifier) -> Unit = { m -> v.game?.let { g -> Picture(g, m) } }
+            val picture: @Composable (Modifier) -> Unit = { m -> v.game?.let { g -> Picture(g, art, sought, m) } }
             val state: @Composable (Modifier) -> Unit = { m ->
                 Column(
                     m.focusRequester(focus).focusable().verticalScroll(rememberScrollState()),
@@ -150,13 +182,37 @@ private fun SessionPage(v: SessionView) {
                 Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally
             ) { picture(Modifier); state(Modifier.weight(1f, fill = false)) }
         }
-    }
+    } }
 }
 
+/** The art of a game on its pages: [cover] is sharp, [back] small and blurred, and black over it with [dim] keeps the text readable. */
+private class SessionArt(val cover: ImageBitmap, val back: ImageBitmap, val dim: Float)
+
+private fun sessionArt(cover: ImageBitmap): SessionArt? {
+    val all = cover.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false) ?: return null // is in GPU memory
+    val w = 128
+    val h = (w * all.height / all.width).coerceIn(1, 2 * w)
+    val px = IntArray(w * h)
+    Bitmap.createScaledBitmap(all, w, h, true).getPixels(px, 0, w, 0, 0, w, h)
+    repeat(3) { boxBlur(px, w, h, 3) }
+    return SessionArt(cover, Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).asImageBitmap(), artDim(px))
+}
+
+/** Black over a picture so that its brightest part is at most a grey of 80: the text of the dark theme has 4.5:1 on that. */
+internal fun artDim(px: IntArray): Float {
+    val brightest = px.maxOf { maxOf(it shr 16 and 255, it shr 8 and 255, it and 255) }
+    return (1 - 80f / brightest.coerceAtLeast(1)).coerceAtLeast(0.4f)
+}
+
+/** [sought]: false while the art may still come. */
 @Composable
-private fun Picture(g: Shortcut, modifier: Modifier) = Box(modifier, contentAlignment = Alignment.Center) {
-    if (g.store.isEmpty()) GameIcon(g, size = 96)
-    else Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(MaterialTheme.shapes.large)) { Cover(g.name, g.store, g.storeId, blank = { IconCover(g) }) }
+private fun Picture(g: Shortcut, art: SessionArt?, sought: Boolean, modifier: Modifier) = Box(modifier, contentAlignment = Alignment.Center) {
+    if (art != null) Image(
+        art.cover, contentDescription = "Cover of ${g.name}",
+        modifier = Modifier.heightIn(max = 240.dp).aspectRatio(art.cover.width.toFloat() / art.cover.height).clip(MaterialTheme.shapes.large)
+    )
+    else if (sought) GameIcon(g, size = 96)
+    else Box(Modifier.fillMaxWidth().aspectRatio(16f / 9))
 }
 
 @OptIn(ExperimentalLayoutApi::class)

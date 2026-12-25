@@ -79,11 +79,11 @@ class GameService : Service() {
             ctx, code, to.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        /** The cover if a page has just shown it, else the icon of the program. Never from the network. */
+        /** As [GameIcon]: the cover, else the icon of the program. Never from the network. */
         private fun picture(ctx: Context, g: Shortcut?): Bitmap? = when {
             g == null -> null
             g.icon == "res:ic_directx_cube" -> BitmapFactory.decodeResource(ctx.resources, R.drawable.ic_directx_cube)
-            else -> Covers.cached(g.store, g.storeId)?.asAndroidBitmap()?.copy(Bitmap.Config.ARGB_8888, false) // is in GPU memory
+            else -> Covers.local(ctx, g.store, g.storeId)?.asAndroidBitmap()?.copy(Bitmap.Config.ARGB_8888, false) // is in GPU memory
                 ?: ShortcutStore.iconFile(ctx, g)?.let { BitmapFactory.decodeFile(it.path) }
         }
     }

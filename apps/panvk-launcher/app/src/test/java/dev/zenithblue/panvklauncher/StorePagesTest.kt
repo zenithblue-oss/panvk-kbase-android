@@ -157,6 +157,16 @@ class StorePagesTest {
         assertEquals("-applaunch 440", SteamGames.shortcut(Shortcut("s", "Steam", "C:\\steam.exe"), g, "n").args)
     }
 
+    @Test fun theIconOfSteamIsNotTheIconOfAGame() {
+        val steam = Shortcut("s", "Steam", "C:\\Program Files (x86)\\Steam\\Steam.exe", args = "-silent", icon = "s.png")
+        assertEquals("s.png", ShortcutStore.iconName(steam))
+        val game = SteamGames.shortcut(steam, SteamGames.parse("440", acf("440"))!!, "n").copy(icon = "n.png")
+        assertNull(ShortcutStore.iconName(game))
+        assertNull("a copy of it", ShortcutStore.iconName(ShortcutStore.copyOf(game, "c", "n.png")))
+        for (store in listOf("", "epic", "gog", "steam")) assertEquals("x.png", ShortcutStore.iconName(Shortcut("x", "Game", "/data/game/Game.exe", store = store, icon = "x.png")))
+        for (none in listOf("auto", "none")) assertNull(ShortcutStore.iconName(steam.copy(icon = none)))
+    }
+
     @Test fun library() {
         val steam = tmp.newFolder("Steam")
         assertTrue(SteamGames.list(steam).isEmpty())

@@ -381,7 +381,7 @@ private fun FpsOverlaySwitch() {
     var on by remember { mutableStateOf(FpsOverlayPrefs.on(ctx)) }
     var corner by remember { mutableStateOf(FpsOverlayPrefs.corner(ctx)) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f)) { SwitchRow("FPS overlay", "One small line, in every game", on, { on = it; FpsOverlayPrefs.setOn(ctx, it) }) }
+        Box(Modifier.weight(1f)) { SwitchRow("Performance overlay", "In every game. CPU and RAM are those of the game and Wine; 100 % CPU is all cores", on, { on = it; FpsOverlayPrefs.setOn(ctx, it) }) }
         if (on) SmallChip(corner.label, false, "Corner: ${corner.label}. Move to the next corner", Role.Button) { corner = corner.next; FpsOverlayPrefs.setCorner(ctx, corner) }
     }
 }

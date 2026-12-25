@@ -76,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -588,17 +590,24 @@ internal fun IconCover(g: Shortcut) {
     }
 }
 
+/** The picture of a game in a small square: its cover, else the icon of its program, else its initial letter. */
 @Composable
 fun GameIcon(g: Shortcut, size: Int = 56) {
+    val ctx = LocalContext.current
+    val cover by produceState(remember(g.id) { Covers.cached(g.store, g.storeId) }, g.id) {
+        if (value == null && g.store.isNotEmpty()) value = withContext(Dispatchers.IO) { Covers.local(ctx, g.store, g.storeId) }
+    }
     val cs = MaterialTheme.colorScheme
     val bmp = iconOf(g)
     val (bg, fg) = letterColors(g.name)
     Surface(
-        color = if (bmp != null) cs.surfaceContainerHighest else bg,
+        color = if (cover != null || bmp != null) cs.surfaceContainerHighest else bg,
         shape = RoundedCornerShape((size / 5).dp), modifier = Modifier.size(size.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            if (bmp != null) {
+            val art = cover
+            if (art != null) Image(art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else if (bmp != null) {
                 // Exe icons are 32-48 px: keep them crisp and inset on a tile instead of blowing them up.
                 Image(bmp, contentDescription = null, filterQuality = FilterQuality.Low, modifier = Modifier.fillMaxSize().padding((size / 8).dp))
             } else {
