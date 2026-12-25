@@ -172,7 +172,9 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0058-…`: a table with one line per architecture says where unsigned BC6H is stored
   as ASTC HDR by default, 8 in place of 32 bits per texel, lossy. **Every line is off**,
   so nothing changes. `PANVK_BC_BC6H=astc` switches it on for a test, `exact` keeps it
-  off for one game. Not run on a device yet.
+  off for one game. Placed images can use it with `PANVK_BC_ALIAS=keep`, 16 in place of
+  40 bits per texel. Signed data in a typeless BC6H texture is decoded as unsigned,
+  before and after. Not run on a device yet.
 - `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default: BC images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not

@@ -15,16 +15,23 @@ Bits per texel in memory, calculated, for an architecture that is switched on:
   unsigned, below 64 KiB:
     v6 to v14, originals beside the picture         40         40
     v6 to v14, no originals (no TRANSFER_SRC)       32         32
+  unsigned, placed (ALIAS), from 64 KiB on:
+    v6 to v14, PANVK_BC_ALIAS=keep (0059)           40         16
+    v6 to v14, without that option                  as before  as before
   signed, v6 to v14, from 64 KiB / below            64 / 72    64 / 72
 
 The raw store is a file with 8 bits per texel. The originals are in memory while they are
 uploaded or read, and also when the storage is almost full: 16 bits per texel then.
 
 The default stays exact for signed BC6H, for images below 64 KiB of blocks
-(PANVK_BC_RAW_MIN), for images that may get a view of another format (MUTABLE_FORMAT, so
-also a signed view), for sparse, placed (ALIAS), 3D, linear, external and host copy images,
-with PANVK_BC_RAW=plane, and on a GPU that does not report ASTC HDR. That bit is read at
-run time, and the log says so once.
+(PANVK_BC_RAW_MIN), for sparse, 3D, linear, external and host copy images, with
+PANVK_BC_RAW=plane, and on a GPU that does not report ASTC HDR. That bit is read at run
+time, and the log says so once.
+
+Images with MUTABLE_FORMAT may be ASTC now, also with PANVK_BC_BC6H=astc. Their only other
+view format is signed BC6H. Every form decodes the blocks by the format of the image, not
+of the view: signed data in a texture that Direct3D created as BC6H_TYPELESS (an unsigned
+image in DXVK and vkd3d-proton) is decoded as unsigned, before and after this patch.
 
   PANVK_BC_BC6H=exact   never ASTC, also where the table says so. Works per game.
   PANVK_BC_BC6H=astc    ASTC on every arch with that bit, also below 64 KiB. As before.
@@ -48,7 +55,7 @@ no image changes.
 Generated-by: LLM
 ---
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index 95712dad41a..32099c6632d 100644
+index 95712dad41a..0649d0439f0 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -969,13 +969,8 @@ static VkResult panvk_bc_raw_create(struct panvk_device *dev,
@@ -66,7 +73,7 @@ index 95712dad41a..32099c6632d 100644
  /* csf-v11/210: PANVK_BC_BC6H_DECODE=block (default) decodes the exact BC6H
   * shadow with one compute invocation per 4x4 block, written straight into
   * a U-interleaved shadow; fragment keeps the per-texel fragment decode of
-@@ -999,22 +994,55 @@ panvk_bc_bc6h_block_decode(void)
+@@ -999,22 +994,54 @@ panvk_bc_bc6h_block_decode(void)
     return p_atomic_read(&on);
  }
  
@@ -88,7 +95,7 @@ index 95712dad41a..32099c6632d 100644
 + * lossy) and not the exact decode (32 or 64). PANVK_BC_BC6H=exact: never.
 + * astc: unsigned BC6H of every size. astc_sf: signed too, negative values
 + * become 0 (csf-v11/208). Unset: the table above, for unsigned images whose
-+ * blocks go to the raw store by their size, and not for alias images. */
++ * blocks go to the raw store by their size. */
  static bool
  panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
 -                     VkFormat format)
@@ -123,12 +130,11 @@ index 95712dad41a..32099c6632d 100644
 +   if (mode == DEFAULT &&
 +       (arch >= ARRAY_SIZE(panvk_bc6h_astc_default) ||
 +        !panvk_bc6h_astc_default[arch] ||
-+        (image->vk.create_flags & VK_IMAGE_CREATE_ALIAS_BIT) ||
 +        !panvk_bc_raw_store_wanted(image)))
        return false;
  
     const struct pan_format fmt =
-@@ -1023,8 +1051,7 @@ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
+@@ -1023,8 +1050,7 @@ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
                    pan_query_compressed_formats(&phys_dev->kmod.dev->props)))
        return true;
  
@@ -138,12 +144,18 @@ index 95712dad41a..32099c6632d 100644
     return false;
  }
  
-@@ -1256,7 +1283,7 @@ panvk_image_init(struct panvk_image *image,
+@@ -1255,11 +1281,10 @@ panvk_image_init(struct panvk_image *image,
+ 
        if ((image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
             image->vk.format == VK_FORMAT_BC6H_SFLOAT_BLOCK) &&
-           !(image->vk.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
+-          !(image->vk.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
 -          panvk_bc_lowmem_astc(phys_dev, image->vk.format)) {
 +          panvk_bc_lowmem_astc(phys_dev, image)) {
           /* csf-v11/202: BC6H UF16 -> ASTC 4x4 HDR (8 bpp). MUTABLE images
-           * stay exact: an SFLOAT view of the UF16 data would sample the
-           * ASTC shadow as signed. */
+-          * stay exact: an SFLOAT view of the UF16 data would sample the
+-          * ASTC shadow as signed. */
++          * too: their only other view format is SFLOAT, and such a view
++          * reads unsigned values from the exact shadow as well. */
+          image->bc_lowmem = 3;
+          image->bc_format = VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK;
+          image->bc_no_raw = no_raw;

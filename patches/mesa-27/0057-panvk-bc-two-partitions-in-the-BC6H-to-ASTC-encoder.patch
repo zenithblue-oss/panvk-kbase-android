@@ -49,7 +49,13 @@ PANVK_BC_BC6H_2P=0 allows one partition only: 6631 instructions, 1.6 ms on that 
 43.97 dB on a sample of the blocks. The old encoder is gone.
 
 An upload is now split into dispatches of at most 65536 blocks (1024x1024 texels), so that
-no single job of a large texture runs for long. This concerns BC6H to ASTC only.
+no single job of a large texture runs for long. This concerns BC6H to ASTC only. On v6 to
+v9 up to 512 dispatches go into one job chain: the split shortens the jobs, not the chain
+that the kernel sees.
+
+The encoder compiles in the background from the creation of the first image that uses it,
+also when the exact BC6H decoder was compiled before: both had the same slot, so the
+encoder could compile inside the first upload.
 
 Copies and readbacks are as before: exact where the image keeps its original blocks (in
 memory or in the raw store), and no readback exists for an image without them, because it
@@ -11541,14 +11547,43 @@ index 62dce8e0269..b711eba5d7c 100644
 +	0x0000185a,0x0000185b,0x00050039,0x00000002,0x0000185c,0x000000d6,0x0000185a,0x000100fd,
 +	0x00010038
  };
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index f4357fc42ab..0b3267cd6af 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -134,13 +134,13 @@ struct panvk_device {
+        * per kind, created at the first transcode that needs one. */
+       struct panvk_priv_bo *eac_lut[3];
+       /* Item 7: transcoder pipelines compiled from image creation, one
+-       * fence per bc_xcode_mode() (panvk_vX_cmd_meta.c). */
++       * fence per bc_xcode_prewarm_slot() (panvk_vX_cmd_meta.c). */
+       void (*prewarm)(struct panvk_device *dev, const struct panvk_image *img);
+       simple_mtx_t prewarm_lock;
+       struct util_queue prewarm_queue;
+       bool prewarm_queue_ok;
+       uint32_t prewarm_started;
+-      struct util_queue_fence prewarm_fence[11];
++      struct util_queue_fence prewarm_fence[13];
+       /* 0170: block compute BC decoders (bc_decode_shader_index())
+        * compiled in the background after the first upload of a format. */
+       struct util_queue dec_queue;
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index d0ee8525e36..8bc7cd30e9a 100644
+index d0ee8525e36..bcd123124dc 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -1202,10 +1202,21 @@ bc_xcode_fixed_enabled(void)
+@@ -1202,10 +1202,30 @@ bc_xcode_fixed_enabled(void)
     return on;
  }
  
++/* Bit in prewarm_started and index in prewarm_fence: the mode, but the BC6H ->
++ * ASTC encoder has other slots than the exact BC6H decoder, whose modes are
++ * the same. */
++static uint32_t
++bc_xcode_prewarm_slot(enum bc_xcode_shader shader, uint32_t mode)
++{
++   return mode + (shader == BC_XCODE_ASTC ? 3 : 0);
++}
++
 +/* PANVK_BC_BC6H_2P=0: the BC6H -> ASTC encoder uses one partition in every
 + * block. Faster, and 2.6 dB worse on HDR pictures. */
 +static bool
@@ -11569,7 +11604,7 @@ index d0ee8525e36..8bc7cd30e9a 100644
  static VkResult
  get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
                        uint32_t mode, bool batch, VkPipelineLayout *layout_out,
-@@ -1235,7 +1246,8 @@ get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
+@@ -1235,7 +1255,8 @@ get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
     } key = {
        .type = PANVK_META_OBJECT_KEY_BC_XCODE_SHADER,
        .mode = mode,
@@ -11579,7 +11614,22 @@ index d0ee8525e36..8bc7cd30e9a 100644
        .shader = shader,
        .batch = etc2 && batch,
     };
-@@ -1261,7 +1273,7 @@ get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
+@@ -1243,9 +1264,11 @@ get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
+    VkPipeline cached = vk_meta_lookup_pipeline(&dev->meta, &key, sizeof(key));
+    /* Item 7: a compile started at image creation is waited for, not
+     * repeated. The worker itself never waits. */
+-   if (cached == VK_NULL_HANDLE && !bc_prewarm_worker && mode < 32 &&
+-       (p_atomic_read(&dev->bc.prewarm_started) & BITFIELD_BIT(mode))) {
+-      util_queue_fence_wait(&dev->bc.prewarm_fence[mode]);
++   const uint32_t slot = bc_xcode_prewarm_slot(shader, mode);
++   if (cached == VK_NULL_HANDLE && !bc_prewarm_worker &&
++       slot < ARRAY_SIZE(dev->bc.prewarm_fence) &&
++       (p_atomic_read(&dev->bc.prewarm_started) & BITFIELD_BIT(slot))) {
++      util_queue_fence_wait(&dev->bc.prewarm_fence[slot]);
+       cached = vk_meta_lookup_pipeline(&dev->meta, &key, sizeof(key));
+    }
+    if (cached != VK_NULL_HANDLE) {
+@@ -1261,7 +1284,7 @@ get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
        {.constantID = 4, .offset = offsetof(__typeof__(key), batch), .size = 4},
     };
     const VkSpecializationInfo spec = {
@@ -11588,7 +11638,37 @@ index d0ee8525e36..8bc7cd30e9a 100644
        .pMapEntries = spec_map,
        .dataSize = sizeof(key),
        .pData = &key,
-@@ -1468,7 +1480,7 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1379,12 +1402,13 @@ panvk_per_arch(bc_xcode_prewarm)(struct panvk_device *dev,
+       return;
+ 
+    const uint32_t mode = bc_xcode_mode(img->vk.format);
+-   if (mode >= ARRAY_SIZE(dev->bc.prewarm_fence) ||
+-       (p_atomic_read(&dev->bc.prewarm_started) & BITFIELD_BIT(mode)))
++   const uint32_t slot = bc_xcode_prewarm_slot(bc_xcode_shader(img), mode);
++   if (slot >= ARRAY_SIZE(dev->bc.prewarm_fence) ||
++       (p_atomic_read(&dev->bc.prewarm_started) & BITFIELD_BIT(slot)))
+       return;
+ 
+    simple_mtx_lock(&dev->bc.prewarm_lock);
+-   if (dev->bc.prewarm_started & BITFIELD_BIT(mode)) {
++   if (dev->bc.prewarm_started & BITFIELD_BIT(slot)) {
+       simple_mtx_unlock(&dev->bc.prewarm_lock);
+       return;
+    }
+@@ -1409,10 +1433,10 @@ panvk_per_arch(bc_xcode_prewarm)(struct panvk_device *dev,
+                          img->vk.mip_levels > 1 && bc_xcode_batch_max();
+       *job = (struct bc_prewarm_job){dev, bc_xcode_shader(img), mode, batch};
+       util_queue_add_job(&dev->bc.prewarm_queue, job,
+-                         &dev->bc.prewarm_fence[mode], bc_prewarm_run,
++                         &dev->bc.prewarm_fence[slot], bc_prewarm_run,
+                          bc_prewarm_free, 0);
+       p_atomic_set(&dev->bc.prewarm_started,
+-                   dev->bc.prewarm_started | BITFIELD_BIT(mode));
++                   dev->bc.prewarm_started | BITFIELD_BIT(slot));
+    } else {
+       free(job);
+    }
+@@ -1468,7 +1492,7 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
           return;
        }
     }
@@ -11597,7 +11677,7 @@ index d0ee8525e36..8bc7cd30e9a 100644
        .lut = {(uint32_t)lut, (uint32_t)(lut >> 32)},
        .src = {(uint32_t)src->addr, (uint32_t)(src->addr >> 32)},
        .dst = {(uint32_t)dst, (uint32_t)(dst >> 32)},
-@@ -1486,12 +1498,35 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1486,12 +1510,36 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
     };
  
     disp->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
@@ -11614,7 +11694,7 @@ index d0ee8525e36..8bc7cd30e9a 100644
 +   if (bc_xcode_shader(img) == BC_XCODE_ASTC &&
 +       (uint64_t)bw * bh * layers > 65536) {
 +      rows = MIN2(bh, MAX2(65536 / bw, 1));
-+      slices = 1;
++      slices = MAX2(65536 / (bw * bh), 1);
 +   }
 +   for (uint32_t z = 0; z < layers; z += slices) {
 +      for (uint32_t y = 0; y < bh; y += rows) {
@@ -11631,7 +11711,8 @@ index d0ee8525e36..8bc7cd30e9a 100644
 +         disp->CmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
 +                                sizeof(push), &push);
 +         disp->CmdDispatch(cmd, DIV_ROUND_UP(bw, wg[0]),
-+                           DIV_ROUND_UP(push.bh, wg[1]), slices);
++                           DIV_ROUND_UP(push.bh, wg[1]),
++                           MIN2(slices, layers - z));
 +      }
 +   }
  }
