@@ -45,8 +45,8 @@ internal fun glassWay(supported: Boolean, on: Boolean, picture: Boolean) = when 
     else -> Glass.DARK
 }
 
-/** Less than [GLASS_TINT], because the game is dimmed too, see [DIM]. Without blur, the background must hide more. */
-internal fun windowTint(way: Glass) = if (way == Glass.DARK) 0.92f else 0.68f
+/** Less than [GLASS_TINT], because the game is dimmed too, see [DIM]. Without blur, the background must hide more, as in [GlassPage]. */
+internal fun windowTint(way: Glass) = if (way == Glass.DARK) 0.97f else 0.68f
 
 /** Asked too, because some tablets (Lenovo TB336FU) say that window blur is on, but their SurfaceFlinger cannot draw it. */
 @delegate:SuppressLint("PrivateApi")

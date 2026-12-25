@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
@@ -222,6 +223,44 @@ fun GameMenu(
             }
         }
         if (askStop) StopGameDialog(GameSession.name, { onAskStop(false) }, onStop, glass = true)
+    }
+}
+
+/**
+ * A small question over the game or its loading page, on the glass of the menu. A pad starts on [no]: the question can come while
+ * the user presses a button for the game. [strong]: a line that must not be missed. [color], [onColor]: of [yes].
+ */
+@Composable
+internal fun GameQuestion(
+    title: String, text: String, yes: String, onYes: () -> Unit, no: String, onNo: () -> Unit, color: Color, onColor: Color,
+    strong: String? = null, tapBeside: Boolean = true
+) = Dialog(onDismissRequest = onNo, properties = DialogProperties(dismissOnClickOutside = tapBeside)) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+    SideEffect { window?.setDimAmount(DIM); window?.hideSystemBars() }
+    GlassWindow(24.dp)
+    val first = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
+    LaunchedEffect(Unit) {
+        if (GamepadBridge.physicalConnected()) inputMode.requestInputMode(InputMode.Keyboard) // shows the focus at once, as in the menu
+        runCatching { first.requestFocus() }
+    }
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    val padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+    Column(Modifier.widthIn(max = 360.dp).border(1.dp, cs.outlineVariant, RoundedCornerShape(24.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+            if (strong != null) Text(strong, style = MaterialTheme.typography.titleMedium, color = cs.primary)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onNo, Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(first).focusOutline(), shape = shape, contentPadding = padding) {
+                Text(no, textAlign = TextAlign.Center)
+            }
+            Button(onYes, Modifier.weight(1.5f).heightIn(min = 48.dp).focusOutline(), shape = shape, colors = ButtonDefaults.buttonColors(color, onColor), contentPadding = padding) {
+                Text(yes, textAlign = TextAlign.Center)
+            }
+        }
     }
 }
 

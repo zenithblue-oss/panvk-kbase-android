@@ -16,9 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.unit.dp
 import com.winlator.core.XLog
 import com.winlator.widget.TouchpadView
 import com.winlator.widget.XServerView
@@ -114,7 +112,8 @@ class XServerActivity : ComponentActivity() {
         root.addView(FpsOverlay(this) { overlay.shownBoxes }, FrameLayout.LayoutParams(-2, -2))
         // Menu host: empty until opened; the menu is a dialog window, so it takes all input while open.
         // The translucent theme is for that window: without it, Android does not blur the game behind it.
-        root.addView(ComposeView(ContextThemeWrapper(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)).apply {
+        val glass = ContextThemeWrapper(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
+        root.addView(ComposeView(glass).apply {
             setContent {
                 if (menuOpen) PanvkTheme(mode = "dark", dynamic = UiPrefs.dynamic(this@XServerActivity)) {
                     // Once each time the menu opens; the game goes on behind it.
@@ -134,7 +133,7 @@ class XServerActivity : ComponentActivity() {
             }
         }, FrameLayout.LayoutParams(0, 0))
         root.addView(sessionPages(this, ::closeMenu) { pad.requestFocus() }, FrameLayout.LayoutParams(-1, -1))
-        root.addView(epicPageNotice(this), FrameLayout.LayoutParams(0, 0)) // a dialog window, like the menu
+        root.addView(epicPageNotice(glass, view), FrameLayout.LayoutParams(0, 0)) // a dialog window, like the menu
         setContentView(root)
         xView = view
         touchpad = pad
@@ -324,19 +323,18 @@ internal fun askToStop(name: String?, onStop: () -> Unit): () -> Unit {
     return { if (ContainerManager.updating || ContainerManager.isSettingUp()) onStop() else ask = true }
 }
 
-/** [glass]: over a game, see [GlassWindow]. */
+/** [glass]: over a game, see [GameQuestion]. */
 @Composable
 internal fun StopGameDialog(name: String, onDismiss: () -> Unit, onStop: () -> Unit, glass: Boolean = false) {
     val cs = MaterialTheme.colorScheme
+    val title = "Stop $name?"
+    val text = "Unsaved progress is lost."
+    if (glass) return GameQuestion(title, text, "Stop game", { onDismiss(); onStop() }, "Cancel", onDismiss, cs.errorContainer, cs.onErrorContainer)
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (glass) Color.Transparent else AlertDialogDefaults.containerColor,
-        icon = {
-            if (glass) GlassWindow(28.dp) // the corners of AlertDialog
-            Icon(Icons.Rounded.Stop, contentDescription = null, tint = cs.error)
-        },
-        title = { Text("Stop $name?") },
-        text = { Text("Unsaved progress is lost.") },
+        icon = { Icon(Icons.Rounded.Stop, contentDescription = null, tint = cs.error) },
+        title = { Text(title) },
+        text = { Text(text) },
         confirmButton = {
             TextButton(onClick = { onDismiss(); onStop() }, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text("Stop game") }
         },
