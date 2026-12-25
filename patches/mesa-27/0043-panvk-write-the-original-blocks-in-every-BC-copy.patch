@@ -11,8 +11,9 @@ image showed the copy, but a readback of it, or a copy from it, gave the uploade
 blocks. This is from reading the code; the test is "bc_decode <icd> <dir> order".
 
 Now the same command writes both, in GPU order, and the flag is gone, with it
-PANVK_BC_RAW_STALE. This holds for originals in the image memory and in a raw store
-(PANVK_BC_RAW=store).
+PANVK_BC_RAW_STALE. Originals in a raw store are written in the same way, but the
+store has an order fault of its own: recording an upload of a whole image can drop
+the blocks that lie in its file. That is older than this patch, see 0052.
 - Source without originals: blocks fitted to its texels go straight to the original
   plane of the destination. That is one more dispatch per region, mostly for
   images below 64 KiB. The memory log counts such copies as "fitted_copies", in place
@@ -299,8 +300,8 @@ index a9cb0229c27..72979c0d7bf 100644
 +}
 +
 +/* csf-v11/207: BC -> BC copy of the ETC2/EAC shadow blocks. The raw blocks of
-+ * the destination, if it keeps any, are written by the same command: which copy
-+ * of the data is newer must not depend on the recording order. */
++ * the destination, if it keeps any, are written by the same command, so both
++ * follow the GPU order. For a raw store see also bc_raw_materialize(). */
  static void
  bc_copy_image_shadow(struct panvk_cmd_buffer *cmdbuf,
                       const VkCopyImageInfo2 *info)

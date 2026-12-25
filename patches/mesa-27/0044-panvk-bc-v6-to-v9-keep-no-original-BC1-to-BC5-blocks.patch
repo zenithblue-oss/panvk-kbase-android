@@ -4,8 +4,9 @@ A BC1 to BC5 image that the GPU cannot sample itself, and that can be read back,
 its original blocks on v6, v7 and v9 beside the ETC2/EAC copy: twice the memory. From
 64 KiB of blocks on (PANVK_BC_RAW_MIN) it keeps only the copy now, as v10 and later
 do. So a BC1 or BC4 texture takes 4 instead of 8 bits per texel, BC2, BC3 and BC5
-take 8 instead of 16 (calculated). Formats with native support are not touched, and
-images below 64 KiB stay exact.
+take 8 instead of 16 (calculated). Formats with native support are not touched.
+Images below 64 KiB still keep originals. These are exact after an upload, but after a
+copy from a larger image without originals they are fitted ones.
 
 The price is the one of v10 and later: a readback, and a copy to an image that has
 another storage format or misses the small path, get blocks that are fitted to the
@@ -13,8 +14,10 @@ copy. Copies between images of the same format keep every sampled bit.
 
 Programs with the Vulkan engine name "vkd3d" (vkd3d-proton) keep
 the originals on v6 to v9. Its placed textures have VK_IMAGE_CREATE_ALIAS_BIT, so
-they miss the small path, and a normal Direct3D 12 copy from a committed to a placed
-texture is exact there today. Correct pictures go before memory. The memory log names
+they miss the small path, and without the exception a normal Direct3D 12 copy from a
+committed to a placed texture would write fitted blocks. For BC1 to BC5 it is exact on
+v6 to v9 today. BC7 is not part of this: stored as ASTC it keeps no originals there
+already, with every program. Correct pictures go before memory. The memory log names
 these images "vkd3d" in panvk-mem-bc-refused.
 
 PANVK_BC_RAW, when set, wins over the engine name: lazy drops the originals in every
