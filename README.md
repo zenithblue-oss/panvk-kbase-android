@@ -96,7 +96,7 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 ## Install
 
 1. Download **PanPlay** from its [releases page](https://github.com/zenithblue-oss/panplay/releases/latest). The driver is bundled. The device needs `mali_kbase` (most Android devices with Mali) and Vulkan.
-2. Optional: check your device with **PanProbe** from its [releases page](https://github.com/zenithblue-oss/panprobe/releases). A full pass is 49/49 with PanProbe 1.4.0 (reached with the driver git-7ed9327b9b on Mali-G57, G615, G720 and G1-Ultra, with git-b3879d113f on Mali-G925, and on Mali-G52 with a test build that has the same code as git-fd636af89c), and 41/41 with 1.3.2.
+2. Optional: check your device with **PanProbe** from its [releases page](https://github.com/zenithblue-oss/panprobe/releases). A full pass is 49/49 with PanProbe 1.4.0 (reached with the driver git-7ed9327b9b on Mali-G57, G615, G720 and G1-Ultra, with git-b3879d113f on Mali-G925, on Mali-G52 with a test build that has the same code as git-fd636af89c, and on a Pixel 7 (Mali v10) with git-0fd4d9ddda), and 41/41 with 1.3.2.
 3. Other loaders that accept an alternate Vulkan ICD can use the [standalone driver packages](https://github.com/zenithblue-oss/panvk-kbase-android/releases) (Android 10 / API 29 or newer, arm64). Check the checksum in the release notes.
 
 ## Usage
@@ -110,11 +110,12 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 ## Known issues
 
 - Fallout 4 on the DXVK path shows a black face.
-- v11 to v13 with a kbase uAPI below 1.34: a game that nearly fills the memory can hang the GPU (seen in Fallout 4). Driver git-0fd4d9ddda makes this much less likely, but it can still happen when the phone has no memory left at all. `PANVK_KBASE_TILER_IR=0` in the environment of the game avoids it, but heavy geometry gets slower.
+- v11 to v13 with a kbase uAPI below 1.34: a game that nearly fills the memory can hang the GPU (seen in Fallout 4). Driver git-c2bb995fb9 makes this much less likely, but it can still happen when the phone has no memory left at all. `PANVK_KBASE_TILER_IR=0` in the environment of the game avoids it, but heavy geometry gets slower.
 - D3D11 1 % low fps on v11 is below RC4 (an X server stall at high fps).
-- Direct3D 12 feature levels 12_0 and 12_1 need driver 27.0.0; 26.3.1 does not offer them. State with git-0fd4d9ddda:
+- Direct3D 12 feature levels 12_0 and 12_1 need driver 27.0.0; 26.3.1 does not offer them. State with git-c2bb995fb9:
   - v7, v9 and v11 to v14: our 3D test scenes for 12_0 and 12_1 pass, most of them run with an earlier build. Since then, only the renewal of the tiler heap on v11 to v13 is new for these GPUs. On v7 (Mali-G52) they are very slow, 2.3 and 7.9 fps.
-  - v6 and v10: not run with this driver yet. Earlier 27.0.0 builds passed the direct Vulkan tests there, but on v6 rasterizer ordered views (12_1) were wrong through vkd3d-proton. The repair is not tested on v6.
+  - v10: the direct Vulkan tests for 12_1 pass on a Pixel 7 (87 pass, 0 fail) with git-0fd4d9ddda, which has the same code for v10. The 3D test scenes have not run there with this driver.
+  - v6: not run with this driver yet. Earlier 27.0.0 builds passed the direct Vulkan tests there, but rasterizer ordered views (12_1) were wrong through vkd3d-proton. The repair is not tested on v6.
   - 12_2 is not supported by Mali GPUs.
 - Small slowdowns in single runs on v6, v7 and v10 PanPlay cubes need an A/B on a second device.
 - v15 is not fully supported.
