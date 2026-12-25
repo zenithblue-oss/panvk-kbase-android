@@ -140,7 +140,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_BC_RAW_FLIP` | `0` | Raw BC flip debug option |
 | `PANVK_BC_RAW_MIN` | `65536` | Minimum size (bytes) for raw BC path |
 | `PANVK_BC_RAW_PIN` | `0` | Pin raw BC data after this many reloads (`0` = never) |
-| `PANVK_BC_RAW_STALE` | `1` | Raw BC staleness tracking |
+| `PANVK_BC_RAW_STALE` | `1` | Raw BC staleness tracking. Without effect from `0043` on |
 | `PANVK_BC_XC_FIXED` | `1` | Fixed transcoder path |
 | `PANVK_GPU_PRERAST_ARENA` | lazy | `eager` commits the `gpu_prerast` arena at device creation |
 | `PANVK_GS_PT_SKIP` | `1` | Skip pass-through geometry shaders |

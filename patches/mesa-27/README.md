@@ -139,6 +139,10 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0042-…`: the memory log (`PANVK_MEM_LOG`) shows the original blocks that BC
   images keep beside their copy, the images from 2048 texels, and why an image
   misses the small storage path (`panvk-mem-bc-refused`). Nothing else changes.
+- `0043-…`: a copy between BC images with the same storage format also writes the
+  original blocks of the destination. Before, a readback could give older blocks
+  when command buffers were submitted in another order than recorded; found by
+  reading, not yet shown on a device. `PANVK_BC_RAW_STALE` is gone.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
