@@ -135,10 +135,10 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_BC_LM_OPTS` | `0x3020000` | Lowmem BC encoder options bitmask |
 | `PANVK_BC_LM_WG` | `8x8` | Lowmem BC compute workgroup size (`WxH`) |
 | `PANVK_BC_PREWARM` | `1` | Prewarm BC transcoder pipelines |
-| `PANVK_BC_RAW` | `lazy` | Raw BC shadow mode (`lazy`, `store` or `plane`) |
-| `PANVK_BC_RAW_DIR` | `$TMPDIR`/app cache | Directory for raw BC spill cache |
+| `PANVK_BC_RAW` | v10 and later: `lazy`; v6 to v9: see text | Where an emulated BC image keeps its original blocks for copies out of it. `lazy`: BC1 to BC5 images from `PANVK_BC_RAW_MIN` on keep none, so a copy to a buffer or to another format builds new blocks and is not bit exact. `store`: in a spill file, exact. `plane`: in the image memory, exact, about twice the memory for these textures. Unset on v6 to v9: BC1 to BC5 keep them in the image memory. Unset or `lazy`, all archs: BC7 images stored as ASTC keep none either. An unknown or empty value acts as `store` |
+| `PANVK_BC_RAW_DIR` | unset | Directory of the spill file. If it is unset or not usable: `$TMPDIR`, the app's cache folder, `/data/local/tmp`, `/tmp`. Without any of them the blocks stay in memory |
 | `PANVK_BC_RAW_FLIP` | `0` | Raw BC flip debug option |
-| `PANVK_BC_RAW_MIN` | `65536` | Minimum size (bytes) for raw BC path |
+| `PANVK_BC_RAW_MIN` | `65536` | Size of the original blocks (bytes) from which they leave the image memory, for the spill file or, with `lazy`, for good. Smaller images keep them there. No effect with `plane` |
 | `PANVK_BC_RAW_PIN` | `0` | Pin raw BC data after this many reloads (`0` = never) |
 | `PANVK_BC_RAW_STALE` | `1` | Raw BC staleness tracking |
 | `PANVK_BC_XC_FIXED` | `1` | Fixed transcoder path |

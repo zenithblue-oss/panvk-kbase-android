@@ -136,18 +136,33 @@ ID; `sources.lock` still pins the 26.3 series.
   and D3D9 programs ended there before their first frame, now the two cubes run
   at 51.3 and 54.4 fps. With `/dev/dma_heap` nothing changes. Not run on a phone
   where ION works.
+- `0040-…`: v11 to v13 with a kbase uAPI below 1.34: a queue renews its tiler heap
+  every 2048 render passes. Fallout 4 hung the GPU firmware of a Mali-G615 (v11)
+  in 2 of 2 runs before; with the patch it ran 30 minutes without a hang. The
+  cause is not known, so a hang is much less likely, not ruled out. Not run on v12
+  and v13. `PANVK_KBASE_HEAP_RENEW_PASSES=0` turns it off.
+- `0041-…`: the log shows the interval of that renewal, the first and then every
+  64th renewal, and the state of the tiler heap when a queue times out.
+- `0053-…`: v6: a draw with write mask 0 keeps the memory writes of a fragment
+  shader with forced early tests. Early kill and no enabled blend descriptor lose
+  them together, so the unused descriptor is now enabled, in mode OFF. The check
+  `WRITE_MASK_0` of our D3D11 test scene passes in 2 of 2 rounds on a Mali-G72 and
+  failed in 2 of 2 before, measured with a test driver. Not tested with a depth or
+  stencil target.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
 name of the driver.
 
-There is no `0013`: it was a draft that `0011` made unnecessary.
+There is no `0013`: it was a draft that `0011` made unnecessary. `0042` to `0052` are
+missing here because two other branches (`bcn-memory`, `driver-memory`) use these
+numbers. They are merged after this release.
 
 ## Apply
 
 ```sh
 git checkout 3d8cf514edb55209111fbda3dbc6d6cb48717af0
-git apply /path/to/patches/mesa-27/00[0-3][0-9]-*.patch
+git apply /path/to/patches/mesa-27/00[0-5][0-9]-*.patch
 ```
 
 The driver reports `Mesa 27.0.0-devel (git-<commit>)`, without a date. `<commit>` is
@@ -156,12 +171,16 @@ Mesa commit. It has 10 characters, the limit of `bin/git_sha1_gen.py`; with 8 it
 like a date. Set it for the build, or Mesa puts its own commit there:
 
 ```sh
-export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[0-3][0-9]-*.patch' | cut -c1-10)
+export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[0-5][0-9]-*.patch' | cut -c1-10)
 ```
 
 ## State per arch
 
-The driver is `Mesa 27.0.0-devel (git-fd636af89c)`, sha256 `2ffa893c`, with `0001` to `0039`. On a Mali-G52 (v7) it passes 84 of
+The driver is `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a
+device under this name. Against `git-0fd4d9ddda` (sha256 `5c9f2a5d`, `0001` to `0041`) only the code for v6 changes; on v7 and v9
+only line numbers for the log differ, on v10 to v14 only the name.
+
+Before `0040` came `Mesa 27.0.0-devel (git-fd636af89c)`, sha256 `2ffa893c`, with `0001` to `0039`. On a Mali-G52 (v7) it passes 84 of
 89 direct Vulkan cases on 2026-12-24, 5 are skipped (no `shaderOutputLayer`), none fails. PanPlay and PanProbe ran there with a
 test driver with the same code and data and another name (`TESTV7X002`, sha256 `861f0396`).
 
@@ -170,7 +189,8 @@ the same, apart from the trial allocation of `0039`, which only runs where no dm
 and v14 count for the new one too. No direct case fails on v9, v12, v13 and v14, and PanPlay shows no new failure on v9 and v11 to
 v14. v13 ran with an earlier test driver (`TEST150A01`), which has the same code for v13. All results per arch:
 `worklogs/g615-dxvk/device-runs/2026-12-24-driver-27-repairs/results.md`.
-**Open:** v6 and v10 have not run with `0019` to `0039`. v11 has not run the direct cases with `0032` to `0039`.
+**Open:** v10 has not run with `0019` to `0039`. v6 has run our D3D11 test scene
+with `0019` to `0041` in a test driver; results of the direct cases are not recorded here. v11 has not run the direct cases with `0032` to `0039`.
 
 The one before that was `Mesa 27.0.0-devel (git-b3879d113f)`, sha256 `5b43af64`, with `0001` to `0031`.
 A test driver with the same code and data and another name (`TESTCAND02`, sha256 `af0f612e`) ran the direct Vulkan cases of
