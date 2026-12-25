@@ -1,0 +1,213 @@
+Subject: [PATCH] panvk/bc: PANVK_BC_ALIAS=keep, the small copy for alias images that keep their blocks
+
+vkd3d-proton sets VK_IMAGE_CREATE_ALIAS_BIT on every placed texture, and an emulated BC
+image with that flag misses the small path: it holds its original blocks and a decoded
+picture. With PANVK_BC_ALIAS=keep it holds its original blocks and the ETC2, EAC or ASTC
+copy, the layout that images below 64 KiB have today. Bits per texel, original included
+(calculated, not measured):
+
+  format           exact, v6 to v9   exact, v11 to v14   keep
+  BC1 RGBA / RGB   36                16 / 12             8
+  BC2, BC3         40                20, 24              16
+  BC4              36                12                  8
+  BC5              40                24                  16
+  BC6H             72                40, signed 72       as exact; unsigned 16 with
+                                                         PANVK_BC_BC6H=astc on v10+
+  BC7              40                16                  16
+
+The default is still "exact", the behaviour without this patch. Which value becomes the
+default is decided after the tests on devices.
+
+PANVK_BC_ALIAS:
+- exact (default): alias images stay off the small path.
+- keep: BC images of every size with the flag take the small path, and always hold their
+  original blocks in their own memory: never in a raw store, which belongs to one
+  VkImage, and never dropped, also without TRANSFER_SRC and with every PANVK_BC_RAW. The
+  layout follows from the create info and the options alone, not from what the device
+  did before, so the size query and the image agree.
+- small (0046): BC1 to BC5 as before. BC6H and BC7 now take the small path as with
+  keep. PANVK_BC_RAW=store or plane still turns "small" off for all formats.
+
+BC7 stays as with "exact" on v9 and v10: its ASTC encoder takes 134 ms on a Mali-G57
+for 2048x2048 with mips, 12.6 ms before, and its upload as a placed texture is not
+measured. With AFRC (v11 and later) BC7 has nothing to gain. That leaves v6 and v7,
+where that upload is not measured either, and v11 and later with PANVK_BC_AFRC=0.
+
+An image with a further reason against the small path (sparse, block-texel view, 3D,
+external, linear, host copy, other sign) stays as it is.
+
+On v6 to v9 the exception of 0044 for vkd3d-proton stays with "keep": committed images
+keep their originals, because a copy from one without them to a placed image would
+write fitted blocks. Only "small" ends it.
+
+What is the same as with "exact": copies to memory give the original blocks bit by bit
+if nothing but uploads wrote them, and a write through another image on the same memory,
+for example R32G32B32A32_UINT, reaches the blocks but not the picture that is sampled.
+
+What is worse than with "exact":
+- The picture has the loss of the ETC2, EAC or ASTC copy, as Direct3D 11 games have it.
+- STALE COPIES. A copy between two BC images with the same small format moves the small
+  copy and the blocks, each on its own (bc_copy_shadow_ok()). After a write through a
+  UINT alias the small copy of the source is old, and the destination gets that old
+  picture together with the new blocks. With "exact" the destination was decoded from
+  the new blocks and showed them. An upload, or a copy from an image that is not BC,
+  into the BC image itself makes both parts agree again. Copies to memory are right in
+  every case.
+
+Tested GPU: none yet. Compiled as a syntax check of the changed file. The tests are
+"alias" and "stale" of work/bcn-alias-test, on a Mali device.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index eb9e621f1fb..315c4f3b44f 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -1077,32 +1077,43 @@ panvk_bc_raw_lazy_mode(void)
+    return panvk_bc_raw_mode() <= PANVK_BC_RAW_LAZY;
+ }
+ 
+-/* PANVK_BC_ALIAS=small (default: exact): BC1-BC5 images with
+- * VK_IMAGE_CREATE_ALIAS_BIT may take the lowmem path. Two images with the same
+- * create info have the same layout, and all their data is in the memory that
+- * they share: such an image never has raw blocks, above all none in a raw
+- * store of its own. */
+-static bool
+-panvk_bc_alias_small(void)
+-{
+-   static int on = -1;
++/* PANVK_BC_ALIAS: BC images with VK_IMAGE_CREATE_ALIAS_BIT. exact (default):
++ * never on the lowmem path. keep: on it, with their raw blocks in the image.
++ * small: BC1-BC5 on it without raw blocks, others as with keep. Two images
++ * with the same create info have the same layout, and all their data is in the
++ * memory that they share: never in a raw store, which belongs to one image. */
++enum panvk_bc_alias_mode {
++   PANVK_BC_ALIAS_EXACT,
++   PANVK_BC_ALIAS_KEEP,
++   PANVK_BC_ALIAS_SMALL,
++};
+ 
+-   if (p_atomic_read(&on) < 0) {
+-      const char *mode = os_get_option("PANVK_BC_ALIAS");
+-      const bool small = mode && !strcmp(mode, "small");
++static enum panvk_bc_alias_mode
++panvk_bc_alias_mode(void)
++{
++   static int cached = -1;
+ 
+-      if (mode && *mode && !small && strcmp(mode, "exact"))
+-         mesa_logw("panvk: unknown PANVK_BC_ALIAS=%s, using exact", mode);
+-      p_atomic_set(&on, small && panvk_bc_raw_lazy_mode());
++   if (p_atomic_read(&cached) < 0) {
++      const char *s = os_get_option("PANVK_BC_ALIAS");
++      int mode = PANVK_BC_ALIAS_EXACT;
++
++      if (s && !strcmp(s, "keep"))
++         mode = PANVK_BC_ALIAS_KEEP;
++      else if (s && !strcmp(s, "small"))
++         mode = panvk_bc_raw_lazy_mode() ? PANVK_BC_ALIAS_SMALL
++                                         : PANVK_BC_ALIAS_EXACT;
++      else if (s && *s && strcmp(s, "exact"))
++         mesa_logw("panvk: unknown PANVK_BC_ALIAS=%s, using exact", s);
++      p_atomic_set(&cached, mode);
+    }
+-   return p_atomic_read(&on);
++   return p_atomic_read(&cached);
+ }
+ 
+ /* v6-v9 with vkd3d-proton: BC1-BC5 images keep their raw blocks in the image
+  * memory (4 or 8 bits per texel). Its placed textures have
+  * VK_IMAGE_CREATE_ALIAS_BIT and so exact blocks, and a copy to them from an
+  * image without raw blocks would write fitted ones. v10+ has that loss.
+- * PANVK_BC_ALIAS=small avoids it for large images. */
++ * PANVK_BC_ALIAS=small avoids it for large images, keep does not. */
+ static bool
+ panvk_bc_keeps_raw(const struct panvk_image *image)
+ {
+@@ -1112,7 +1123,7 @@ panvk_bc_keeps_raw(const struct panvk_image *image)
+    return pan_arch(to_panvk_physical_device(pdev)->kmod.dev->props.gpu_id) < 10 &&
+           engine && !strcmp(engine, "vkd3d") &&
+           panvk_bc_raw_mode() == PANVK_BC_RAW_DEFAULT &&
+-          !panvk_bc_alias_small();
++          panvk_bc_alias_mode() != PANVK_BC_ALIAS_SMALL;
+ }
+ 
+ /* PANVK_BC_RAW_MIN (bytes, default 64 KiB): raw block planes at least that
+@@ -1141,6 +1152,20 @@ panvk_bc_raw_store_wanted(const struct panvk_image *image)
+    return size >= (uint64_t)p_atomic_read(&min_B);
+ }
+ 
++/* BC7 with an AFRC shadow gains nothing on the lowmem path. The ASTC encoder is
++ * too slow for textures that a game streams (134 ms against 12.6 ms for
++ * 2048x2048 on the G57): off on v9 and v10 until its upload is measured. */
++static bool
++panvk_bc_alias_can_keep(const struct panvk_physical_device *phys_dev,
++                        VkFormat format)
++{
++   const unsigned arch = pan_arch(phys_dev->kmod.dev->props.gpu_id);
++
++   if (format != VK_FORMAT_BC7_UNORM_BLOCK && format != VK_FORMAT_BC7_SRGB_BLOCK)
++      return true;
++   return arch != 9 && arch != 10 && panvk_bc_bc7_astc(phys_dev, format);
++}
++
+ VkResult
+ panvk_image_init(struct panvk_image *image,
+                  const VkImageCreateInfo *pCreateInfo)
+@@ -1154,12 +1179,20 @@ panvk_image_init(struct panvk_image *image,
+     * adjustments below add MUTABLE/BLOCK_TEXEL_VIEW_COMPATIBLE. */
+    image->bc_refused =
+       image->bc_emul ? panvk_bc_lowmem_refusal(image, pCreateInfo) : 0;
+-   /* Alias images below the size limit stay exact, like others there. */
+-   const bool alias = (image->bc_refused & PANVK_BC_REFUSED_ALIAS) &&
+-                      image->vk.format <= VK_FORMAT_BC5_SNORM_BLOCK &&
+-                      panvk_bc_alias_small() &&
+-                      panvk_bc_raw_store_wanted(image);
+-   if (alias)
++   const enum panvk_bc_alias_mode alias_mode =
++      (image->bc_refused & PANVK_BC_REFUSED_ALIAS) ? panvk_bc_alias_mode()
++                                                   : PANVK_BC_ALIAS_EXACT;
++   /* small: images below the size limit stay exact, like others there. */
++   const bool alias_small = alias_mode == PANVK_BC_ALIAS_SMALL &&
++                            image->vk.format <= VK_FORMAT_BC5_SNORM_BLOCK &&
++                            panvk_bc_raw_store_wanted(image);
++   /* These always hold their raw blocks, whatever the usage. */
++   const bool alias_keep =
++      alias_mode != PANVK_BC_ALIAS_EXACT &&
++      (alias_mode == PANVK_BC_ALIAS_KEEP ||
++       image->vk.format > VK_FORMAT_BC5_SNORM_BLOCK) &&
++      panvk_bc_alias_can_keep(phys_dev, image->vk.format);
++   if (alias_small || alias_keep)
+       image->bc_refused &= ~PANVK_BC_REFUSED_ALIAS;
+    const bool lowmem = image->bc_emul && panvk_bc_lowmem_enabled(phys_dev) &&
+                        !image->bc_refused;
+@@ -1198,10 +1231,11 @@ panvk_image_init(struct panvk_image *image,
+    image->bc_raw_lazy = false;
+    if (image->bc_gfx && lowmem) {
+       const bool no_raw =
+-         !(image->vk.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
++         !alias_keep && !(image->vk.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+       /* csf-v11/201: images that can be read back keep their raw blocks
+        * in the raw store instead of the image memory. */
+-      const bool raw_store = !no_raw && panvk_bc_raw_store_wanted(image) &&
++      const bool raw_store = !no_raw && !alias_keep &&
++                             panvk_bc_raw_store_wanted(image) &&
+                              (lm_format == VK_FORMAT_UNDEFINED || bc7_astc ||
+                               !panvk_bc_keeps_raw(image));
+ 
+@@ -1222,12 +1256,13 @@ panvk_image_init(struct panvk_image *image,
+          const bool lazy = raw_store &&
+                            image->vk.image_type != VK_IMAGE_TYPE_3D &&
+                            panvk_bc_raw_lazy_mode() &&
+-                           (alias || !p_atomic_read(&dev->bc_raw.needed));
++                           (alias_small ||
++                            !p_atomic_read(&dev->bc_raw.needed));
+ 
+          image->bc_lowmem = bc7_astc ? 3 : 1;
+          image->bc_format = lm_format;
+          image->bc_no_raw = no_raw || lazy;
+-         if (!no_raw && !bc7_astc && panvk_bc_keeps_raw(image) &&
++         if (!no_raw && !alias_keep && !bc7_astc && panvk_bc_keeps_raw(image) &&
+              panvk_bc_raw_store_wanted(image))
+             image->bc_refused = PANVK_BC_REFUSED_VKD3D;
+          image->bc_raw_store = raw_store && !lazy;
