@@ -11,13 +11,27 @@ import java.util.Locale
 /** How a run ended, in plain words. [bad]: a crash, or a start that failed. */
 data class RunResult(val title: String, val detail: String = "", val bad: Boolean = false)
 
-/** [started]: Wine ran. [exit]: null without an exit code. [checks]: see [BuiltinTests.checks]. [why]: what is known of a failed start. */
-internal fun plainResult(started: Boolean, deviceLost: Boolean, stopped: Boolean, exit: Int?, checks: String = "", why: String = ""): RunResult = when {
+private val LOST = Regex("(?i)device[_ ]lost")
+/** Whether a log says that the driver lost the GPU. */
+internal fun lostGpu(log: String) = LOST.containsMatchIn(log)
+
+private val UNHANDLED = Regex("""^wine: (Unhandled .+?)(?:, starting debugger.*)?$""")
+/** What Wine says of a program that it ends after a crash, else null. */
+internal fun wineCrash(line: String) = UNHANDLED.find(line.trimEnd())?.groupValues?.get(1)
+
+/**
+ * [started]: Wine ran. [exit]: null without an exit code; it is the one of the started program, which can be a launcher that ended long
+ * before the game. [checks]: see [BuiltinTests.checks]. [why]: what is known of a failed start. [crash]: see [ContainerManager.RunInfo.crash].
+ */
+internal fun plainResult(
+    started: Boolean, deviceLost: Boolean, stopped: Boolean, exit: Int?, checks: String = "", why: String = "", crash: String = ""
+): RunResult = when {
     !started -> RunResult("Did not start", why.ifEmpty { "Wine was not started. The launcher log says why." }, bad = true)
-    deviceLost -> RunResult("Crashed", "The graphics driver lost the GPU (VK_ERROR_DEVICE_LOST).", bad = true)
+    deviceLost -> RunResult("Crashed", "The game ended unexpectedly. The graphics driver lost the GPU (VK_ERROR_DEVICE_LOST).", bad = true)
     stopped -> RunResult("Stopped by you")
     exit == null -> RunResult("Crashed", "The run broke off without an exit code.", bad = true)
     checks.isNotEmpty() && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true)) -> RunResult("Test finished", checks)
+    crash.isNotEmpty() -> RunResult("Crashed", "The game ended unexpectedly. $crash", bad = true)
     exit == 0 -> RunResult("Ended normally")
     exit > 128 -> RunResult("Crashed", when (exit - 128) {
         4 -> "The program ran an instruction that this device does not have (SIGILL)."
@@ -34,7 +48,7 @@ internal fun plainResult(s: JSONObject): RunResult {
     val reason = s.optString("reason")
     return plainResult(
         !reason.startsWith("No Wine run") && !reason.startsWith("Launch failed"), s.optBoolean("deviceLost"), s.optBoolean("userStopped"),
-        if (s.isNull("exit")) null else s.optInt("exit"), s.optString("checks")
+        if (s.isNull("exit")) null else s.optInt("exit"), s.optString("checks"), crash = s.optString("wineCrash")
     )
 }
 

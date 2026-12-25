@@ -30,6 +30,30 @@ class SessionSummaryTest {
         assertEquals("no space", plainResult(false, false, false, null, why = "no space").detail)
     }
 
+    /** Fallout4Launcher.exe is back with 0 before the game starts, so the exit code says nothing about the game. */
+    @Test fun endOfTheGameBehindItsLauncher() {
+        val crash = wineCrash("wine: Unhandled page fault on read access to 0000000000000010 at address 0000000140001000 (thread 0154), starting debugger...")
+        assertEquals("Unhandled page fault on read access to 0000000000000010 at address 0000000140001000 (thread 0154)", crash)
+        assertEquals(null, wineCrash("0154:err:seh:dispatch_exception something"))
+        assertEquals(null, wineCrash("wine: configuration in /x has been updated."))
+        fun result(lost: Boolean = false, stopped: Boolean = false, crash: String = "") = plainResult(true, lost, stopped, 0, crash = crash)
+        assertEquals("Ended normally", result().title)
+        assertEquals("Crashed", result(crash = crash!!).title)
+        assertTrue(result(crash = crash).bad)
+        assertEquals("Crashed", result(lost = true, stopped = true).title) // the picture stood still, so the user ended it
+        assertEquals("Stopped by you", result(stopped = true).title)
+        assertEquals("Crashed", plainResult(JSONObject("""{"exit":0,"wineCrash":"Unhandled page fault"}""")).title)
+
+        val run = ContainerManager.RunInfo(File("x"), 0, emptyList(), emptyMap())
+        val now = System.currentTimeMillis()
+        assertEquals("", run.crash(now))
+        run.line("wine: Unhandled exception 0xc0000417 in thread 24 at address 0000000140001000 (thread 0024), starting debugger...")
+        assertTrue(run.crash(now).startsWith("Unhandled exception 0xc0000417"))
+        assertEquals("", run.crash(now + 120_000)) // a helper: the game went on
+        assertTrue(lostGpu("err:   DxvkSubmissionQueue: Command submission failed: VK_ERROR_DEVICE_LOST"))
+        assertFalse(lostGpu("info:  Device properties:"))
+    }
+
     @Test fun factsOfTheRun() {
         val s = JSONObject("""{"exit":0,"durationSec":3725,"api":"DXVK (D3D11)","tombstone":null,
             "manifestInfo":{"driver":{"name":"PanVK","version":"27.0"},"components":{"DXVK":"3.1.1-5","VKD3D":"none"}}}""")
