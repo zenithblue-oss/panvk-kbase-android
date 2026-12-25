@@ -78,11 +78,13 @@ In detail, by reading:
 - Size: vkGetDeviceImageMemoryRequirements() and vkCreateImage() both decide in
   panvk_image_init() from the create info and the options alone. A heap sized by the query
   with the same create info, format list included, fits.
-- Placed images (VK_IMAGE_CREATE_ALIAS_BIT): PANVK_BC_ALIAS=keep and small take away
-  only the reason "alias". The reason "sign" stays, so an image with both, like the
-  typeless normal maps of vkd3d-proton, is on the exact path with every value, gets both
-  sets with the option, and costs what the table above says in total. Two images with the
-  same create info on the same memory share both sets.
+- Placed images (VK_IMAGE_CREATE_ALIAS_BIT): in this patch PANVK_BC_ALIAS=keep and small
+  take away only the reason "alias". 0068 changes that for keep: without the option of this
+  patch the reason "sign" goes away too, and the image takes the small path. With
+  PANVK_BC_SIGN_VIEWS=1, and with small, the reason "sign" stays: an image with both, like
+  the textures of vkd3d-proton, is on the exact path, gets both sets with the option, and
+  costs what the table above says in total. Two images with the same create info on the
+  same memory share both sets.
 
 Not repaired, as before this patch:
 - Sparse images: their tiles of texels are bound for one sign.

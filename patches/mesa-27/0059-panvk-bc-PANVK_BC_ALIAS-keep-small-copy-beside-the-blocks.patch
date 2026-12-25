@@ -16,8 +16,20 @@ copy, the layout that images below 64 KiB have today. Bits per texel, original i
                                                          both need 0056, else as exact
   BC7              40                16                  as exact; 16 on v11+ without AFRC
 
-The default is still "exact", the behaviour without this patch. Which value becomes the
-default is decided after the tests on devices.
+Measured on v11 with git-006626ac4a, a large image with "keep", in bits per texel: BC1 8.2,
+BC2 16.4, BC3 16.4, BC4 8.2 and BC5 16.4 (both without MUTABLE_FORMAT, see 0068), BC7 16.5,
+BC6H unsigned 40.9, or 16.4 with PANVK_BC_BC6H=astc, BC6H signed 73.6. The sampled picture
+has 36.2 dB or better against the exact decode, BC4 and BC5 46.7 to 46.9 dB.
+
+The heap of a Direct3D 12 game shrinks with "keep" too: in vkd3d-proton 22307558 the size
+query sets VK_IMAGE_CREATE_ALIAS_BIT as well (resource.c:1257, 1068-1069), so it gets the
+small size. One exception, by reading: for a BC texture that is placed in a heap with
+D3D12_HEAP_FLAG_SHARED the query answers the small size, while the image needs the exact
+one, and vkd3d-proton refuses it with "Heap too small for the texture". No known game does
+that.
+
+In this patch the default is still "exact", the behaviour without it. 0069 sets the default
+per arch.
 
 PANVK_BC_ALIAS:
 - exact (default): alias images stay off the small path.
@@ -35,7 +47,8 @@ measured on any of them. With AFRC (v11 and later) BC7 has nothing to gain. That
 v11 and later with PANVK_BC_AFRC=0.
 
 An image with a further reason against the small path (sparse, block-texel view, 3D,
-external, linear, host copy, other sign) stays as it is.
+external, linear, host copy, other sign) stays as it is. For the other sign 0068 changes that
+with "keep".
 
 On v6 to v9 the exception of 0044 for vkd3d-proton stays with "keep": committed BC1 to
 BC5 images keep their originals, because a copy from one without them to a placed image
@@ -53,13 +66,13 @@ What is worse than with "exact":
 - STALE COPIES. A copy between two BC images with the same small format moves the small
   copy and the blocks, each on its own (bc_copy_shadow_ok()). After a write through a
   linear UINT alias the small copy of the source is old, and the destination gets that old
-  picture together with the new blocks. With "exact" the destination was decoded from
+  picture together with the new blocks (BC1 to BC5, seen on v11). With "exact" the destination was decoded from
   the new blocks and showed them. An upload, or a copy from an image that is not BC,
   into the BC image itself makes both parts agree again. Copies to memory are right in
   every case.
 
-Tested GPU: none yet. Compiled as a syntax check of the changed file. The tests are
-"alias" and "stale" of work/bcn-alias-test, on a Mali device.
+Tested GPU: v11 with git-006626ac4a, sizes, picture and stale copies as above. The other
+archs have not run it. The tests are "alias" and "stale" of work/bcn-alias-test.
 
 Generated-by: LLM
 ---

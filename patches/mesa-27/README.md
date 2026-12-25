@@ -204,8 +204,10 @@ ID; `sources.lock` still pins the 26.3 series.
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
   changed on v6 to v10. A copy of an image whose blocks were written through another
   image on its memory shows the old picture. In D3D12 games vkd3d-proton creates every BC
-  texture as MUTABLE without a format list, so BC4 and BC5 need `0068` too. Not run on a
-  device yet.
+  texture as MUTABLE without a format list, so BC4 and BC5 need `0068` too. Measured on
+  v11 with `git-006626ac4a`: 8.2 bits per texel for BC1 and BC4, 16.4 or 16.5 for BC2, BC3,
+  BC5 and BC7, 40.9 for unsigned BC6H; the picture has 36.2 dB or better. Not run on
+  another arch.
 - `0062-…`: v6, v7 and v9: the jobs of a batch keep the largest number of instances of
   workgroup memory. Before, a small dispatch or the driver's kernel for an indirect
   dispatch set it back, so an indirect dispatch ran one group per core at once. No

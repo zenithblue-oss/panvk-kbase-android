@@ -46,7 +46,17 @@ Generated-by: LLM
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
-@@ -1265,6 +1265,10 @@
+@@ -953,7 +953,8 @@ panvk_bc_get_sign_layer(const struct panvk_image *image,
+  * memory nothing but panvk touches. Sparse, aliased, disjoint, external and
+  * host-transfer images, images with uncompressed (block-texel) views, and
+  * BC4/BC5 images that may be viewed with the other signedness keep the
+- * exact path. Returns the reasons against it (enum panvk_bc_refusal). */
++ * exact path. Returns the reasons against it (enum panvk_bc_refusal), of
++ * which PANVK_BC_ALIAS takes back some in panvk_image_init(). */
+ static unsigned
+ panvk_bc_lowmem_refusal(const struct panvk_image *image,
+                         const VkImageCreateInfo *info)
+@@ -1265,6 +1266,10 @@ panvk_image_init(struct panvk_image *image,
        panvk_bc_alias_can_keep(phys_dev, image->vk.format);
     if (alias_small || alias_keep)
        image->bc_refused &= ~PANVK_BC_REFUSED_ALIAS;
