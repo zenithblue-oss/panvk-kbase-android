@@ -4,6 +4,15 @@
 
 ### PanPlay 1.4.0 (versionCode 46)
 
+- **Stores:** GOG, Steam and Epic each have a page of their own, behind the card "Stores" on the Games page. After the sign-in, the page lists
+  the Windows games of your account, with a search and a filter. You can install a game there, check its files and uninstall it.
+  An installed game is also on the Games page and starts from there, or from the page of its store.
+- **Sign-in to a store:** for GOG and Epic on the store's own page in the app. For Steam with a QR code in the Steam app, or with name and
+  password, which goes only to Steam. PanPlay does not keep a password. It keeps a sign-in key, encrypted, on the device.
+- **Store downloads:** the games load one after another in a queue, on a page and with a notification of their own. You can pause and continue
+  each download, and one that was interrupted goes on where it stopped. PanPlay loads games only over Wi-Fi, unless you change that.
+- **Valve's own Steam program:** it can be installed from the Steam page. Steam games that need Steam's functions or its protection start
+  through it, after you have signed in there too.
 - **Component versions:** DXVK, vkd3d-proton, FEX, Box64 and Proton can be chosen for all games and per game. A page in Components
   downloads other versions from their GitHub releases. PanPlay's own builds stay the default. Each chosen Proton version has its
   own Windows files and shares the saves in the user folders.
@@ -16,7 +25,7 @@
   can show and hide MangoHud, and can fill the screen. It is frosted glass over the game.
   Its switch "Performance overlay" shows one low row, at the bottom center or at five other places, for every game and graphics API: the FPS, the CPU and RAM that the game and
   Wine use, the GPU load, the battery temperature, and a graph of the FPS of the last minute. Without a GPU load from the driver, that value
-  is left out. At the top of the menu is the cover of a store game; before, Steam games had the icon of Steam there.
+  is left out. At the top of the menu is the cover of a store game.
 - **Up to four players:** each controller is an Xbox controller of its own in the game, with its own vibration. Settings > Controller shows
   the four players, and there you can assign, swap and remove controllers and the touch controls. The in-game menu shows the players too.
   Before, all controllers were player 1.
@@ -50,8 +59,8 @@
 - Fixed: with Render API "Auto", Ren'Py games and games that use OpenGL through their own DLLs did not start. They now get OpenGL.
 - Fixed: games with the Xbox pad layout sometimes hung at the start and never appeared.
 - Fixed: clicks and keys that did not reach games with raw input or a clipped cursor.
-- Fixed: a game that opens a web page at its start got an empty browser window over it. If the game needs your approval on a page of its store,
-  PanPlay now asks before it opens that page in your browser. Other web pages that games open are only noted in the log.
+- Fixed: a game that opens a web page at its start got an empty browser window over it. Web pages that games open are now only noted in the
+  log, apart from the approval page of a store (see the known issues).
 - Fixed: the session log of a game with a small starter, as many Epic games have, ended with the starter. It now goes on until the game ends.
 - Fixed: the CPU and RAM in performance reports left out a game that was started by another program.
 - Fixed: a black picture after Android recreated the game screen.
@@ -77,7 +86,14 @@
 
 ### Known issues of PanPlay 1.4.0
 
+- **Stores, your account:** PanPlay is not made or approved by GOG, Valve or Epic. Their terms do not allow every program to do this, and
+  they could block the sign-in or limit your account. You use the stores at your own risk, and PanPlay cannot help you with that.
+- **GOG:** games in an older GOG format cannot be installed yet. You can download the offline installer from gog.com and start it with "Add game".
+- **Epic:** some games need your approval on a page of Epic. PanPlay asks before it opens that page in your browser.
+- **Anti-cheat:** games with an anti-cheat program may not start, and online play could get you banned.
+- **DLC:** PanPlay downloads only the game itself, without its DLC.
 - **Second stream output stream:** the check `SECOND_SO_STREAM` of the Direct3D 11 test scene fails. The cause is not proven.
+- **Feature level 12_2:** Mali GPUs do not support it, so its test ends as failed.
 
 ### Driver: Mesa PanVK 27.0.0-devel (git-fd636af89c)
 
@@ -110,6 +126,8 @@ Tests of git-fd636af89c:
 
 - **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** git-fd636af89c itself ran 12 tests of Direct3D 8 to 12, 32-bit and 64-bit, with the same
   results as git-7ed9327b9b.
+- **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** git-fd636af89c itself ran 4 tests of Direct3D 9, 11 and 12, three 64-bit and one 32-bit,
+  without a crash or a new failure. The three 64-bit tests gave the same pass and fail results as git-7ed9327b9b.
 - **Mali v7 (Mali-G52, Galaxy A05):** it ran the direct tests: 82 passed, 5 were skipped and none failed. The two `vkd3d_pass` cases pass
   too. PanProbe (49 of 49) and PanPlay's tests ran there with a test build that has the same code: the 32-bit Direct3D 9 and 8 cubes
   pass (54.4 and 51.3 fps), and the Direct3D 8 to 11 scenes, 12_0, 12_1 and the vkd3d tests show only known failures.

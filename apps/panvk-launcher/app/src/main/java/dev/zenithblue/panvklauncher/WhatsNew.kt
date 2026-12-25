@@ -22,6 +22,10 @@ import androidx.compose.ui.unit.dp
 /** Release notes shown once per versionCode. Update these lists each release. What the driver fixes goes in [driver], not in [fixed]. */
 object WhatsNew {
     val added = listOf(
+        "GOG, Steam and Epic: a page for each store. Sign in, see your Windows games, download them and start them from the Games page",
+        "Downloads from the stores in a queue that you can pause and continue. An interrupted download goes on where it stopped",
+        "Valve's own Steam program can be installed too, for the games that need it",
+        "The stores have not approved PanPlay and could limit your account: you use them at your own risk. Older GOG games cannot be installed yet, games with anti-cheat may not start, and some Epic games need your approval in the browser",
         "Choose the versions of DXVK, vkd3d-proton, FEX, Box64 and Proton, for all games or for one game. Download other versions in Settings, Components",
         "Damaged Windows files can be repaired, or made new. Your saves are kept",
         "Newer FEX 2611.1 and Box64 0.4.5-2",
@@ -29,6 +33,7 @@ object WhatsNew {
         "Changed how the picture reaches the screen, to prevent shifted lines on some phones",
         "A page while a game starts and one while it ends, with the art of store games, and session logs with a summary, a list of the problems and a search",
         "A new menu beside the game, with an FPS limit that works at once, and vibration of the phone for game rumble",
+        "Up to four players, each with a controller and a vibration of their own",
         "Performance overlay in the menu of the game: FPS with a graph, battery temperature, GPU load, and the CPU and RAM that the game uses",
         "Comes with the driver Mesa PanVK 27.0.0-devel (git-fd636af89c)",
         "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
