@@ -250,6 +250,9 @@ ID; `sources.lock` still pins the 26.3 series.
   `PANVK_BC_RAW=plane`. With `keep` the first upload of each kind can wait once for the
   compile of its encoder. Measured on v11 with `git-006626ac4a` and the options set
   by hand; this patch has not run on a device yet.
+- `0070-…`: BC6H unsigned with `exact` on v10 to v14 could show infinite texels in the
+  fragment decode; the brightest values are now limited to the largest finite ones. Found
+  on v11 (G615, `bc_alias`), Tested GPU: none yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -265,7 +268,7 @@ of a new image, but `kbase_kmod.c` clears every buffer without
 
 ```sh
 git checkout 3d8cf514edb55209111fbda3dbc6d6cb48717af0
-git apply /path/to/patches/mesa-27/00[0-6][0-9]-*.patch
+git apply /path/to/patches/mesa-27/00[0-9][0-9]-*.patch
 ```
 
 The driver reports `Mesa 27.0.0-devel (git-<commit>)`, without a date. `<commit>` is
@@ -274,12 +277,12 @@ Mesa commit. It has 10 characters, the limit of `bin/git_sha1_gen.py`; with 8 it
 like a date. Set it for the build, or Mesa puts its own commit there:
 
 ```sh
-export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[0-6][0-9]-*.patch' | cut -c1-10)
+export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=%H -- 'patches/mesa-27/00[0-9][0-9]-*.patch' | cut -c1-10)
 ```
 
 ## State per arch
 
-The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0063`, `0066`, `0068` and `0069`. It is built
+The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0063`, `0066` and `0068` to `0070`. It is built
 and has not run on a device yet. Everything below is about older drivers.
 
 The driver before it was `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a
