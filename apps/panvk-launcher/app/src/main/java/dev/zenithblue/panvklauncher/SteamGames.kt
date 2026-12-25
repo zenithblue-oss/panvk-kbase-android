@@ -101,6 +101,9 @@ object SteamGames {
         return (old?.copy(exe = steam.exe) ?: shortcut(steam, game, ShortcutStore.newId())).also { ShortcutStore.save(ctx, it) }
     }
 
+    /** Whether [s] is a game that Steam starts, or a copy of such an entry, and not Steam itself. */
+    internal fun throughSteam(s: Shortcut) = s.exe.replace('\\', '/').substringAfterLast('/').equals("steam.exe", true) && "-applaunch " in s.args
+
     /** With the settings that the user has made for Steam. */
     internal fun shortcut(steam: Shortcut, game: SteamGame, id: String) = steam.copy(
         id = id, name = game.name, args = "${steam.args} -applaunch ${game.id}".trim(), store = StoreBrand.STEAM.id, storeId = game.id,

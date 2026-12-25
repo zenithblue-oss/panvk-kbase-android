@@ -147,8 +147,10 @@ object ShortcutRequests {
 
 object ShortcutStore {
     private fun dir(ctx: Context) = File(ctx.filesDir, "shortcuts").apply { mkdirs() }
-    fun iconFile(ctx: Context, s: Shortcut): File? =
-        if (s.icon == "auto" || s.icon == "none") null else File(dir(ctx), s.icon).takeIf { it.isFile }
+    fun iconFile(ctx: Context, s: Shortcut): File? = iconName(s)?.let { File(dir(ctx), it) }?.takeIf { it.isFile }
+
+    /** The icon of the program, or null if it has none, or if the program is Steam that only starts the game: that icon is Steam's. */
+    internal fun iconName(s: Shortcut): String? = s.icon.takeIf { it != "auto" && it != "none" && !SteamGames.throughSteam(s) }
 
     fun newId() = "g" + UUID.randomUUID().toString().replace("-", "").take(8)
 

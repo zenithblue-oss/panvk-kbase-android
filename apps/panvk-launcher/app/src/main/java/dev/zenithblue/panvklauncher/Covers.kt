@@ -74,6 +74,11 @@ object Covers {
         })?.also { memory.put(key, it) }
     }
 
+    /** The same picture from this device only, or null. Not on the main thread. */
+    fun local(ctx: Context, store: String, id: String): ImageBitmap? =
+        cached(store, id) ?: (read(file(ctx, "$store/$id")) ?: if (store == StoreBrand.STEAM.id) read(SteamGames.localCover(ctx, id)) else null)
+            ?.also { memory.put("$store/$id", it) }
+
     private suspend fun stored(ctx: Context, key: String, url: String): ImageBitmap? {
         val f = file(ctx, key)
         val known = addresses(ctx).getString(key, "").orEmpty()
