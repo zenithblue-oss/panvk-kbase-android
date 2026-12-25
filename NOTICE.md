@@ -119,3 +119,20 @@ repository so recipients can modify the code and rebuild the launcher APK.
 `https://github.com/FristOneRR-Admin/FristOneRR-Panvk-Source` at commit `efd07ba`:
 Mesa-derived, MIT per-file headers kept. Used for the JM kbase submission and
 v9 JM backend in `patches/jm-v9`.
+
+## 9. Libraries in the PanPlay APK (not vendored)
+
+Gradle downloads these libraries, and they are part of the APK. Copyright notices and conditions are in
+`apps/panvk-launcher/app/src/main/assets/components-NOTICE.txt`, which the app shows in Settings > License
+together with `LICENSES/Apache-2.0.txt`.
+
+- For the stores: JavaSteam 1.8.0 (MIT), Protocol Buffers for Java 4.31.1 (BSD-3-Clause), OkHttp 5.3.2,
+  Okio 3.16.4 and Apache Commons Lang 3.20.0 (Apache-2.0)
+- For packed files: XZ for Java 1.10 (0BSD), zstd-jni 1.5.7-4 (BSD-2-Clause) with Zstandard (BSD-3-Clause),
+  Apache Commons Compress 1.28.0, Codec 1.19.0 and IO 2.20.0 (Apache-2.0)
+- For the user interface and the language: AndroidX, Jetpack Compose, Kotlin, kotlinx.coroutines and
+  kotlinx.serialization (Apache-2.0)
+
+The facts on the stores' interfaces come from the unofficial GOG API documentation
+(https://gogapidocs.readthedocs.io), egs-api (MIT, https://docs.rs/egs-api) and node-steam-user (MIT).
+The store icons are from Simple Icons (CC0-1.0).

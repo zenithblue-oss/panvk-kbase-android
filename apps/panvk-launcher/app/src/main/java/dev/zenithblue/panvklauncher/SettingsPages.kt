@@ -286,7 +286,7 @@ private fun licenses(ctx: Context): List<Notice> = licenses ?: run {
         Notice("PanPlay", "MIT License", paragraphs(asset("licenses/MIT.txt"))),
         Notice("Built-in X server (Winlator)", "LGPL-2.1", paragraphs(asset("licenses/LGPL-2.1.txt"))),
         Notice("Notice of the source repository", "What is under which license", paragraphs(asset("licenses/NOTICE.md")))
-    ) + notices(asset("components-NOTICE.txt"))
+    ) + notices(asset("components-NOTICE.txt")) + Notice("Apache License 2.0", "Text for the libraries above", paragraphs(asset("licenses/Apache-2.0.txt")))
 }.also { licenses = it }
 
 private fun licenseOf(ctx: Context, page: String) = licenses(ctx)[page.removePrefix(LICENSE).toInt()]

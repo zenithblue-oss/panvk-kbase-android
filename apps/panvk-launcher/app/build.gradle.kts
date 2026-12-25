@@ -108,6 +108,7 @@ fun driverInfoOf(b: ByteArray): String? {
 // Texts of the License tab (SettingsPages.kt), from the repository.
 val licenseTexts = mapOf(
     "MIT.txt" to rootDir.resolve("../../LICENSES/MIT.txt"),
+    "Apache-2.0.txt" to rootDir.resolve("../../LICENSES/Apache-2.0.txt"),
     "NOTICE.md" to rootDir.resolve("../../NOTICE.md"),
     "LGPL-2.1.txt" to rootDir.resolve("third_party/winlator/LICENSE")
 )
