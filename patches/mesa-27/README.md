@@ -157,7 +157,8 @@ ID; `sources.lock` still pins the 26.3 series.
   old behaviour back. Not run on a device yet.
 - `0046-…`: new option `PANVK_BC_ALIAS=small`, off by default: BC1 to BC5 images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) may take the small
-  storage path. Not run on a device yet.
+  storage path. With `0059` it also covers BC6H, and BC7 on v11 and later without AFRC.
+  Not run on a device yet.
 - `0052-…`: the original blocks of BC6H and BC7 images that lie in the raw store
   survive an upload that is recorded, but submitted later or never. Before, a readback
   could return random blocks then; found by reading, not yet shown on a device.
@@ -200,7 +201,10 @@ ID; `sources.lock` still pins the 26.3 series.
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
   changed on v6 to v10. A copy of an image whose blocks were written through another
-  image on its memory shows the old picture. Not run on a device yet.
+  image on its memory shows the old picture. In D3D12 games vkd3d-proton creates every BC
+  texture as MUTABLE without a format list, so BC4 and BC5 stay refused for 'sign' there
+  and `PANVK_BC_ALIAS` saves nothing for them; the other BC formats can gain. Not run on a
+  device yet.
 - `0062-…`: v6, v7 and v9: the jobs of a batch keep the largest number of instances of
   workgroup memory. Before, a small dispatch or the driver's kernel for an indirect
   dispatch set it back, so an indirect dispatch ran one group per core at once. No
@@ -217,10 +221,11 @@ ID; `sources.lock` still pins the 26.3 series.
 patches still say "Tested GPU: none yet", because a change there would change the
 name of the driver.
 
-There is no `0013`: it was a draft that `0011` made unnecessary. `0042` to `0052` are
-missing here because two other branches (`bcn-memory`, `driver-memory`) use these
-numbers. They are merged after this release.
-`0056` to `0063` are not here either.
+There is no `0013`: it was a draft that `0011` made unnecessary. `0045` is a
+memory log on the branch `driver-memory` and not reviewed yet. `0047` to `0051`, `0060`,
+`0061` and `0063` are not used here. `0065` was taken out: it cleared the stored BC blocks
+of a new image, but `kbase_kmod.c` clears every buffer without
+`PAN_KMOD_BO_FLAG_NO_ZERO` already. It is needed only if that store ever gets this flag.
 
 ## Apply
 
@@ -240,7 +245,10 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The driver is `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a
+The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above. It is built
+and has not run on a device yet. Everything below is about older drivers.
+
+The driver before it was `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a
 device under this name. Against `git-0fd4d9ddda` (sha256 `5c9f2a5d`, `0001` to `0041`) only the code for v6 changes; on v7 and v9
 only line numbers for the log differ, on v10 to v14 only the name.
 
@@ -296,6 +304,19 @@ run them too.
 | v11 | `fl12_0_exec` 60/60 and `fl12_1_exec` 46/46 on a Mali-G615. With `0014` voxelizing in our 12_1 scene takes 2.25 ms instead of 2621 ms, and the scene runs at 97.5 instead of 1.0 fps (one run each). D3D11 cube in PanPlay 1.4.0 on 2026-12-24, default switches, EGL display path: 257.8 fps against 207.9 with v26.3.1 (one scene, two reference passes). An older note from 2026-12-22 says about 0.78x of v26.3.1; its app version and switches are not recorded, so why the two differ is unknown. Waits near 20 ms in `wait_latency` with 1, 2 and 4 threads: 0, 0, 0 with `0007` and 0, 230, 451 without it. In PanPlay with vkd3d-proton 22307558: 12_0 and 12_1 devices are created, the reserved resources sample and vkd3d-tests `tiled` (19049 checks), `rov` (1599) and `conservative` (53) pass. Our 3D scenes pass in PanPlay 1.4.0, which has the vkd3d-proton readback patch: 12_1 in 5 of 5 runs (101.7 to 103.8 fps), 12_0 in 3 of 3 (115.4 to 117.3 fps). Before, 12_0 failed in every run (`typed_uav_load`) and 12_1 in most (`voxels`, `rov` once). This fits old CPU cache lines in the readback, but is not proven, see `pending/NEXT.md`. See `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-fl12-3d/results.md` and `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official/results.md`. |
 | v13 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G925-Immortalis. See `worklogs/g615-dxvk/device-runs/2026-12-23-rtl-v13-sm-x930-fl12/`. |
 | v14 | `fl12_0_exec` 50/50 and `fl12_1_exec` 46/46 on a Mali-G1-Ultra. See `worklogs/g615-dxvk/device-runs/2026-12-23-rtl-v14-sm-x940-fl12/`. |
+
+## Known problems
+
+- v6, v7 and v9: a command buffer with `SIMULTANEOUS_USE` that has jobs and is submitted
+  again while it still runs loses the device; shown on v9. DXVK and vkd3d-proton never do
+  that.
+- A copy between a BC4 or BC5 texture and one of the opposite sign (UNORM and SNORM), both
+  typed, can give wrong texels.
+- BC6H data with a sign (`BC6H_SF16`) in a texture that Direct3D created as
+  `BC6H_TYPELESS` is decoded as unsigned.
+- A view of the opposite sign on an emulated BC4 or BC5 image reads the texels with the
+  sign of the image. DXVK creates typeless textures so that this can happen; no game is
+  known to do it. `PANVK_BC_SIGN_VIEWS=1`, which repairs it, is not in this driver.
 
 ## Other directories
 
