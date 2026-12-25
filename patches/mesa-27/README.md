@@ -151,6 +151,9 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0046-…`: new option `PANVK_BC_ALIAS=small`, off by default: BC1 to BC5 images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) may take the small
   storage path. Not run on a device yet.
+- `0052-…`: the original blocks of BC6H and BC7 images that lie in the raw store
+  survive an upload that is recorded, but submitted later or never. Before, a readback
+  could return random blocks then; found by reading, not yet shown on a device.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
