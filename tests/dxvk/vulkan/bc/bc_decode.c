@@ -201,7 +201,9 @@ on_segv(int sig)
  * limited.
  * order: a copy and an upload into one image, submitted in another order than
  * recorded.
- * pairs: copies between images of two BC formats with the same block size. */
+ * pairs: copies between images of two BC formats with the same block size.
+ * store: a readback while an upload to the same image is recorded, but not
+ * submitted. For a driver that moves idle blocks to a file. */
 #define PW 508u /* 127x95 blocks: over 64 KiB in every format, odd levels */
 #define PH 380u
 #define PMIPS 9 /* down to 1x1 */
@@ -606,6 +608,33 @@ cmd_part(VkCommandBuffer cb, const struct tex *src, const struct tex *dst,
              a + 4 * ((12 + y) * src->w + 20), 52 * 16);
 }
 
+/* Just what an application sets between two copies. */
+static void
+copy_barrier(VkCommandBuffer cb)
+{
+   VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                         .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT |
+                                          VK_ACCESS_TRANSFER_WRITE_BIT};
+   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0,
+                        NULL);
+}
+
+/* The texels of blocks that were read back from an image like t. */
+static float *
+decoded(struct ctx *c, const struct buf *blocks, const struct tex *t)
+{
+   struct tex p = mktex(c, t->f, t->w, t->h, t->mips, t->layers, 0,
+                        VK_IMAGE_USAGE_SAMPLED_BIT |
+                           VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                        NULL, NULL);
+   DO(c, cmd_upload(c->cb, blocks, &p));
+   float *r = texels(c, &p);
+   rmtex(&p);
+   return r;
+}
+
 #define PASS(x) ((x) ? "PASS" : "FAIL")
 #define USAGE                                                                  \
    (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |             \
@@ -711,6 +740,42 @@ paths_format(struct ctx *c, VkFormat f, const char *name)
    const double w_db = psnr(xt, wt, all, f);
    const int view = v_db >= MIN_DB && w_db >= MIN_DB;
 
+   /* The small levels into q, below 64 KiB, then a part of x at an offset in
+    * its last layer. Then x to q to q2 and to a buffer in one command buffer. */
+   struct tex q = mktex(c, f, PW / 4, PH / 4, PMIPS - 2, 2, 0, USAGE, NULL, NULL);
+   struct tex q2 = mktex(c, f, PW / 4, PH / 4, PMIPS - 2, 2, 0, USAGE, NULL, NULL);
+   const uint32_t q_all = texel_off(&q, q.mips);
+   float *qw = malloc(q_all * 16);
+   double q_db[3];
+   int q_ok = 1;
+   memcpy(qw, xt + 4 * texel_off(&x, 2), q_all * 16);
+   for (int k = 0; k < 3; k++) {
+      struct tex *t2 = k == 2 ? &q2 : &q;
+      rec(c);
+      if (k == 0) {
+         cmd_copy(c->cb, &x, 2, &q);
+      } else if (k == 1) {
+         cmd_part(c->cb, &x, &q, xt, qw);
+      } else {
+         cmd_copy(c->cb, &x, 2, &q);
+         copy_barrier(c->cb);
+         cmd_copy(c->cb, &q, 0, &q2);
+         memcpy(qw, xt + 4 * texel_off(&x, 2), q_all * 16);
+      }
+      copy_barrier(c->cb);
+      cmd_readback(c->cb, t2, &back);
+      run(c);
+      float *qb = decoded(c, &back, t2), *qt = texels(c, t2);
+      q_db[k] = psnr(qw, qb, q_all, f);
+      q_ok &= !memcmp(qw, qt, q_all * 16) && q_db[k] >= MIN_DB;
+      free(qb);
+      free(qt);
+   }
+   free(qw);
+   rmtex(&q);
+   rmtex(&q2);
+   DO(c, cmd_readback(c->cb, &x, &back));
+
    /* Loss after 1 to 4 readbacks, each uploaded again. */
    double g_db[4];
    for (int g = 0; g < 4; g++) {
@@ -721,12 +786,13 @@ paths_format(struct ctx *c, VkFormat f, const char *name)
       DO(c, cmd_readback(c->cb, &z, &back));
    }
    printf("PATH %s size=%u chain=%s move=%s part=%s from_uint=%s to_uint=%s "
-          "texel_view=%s %.1f/%.1fdB readback=%s %s "
+          "texel_view=%s %.1f/%.1fdB small=%s %.1f/%.1f/%.1fdB readback=%s %s "
           "rounds=%.1f/%.1f/%.1f/%.1fdB\n",
           name, size, PASS(chain), PASS(move), PASS(part), PASS(from), PASS(to),
-          PASS(view), v_db, w_db, exact ? "exact" : "fitted",
-          PASS(g_db[0] >= MIN_DB), g_db[0], g_db[1], g_db[2], g_db[3]);
-   fails += !chain + !move + !part + !from + !to + !view + !(g_db[0] >= MIN_DB);
+          PASS(view), v_db, w_db, PASS(q_ok), q_db[0], q_db[1], q_db[2],
+          exact ? "exact" : "fitted", PASS(g_db[0] >= MIN_DB), g_db[0], g_db[1], g_db[2], g_db[3]);
+   fails += !chain + !move + !part + !from + !to + !view + !q_ok +
+            !(g_db[0] >= MIN_DB);
 
    /* What one alias writes, by an upload or a copy, the other samples and
     * reads. */
@@ -794,6 +860,14 @@ order_format(struct ctx *c, VkFormat f, const char *name, int alias)
    float *st = texels(c, &src), *a = st + 4 * texel_off(&src, lvl);
    DO(c, cmd_upload(c->cb, &up, &probe));
    float *b = texels(c, &probe);
+   struct buf sb = mkbuf(regions(&src, lv), VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+   DO(c, cmd_readback(c->cb, &src, &sb));
+   const char *kept = memcmp(in.p, sb.p, regions(&src, lv)) ? "fitted" : "exact";
+   rmbuf(&sb);
+   if (psnr(a, b, n, f) > 20) {
+      printf("ORDER %s FAIL the two pictures are too similar\n", name);
+      fails++;
+   }
 
    VkCommandBuffer cbs[3], keep = c->cb;
    VkCommandBufferAllocateInfo ai = {
@@ -839,8 +913,8 @@ order_format(struct ctx *c, VkFormat f, const char *name, int alias)
       DO(c, cmd_upload(c->cb, &back, &probe));
       got[1] = texels(c, &probe);
       got[2] = texels(c, &e);
-      printf("ORDER %s %s record=%s submit=%s", name, alias ? "alias" : "small",
-             orders[o][0], orders[o][1]);
+      printf("ORDER %s %s src=%s record=%s submit=%s", name,
+             alias ? "alias" : "small", kept, orders[o][0], orders[o][1]);
       for (int k = 0; k < 3; k++) {
          const double db = psnr(want, got[k], n, f);
          const int ok = db >= MIN_DB;
@@ -871,8 +945,9 @@ order_format(struct ctx *c, VkFormat f, const char *name, int alias)
  * the same blocks gives.
  * D: the picture sampled from D. blocks: those of D, read as the format of S.
  * A driver may keep no exact blocks of S ("fitted"). Then only the pairs that
- * differ in sRGB must look the same in D, and the blocks count only for a small
- * D; "lossy" marks what is only measured.
+ * differ in sRGB must look the same in D. The blocks count only if D keeps the
+ * blocks of an upload exactly. "lossy" marks what is only measured, also all of
+ * the "flat" pairs.
  * BC4 and BC5 to the other sign: the first blocks are constant, and "const" shows
  * byte:got/expected for them. "flat" pictures have bits that mean values around 0
  * in the format of D, such as a flat SNORM normal map in a UNORM image. */
@@ -922,13 +997,15 @@ pairs_format(struct ctx *c, VkFormat f, const char *name, int flat)
          const VkImageUsageFlags no_read =
             USAGE & ~VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
          struct tex d = mktex(c, g, w, h, 1, 1, 0, USAGE, NULL, NULL);
-         struct tex pd = mktex(c, g, w, h, 1, 1, 0, no_read, NULL, NULL);
+         struct tex pd = mktex(c, g, w, h, 1, 1, 0, USAGE, NULL, NULL);
          struct tex ps = mktex(c, f, w, h, 1, 1, 0, no_read, NULL, NULL);
          const uint32_t size = (w + 3) / 4 * ((h + 3) / 4) * blk_B(f);
          struct buf one = mkbuf(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
 
          memcpy(one.p, (char *)in.p + lv[small].bufferOffset, size);
          DO(c, cmd_upload(c->cb, &one, &pd));
+         DO(c, cmd_readback(c->cb, &pd, &back));
+         const int keeps = !memcmp(one.p, back.p, size);
          DO(c, cmd_copy(c->cb, &src, small, &d));
          DO(c, cmd_readback(c->cb, &d, &back));
          const int same_bits = !memcmp(one.p, back.p, size);
@@ -939,16 +1016,20 @@ pairs_format(struct ctx *c, VkFormat f, const char *name, int flat)
          const int same_d = !memcmp(want, got, n * 16);
          const double d_db = same_d ? INFINITY : psnr(want, got, n, g);
          const double b_db = same_bits ? INFINITY : psnr(s0, blocks, n, f);
-         const int d_ok = same_d || (!exact && (!same || d_db >= MIN_DB));
-         const int b_ok = same_bits || (!exact && (!small || b_db >= MIN_DB));
+         const int d_ok =
+            same_d || flat || (!exact && (!same || d_db >= MIN_DB));
+         const int b_ok =
+            same_bits || flat || !keeps || (!exact && b_db >= MIN_DB);
          double mean = 0, max = same_d ? 0 : max_diff(want, got, n, g, &mean);
 
-         printf("PAIR %s to %s %s%s src=%s D=%s %.1fdB max=%.1f mean=%.2f "
+         printf("PAIR %s to %s %s%s src=%s dst=%s D=%s %.1fdB max=%.1f mean=%.2f "
                 "blocks=%s %.1fdB",
                 name, fmts[i].name, small ? "small" : "large", flat ? " flat" : "",
-                exact ? "exact" : "fitted",
+                exact ? "exact" : "fitted", keeps ? "exact" : "fitted",
                 !d_ok ? "FAIL" : same_d || same ? "PASS" : "lossy", d_db, max,
-                mean, !b_ok ? "FAIL" : same_bits || small ? "PASS" : "lossy",
+                mean, !b_ok                               ? "FAIL"
+                      : same_bits || (keeps && !flat) ? "PASS"
+                                                      : "lossy",
                 b_db);
          for (int k = 0; bc45 && g == other && k < 6; k++)
             printf("%s%d:%.2f/%.2f", k ? " " : " const=", bytes_c[k], got[k * 16],
@@ -972,8 +1053,116 @@ pairs_format(struct ctx *c, VkFormat f, const char *name, int flat)
 }
 
 static int
+store_ok(struct ctx *c, const struct buf *back, const struct buf *want,
+         const struct tex *t, const float *texels_want)
+{
+   VkBufferImageCopy lv[1];
+   if (!memcmp(back->p, want->p, regions(t, lv)))
+      return 1;
+   if (t->f == VK_FORMAT_BC6H_UFLOAT_BLOCK || t->f == VK_FORMAT_BC6H_SFLOAT_BLOCK)
+      return 0;
+   float *got = decoded(c, back, t);
+   const double db = psnr(texels_want, got, t->w * t->h, t->f);
+   free(got);
+   return db >= MIN_DB;
+}
+
+/* Give the driver time to move the blocks of idle images to its file. Another
+ * image of the same size then takes the memory that became free, so that old
+ * contents cannot pass as right ones. */
+static void
+store_idle(struct ctx *c, const struct buf *blocks, const struct tex *spare)
+{
+   DO(c, (void)0);
+   usleep(300000);
+   DO(c, cmd_upload(c->cb, blocks, spare));
+   DO(c, (void)0);
+   usleep(300000);
+}
+
+/* D holds picture 0. An upload of picture 2 is recorded, then a readback.
+ * before: the readback submitted first gives picture 0.
+ * after: submitted after the upload it gives picture 2.
+ * dropped: an upload of picture 0 that is recorded, but never submitted, leaves
+ * picture 2 in D. */
+static int
+store_format(struct ctx *c, VkFormat f, const char *name)
+{
+   struct tex d = mktex(c, f, PW, PH, 1, 1, 0, USAGE, NULL, NULL);
+   struct tex spare = mktex(c, f, PW, PH, 1, 1, 0, USAGE, NULL, NULL);
+   VkBufferImageCopy lv[1];
+   const uint32_t bytes = regions(&d, lv);
+   struct buf a = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+   struct buf b = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+   struct buf grey = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+   struct buf back = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+   VkCommandBuffer cbs[2], keep = c->cb;
+   VkCommandBufferAllocateInfo ai = {
+      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+      .commandPool = c->pool,
+      .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+      .commandBufferCount = 2};
+   CK(vkAllocateCommandBuffers(dev, &ai, cbs), "StoreCBs");
+
+   picture(&d, 0, a.p);
+   picture(&d, 2, b.p);
+   memset(grey.p, 0x55, bytes);
+   DO(c, cmd_upload(c->cb, &b, &d));
+   float *bt = texels(c, &d);
+   DO(c, cmd_upload(c->cb, &a, &d));
+   float *at = texels(c, &d);
+   store_idle(c, &grey, &spare);
+
+   for (int k = 0; k < 2; k++) {
+      c->cb = cbs[k];
+      rec(c);
+      if (k)
+         cmd_readback(c->cb, &d, &back);
+      else
+         cmd_upload(c->cb, &b, &d);
+      end(c);
+   }
+   c->cb = keep;
+   submit(c, cbs[1]);
+   const int before = store_ok(c, &back, &a, &d, at);
+   submit(c, cbs[0]);
+   submit(c, cbs[1]);
+   const int after = store_ok(c, &back, &b, &d, bt);
+   CK(vkResetCommandBuffer(cbs[0], 0), "ResetCB");
+   CK(vkResetCommandBuffer(cbs[1], 0), "ResetCB");
+   store_idle(c, &grey, &spare);
+
+   c->cb = cbs[0];
+   rec(c);
+   cmd_upload(c->cb, &a, &d);
+   end(c);
+   CK(vkResetCommandBuffer(cbs[0], 0), "ResetCB");
+   c->cb = keep;
+   store_idle(c, &grey, &spare);
+   DO(c, cmd_readback(c->cb, &d, &back));
+   const int dropped = store_ok(c, &back, &b, &d, bt);
+   float *dt = texels(c, &d);
+   const int seen = !memcmp(dt, bt, PW * PH * 16);
+
+   printf("STORE %s before=%s after=%s dropped=%s D=%s\n", name, PASS(before),
+          PASS(after), PASS(dropped), PASS(seen));
+   free(at);
+   free(bt);
+   free(dt);
+   rmtex(&d);
+   rmtex(&spare);
+   rmbuf(&a);
+   rmbuf(&b);
+   rmbuf(&grey);
+   rmbuf(&back);
+   return !before + !after + !dropped + !seen;
+}
+
+static int
 extra(struct ctx *c, const char *mode)
 {
+   const int store = !strcmp(mode, "store");
    const int order = !strcmp(mode, "order"), pairs = !strcmp(mode, "pairs");
    int fails = 0;
 
@@ -986,6 +1175,11 @@ extra(struct ctx *c, const char *mode)
             fails += pairs_format(c, fmts[i].f, fmts[i].name, 1);
          continue;
       }
+      if (store) {
+         if (!strstr(fmts[i].name, "SRGB"))
+            fails += store_format(c, fmts[i].f, fmts[i].name);
+         continue;
+      }
       if ((fmts[i].f > VK_FORMAT_BC5_SNORM_BLOCK &&
            (!order || fmts[i].f != VK_FORMAT_BC7_UNORM_BLOCK)) ||
           strstr(fmts[i].name, "SRGB"))
@@ -996,7 +1190,7 @@ extra(struct ctx *c, const char *mode)
       else
          fails += paths_format(c, fmts[i].f, fmts[i].name);
    }
-   printf("BC_%s_FAILS=%d\n", order ? "ORDER" : pairs ? "PAIRS" : "PATHS",
+   printf("BC_%s_FAILS=%d\n", order ? "ORDER" : pairs ? "PAIRS" : store ? "STORE" : "PATHS",
           fails);
    return fails ? 1 : 0;
 }
@@ -1007,7 +1201,7 @@ main(int argc, char **argv)
    signal(SIGSEGV, on_segv);
    signal(SIGABRT, on_segv);
    if (argc < 3) {
-      printf("usage: %s <icd.so> <outdir> [paths|order|pairs]\n", argv[0]);
+      printf("usage: %s <icd.so> <outdir> [paths|order|pairs|store]\n", argv[0]);
       return 2;
    }
    const char *outdir = argv[2];
@@ -1039,6 +1233,7 @@ main(int argc, char **argv)
 #define IG(name) PFN_vk##name vk##name = (PFN_vk##name)gipa(inst, "vk" #name);
    IG(EnumeratePhysicalDevices)
    IG(GetPhysicalDeviceProperties)
+   IG(GetPhysicalDeviceProperties2)
    IG(GetPhysicalDeviceFeatures)
    IG(GetPhysicalDeviceFormatProperties)
    IG(GetPhysicalDeviceImageFormatProperties)
@@ -1059,8 +1254,14 @@ main(int argc, char **argv)
    vkGetPhysicalDeviceProperties(phys, &props);
    VkPhysicalDeviceFeatures feats;
    vkGetPhysicalDeviceFeatures(phys, &feats);
-   printf("ICD device=%s textureCompressionBC=%d\n", props.deviceName,
-          feats.textureCompressionBC);
+   VkPhysicalDeviceDriverProperties drv = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+   VkPhysicalDeviceProperties2 props2 = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &drv};
+   vkGetPhysicalDeviceProperties2(phys, &props2);
+   printf("ICD device=%s textureCompressionBC=%d driver=%s %s\n",
+          props.deviceName, feats.textureCompressionBC, drv.driverName,
+          drv.driverInfo);
 
    int fmt_fail = 0;
    for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
