@@ -149,6 +149,11 @@ ID; `sources.lock` still pins the 26.3 series.
   `WRITE_MASK_0` of our D3D11 test scene passes in 2 of 2 rounds on a Mali-G72 and
   failed in 2 of 2 before, measured with a test driver. Not tested with a depth or
   stencil target.
+- `0054-…`: v10 and later: a command buffer reuses the workgroup memory of
+  dispatches that have ended, after a barrier that waits for them or, above
+  `PANVK_WLS_BUDGET_MB` (default 16, 0 never), after a wait of the driver. Before,
+  every dispatch had its own block, 884 MiB in Ghostwire: Tokyo on a Mali-G615.
+  `PANVK_WLS_REUSE=0` turns it off. Not run on a GPU yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
