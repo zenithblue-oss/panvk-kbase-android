@@ -287,8 +287,11 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0063`, `0066` and `0068` to `0071`. It is built
-and has not run on a device yet. Everything below is about older drivers.
+The second candidate for 27.0.0 is `Mesa 27.0.0-devel (git-34a57998b5)`, sha256 `8288e2e8`, with all patches listed above. It is
+built and has not run on a device yet.
+
+The first candidate was `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, without `0063`, `0066` and `0068` to `0071`. The
+values in the entries of `0059` and `0069` were measured with it on v11. Everything below is about older drivers.
 
 The driver before it was `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a
 device under this name. Against `git-0fd4d9ddda` (sha256 `5c9f2a5d`, `0001` to `0041`) only the code for v6 changes; on v7 and v9
