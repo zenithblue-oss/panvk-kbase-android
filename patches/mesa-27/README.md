@@ -159,6 +159,16 @@ ID; `sources.lock` still pins the 26.3 series.
   blocks in a file from 64 KiB on. `PANVK_BC_BC6H_DECODE=fragment` brings the old path
   back. On all architectures such blocks stay in memory when less than 512 MiB of
   storage is free (`PANVK_BC_RAW_RESERVE`). Not run on a device yet.
+- `0057-…`: a new encoder for `PANVK_BC_BC6H=astc`, which stores unsigned BC6H with 8
+  bits per texel. It can use two partitions: 46.57 dB on average over ten HDR pictures
+  in place of 43.95 (higher is better). The block with the largest error has 22.1 levels
+  of 255 RMS in place of 36.5 (lower is better; 21.3 in place of 16.9 dB). It is in the
+  picture "night" at texel 92, 244, where the old encoder had 22.0; the 36.5 were at
+  140, 248, now 19.7. Not every block is better: 785 of 311296 (0.25 %) lose more than
+  3 dB, 4 of these end below 30 dB, and the lowest block of the picture "sunset" went
+  from 27.8 to 27.6 dB. 9.8 % of the blocks gain more than 3 dB.
+  `PANVK_BC_BC6H_2P=0` allows one partition only. The default does not change. Measured
+  on a PC with Arm's decoder, not run on a device yet.
 - `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default: BC images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
