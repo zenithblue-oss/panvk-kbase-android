@@ -3,16 +3,16 @@ package dev.zenithblue.panvklauncher
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.view.SurfaceView
 import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.net.URI
@@ -77,27 +77,23 @@ internal object EpicPage {
 }
 
 /** The notice over the game and over its loading page. A window of its own, so the game goes on but gets no input meanwhile. */
-internal fun epicPageNotice(a: ComponentActivity) = ComposeView(a).apply {
+internal fun epicPageNotice(ctx: Context, game: SurfaceView) = ComposeView(ctx).apply {
     setContent {
         val page by EpicPage.page.collectAsState()
         val session by SessionFlow.view.collectAsState()
-        val runs = session?.phase == SessionPhase.LOADING || session?.phase == SessionPhase.PLAYING
-        val link = page?.takeIf { runs && it.ask }?.link
-        if (link != null) PanvkTheme(mode = "dark", dynamic = UiPrefs.dynamic(a)) {
-            AlertDialog(
-                onDismissRequest = { EpicPage.notNow() },
-                title = { Text("Epic needs your approval for this game") },
-                text = {
-                    Text(
-                        "Do you want to visit ${EpicPage.host(link)} in your browser? The game wants to open a page there. Read it and decide yourself; " +
-                            "you may have to sign in. The game goes on meanwhile. Then come back to PanPlay.\n\n" +
-                            "You also find the page in the menu of the game, under Session."
-                    )
-                },
-                confirmButton = { TextButton(onClick = { EpicPage.open(a) }) { Text("Open in browser") } },
-                dismissButton = { TextButton(onClick = { EpicPage.notNow() }) { Text("Not now") } },
-                properties = DialogProperties(dismissOnClickOutside = false) // it can appear while the user taps in the game
-            )
+        val loading = session?.phase == SessionPhase.LOADING
+        val link = page?.takeIf { (loading || session?.phase == SessionPhase.PLAYING) && it.ask }?.link
+        if (link != null) PanvkTheme(mode = "dark", dynamic = UiPrefs.dynamic(ctx)) {
+            // Not while the loading page covers the game: it is not in the picture.
+            val picture by produceState<Bitmap?>(null, loading) { if (!loading && !systemBlurs(ctx)) value = glassPicture(game) }
+            CompositionLocalProvider(LocalGlassPicture provides picture) {
+                GameQuestion(
+                    "Epic needs your approval", "The game wants to open this page in your browser. Later you find it in the menu, under Session.",
+                    "Open in browser", { EpicPage.open(ctx) }, "Not now", { EpicPage.notNow() },
+                    MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, strong = EpicPage.host(link),
+                    tapBeside = false // it can appear while the user taps in the game
+                )
+            }
         }
     }
 }
