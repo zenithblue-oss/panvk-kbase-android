@@ -14,7 +14,7 @@
   The in-game menu is a panel beside the game, and game rumble can vibrate the phone.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,
   your setting stays. Switch them on in Settings > Graphics, or for one game in its menu under Edit. Performance reports work without them.
-- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-fd636af89c), was 26.3.0-devel. Its changes are in the part "Driver" below.
+- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-0fd4d9ddda), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - **Tests:** a 3D scene each for Direct3D 8, 9, 10 and 11 that checks 36 to 50 features (ARM64EC only), more D3D12 tests for 12_0, 12_1 and 12_2, and the Bindless Sponza test as a download.
 - **Test folders:** the built-in tests are grouped by DirectX version, with one folder per test. A folder shows all variants of the test
   (x86, x64, ARM64EC) and the last result of each.
@@ -28,7 +28,7 @@
 
 ### PanProbe 1.4.0 (versionCode 22)
 
-- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-fd636af89c), was 26.3.0-devel. Its changes are in the part "Driver" below.
+- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-0fd4d9ddda), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - 49 tests (1.3.2 had 41): new are `upstream_port`, `dx12_fl12_phase0`, `s0_gpu_sparse_gate`, `dx12_fl12_sparse_shadow`,
   `fl12_0_exec`, `fl12_1_exec`, `sparse_alias` and `wait_latency`. A full game loop leaves out `wait_latency`.
 - **Quick run:** all tests with short budgets. The results are marked as quick.
@@ -44,9 +44,16 @@
 
 - **Second stream output stream:** the check `SECOND_SO_STREAM` of the Direct3D 11 test scene fails. The cause is not proven.
 
-### Driver: Mesa PanVK 27.0.0-devel (git-fd636af89c)
+### Driver: Mesa PanVK 27.0.0-devel (git-0fd4d9ddda)
 
-Fixed since git-7ed9327b9b:
+Changed since git-fd636af89c:
+
+- **Mali v11, v12 and v13 with a kernel interface (kbase uAPI) below 1.34:** the driver renews its tiler heap every 2048 render passes.
+  This makes a GPU hang in games with nearly full memory much less likely. The hang was seen in Fallout 4 on a Mali-G615. Its cause is
+  not known. `PANVK_KBASE_HEAP_RENEW_PASSES=0` turns the renewal off.
+- The driver's log shows the renewals, and the state of the tiler heap when the GPU hangs.
+
+Fixed in git-fd636af89c, since git-7ed9327b9b:
 
 - **Old memory interface of the kernel (ION):** 32-bit Direct3D 8 and 9 programs no longer crash at the start on phones where the
   kernel lists this interface but gives no memory through it. Seen on the Galaxy A05 (Mali-G52). Older drivers had this fault too; for
@@ -71,6 +78,13 @@ Fixed in git-b3879d113f:
 - **Mali v7:** Direct3D 12 feature level 12_1 now draws correctly on Mali v7 (tested on a G52): programs that use rasterizer ordered
   views gave wrong pictures with the earlier 27.0.0 test driver.
 
+Tests of git-0fd4d9ddda:
+
+- **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** a test build of the same code ran Fallout 4 for 30 minutes without a hang, with nearly full
+  memory. Before, the game hung in 2 of 2 runs. git-0fd4d9ddda itself has not run on this device yet.
+- **Mali v12 and v13:** the renewal has not run there yet.
+- For all other Mali GPUs the driver works as git-fd636af89c does.
+
 Tests of git-fd636af89c:
 
 - **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** git-fd636af89c itself ran 12 tests of Direct3D 8 to 12, 32-bit and 64-bit, with the same
@@ -81,7 +95,8 @@ Tests of git-fd636af89c:
   too. PanProbe (49 of 49) and PanPlay's tests ran there with a test build that has the same code: the 32-bit Direct3D 9 and 8 cubes
   pass (54.4 and 51.3 fps), and the Direct3D 8 to 11 scenes, 12_0, 12_1 and the vkd3d tests show only known failures.
 
-For Mali v9 to v14 the code is the same as in git-7ed9327b9b, apart from the check of the old memory interface. Tests of git-7ed9327b9b:
+In git-fd636af89c, the code for Mali v9 to v14 is the same as in git-7ed9327b9b, apart from the check of the old memory interface.
+Tests of git-7ed9327b9b:
 
 - **Mali v9 (Mali-G57):** it ran PanPlay's tests and all 49 PanProbe tests; only known failures.
 - **Mali v11 (Mali-G615, Poco X6 Pro):** it ran PanPlay's tests and all 49 PanProbe tests; only known failures.
@@ -101,8 +116,10 @@ Other changes since driver 26.3.1:
 - `VK_KHR_maintenance10` is offered only on Mali v10 and later: with it, DXVK 3.2.1 drew small black blocks in a D3D9 game on a
   Mali-G57 (v9).
 
-### Known issues of driver git-fd636af89c
+### Known issues of driver git-0fd4d9ddda
 
+- **GPU hang without free memory:** on Mali v11 to v13 with a kbase uAPI below 1.34, a game can still hang the GPU when the phone has no
+  memory left at all. `PANVK_KBASE_TILER_IR=0` in the environment of the game avoids it, but heavy geometry gets slower.
 - **BC7 textures load slower:** on Mali v6, v7 and v9 GPUs, and on newer ones without AFRC, driver 27.0.0 stores them in a smaller
   format (ASTC 4x4). They need only about a quarter of the memory (calculated), but the upload takes longer: on a Mali-G57 about 134 ms
   of GPU time for a 2048x2048 texture with mips, instead of 13 ms with 26.3.1. D3D11 and D3D12 games may therefore load longer or stutter
