@@ -95,7 +95,9 @@ Tests of git-0fd4d9ddda:
   passes in 12 of 12 runs. The Direct3D 9 and 11 test scenes fail only in checks that failed before as well.
 - **Mali v10 (Pixel 7):** PanProbe passes 49 of 49. Of the direct 12_1 tests, 87 pass and none fails.
 - **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** a test build of the same code ran Fallout 4 for 30 minutes without a hang, with nearly full
-  memory. Before, the game hung in 2 of 2 runs. git-0fd4d9ddda itself has not run on this device yet.
+  memory. Before, the game hung in 2 of 2 runs. git-0fd4d9ddda itself had only short runs there: Control reached its title
+  screen, the launcher options of Fallout 4 opened five times without a crash, and Ghostwire: Tokyo reached its Direct3D 11 menu (about
+  3 fps, as with 26.3.1). There was no long play session.
 - **Mali v12 and v13:** the renewal has not run there yet.
 
 Tests of git-fd636af89c:
