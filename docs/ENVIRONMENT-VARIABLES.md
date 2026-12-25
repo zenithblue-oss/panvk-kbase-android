@@ -66,6 +66,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_KBASE_GPU_SEMAPHORE_WAITS` | `1` | GPU-side waits for same-queue kbase semaphores |
 | `PANVK_KBASE_HEAP_EAGER_TERM` | `1` | Eagerly terminate retired tiler heaps |
 | `PANVK_KBASE_HEAP_RENEW_INTERVAL` | `128` | Interval between tiler heap renewals |
+| `PANVK_KBASE_HEAP_RENEW_PASSES` | `2048` | Mesa 27, only where `PANVK_KBASE_TILER_IR` is active (default on v11 to v13 below kbase uAPI 1.34): render passes between tiler heap renewals, `0` never renews |
 | `PANVK_KBASE_HEAP_RENEW_WORK` | `65536` | Work threshold triggering tiler heap renewal |
 | `PANVK_KBASE_HEAP_SLOTS` | `4` | Number of live tiler heap descriptor slots (`2..4`) |
 | `PANVK_KBASE_HEAP_TERM_MAX` | `2` | Max retired heaps kept in the termination backlog (`0..16`) |
