@@ -13,6 +13,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -1151,13 +1152,17 @@ object ContainerManager {
         } catch (_: Exception) {}
     }
 
+    /** Reads what the last game and everything that it started print, until the last of them has ended. */
+    @Volatile private var output: Thread? = null
+
     private fun runInternal(
         ctx: Context,
         args: List<String>,
         workingDirectory: File,
         onLine: (String) -> Unit,
         extraEnv: Map<String, String>? = null,
-        secret: SecretArgs = SecretArgs.NONE
+        secret: SecretArgs = SecretArgs.NONE,
+        game: Boolean = false
     ): Int {
         val config = getContainerConfig(ctx)
         val wineDir = config?.first ?: run {
@@ -1190,15 +1195,21 @@ object ContainerManager {
         val info = RunInfo(logFile, System.currentTimeMillis(), command + secret.shown, runEnv)
         if (args.firstOrNull() != "reg") lastRun = info
 
+        // Java closes its own pipe when the started exe ends. Many games come from a small starter that ends at once (Epic's
+        // EOSBootstrapper), and the output of the game itself, with its web links, would be lost: so a game gets a pipe of ours.
+        val pipe = if (game) try { android.os.ParcelFileDescriptor.createPipe() } catch (_: IOException) { null } else null
         val process = secret.start(command, { s ->
             try { logFile.appendText(s + "\n") } catch (_: Exception) {}
             onLine(s)
         }) {
+            pipe?.let { redirectOutput(ProcessBuilder.Redirect.appendTo(File("/proc/self/fd/${it[1].fd}"))) }
             directory(workingDirectory)
             environment().putAll(runEnv)
             if (extraEnv == null || !extraEnv.containsKey("DISPLAY")) environment().remove("DISPLAY")
             redirectErrorStream(true)
-        } ?: return -1
+        }
+        pipe?.get(1)?.close() // only Wine writes: the output ends with its last process
+        if (process == null) { pipe?.get(0)?.close(); return -1 }
 
         val aborted = synchronized(lifecycleLock) {
             if (LaunchGate.cancelled(stopRequested, state == State.STOPPING)) {
@@ -1212,6 +1223,7 @@ object ContainerManager {
         if (aborted) {
             try {
                 process.destroyForcibly()
+                pipe?.get(0)?.close()
             } catch (_: Exception) {}
             val cancelMsg = "Process start aborted: stop requested"
             try { logFile.appendText(cancelMsg + "\n") } catch (_: Exception) {}
@@ -1224,20 +1236,22 @@ object ContainerManager {
         var lastFlush = System.currentTimeMillis()
         fun log(s: String) {
             try {
-                logW?.write(s); logW?.write("\n")
+                logW?.write(s + "\n")
                 val now = System.currentTimeMillis()
                 if (now - lastFlush >= 1000) { logW?.flush(); lastFlush = now }
             } catch (_: Exception) {}
         }
+        fun read(from: InputStream) = from.bufferedReader().forEachLine {
+            val l = secret.clean(EpicPage.take(it))
+            log(l)
+            onLine(l)
+        }
+        if (pipe != null) output = Thread({
+            try { read(android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe[0])) } catch (_: IOException) {}
+            try { logW?.close() } catch (_: Exception) {}
+        }, "wine-output").apply { isDaemon = true; start() }
         return try {
-            process.inputStream.bufferedReader().use { reader ->
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    val l = secret.clean(EpicPage.take(line!!))
-                    log(l)
-                    onLine(l)
-                }
-            }
+            if (pipe == null) read(process.inputStream)
             val exitCode = process.waitFor()
             info.exit = exitCode
             val exitMsg = "exit=$exitCode"
@@ -1255,7 +1269,7 @@ object ContainerManager {
             onLine(errMsg)
             -1
         } finally {
-            try { logW?.close() } catch (_: Exception) {}
+            if (pipe == null) try { logW?.close() } catch (_: Exception) {}
             synchronized(lifecycleLock) {
                 if (currentProcess == process) {
                     currentProcess = null
@@ -1386,7 +1400,7 @@ object ContainerManager {
             audioEnv.set(GameAudio.start(ctx, GameAudio.resolve(ctx, launchOpts.get()?.audio),
                 File(containerDir, ".wine").absolutePath, onLine))
             val secret = if (opts.signIn) EpicApi.startArgs(ctx, File(args.first()), onLine) else SecretArgs.NONE
-            val code = runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env, secret)
+            val code = runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env, secret, game = true)
             // The started exe can exit while the game it spawned keeps running (Fallout4Launcher, start.exe), and a
             // finished game can leave Wine processes behind that hold its memory into the next launch. Wait until
             // wineserver is gone (EXIT's "wineserver -k" ends this wait), then kill whatever is left.
@@ -1400,6 +1414,8 @@ object ContainerManager {
         } finally {
             SessionFlow.closing()
             if (graphics) GameService.stop(ctx) // before IDLE below, so that it never ends the next session's one
+            // Before the logs are collected. Not without a limit: a process that did not die would hold the pipe.
+            if (graphics) output?.join(3000)
             EpicApi.forgetStart(ctx)
             EpicPage.forget()
             if (audioEnv.get() != null) { GameAudio.stop(ctx); audioEnv.remove() }

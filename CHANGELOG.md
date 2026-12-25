@@ -52,6 +52,7 @@
 - Fixed: clicks and keys that did not reach games with raw input or a clipped cursor.
 - Fixed: a game that opens a web page at its start got an empty browser window over it. If the game needs your approval on a page of its store,
   PanPlay now asks before it opens that page in your browser. Other web pages that games open are only noted in the log.
+- Fixed: the session log of a game with a small starter, as many Epic games have, ended with the starter. It now goes on until the game ends.
 - Fixed: a black picture after Android recreated the game screen.
 - Fixed: PanPlay crashed when a game was started within about a second after "Stop game".
 - Fixed: deleting in Android's Files app followed links into Download and the shared storage.
