@@ -244,6 +244,7 @@ object MangoHudSettings {
      */
     class Live(private val conf: File, private val cfg: Cfg) {
         var shown by mutableStateOf(cfg.values["no_display"] != "1"); private set
+        val gpuStats = File(conf.parentFile, GPU_STATS)
         var fpsOnly by mutableStateOf(false); private set // false: the stored settings
 
         fun set(shown: Boolean = this.shown, fpsOnly: Boolean = this.fpsOnly) {
@@ -254,6 +255,9 @@ object MangoHudSettings {
             try { conf.writeText(confText(cfg.copy(values = cfg.values + more + ("no_display" to s(!shown))))) } catch (_: java.io.IOException) {}
         }
     }
+
+    /** Here PanVK writes the GPU load, for MangoHud and for the overlay of the app. */
+    private const val GPU_STATS = "gpu_stats"
 
     /** Null: the session runs without MangoHud. It can only be loaded at the start. */
     @Volatile var live: Live? = null
@@ -274,12 +278,13 @@ object MangoHudSettings {
                 .put("enable_environment", JSONObject().put("MANGOHUD", "1"))
                 .put("disable_environment", JSONObject().put("DISABLE_MANGOHUD", "1"))).toString(2))
             startBatteryMirror(c, File(dir, "power_supply"))
+            File(dir, GPU_STATS).delete() // of the last session: this driver may not write one
             live = Live(conf, cfg)
             mapOf(
                 "MANGOHUD" to "1",
                 "MANGOHUD_POWER_SUPPLY" to File(dir, "power_supply").absolutePath,
                 // PanVK writes GPU load % (from its GPU timestamps) and VRAM used here; MangoHud reads it.
-                "PANVK_GPU_STATS" to File(dir, "gpu_stats").absolutePath,
+                "PANVK_GPU_STATS" to File(dir, GPU_STATS).absolutePath,
                 "MANGOHUD_CONFIGFILE" to conf.absolutePath,
                 "VK_ADD_IMPLICIT_LAYER_PATH" to layerDir.absolutePath,
                 "VK_LOADER_LAYERS_DISABLE" to STOCK_LAYER
