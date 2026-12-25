@@ -148,20 +148,22 @@ ID; `sources.lock` still pins the 26.3 series.
   misses the small storage path (`panvk-mem-bc-refused`). Nothing else changes.
 - `0043-…`: a copy between BC images with the same storage format also writes the
   original blocks of the destination. Before, a readback could give older blocks
-  when command buffers were submitted in another order than recorded; found by
-  reading, not yet shown on a device. `PANVK_BC_RAW_STALE` is gone.
+  when command buffers were submitted in another order than recorded; sampled pictures
+  were right. `bcn-order-test` fails with `git-0fd4d9ddda` on a Mali-G615 (v11), 48 / 6 /
+  8 / 0 by default and 22 in the store pass. A test driver with `0043`, `0044` and `0052`
+  has 0 failures in 12 runs, with the same result on v9. `PANVK_BC_RAW_STALE` is gone.
 - `0044-…`: v6, v7 and v9 keep no original blocks beside the ETC2/EAC copy of a BC1
   to BC5 image from 64 KiB on, half the memory (calculated). Only for formats the GPU
   cannot sample, and not for vkd3d-proton, whose placed textures would get fitted
   blocks. A readback is no longer bit exact there. `PANVK_BC_RAW=plane` brings the
-  old behaviour back. Not run on a device yet.
+  old behaviour back. In the test of `0043` too.
 - `0046-…`: new option `PANVK_BC_ALIAS=small`, off by default: BC1 to BC5 images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) may take the small
   storage path. With `0059` it also covers BC6H, and BC7 on v11 and later without AFRC.
   Not run on a device yet.
 - `0052-…`: the original blocks of BC6H and BC7 images that lie in the raw store
   survive an upload that is recorded, but submitted later or never. Before, a readback
-  could return random blocks then; found by reading, not yet shown on a device.
+  could return random blocks then. In the test of `0043` too.
 - `0053-…`: v6: a draw with write mask 0 keeps the memory writes of a fragment
   shader with forced early tests. Early kill and no enabled blend descriptor lose
   them together, so the unused descriptor is now enabled, in mode OFF. The check
@@ -315,10 +317,11 @@ run them too.
 ## Known problems
 
 - v6, v7 and v9: a command buffer with `SIMULTANEOUS_USE` that has jobs and is submitted
-  again while it still runs loses the device; shown on v9. DXVK and vkd3d-proton never do
-  that.
+  again while it still runs loses the device; shown on v9, v6 and v7 have the same code. The
+  same test passes on v11. DXVK and vkd3d-proton never do that.
 - A copy between a BC4 or BC5 texture and one of the opposite sign (UNORM and SNORM), both
-  typed, can give wrong texels.
+  typed, can give wrong texels. `PANVK_BC_RAW=plane` or `store` avoids it, both bit exact
+  on v11.
 - BC6H data with a sign (`BC6H_SF16`) in a texture that Direct3D created as
   `BC6H_TYPELESS` is decoded as unsigned.
 - A view of the opposite sign on an emulated BC4 or BC5 image reads the texels with the

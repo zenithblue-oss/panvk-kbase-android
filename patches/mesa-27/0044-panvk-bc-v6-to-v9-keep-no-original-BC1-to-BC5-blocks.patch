@@ -26,7 +26,11 @@ program, plane keeps them in every program.
 Also repaired: an unknown or empty PANVK_BC_RAW acted as "store" for BC1 to BC5,
 although the log said "using the default". It is the default now.
 
-Tested GPU: none yet. Compiled as a syntax check of the changed files.
+Tested GPU: Mali-G615 (v11) and Mali-G57 (v9), with a test driver that has the BC patches
+of this series: bcn-order-test has 0 failures in 12 runs on v11, and the same result on v9.
+With git-0fd4d9ddda it fails on v11 (48 / 6 / 8 / 0 by default, 22 in the store pass). The
+fault was only in readbacks and copies, sampled pictures were right.
+Compiled as a syntax check of the changed files.
 
 Generated-by: LLM
 ---

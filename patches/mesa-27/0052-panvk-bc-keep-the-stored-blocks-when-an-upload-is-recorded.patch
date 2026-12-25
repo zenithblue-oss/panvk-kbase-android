@@ -16,7 +16,11 @@ in the file. PANVK_BC_RAW_PIN does not count these reads, so it works as before.
 
 Found by reading. The test is "bc_decode <icd> <dir> store".
 
-Tested GPU: none yet. Compiled as a syntax check of the changed file.
+Tested GPU: Mali-G615 (v11) and Mali-G57 (v9), with a test driver that has the BC patches
+of this series: bcn-order-test has 0 failures in 12 runs on v11, and the same result on v9.
+With git-0fd4d9ddda it fails on v11 (48 / 6 / 8 / 0 by default, 22 in the store pass). The
+fault was only in readbacks and copies, sampled pictures were right.
+Compiled as a syntax check of the changed file.
 
 Generated-by: LLM
 ---
