@@ -134,6 +134,7 @@ class XServerActivity : ComponentActivity() {
             }
         }, FrameLayout.LayoutParams(0, 0))
         root.addView(sessionPages(this, ::closeMenu) { pad.requestFocus() }, FrameLayout.LayoutParams(-1, -1))
+        root.addView(epicPageNotice(this), FrameLayout.LayoutParams(0, 0)) // a dialog window, like the menu
         setContentView(root)
         xView = view
         touchpad = pad

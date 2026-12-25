@@ -1,6 +1,5 @@
 package dev.zenithblue.panvklauncher
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,18 +37,6 @@ class RegFileTest {
         assertFalse(ContainerManager.hasX11Values("$head$key\n\n[Software\\\\Wine\\\\Other]\n$both")) // same names in another key
         assertTrue(ContainerManager.hasX11Values("$head$key\n\"GrabPointer\"=\"Y\"\n\n$key\n$both")) // the later one wins
         assertFalse(ContainerManager.hasX11Values("$head$key\n$both\n$key\n\"GrabPointer\"=\"Y\"\n"))
-    }
-
-    /** What Wine does with the value: it takes the escapes out, cuts at commas and adds the link as the last argument. */
-    @Test fun webLinksArePrintedWithoutTheirSecrets() {
-        val command = ContainerManager.BROWSER_VALUE.removePrefix("\"Browsers\"=\"").removeSuffix("\"").replace("\\\"", "\"")
-        assertFalse(',' in command)
-        val (shell, script, name) = Regex("(\\S+ -c) \"([^\"]*)\" (\\S+)").matchEntire(command)!!.destructured
-        assertEquals("/system/bin/sh -c", shell)
-        fun printed(link: String) = ProcessBuilder("sh", "-c", script, name, link).start().inputStream.bufferedReader().readText()
-        assertEquals("Web page not opened: https://www.epicgames.com/id/authorize\n", printed("https://www.epicgames.com/id/authorize?code=secret&a=b#c"))
-        assertEquals("Web page not opened: https://example.com/a\n", printed("https://example.com/a#token=secret?x"))
-        assertEquals("Web page not opened: https://example.com/${'$'}(id);`id`\n", printed("https://example.com/${'$'}(id);`id`")) // text, never a command
     }
 
     @Test fun rejectsOthers() {

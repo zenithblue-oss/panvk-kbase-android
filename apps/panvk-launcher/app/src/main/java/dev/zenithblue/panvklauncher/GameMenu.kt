@@ -321,6 +321,9 @@ private fun SessionPage(game: Shortcut?) {
             if (version != "none") InfoRow(ComponentChoice.title(type), versionLabel(version))
         }
     }
+    if (EpicPage.page.collectAsState().value != null) Box(Modifier.focusOutline(RoundedCornerShape(24.dp))) {
+        FolderCard("Epic needs your approval for this game", listOf("Opens Epic's page in your browser. The game goes on meanwhile."), Icons.Rounded.Info) { EpicPage.open(ctx) }
+    }
     Box(Modifier.focusOutline(RoundedCornerShape(24.dp))) {
         FolderCard("Session logs", listOf("Of the runs before." + if (PerfRecorder.gamingMode(ctx)) "" else " The logs of this one come when the game ends."), Icons.Rounded.History) { SessionLogsActivity.open(ctx) }
     }

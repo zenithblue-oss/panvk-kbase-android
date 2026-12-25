@@ -1233,7 +1233,7 @@ object ContainerManager {
             process.inputStream.bufferedReader().use { reader ->
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
-                    val l = secret.clean(line!!)
+                    val l = secret.clean(EpicPage.take(line!!))
                     log(l)
                     onLine(l)
                 }
@@ -1401,6 +1401,7 @@ object ContainerManager {
             SessionFlow.closing()
             if (graphics) GameService.stop(ctx) // before IDLE below, so that it never ends the next session's one
             EpicApi.forgetStart(ctx)
+            EpicPage.forget()
             if (audioEnv.get() != null) { GameAudio.stop(ctx); audioEnv.remove() }
             if (session != null) DisplayServer.close(session)
             synchronized(lifecycleLock) {
@@ -1754,10 +1755,11 @@ object ContainerManager {
     private val X11_VALUES = listOf("\"GrabPointer\"=\"N\"", "\"UseEGL\"=\"Y\"")
 
     // Wine's winebrowser.exe gets every web link that a program opens. It runs the first of "Browsers" that starts, else its own Internet
-    // Explorer: an empty window over the game with only the link, because mshtml is off ([defaultDllOverrides]). This one prints the
-    // address into the log, without the part after ? or # that can hold sign-in codes. No comma: it separates browsers.
+    // Explorer: an empty window over the game with only the link, because mshtml is off ([defaultDllOverrides]). This one gives the link
+    // to [EpicPage.take] through the output of Wine; stderr, because Wine closes stdout of some programs. "-" replaces a link that is
+    // too long or has a character that no link has: a space, a line break, a backslash. No comma here: it separates browsers.
     private const val BROWSER_KEY = """[Software\\Wine\\WineBrowser]"""
-    internal const val BROWSER_VALUE = """"Browsers"="/system/bin/sh -c \"echo Web page not opened: ${'$'}{1%%[?#]*}\" sh""""
+    internal const val BROWSER_VALUE = """"Browsers"="/system/bin/sh -c \"case ${'$'}1 in *[!!-~]*|*\\\\*) set -- -;; esac; [ ${'$'}{#1} -gt ${EpicPage.MAX} ] && set -- -; echo \\\"${EpicPage.MARK}${'$'}1\\\" >&2\" sh""""
 
     /** True if this user.reg text has our winex11 values. The last line of a value counts, as when Wine loads the file. */
     fun hasX11Values(userReg: String) = hasValues(userReg, X11_KEY, X11_VALUES)
