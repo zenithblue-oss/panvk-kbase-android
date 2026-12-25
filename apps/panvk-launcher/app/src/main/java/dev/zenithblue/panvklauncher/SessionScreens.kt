@@ -194,7 +194,7 @@ private fun sessionArt(cover: ImageBitmap): SessionArt? {
     val h = (w * all.height / all.width).coerceIn(1, 2 * w)
     val px = IntArray(w * h)
     Bitmap.createScaledBitmap(all, w, h, true).getPixels(px, 0, w, 0, 0, w, h)
-    repeat(3) { boxBlur(px, w, h, 3) }
+    repeat(3) { boxBlur(px, w, h, 2) }
     return SessionArt(cover, Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).asImageBitmap(), artDim(px))
 }
 
