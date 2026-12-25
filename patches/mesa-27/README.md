@@ -159,7 +159,7 @@ ID; `sources.lock` still pins the 26.3 series.
   old behaviour back. In the test of `0043` too.
 - `0046-…`: new option `PANVK_BC_ALIAS=small`, off by default: BC1 to BC5 images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) may take the small
-  storage path. With `0059` it also covers BC6H, and BC7 on v11 and later without AFRC.
+  storage path. With `0059` it also covers BC6H.
   Not run on a device yet.
 - `0052-…`: the original blocks of BC6H and BC7 images that lie in the raw store
   survive an upload that is recorded, but submitted later or never. Before, a readback
@@ -253,6 +253,11 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0070-…`: BC6H unsigned with `exact` on v10 to v14 could show infinite texels in the
   fragment decode; the brightest values are now limited to the largest finite ones. Found
   on v11 (G615, `bc_alias`), Tested GPU: none yet.
+- `0071-…`: `PANVK_BC_ALIAS=keep` and `small` leave BC7 exact on every arch. Before, a placed
+  BC7 texture became ASTC on v11 and later without AFRC (or with `PANVK_BC_AFRC=0`), where
+  the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
+  there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
+  device yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -282,7 +287,7 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0063`, `0066` and `0068` to `0070`. It is built
+The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0063`, `0066` and `0068` to `0071`. It is built
 and has not run on a device yet. Everything below is about older drivers.
 
 The driver before it was `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a
