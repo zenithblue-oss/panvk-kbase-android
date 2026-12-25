@@ -127,8 +127,8 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 |---|---|---|
 | `PANVK_BC_MODE` | `lowmem` | `lowmem` (ETC2/EAC transcode, v10+) or `exact` |
 | `PANVK_BC_AFRC` | `16` / `24` / `32` | AFRC bitrate target for BC8 / BC12 / other formats (`0` = exact decode) |
-| `PANVK_BC_ALIAS` | `exact` | Mesa 27: BC images with `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures). `exact`: original blocks and a decoded picture. `keep`: original blocks and the ETC2/EAC/ASTC copy, also for BC6H; BC7 only on v11 and later without AFRC. `small`: BC1 to BC5 from `PANVK_BC_RAW_MIN` on keep only the copy, so a readback is not bit exact; BC6H and BC7 as with `keep`; no effect with `PANVK_BC_RAW=store` or `plane` |
-| `PANVK_BC_BC6H` | `exact` | `astc`: unsigned BC6H as ASTC HDR, 8 bits per texel, lossy. `astc_sf`: signed too, negative values become 0. `exact`: never. Mesa 27: also on v6, v7 and v9; unset, a table per architecture decides, where every line is off |
+| `PANVK_BC_ALIAS` | v10 to v14: `keep`; v6 to v9: `exact` | Mesa 27, default per arch since `0069`, before it `exact`: BC images with `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures). `exact`: original blocks and a decoded picture. `keep`: original blocks and the ETC2/EAC/ASTC copy, also for BC6H; BC7 only on v11 and later without AFRC. `small`: BC1 to BC5 from `PANVK_BC_RAW_MIN` on keep only the copy, so a readback is not bit exact; BC6H and BC7 as with `keep`; no effect with `PANVK_BC_RAW=store` or `plane` |
+| `PANVK_BC_BC6H` | v11: `astc` for images from `PANVK_BC_RAW_MIN` on; others: `exact` | `astc`: unsigned BC6H as ASTC HDR, 8 bits per texel, lossy. `astc_sf`: signed too, negative values become 0. `exact`: never. Mesa 27: also on v6, v7 and v9, and the default of v11 since `0069` |
 | `PANVK_BC_BC6H_2P` | `1` | Mesa 27: two partitions in the encoder of `PANVK_BC_BC6H=astc`, `0` allows one only |
 | `PANVK_BC_BC6H_DECODE` | `block` | `block` or `fragment`. Mesa 27, v6, v7 and v9: `fragment` brings back the old path with 72 bits per texel, also against `PANVK_BC_BC6H`. `PANVK_DEBUG=bc_wide` implies it |
 | `PANVK_BC_BC7_DECODE` | `fast` | `fast` or `granite` |
@@ -137,7 +137,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_BC_LM_OPTS` | `0x3020000` | Lowmem BC encoder options bitmask |
 | `PANVK_BC_LM_WG` | `8x8` | Lowmem BC compute workgroup size (`WxH`) |
 | `PANVK_BC_PREWARM` | `1` | Prewarm BC transcoder pipelines |
-| `PANVK_BC_RAW` | v10 and later: `lazy`; v6 to v9: see text | Where an emulated BC image keeps its original blocks for copies out of it. `lazy`: BC1 to BC5 images from `PANVK_BC_RAW_MIN` on keep none, so a copy to a buffer or to another format builds new blocks and is not bit exact. `store`: in a spill file, exact. `plane`: in the image memory, exact, about twice the memory for these textures. Unset on v6 to v9: like `lazy` since Mesa 27 `0044`, except for vkd3d-proton, where BC1 to BC5 keep them in the image memory; older drivers keep them for all programs. Unset or `lazy`, all archs: BC7 images stored as ASTC keep none either. An unknown or empty value acts as `store` |
+| `PANVK_BC_RAW` | v10 and later: `lazy`; v6 to v9: see text | Where an emulated BC image keeps its original blocks for copies out of it. `lazy`: BC1 to BC5 images from `PANVK_BC_RAW_MIN` on keep none, so a copy to a buffer or to another format builds new blocks and is not bit exact. `store`: in a spill file, exact. `plane`: in the image memory, exact, about twice the memory for these textures. Unset on v6 to v9: like `lazy` since Mesa 27 `0044`, except for vkd3d-proton, where BC1 to BC5 keep them in the image memory; older drivers keep them for all programs. Unset or `lazy`, all archs: BC7 images stored as ASTC keep none either. An unknown or empty value acts like unset since `0044`, as `store` before |
 | `PANVK_BC_RAW_DIR` | unset | Directory of the spill file. If it is unset or not usable: `$TMPDIR`, the app's cache folder, `/data/local/tmp`, `/tmp`. Without any of them the blocks stay in memory |
 | `PANVK_BC_RAW_FLIP` | `0` | Raw BC flip debug option |
 | `PANVK_BC_RAW_MIN` | `65536` | Size of the original blocks (bytes) from which they leave the image memory, for the spill file or, with `lazy`, for good. Smaller images keep them there. No effect with `plane` |
@@ -156,6 +156,18 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_TESS_SETUP_STEP` | `1` | Tessellation setup step fusion |
 | `PANVK_TESS_VS_REGION_MB` | `8` | Tessellation VS region size (MiB; `32` = old) |
 | `PANVK_TESS_WINDING_INLINE` | `1` | Inline tessellation winding calculation |
+
+### Ways back
+
+Mesa 27 has defaults per arch. A value that is set always wins over them, in both directions. Try these when a game shows wrong textures, stalls or uses too much memory:
+
+| Set | Effect |
+|---|---|
+| `PANVK_BC_ALIAS=exact` | Placed BC textures (Direct3D 12) with the exact picture, more memory. `keep`: the small copy |
+| `PANVK_BC_BC6H=exact` | BC6H never as ASTC HDR: unsigned images with 32 in place of 8 bits per texel, better picture and faster uploads. `astc`: unsigned BC6H always as ASTC HDR |
+| `PANVK_BC_BC6H_DECODE=fragment` | The older decode of BC6H, on v6, v7 and v9 with 72 bits per texel. `block`: the compute decode |
+| `PANVK_WLS_BUDGET_MB=0` | v10 and later: no added waits between dispatches, more memory. 1 to 4096: the limit in MiB |
+| `PANVK_WLS_CACHE_MB=0` | v10 and later: no idle workgroup memory kept for the device. 1 to 4096: the limit in MiB |
 
 ## Command pools, logging, WSI and generic Mesa/Vulkan
 

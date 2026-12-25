@@ -194,8 +194,8 @@ ID; `sources.lock` still pins the 26.3 series.
   `PANVK_BC_BC6H_2P=0` allows one partition only. The default does not change. Measured
   on a PC with Arm's decoder, not run on a device yet.
 - `0058-…`: a table with one line per architecture says where unsigned BC6H is stored
-  as ASTC HDR by default, 8 in place of 32 bits per texel, lossy. **Every line is off**,
-  so nothing changes. `PANVK_BC_BC6H=astc` switches it on for a test, `exact` keeps it
+  as ASTC HDR by default, 8 in place of 32 bits per texel, lossy. Every line is off
+  there; `0069` switches v11 on. `PANVK_BC_BC6H=astc` switches it on for a test, `exact` keeps it
   off for one game. Placed images can use it with `PANVK_BC_ALIAS=keep`, 16 in place of
   40 bits per texel. Signed data in a typeless BC6H texture is decoded as unsigned,
   before and after. Not run on a device yet.
@@ -231,6 +231,13 @@ ID; `sources.lock` still pins the 26.3 series.
   of 12 (v10 and later) or 36 (v6 to v9), BC5 16 in place of 24 or 40. A view of the other
   sign stays wrong as before. No change by default, with `small`, for images without the
   alias flag and with `PANVK_BC_SIGN_VIEWS=1`. Not run on a device yet.
+- `0069-…`: **draft**, the defaults per arch in one table. v11 stores unsigned BC6H from 64
+  KiB on as ASTC HDR: 8 in place of 32 bits per texel, 46.07 dB, and an upload of 2048x2048
+  with 12 levels takes 14.43 ms of GPU time in place of 2.63. The first upload can wait up to
+  about 0.6 s once, while the encoder compiles. Planned, not final: `PANVK_BC_ALIAS=keep` on
+  v10 to v14. A value that the user sets always wins, `exact` too, see "Ways back" in
+  `docs/ENVIRONMENT-VARIABLES.md`. Measured on v11 with `git-006626ac4a` and the options set
+  by hand; this patch has not run on a device yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -260,7 +267,7 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0066` and `0068`. It is built
+The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0066`, `0068` and `0069`. It is built
 and has not run on a device yet. Everything below is about older drivers.
 
 The driver before it was `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a
@@ -334,6 +341,10 @@ run them too.
   sign of the image. DXVK creates typeless textures so that this can happen; no game is
   known to do it. `PANVK_BC_SIGN_VIEWS=1` (`0066`) is meant to repair it, except for
   sparse and 3D images; it has not run on a device yet.
+- With `PANVK_BC_ALIAS=keep`, the planned default of v10 to v14 (`0069`): after a write
+  through a UINT image on the same memory, a copy of a placed BC1 to BC5 texture shows the old
+  picture, with the new blocks. Seen on v11 with `git-006626ac4a`. `PANVK_BC_ALIAS=exact`
+  avoids it.
 
 ## Other directories
 
