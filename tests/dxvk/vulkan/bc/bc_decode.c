@@ -550,8 +550,11 @@ picture(const struct tex *im, int kind, uint32_t *w)
          int rgb[16][3], ch[4][16];
          for (int t = 0; t < 16; t++)
             for (int k = 0; k < 4; k++) {
-               ch[k][t] = pic(kind, ((bx * 4 + t % 4) << l) + layer * 1000,
+               ch[k][t] = pic(kind == 4 ? 3 : kind,
+                              ((bx * 4 + t % 4) << l) + layer * 1000,
                               (by * 4 + t / 4) << l, k);
+               if (kind == 4) /* within 6 steps of the middle */
+                  ch[k][t] = 128 + (ch[k][t] - 128) * 6 / 100;
                if (k < 3)
                   rgb[t][k] = ch[k][t];
             }
@@ -870,35 +873,38 @@ order_format(struct ctx *c, VkFormat f, const char *name, int alias)
  * A driver may keep no exact blocks of S ("fitted"). Then only the pairs that
  * differ in sRGB must look the same in D, and the blocks count only for a small
  * D; "lossy" marks what is only measured.
- * half: got/expected for a block that is 0.5 everywhere in BC4 and BC5. */
+ * BC4 and BC5 to the other sign: the first blocks are constant, and "const" shows
+ * byte:got/expected for them. "flat" pictures have bits that mean values around 0
+ * in the format of D, such as a flat SNORM normal map in a UNORM image. */
 static int
-pairs_format(struct ctx *c, VkFormat f, const char *name)
+pairs_format(struct ctx *c, VkFormat f, const char *name, int flat)
 {
+   static const uint8_t unorm_bytes[] = {252, 253, 254, 255, 127, 128};
+   static const uint8_t snorm_bytes[] = {124, 125, 126, 127, 0, 1};
+   const int bc45 = f >= VK_FORMAT_BC4_UNORM_BLOCK && f <= VK_FORMAT_BC5_SNORM_BLOCK;
+   const int unorm = f == VK_FORMAT_BC4_UNORM_BLOCK || f == VK_FORMAT_BC5_UNORM_BLOCK;
+   const uint8_t *bytes_c = unorm ? unorm_bytes : snorm_bytes;
+   /* Odd numbers are UNORM: BC4 139, 140, BC5 141, 142. */
+   const VkFormat other = unorm ? f + 1 : f - 1;
    struct tex src = mktex(c, f, PW, PH, 2, 1, 0, USAGE, NULL, NULL);
    VkBufferImageCopy lv[2];
    const uint32_t bytes = regions(&src, lv);
    struct buf in = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
    struct buf back = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                      VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-   const int one_channel = blk_B(f) == 8;
    int fails = 0;
 
-   picture(&src, 0, in.p);
-   if (f >= VK_FORMAT_BC4_UNORM_BLOCK && f <= VK_FORMAT_BC5_SNORM_BLOCK) {
-      const uint32_t v = f == VK_FORMAT_BC4_UNORM_BLOCK ||
-                               f == VK_FORMAT_BC5_UNORM_BLOCK
-                            ? 0x8080
-                            : 0x4040;
-      for (int l = 0; l < 2; l++) {
-         uint32_t *b = (uint32_t *)((char *)in.p + lv[l].bufferOffset);
-         b[0] = v;
-         b[1] = 0;
-         if (!one_channel) {
-            b[2] = v;
-            b[3] = 0;
+   struct tex enc = src;
+   if (flat)
+      enc.f = other;
+   picture(&enc, flat ? 4 : 0, in.p);
+   for (int k = 0; bc45 && k < 6; k++)
+      for (int l = 0; l < 2; l++)
+         for (uint32_t ch = 0; ch < blk_B(f) / 8; ch++) {
+            uint8_t *b = (uint8_t *)in.p + lv[l].bufferOffset + k * blk_B(f) + ch * 8;
+            memset(b, 0, 8);
+            b[0] = b[1] = bytes_c[k];
          }
-      }
-   }
    DO(c, cmd_upload(c->cb, &in, &src));
    DO(c, cmd_readback(c->cb, &src, &back));
    const int exact = !memcmp(in.p, back.p, bytes);
@@ -906,7 +912,7 @@ pairs_format(struct ctx *c, VkFormat f, const char *name)
 
    for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
       const VkFormat g = fmts[i].f;
-      if (g == f || blk_B(g) != blk_B(f))
+      if (g == f || blk_B(g) != blk_B(f) || (flat && g != other))
          continue;
       const int same = (f < VK_FORMAT_BC4_UNORM_BLOCK ||
                         f > VK_FORMAT_BC6H_SFLOAT_BLOCK) &&
@@ -937,13 +943,17 @@ pairs_format(struct ctx *c, VkFormat f, const char *name)
          const int b_ok = same_bits || (!exact && (!small || b_db >= MIN_DB));
          double mean = 0, max = same_d ? 0 : max_diff(want, got, n, g, &mean);
 
-         printf("PAIR %s to %s %s src=%s D=%s %.1fdB max=%.1f mean=%.2f "
-                "blocks=%s %.1fdB half=%.3f/%.3f\n",
-                name, fmts[i].name, small ? "small" : "large",
+         printf("PAIR %s to %s %s%s src=%s D=%s %.1fdB max=%.1f mean=%.2f "
+                "blocks=%s %.1fdB",
+                name, fmts[i].name, small ? "small" : "large", flat ? " flat" : "",
                 exact ? "exact" : "fitted",
                 !d_ok ? "FAIL" : same_d || same ? "PASS" : "lossy", d_db, max,
                 mean, !b_ok ? "FAIL" : same_bits || small ? "PASS" : "lossy",
-                b_db, got[0], want[0]);
+                b_db);
+         for (int k = 0; bc45 && g == other && k < 6; k++)
+            printf("%s%d:%.2f/%.2f", k ? " " : " const=", bytes_c[k], got[k * 16],
+                   want[k * 16]);
+         printf("\n");
          fails += !d_ok + !b_ok;
          free(want);
          free(got);
@@ -970,10 +980,15 @@ extra(struct ctx *c, const char *mode)
    c->out = mkbuf(PW * PH * 16 * 3, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
    for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
       if (pairs) {
-         fails += pairs_format(c, fmts[i].f, fmts[i].name);
+         fails += pairs_format(c, fmts[i].f, fmts[i].name, 0);
+         if (fmts[i].f >= VK_FORMAT_BC4_UNORM_BLOCK &&
+             fmts[i].f <= VK_FORMAT_BC5_SNORM_BLOCK)
+            fails += pairs_format(c, fmts[i].f, fmts[i].name, 1);
          continue;
       }
-      if (fmts[i].f > VK_FORMAT_BC5_SNORM_BLOCK || strstr(fmts[i].name, "SRGB"))
+      if ((fmts[i].f > VK_FORMAT_BC5_SNORM_BLOCK &&
+           (!order || fmts[i].f != VK_FORMAT_BC7_UNORM_BLOCK)) ||
+          strstr(fmts[i].name, "SRGB"))
          continue;
       if (order)
          fails += order_format(c, fmts[i].f, fmts[i].name, 0) +
