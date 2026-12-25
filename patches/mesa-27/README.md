@@ -169,6 +169,10 @@ ID; `sources.lock` still pins the 26.3 series.
   from 27.8 to 27.6 dB. 9.8 % of the blocks gain more than 3 dB.
   `PANVK_BC_BC6H_2P=0` allows one partition only. The default does not change. Measured
   on a PC with Arm's decoder, not run on a device yet.
+- `0058-…`: a table with one line per architecture says where unsigned BC6H is stored
+  as ASTC HDR by default, 8 in place of 32 bits per texel, lossy. **Every line is off**,
+  so nothing changes. `PANVK_BC_BC6H=astc` switches it on for a test, `exact` keeps it
+  off for one game. Not run on a device yet.
 - `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default: BC images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not

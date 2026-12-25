@@ -1,0 +1,149 @@
+Subject: [PATCH] panvk/bc: a table per arch for BC6H as ASTC by default, all off
+
+Unsigned BC6H can be stored as ASTC 4x4 HDR, 8 bits per texel like on a PC, but only with
+PANVK_BC_BC6H=astc. This adds the table panvk_bc6h_astc_default[] in panvk_image.c with one
+line per architecture, v6 to v14. EVERY LINE IS OFF, so the default does not change. A line
+is switched on only after a GPU of that architecture has shown right pictures from ASTC HDR
+and its upload time is known. It is lossy (see 0057): 46.57 dB in place of 63.56.
+
+Bits per texel in memory, calculated, for an architecture that is switched on:
+
+  format, images                                    before     after
+  unsigned, from 64 KiB of blocks on:
+    v6 to v14, originals in the raw store           32         8
+    v6 to v14, no originals (no TRANSFER_SRC)       32         8
+  unsigned, below 64 KiB:
+    v6 to v14, originals beside the picture         40         40
+    v6 to v14, no originals (no TRANSFER_SRC)       32         32
+  signed, v6 to v14, from 64 KiB / below            64 / 72    64 / 72
+
+The raw store is a file with 8 bits per texel. The originals are in memory while they are
+uploaded or read, and also when the storage is almost full: 16 bits per texel then.
+
+The default stays exact for signed BC6H, for images below 64 KiB of blocks
+(PANVK_BC_RAW_MIN), for images that may get a view of another format (MUTABLE_FORMAT, so
+also a signed view), for sparse, placed (ALIAS), 3D, linear, external and host copy images,
+with PANVK_BC_RAW=plane, and on a GPU that does not report ASTC HDR. That bit is read at
+run time, and the log says so once.
+
+  PANVK_BC_BC6H=exact   never ASTC, also where the table says so. Works per game.
+  PANVK_BC_BC6H=astc    ASTC on every arch with that bit, also below 64 KiB. As before.
+  PANVK_BC_BC6H=astc_sf signed too, negative values become 0. As before.
+
+Copies and readbacks of an image that is stored as ASTC, by reading the code:
+
+  buffer to image             picture fitted, originals exact
+  image to buffer             exact, from the originals
+  BC6H image to BC6H image    originals exact; picture encoded from them, not a second
+                              time from the ASTC blocks
+  to or from an image with
+  128-bit texels              exact blocks; the picture of a BC6H target is fitted
+  blit from it, sampling      from the ASTC picture, so fitted
+
+An image without TRANSFER_SRC keeps no originals and cannot be the source of a copy.
+
+Tested GPU: none yet. Compiled as a syntax check. With every line off and no option set,
+no image changes.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index 95712dad41a..32099c6632d 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -969,13 +969,8 @@ static VkResult panvk_bc_raw_create(struct panvk_device *dev,
+                                     VkImageLayout initial_layout);
+ static void panvk_bc_raw_destroy(struct panvk_image *image);
+ static void panvk_bc_raw_rebind(struct panvk_image *image);
++static bool panvk_bc_raw_store_wanted(const struct panvk_image *image);
+ 
+-/* csf-v11/202: BC6H UF16 lowmem shadows can be ASTC 4x4 HDR when the GPU
+- * samples that natively. PANVK_BC_BC6H=exact (default) | astc: the ASTC
+- * shadow is 4x smaller but filters at half rate (64 bpp decode, 2x the
+- * sampling cost of B10G11R11) and is lossier, so it is opt-in. */
+-/* PANVK_BC_BC6H=exact (default) | astc (UF16 -> ASTC 4x4 HDR) | astc_sf
+- * (UF16 and SF16 -> ASTC 4x4 HDR, SF16 negatives become 0, csf-v11/208). */
+ /* csf-v11/210: PANVK_BC_BC6H_DECODE=block (default) decodes the exact BC6H
+  * shadow with one compute invocation per 4x4 block, written straight into
+  * a U-interleaved shadow; fragment keeps the per-texel fragment decode of
+@@ -999,22 +994,55 @@ panvk_bc_bc6h_block_decode(void)
+    return p_atomic_read(&on);
+ }
+ 
++/* Architectures that store unsigned BC6H as ASTC 4x4 HDR by default. Switch
++ * one on only after a GPU of it has shown right pictures from ASTC HDR and
++ * its upload time is known. */
++static const bool panvk_bc6h_astc_default[] = {
++   [6] = false,
++   [7] = false,
++   [9] = false,
++   [10] = false,
++   [11] = false,
++   [12] = false,
++   [13] = false,
++   [14] = false,
++};
++
++/* csf-v11/202: the shadow of a BC6H image is ASTC 4x4 HDR (8 bits per texel,
++ * lossy) and not the exact decode (32 or 64). PANVK_BC_BC6H=exact: never.
++ * astc: unsigned BC6H of every size. astc_sf: signed too, negative values
++ * become 0 (csf-v11/208). Unset: the table above, for unsigned images whose
++ * blocks go to the raw store by their size, and not for alias images. */
+ static bool
+ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
+-                     VkFormat format)
++                     const struct panvk_image *image)
+ {
+-   static int on = -1;
++   enum { UNREAD, EXACT, ASTC, ASTC_SF, DEFAULT };
++   static int cached = UNREAD;
+ 
+-   if (p_atomic_read(&on) < 0) {
++   if (p_atomic_read(&cached) == UNREAD) {
+       const char *mode = os_get_option("PANVK_BC_BC6H");
+ 
+       if (mode && strcmp(mode, "astc") && strcmp(mode, "astc_sf") &&
+           strcmp(mode, "exact"))
+          mesa_logw("panvk: unknown PANVK_BC_BC6H=%s, using exact", mode);
+-      p_atomic_set(&on, !mode ? 0 : !strcmp(mode, "astc_sf") ? 2
+-                                    : !strcmp(mode, "astc") ? 1 : 0);
++      p_atomic_set(&cached, !mode                      ? DEFAULT
++                            : !strcmp(mode, "astc_sf") ? ASTC_SF
++                            : !strcmp(mode, "astc")    ? ASTC
++                                                       : EXACT);
+    }
+-   if (p_atomic_read(&on) < (format == VK_FORMAT_BC6H_SFLOAT_BLOCK ? 2 : 1))
++
++   const int mode = p_atomic_read(&cached);
++   const unsigned arch = pan_arch(phys_dev->kmod.dev->props.gpu_id);
++
++   if (mode == EXACT || (image->vk.format == VK_FORMAT_BC6H_SFLOAT_BLOCK &&
++                         mode != ASTC_SF))
++      return false;
++   if (mode == DEFAULT &&
++       (arch >= ARRAY_SIZE(panvk_bc6h_astc_default) ||
++        !panvk_bc6h_astc_default[arch] ||
++        (image->vk.create_flags & VK_IMAGE_CREATE_ALIAS_BIT) ||
++        !panvk_bc_raw_store_wanted(image)))
+       return false;
+ 
+    const struct pan_format fmt =
+@@ -1023,8 +1051,7 @@ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
+                   pan_query_compressed_formats(&phys_dev->kmod.dev->props)))
+       return true;
+ 
+-   mesa_logw_once("panvk: this GPU does not report ASTC HDR, PANVK_BC_BC6H "
+-                  "has no effect");
++   mesa_logw_once("panvk: this GPU does not report ASTC HDR, BC6H stays exact");
+    return false;
+ }
+ 
+@@ -1256,7 +1283,7 @@ panvk_image_init(struct panvk_image *image,
+       if ((image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
+            image->vk.format == VK_FORMAT_BC6H_SFLOAT_BLOCK) &&
+           !(image->vk.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
+-          panvk_bc_lowmem_astc(phys_dev, image->vk.format)) {
++          panvk_bc_lowmem_astc(phys_dev, image)) {
+          /* csf-v11/202: BC6H UF16 -> ASTC 4x4 HDR (8 bpp). MUTABLE images
+           * stay exact: an SFLOAT view of the UF16 data would sample the
+           * ASTC shadow as signed. */
