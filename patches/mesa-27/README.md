@@ -212,6 +212,14 @@ ID; `sources.lock` still pins the 26.3 series.
   workgroup memory. Before, a small dispatch or the driver's kernel for an indirect
   dispatch set it back, so an indirect dispatch ran one group per core at once. No
   option. Not run on a GPU yet.
+- `0063-…`: v6, v7 and v9: a barrier or a semaphore wait from fragment work to vertex work
+  is honoured when a shader in front of the rasterizer uses images or writes memory, or an
+  earlier fragment job can have written memory that is not read as an image. Before, the
+  vertex work of a pass could run beside the fragment job of the pass before and read old
+  data. The fault is shown on a Mali-G57 (v9) with `git-0fd4d9ddda`: 21 of 30 cases of
+  `jmsync_exec` are wrong, none with `PANVK_OVERLAP=0`. By the code v6 and v7 have it too.
+  26.3.1 has the same fault on v9. `PANVK_OVERLAP_WAIT=0` brings the old behaviour back, for
+  comparison only. Tested GPU: none yet for the repair.
 - `0064-…`: v10 and later: one cache of the device holds idle blocks of workgroup
   memory above 64 KiB, at most `PANVK_WLS_CACHE_MB` (default 32, 0 keeps nothing).
   Before, every command pool kept its own, 792 MiB in the menu of Ghostwire: Tokyo
@@ -244,8 +252,8 @@ patches still say "Tested GPU: none yet", because a change there would change th
 name of the driver.
 
 There is no `0013`: it was a draft that `0011` made unnecessary. `0045` is a
-memory log on the branch `driver-memory` and not reviewed yet. `0047` to `0051`, `0060`,
-`0061` and `0063` are not used here. `0065` was taken out: it cleared the stored BC blocks
+memory log on the branch `driver-memory` and not reviewed yet. `0047` to `0051`, `0060`
+and `0061` are not used here. `0065` was taken out: it cleared the stored BC blocks
 of a new image, but `kbase_kmod.c` clears every buffer without
 `PAN_KMOD_BO_FLAG_NO_ZERO` already. It is needed only if that store ever gets this flag.
 
@@ -267,7 +275,7 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0066`, `0068` and `0069`. It is built
+The candidate for 27.0.0 is `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, with all patches listed above but `0063`, `0066`, `0068` and `0069`. It is built
 and has not run on a device yet. Everything below is about older drivers.
 
 The driver before it was `Mesa 27.0.0-devel (git-c2bb995fb9)`, sha256 `301e88f9`, with `0001` to `0041` and `0053`. It has not run on a

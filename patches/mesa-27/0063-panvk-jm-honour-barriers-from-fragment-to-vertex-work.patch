@@ -1,0 +1,481 @@
+Subject: [PATCH] panvk/jm: honour barriers from fragment to vertex work
+
+The vertex/tiler chain of a pass runs beside the fragment job of the pass
+before (PANVK_OVERLAP, on by default): it waits only for the previous chain and
+for the last fragment job of its tiler heap half, and the halves alternate.
+vkCmdPipelineBarrier2 only closed the open batch and dropped the stages, so a
+barrier from fragment work to vertex input, the vertex, tessellation and
+geometry stages, indirect draws, conditional rendering or transform feedback
+had no effect. A vertex shader could sample the old contents of a texture that
+the pass before draws, or a draw could use old arguments, indices or vertices
+that a fragment shader writes. Mesa waits for every earlier batch.
+
+A semaphore wait had the same hole after the first batch of the submit, for
+example behind a pass that only clears.
+
+Keep whether a barrier or a semaphore wait orders vertex/tiler after fragment
+work, also past the end of a command buffer, and let the next chain wait for all
+earlier work if
+
+ - a shader in front of the rasterizer uses images (texel buffers do not count,
+   they read linear memory), or the chain writes memory of the application
+   (stores, transform feedback), or
+ - an earlier fragment job since the last such wait can have written memory
+   that more than an image access reads: stores in the shader, or a linear
+   attachment.
+
+All other passes keep the overlap: other attachments are only read as images, and
+D3D11 and D3D9 name all shader stages after nearly every pass. Access masks are
+not used. The flags are only read at submit, so a command buffer can be in
+flight more than once.
+
+PANVK_OVERLAP=0 turns the overlap off as before. PANVK_OVERLAP_WAIT=0 brings
+the old behaviour back, for comparison only. v6, v7 and v9; CSF does not have
+this path.
+
+Tested GPU: none with this patch. Without it, Mali-G57 MC2 (v9) shows old data
+in 21 of 30 cases of jmsync_exec, and in none with PANVK_OVERLAP=0. v6 and v7
+use the same code path.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -31,6 +31,24 @@
+ 
+ #include "genxml/gen_macros.h"
+ 
++/* The vertex/tiler chain of a pass runs beside the fragment job of the pass
++ * before (PANVK_OVERLAP), unless a barrier orders the two and there can be
++ * something to wait for. All of this may be true too often, never too rarely.
++ */
++struct panvk_overlap_flags {
++   /* A barrier since the last batch orders vertex/tiler work after fragment
++    * work. */
++   bool barrier;
++   /* A shader in front of the rasterizer uses images, which can hold the
++    * attachments of an earlier pass, or the chain writes memory of the app,
++    * which earlier fragment shaders can read. Reads of buffers, also of texel
++    * buffers, are left to frag_writes. */
++   bool vtc;
++   /* The fragment work writes memory that more than an image access can read:
++    * a store in the shader, or a linear attachment. */
++   bool frag_writes;
++};
++
+ struct panvk_batch {
+    struct list_head node;
+    struct util_dynarray jobs;
+@@ -45,6 +63,7 @@ struct panvk_batch {
+     * of earlier batches count into (occlusion, pipeline statistics): it
+     * never takes the PANVK_OVERLAP path (jm-v7 023). */
+    bool after_frag;
++   struct panvk_overlap_flags overlap;
+    struct util_dynarray event_ops;
+    struct pan_jc vtc_jc;
+    struct pan_jc frag_jc;
+@@ -134,6 +153,9 @@ struct panvk_cmd_buffer {
+       struct panvk_push_constant_state push_constants;
+       uint64_t descriptor_buffers[MAX_SETS];
+       bool uses_poly_heap;
++      /* For the batches to come. vtc and frag_writes grow over a whole render
++       * pass, as a draw can close a batch at any point. */
++      struct panvk_overlap_flags overlap;
+ #if PAN_ARCH <= 9
+       struct {
+          bool enabled;
+diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
+--- a/src/panfrost/vulkan/jm/panvk_queue.h
++++ b/src/panfrost/vulkan/jm/panvk_queue.h
+@@ -40,6 +40,11 @@ struct panvk_gpu_queue {
+    /* v67b: last fragment atom per tiler heap half, last vtc atom */
+    uint64_t half_frag_atom[2];
+    uint64_t last_vtc_atom;
++   /* Since the last vertex/tiler/compute chain that waited for all earlier
++    * work: there was a panvk_overlap_flags::barrier or a semaphore wait,
++    * ::frag_writes. */
++   bool frag_barrier;
++   bool frag_writes;
+    /* PANVK_GPU_STATS: kbase_kmod_jm_busy_ns() at the last report. */
+    uint64_t stats_busy_ns;
+ #if PAN_ARCH == 9
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -39,6 +39,7 @@
+ #include "poly/geometry.h"
+ #include "vk_descriptor_update_template.h"
+ #include "vk_format.h"
++#include "vk_synchronization.h"
+ 
+ /* ---- PANVK_TRACE gate: debug fprintf(stderr) only when PANVK_TRACE=1 ---- */
+ #include <stdio.h>
+@@ -191,6 +192,8 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+                            0, &ptr, false);
+          }
+ 
++         batch->overlap = cmdbuf->state.overlap;
++         cmdbuf->state.overlap.barrier = false;
+          list_addtail(&batch->node, &cmdbuf->batches);
+       }
+       cmdbuf->cur_batch = NULL;
+@@ -204,6 +207,8 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+    struct panvk_physical_device *phys_dev =
+       to_panvk_physical_device(dev->vk.physical);
+ 
++   batch->overlap = cmdbuf->state.overlap;
++   cmdbuf->state.overlap.barrier = false;
+    list_addtail(&batch->node, &cmdbuf->batches);
+ 
+    if (batch->tlsinfo.tls.size) {
+@@ -704,6 +709,27 @@ jm_barrier_can_use_inline_job(const struct panvk_batch *batch,
+    return (info->memoryBarrierCount + info->bufferMemoryBarrierCount) > 0;
+ }
+ 
++/* Does the barrier order vertex/tiler work after fragment work? Compute and
++ * transfer count as sources too: a copy or clear can be a draw, and they can
++ * pass on the order of an earlier barrier.
++ */
++static bool
++jm_barrier_orders_vtc(VkPipelineStageFlags2 src, VkPipelineStageFlags2 dst)
++{
++   const VkPipelineStageFlags2 front =
++      vk_expand_pipeline_stage_flags2(
++         VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
++         VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT) |
++      VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
++      VK_PIPELINE_STAGE_2_TRANSFORM_FEEDBACK_BIT_EXT |
++      VK_PIPELINE_STAGE_2_CONDITIONAL_RENDERING_BIT_EXT;
++   const VkPipelineStageFlags2 no_frag =
++      front | VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
++
++   return (vk_expand_src_stage_flags2(src) & ~no_frag) &&
++          (vk_expand_dst_stage_flags2(dst) & front);
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+                                     const VkDependencyInfo *pDependencyInfo)
+@@ -729,6 +755,23 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+       panvk_per_arch(cmd_open_batch)(cmdbuf);
+    }
+ 
++   /* After the close: this is for the batches to come. */
++   bool *orders_vtc = &cmdbuf->state.overlap.barrier;
++   for (uint32_t i = 0; i < pDependencyInfo->memoryBarrierCount; i++) {
++      const VkMemoryBarrier2 *b = &pDependencyInfo->pMemoryBarriers[i];
++      *orders_vtc |= jm_barrier_orders_vtc(b->srcStageMask, b->dstStageMask);
++   }
++   for (uint32_t i = 0; i < pDependencyInfo->bufferMemoryBarrierCount; i++) {
++      const VkBufferMemoryBarrier2 *b =
++         &pDependencyInfo->pBufferMemoryBarriers[i];
++      *orders_vtc |= jm_barrier_orders_vtc(b->srcStageMask, b->dstStageMask);
++   }
++   for (uint32_t i = 0; i < pDependencyInfo->imageMemoryBarrierCount; i++) {
++      const VkImageMemoryBarrier2 *b =
++         &pDependencyInfo->pImageMemoryBarriers[i];
++      *orders_vtc |= jm_barrier_orders_vtc(b->srcStageMask, b->dstStageMask);
++   }
++
+    /* BC emulation: an image leaving VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT
+     * has zero blocks, whose decoded texels are not zero (BC1 decodes them
+     * to opaque black). Decode them as CSF does. The internal barriers it
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -13,6 +13,7 @@
+  */
+ 
+ #include "../../lib/pan_trace_gate.h"
++#include "drm-uapi/drm_fourcc.h"
+ #include "genxml/gen_macros.h"
+ 
+ #include "panvk_buffer.h"
+@@ -64,6 +65,23 @@ v61a_no_smc(void)
+    return v;
+ }
+ 
++/* See struct panvk_overlap_flags. Bound but unused stages do no harm. */
++static void
++jm_note_draw(struct panvk_cmd_buffer *cmdbuf)
++{
++   const struct panvk_cmd_graphics_state *gfx = &cmdbuf->state.gfx;
++   const struct panvk_shader *front[] = {gfx->vs.shader, gfx->tcs.shader,
++                                         gfx->tes.shader, gfx->gs.shader};
++
++   for (unsigned i = 0; i < ARRAY_SIZE(front); i++) {
++      if (front[i])
++         cmdbuf->state.overlap.vtc |=
++            front[i]->uses_images || front[i]->writes_memory;
++   }
++   if (gfx->fs.shader)
++      cmdbuf->state.overlap.frag_writes |= gfx->fs.shader->writes_memory;
++}
++
+ /* Without attachments the render area can be the maximum framebuffer
+  * (vkd3d-proton), so the fragment job is cut to the draws. */
+ static void
+@@ -3304,6 +3322,7 @@ unview_layer_count(const struct panvk_cmd_buffer *cmdbuf,
+ static void
+ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+ {
++   jm_note_draw(cmdbuf);
+ #if PAN_ARCH < 9
+    if (!draw->tess_phase)
+       panvk_v7_select_alt_shaders(cmdbuf);
+@@ -3424,6 +3443,7 @@ static void
+ panvk_cmd_draw_indirect(struct panvk_cmd_buffer *cmdbuf,
+                         struct panvk_draw_data *draw)
+ {
++   jm_note_draw(cmdbuf);
+ #if PAN_ARCH < 9
+    if (!draw->tess_phase)
+       panvk_v7_select_alt_shaders(cmdbuf);
+@@ -4452,6 +4472,7 @@ panvk_per_arch(CmdBeginTransformFeedbackEXT)(
+    xfb_counters(cmdbuf, firstCounterBuffer, counterBufferCount,
+                 pCounterBuffers, pCounterBufferOffsets, true);
+    cmdbuf->state.gfx.xfb.active = true;
++   cmdbuf->state.overlap.vtc = true;
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -7338,6 +7359,8 @@ v9_attachmentless_samples(struct panvk_cmd_buffer *cmdbuf)
+ static void
+ v9_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+ {
++   jm_note_draw(cmdbuf);
++
+    /* Item 8 on v9 JM, as panvk_cmd_draw() on CSF: a pass-through GS
+     * (pt_skip) is skipped and the VS draws on the hardware, unless a
+     * pipeline statistics query needs the GS counters. */
+@@ -7633,6 +7656,7 @@ panvk_per_arch(CmdBeginTransformFeedbackEXT)(
+ 
+    cmdbuf->state.gfx.xfb.offsets = offsets.gpu;
+    cmdbuf->state.gfx.xfb.active = true;
++   cmdbuf->state.overlap.vtc = true;
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -7858,6 +7882,16 @@ panvk_per_arch(CmdEndConditionalRenderingEXT)(VkCommandBuffer commandBuffer)
+    cmdbuf->state.cond_render.enabled = false;
+ }
+ 
++/* A buffer on the same memory can read a linear attachment. */
++static bool
++is_linear_attachment(VkImageView view)
++{
++   VK_FROM_HANDLE(vk_image_view, iview, view);
++
++   return iview && (iview->image->tiling == VK_IMAGE_TILING_LINEAR ||
++                    iview->image->drm_format_mod == DRM_FORMAT_MOD_LINEAR);
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
+                                   const VkRenderingInfo *pRenderingInfo)
+@@ -7878,6 +7912,24 @@ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
+       if (cmdbuf->cur_batch)
+          panvk_per_arch(cmd_close_batch)(cmdbuf);
+ 
++      cmdbuf->state.overlap.vtc = false;
++      cmdbuf->state.overlap.frag_writes = false;
++      for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount; i++) {
++         const VkRenderingAttachmentInfo *att =
++            &pRenderingInfo->pColorAttachments[i];
++         cmdbuf->state.overlap.frag_writes |=
++            is_linear_attachment(att->imageView) ||
++            is_linear_attachment(att->resolveImageView);
++      }
++      if (pRenderingInfo->pDepthAttachment) {
++         cmdbuf->state.overlap.frag_writes |= is_linear_attachment(
++            pRenderingInfo->pDepthAttachment->imageView);
++      }
++      if (pRenderingInfo->pStencilAttachment) {
++         cmdbuf->state.overlap.frag_writes |= is_linear_attachment(
++            pRenderingInfo->pStencilAttachment->imageView);
++      }
++
+       panvk_per_arch(cmd_init_render_state)(cmdbuf, pRenderingInfo);
+       cmdbuf->state.gfx.render.fb.needs_load = !resuming;
+    }
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -162,6 +162,22 @@ panvk_reset_issued_batch(struct panvk_cmd_buffer *cmdbuf,
+    batch->issued = false;
+ }
+ 
++/* Is there something in earlier fragment jobs that the vertex/tiler chain of
++ * this batch has to wait for? PANVK_OVERLAP_WAIT=0: never (A/B only, wrong). */
++static bool
++batch_needs_frag_wait(const struct panvk_gpu_queue *queue,
++                      const struct panvk_batch *batch)
++{
++   static int8_t wait_cached = -1;
++   if (unlikely(wait_cached < 0)) {
++      p_atomic_set(&wait_cached,
++                   debug_get_bool_option("PANVK_OVERLAP_WAIT", true) ? 1 : 0);
++   }
++
++   return p_atomic_read(&wait_cached) && queue->frag_barrier &&
++          (queue->frag_writes || batch->overlap.vtc);
++}
++
+ static uint64_t
+ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                          struct panvk_cmd_buffer *cmdbuf,
+@@ -174,6 +190,21 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+    uint64_t vtc_atom = 0, frag_atom = 0;
+    (void)0;
+ 
++   queue->frag_barrier |= batch->overlap.barrier;
++
++   /* Without overlap the chain waits for everything before it. */
++   const bool v67_ov = panvk_overlap_enabled() && batch->frag_jc.first_job &&
++                       !queue->in_dep && queue->warmed_up &&
++                       queue->frag_warmed_up && /* v67b */
++                       !batch_has_timestamps(batch) &&
++                       !batch_needs_frag_wait(queue, batch);
++   if (batch->vtc_jc.first_job && !v67_ov) {
++      queue->frag_barrier = false;
++      queue->frag_writes = false;
++   }
++   if (batch->frag_jc.first_job)
++      queue->frag_writes |= batch->overlap.frag_writes;
++
+    /* Reset the batch if it's already been issued */
+    if (batch->issued)
+       panvk_reset_issued_batch(cmdbuf, batch, true);
+@@ -194,8 +225,6 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+       uint32_t vtc_core_req = (BASE_JD_REQ_CS | BASE_JD_REQ_T | BASE_JD_REQ_V);
+       if (batch->timestamps)
+          vtc_core_req |= BASE_JD_REQ_PERMON;
+-      const bool v67_ov = panvk_overlap_enabled() &&
+-                          !queue->in_dep && !batch_has_timestamps(batch);
+       const uint64_t dep0 =
+          v67_ov ? queue->half_frag_atom[batch->heap_half & 1]
+                 : (queue->last_any_atom ? queue->last_any_atom
+@@ -250,9 +279,6 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+          vtc_atom = 0; /* already waited for */
+          queue->warmed_up = true;
+       } else {
+-         const bool v67_ov = panvk_overlap_enabled() && batch->frag_jc.first_job &&
+-                             !queue->in_dep && queue->frag_warmed_up && /* v67b */
+-                             !batch_has_timestamps(batch);
+          const uint64_t dep0 =
+              v67_ov ? queue->half_frag_atom[batch->heap_half & 1] : /* v67b */
+              (queue->last_any_atom ? queue->last_any_atom : queue->last_frag_atom);
+@@ -514,6 +540,9 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+       for (unsigned a = 1; a < n_in; a++)
+          kbase_kmod_wait_atom(dev->kmod.dev, in_atoms[a], -1);
+       queue->in_dep = n_in ? in_atoms[0] : 0;
++      /* A semaphore wait orders like a barrier, also for later batches: only
++       * the first one takes in_dep. Without an atom the work has ended. */
++      queue->frag_barrier |= n_in > 0;
+ 
+       (void)0;
+ 
+@@ -599,6 +628,10 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+          panvk_apply_event_ops(batch, last_atom ? last_atom
+                                                 : queue->last_submitted_atom);
+       }
++
++      /* Barriers after the last batch. Only read here: the command buffer can
++       * be in flight more than once. */
++      queue->frag_barrier |= cmdbuf->state.overlap.barrier;
+    }
+ 
+ 
+diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -696,6 +696,12 @@ struct panvk_shader {
+    struct panvk_gpu_prerast_shader gpu_prerast;
+ #endif
+ 
++#if PAN_ARCH <= 9
++   /* As the application wrote it, for struct panvk_overlap_flags. */
++   bool uses_images; /* textures and images, not texel buffers */
++   bool writes_memory;
++#endif
++
+ #if PAN_ARCH == 9
+    /* The shader writes gl_Layer. Without it a layered draw only renders
+     * layer 0, so v9 JM does not replicate the draw. */
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -5701,6 +5701,39 @@ panvk_force_varying_layout(nir_shader *pt, struct pan_varying_layout *layout,
+ }
+ #endif
+ 
++#if PAN_ARCH <= 9
++/* On the shader before any lowering: later, accesses of the driver itself look
++ * the same. */
++static void
++panvk_gather_memory_use(nir_shader *nir, struct panvk_shader *shader)
++{
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type == nir_instr_type_tex) {
++               shader->uses_images |= nir_instr_as_tex(instr)->sampler_dim !=
++                                      GLSL_SAMPLER_DIM_BUF;
++            }
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++
++            const nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++            shader->uses_images |=
++               nir_intrinsic_has_image_dim(intr) &&
++               nir_intrinsic_image_dim(intr) != GLSL_SAMPLER_DIM_BUF;
++            shader->writes_memory |= nir_intrinsic_writes_external_memory(intr);
++            if (intr->intrinsic == nir_intrinsic_copy_deref ||
++                intr->intrinsic == nir_intrinsic_memcpy_deref) {
++               shader->writes_memory |=
++                  nir_deref_mode_may_be(nir_src_as_deref(intr->src[0]),
++                                        nir_var_mem_ssbo | nir_var_mem_global);
++            }
++         }
++      }
++   }
++}
++#endif
++
+ static VkResult
+ panvk_compile_shader(struct panvk_device *dev,
+                      struct vk_shader_compile_info *info,
+@@ -5726,6 +5759,10 @@ panvk_compile_shader(struct panvk_device *dev,
+    if (shader == NULL)
+       return panvk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
++#if PAN_ARCH <= 9
++   panvk_gather_memory_use(info->nir, shader);
++#endif
++
+ #if PAN_ARCH >= 9
+    shader->gpu_prerast.io.abi_version = PANVK_GPU_PRERAST_ABI_VERSION;
+ 
+@@ -7315,6 +7352,10 @@ panvk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
+    if (shader->gpu_prerast.io.abi_version != PANVK_GPU_PRERAST_ABI_VERSION)
+       blob->overrun = true;
+ #endif
++#if PAN_ARCH <= 9
++   shader->uses_images = blob_read_uint8(blob);
++   shader->writes_memory = blob_read_uint8(blob);
++#endif
+ #if PAN_ARCH == 9
+    shader->writes_layer = blob_read_uint8(blob);
+ #endif
+@@ -7474,6 +7515,10 @@ panvk_shader_serialize(struct vk_device *vk_dev,
+ #if PAN_ARCH >= 9
+    blob_write_bytes(blob, &shader->gpu_prerast, sizeof(shader->gpu_prerast));
+ #endif
++#if PAN_ARCH <= 9
++   blob_write_uint8(blob, shader->uses_images);
++   blob_write_uint8(blob, shader->writes_memory);
++#endif
+ #if PAN_ARCH == 9
+    blob_write_uint8(blob, shader->writes_layer);
+ #endif

@@ -85,6 +85,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | Parameter | Default | Values / Purpose |
 |---|---|---|
 | `PANVK_OVERLAP` | `1` | Overlap vertex/tiler work across consecutive passes |
+| `PANVK_OVERLAP_WAIT` | `1` | Mesa 27: vertex/tiler work waits for earlier fragment work where a barrier or a semaphore wait asks for it. `0`: the old behaviour, which can read old data, for comparison only |
 | `PANVK_JM_DRAW_AREA` | `1` | Limit the fragment job of a pass without attachments to the scissor boxes of its draws (`0` = whole render area) |
 | `PANVK_NO_SMC` | `0` | Disable `shader_modifies_coverage` (`1`, debug A/B) |
 | `PANVK_SKIP_FS` | `0` | Skip fragment shading (debug A/B) |
