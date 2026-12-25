@@ -8,6 +8,8 @@
  *    PSNR after x/(1+x) tone mapping (8-bit scale), log2 RMSE, and the
  *    worst relative error.
  * 3. Host time per block.
+ *
+ * Build with -fsingle-precision-constant: float literals as in GLSL.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +22,30 @@ int astc_ref_init(void);
 int astc_ref_decode(const uint8_t *blk, uint16_t *rgba16, int *err_block, int *cem);
 
 #include "c_subset.h"
+typedef float vec3 __attribute__((vector_size(16)));
+typedef float vec2 __attribute__((vector_size(8)));
+#define V3(a, b, c) ((vec3){a, b, c})
+#define V2(a, b) ((vec2){a, b})
+#define abs(x) fabsf(x)
+static float
+dot(vec3 a, vec3 b)
+{
+   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+static uint
+bitfieldReverse(uint x)
+{
+   uint r = 0;
+   for (int i = 0; i < 32; i++)
+      r |= (x >> i & 1) << (31 - i);
+   return r;
+}
+/* The endpoints and the form of the block that the encoder keeps. */
+static vec3 dbg_e[4];
+static int g_form;
+#define ASTC_DBG_SAVE dbg_e[0] = g_e0[0]; dbg_e[1] = g_e0[1]; dbg_e[2] = g_e1[0]; dbg_e[3] = g_e1[1];
+#define ASTC_DBG_LOAD g_e0[0] = dbg_e[0]; g_e0[1] = dbg_e[1]; g_e1[0] = dbg_e[2]; g_e1[1] = dbg_e[3];
+#define ASTC_DBG_FORM g_form = form;
 #include "panvk_bc_astc_enc.h"
 
 uint16_t _mesa_float_to_half_rtz_slow(float val);
@@ -186,6 +212,47 @@ report(const char *name, const struct stats *s)
           sqrt(s->se_log / s->n), s->max_rel);
 }
 
+/* n bits of the block at bit pos. */
+static uint
+get_bits(const uint8_t *b, int pos, int n)
+{
+   uint v = 0;
+   for (int i = 0; i < n; i++)
+      v |= (uint)(b[(pos + i) >> 3] >> ((pos + i) & 7) & 1) << i;
+   return v;
+}
+
+/* Feed the encoder: texels, and region and index of each texel in bc6. */
+static void
+encode(const uint8_t bc6[16], const uint16_t h[48])
+{
+   const uint mode = get_bits(bc6, 0, 5), shape = get_bits(bc6, 77, 5);
+   const bool one = mode == 3 || mode == 7 || mode == 11 || mode == 15;
+   int pos = one ? 65 : 82;
+
+   astc_begin(one ? -1 : (int)shape);
+   for (int p = 0; p < 16; p++) {
+      const int k = (one ? 4 : 3) - (p == 0 || (!one && p == anchor_indices[0][shape]));
+      const int i = get_bits(bc6, pos, k);
+      const int w = (i * (one ? 136 : 292) + 16) >> 5;
+
+      pos += k;
+      astc_texel(p, one ? 0 : partition_table1[shape] >> (2 * p) & 1,
+                 V3(h[3 * p], h[3 * p + 1], h[3 * p + 2]), w / 64.0f);
+   }
+   astc_finish(true);
+}
+
+/* LNS value of the ASTC specification to fp16. */
+static int
+astc_lns_to_h(int c)
+{
+   int m = c & 2047;
+   int t = m < 512 ? 3 * m : m < 1536 ? 4 * m - 512 : 5 * m - 2048;
+   int r = ((c >> 11) << 10) | (t >> 3);
+   return min(r, 0x7bff);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -220,13 +287,14 @@ main(int argc, char **argv)
 
          float ref[16 * 4];
          decompress_rgb_float_block(4, 4, bc6, ref, 16 * sizeof(float), false);
+         uint16_t h[48];
          for (int p = 0; p < 16; p++)
             for (int c = 0; c < 3; c++)
-               g_h[3 * p + c] = _mesa_float_to_half(ref[4 * p + c]);
+               h[3 * p + c] = _mesa_float_to_half(ref[4 * p + c]);
 
          struct timespec t0, t1;
          clock_gettime(CLOCK_MONOTONIC, &t0);
-         astc_encode_block();
+         encode(bc6, h);
          clock_gettime(CLOCK_MONOTONIC, &t1);
          t_enc += (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
          blocks++;
@@ -234,9 +302,13 @@ main(int argc, char **argv)
          /* What the encoder thinks it emitted. */
          uint16_t mine[48];
          for (int p = 0; p < 16; p++) {
-            int w = ASTC_WT[g_wi[p]];
+            const bool two = g_form == 1 || g_form == 2;
+            const int j = two ? g_mask >> p & 1 : 0;
+            const int i = (p < 8 ? g_w0 : g_w1) >> (4 * (p & 7)) & 15;
+            int w = g_form == 0 ? i << 2 | i >> 2 : g_form == 2 ? i << 4 | i << 2 | i : i << 3 | i;
+            w += w > 32;
             for (int c = 0; c < 3; c++)
-               mine[3 * p + c] = astc_lns_to_h(((g_e[c] << 4) * (64 - w) + (g_e[3 + c] << 4) * w + 32) >> 6);
+               mine[3 * p + c] = astc_lns_to_h(((int)g_e0[j][c] * (64 - w) + (int)g_e1[j][c] * w + 32) >> 6);
          }
 
          /* Reference decode. */
@@ -252,10 +324,9 @@ main(int argc, char **argv)
                if (out[4 * p + c] != mine[3 * p + c]) {
                   if (fails++ < 10) {
                      printf("FAIL kind %d blk %d texel %d c %d: astcenc %04x mine %04x "
-                            "(v %02x %02x %02x %02x %02x %02x, err %d, cem %u)\n",
+                            "(form %d, err %d, cem %u)\n",
                             kind, bi, p, c, out[4 * p + c], mine[3 * p + c],
-                            g_v[0], g_v[1], g_v[2], g_v[3], g_v[4], g_v[5],
-                            err_block, cem);
+                            g_form, err_block, cem);
                   }
                   break;
                }

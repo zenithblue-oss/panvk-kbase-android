@@ -143,24 +143,6 @@ ID; `sources.lock` still pins the 26.3 series.
   and v13. `PANVK_KBASE_HEAP_RENEW_PASSES=0` turns it off.
 - `0041-…`: the log shows the interval of that renewal, the first and then every
   64th renewal, and the state of the tiler heap when a queue times out.
-- `0053-…`: v6: a draw with write mask 0 keeps the memory writes of a fragment
-  shader with forced early tests. Early kill and no enabled blend descriptor lose
-  them together, so the unused descriptor is now enabled, in mode OFF. The check
-  `WRITE_MASK_0` of our D3D11 test scene passes in 2 of 2 rounds on a Mali-G72 and
-  failed in 2 of 2 before, measured with a test driver. Not tested with a depth or
-  stencil target.
-- `0054-…`: v10 and later: a command buffer reuses the workgroup memory of
-  dispatches that have ended, after a barrier that waits for them or, above
-  `PANVK_WLS_BUDGET_MB` (default 16, 0 never), after a wait of the driver. Before,
-  every dispatch had its own block, 884 MiB in Ghostwire: Tokyo on a Mali-G615.
-  `PANVK_WLS_REUSE=0` turns it off. Not run on a GPU yet.
-- `0055-…`: a request for workgroup or stack memory above 64 KiB takes the smallest
-  free block of its command pool that is large enough, not the first one. Smaller
-  requests no longer take a large block. All archs, no option. Not run on a GPU yet.
-- `0064-…`: v10 and later: one cache of the device holds idle blocks of workgroup
-  memory above 64 KiB, at most `PANVK_WLS_CACHE_MB` (default 32, 0 keeps nothing).
-  Before, every command pool kept its own, 792 MiB in the menu of Ghostwire: Tokyo
-  on a Mali-G615. `PANVK_WLS_CACHE=0` turns it off. Not run on a GPU yet.
 - `0042-…`: the memory log (`PANVK_MEM_LOG`) shows the original blocks that BC
   images keep beside their copy, the images from 2048 texels, and why an image
   misses the small storage path (`panvk-mem-bc-refused`). Nothing else changes.
@@ -179,16 +161,50 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0052-…`: the original blocks of BC6H and BC7 images that lie in the raw store
   survive an upload that is recorded, but submitted later or never. Before, a readback
   could return random blocks then; found by reading, not yet shown on a device.
+- `0053-…`: v6: a draw with write mask 0 keeps the memory writes of a fragment
+  shader with forced early tests. Early kill and no enabled blend descriptor lose
+  them together, so the unused descriptor is now enabled, in mode OFF. The check
+  `WRITE_MASK_0` of our D3D11 test scene passes in 2 of 2 rounds on a Mali-G72 and
+  failed in 2 of 2 before, measured with a test driver. Not tested with a depth or
+  stencil target.
+- `0054-…`: v10 and later: a command buffer reuses the workgroup memory of
+  dispatches that have ended, after a barrier that waits for them or, above
+  `PANVK_WLS_BUDGET_MB` (default 16, 0 never), after a wait of the driver. Before,
+  every dispatch had its own block, 884 MiB in Ghostwire: Tokyo on a Mali-G615.
+  `PANVK_WLS_REUSE=0` turns it off. Not run on a GPU yet.
+- `0055-…`: a request for workgroup or stack memory above 64 KiB takes the smallest
+  free block of its command pool that is large enough, not the first one. Smaller
+  requests no longer take a large block. All archs, no option. Not run on a GPU yet.
 - `0056-…`: v6, v7 and v9 store BC6H like v10 and later: 32 bits per texel for
   unsigned (no longer exact there), 64 for signed, in place of 72, with the original
   blocks in a file from 64 KiB on. `PANVK_BC_BC6H_DECODE=fragment` brings the old path
   back. On all architectures such blocks stay in memory when less than 512 MiB of
   storage is free (`PANVK_BC_RAW_RESERVE`). Not run on a device yet.
+- `0057-…`: a new encoder for `PANVK_BC_BC6H=astc`, which stores unsigned BC6H with 8
+  bits per texel. It can use two partitions: 46.57 dB on average over ten HDR pictures
+  in place of 43.95 (higher is better). The block with the largest error has 22.1 levels
+  of 255 RMS in place of 36.5 (lower is better; 21.3 in place of 16.9 dB). It is in the
+  picture "night" at texel 92, 244, where the old encoder had 22.0; the 36.5 were at
+  140, 248, now 19.7. Not every block is better: 785 of 311296 (0.25 %) lose more than
+  3 dB, 4 of these end below 30 dB, and the lowest block of the picture "sunset" went
+  from 27.8 to 27.6 dB. 9.8 % of the blocks gain more than 3 dB.
+  `PANVK_BC_BC6H_2P=0` allows one partition only. The default does not change. Measured
+  on a PC with Arm's decoder, not run on a device yet.
+- `0058-…`: a table with one line per architecture says where unsigned BC6H is stored
+  as ASTC HDR by default, 8 in place of 32 bits per texel, lossy. **Every line is off**,
+  so nothing changes. `PANVK_BC_BC6H=astc` switches it on for a test, `exact` keeps it
+  off for one game. Placed images can use it with `PANVK_BC_ALIAS=keep`, 16 in place of
+  40 bits per texel. Signed data in a typeless BC6H texture is decoded as unsigned,
+  before and after. Not run on a device yet.
 - `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default: BC images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
   changed on v6 to v10. A copy of an image whose blocks were written through another
   image on its memory shows the old picture. Not run on a device yet.
+- `0064-…`: v10 and later: one cache of the device holds idle blocks of workgroup
+  memory above 64 KiB, at most `PANVK_WLS_CACHE_MB` (default 32, 0 keeps nothing).
+  Before, every command pool kept its own, 792 MiB in the menu of Ghostwire: Tokyo
+  on a Mali-G615. `PANVK_WLS_CACHE=0` turns it off. Not run on a GPU yet.
 - `0065-…`: a BC image that is created in the layout `ZERO_INITIALIZED` and read back
   before its first recorded upload runs gives zeros, no old memory. Found by reading,
   not yet shown on a device.
