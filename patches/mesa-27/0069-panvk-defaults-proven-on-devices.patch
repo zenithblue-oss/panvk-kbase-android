@@ -1,7 +1,7 @@
 Subject: [PATCH] panvk: defaults per arch that were proven on devices
 
-DRAFT: only the BC6H line of v11 is final. The other values are the plan and wait for the
-last tests.
+Values of the second candidate. Only PANVK_BC_BC6H on v11 is final, the others wait for the
+last tests on devices.
 
 One table, panvk_bc_default() in panvk_image.c, with one line per arch, says what an unset
 option means. It takes the place of panvk_bc6h_astc_default[] (0058):
@@ -42,7 +42,8 @@ An upload that comes earlier waits for it once, up to about 0.6 s on a Mali-G615
 starts take the encoder from the disk cache, until the driver changes.
 PANVK_BC_BC6H=exact turns it off.
 
-Tested GPU: v11 with git-006626ac4a and the options set by hand, not with this patch.
+Tested GPU: v11 for the BC6H line, with git-006626ac4a and the options set by hand, not with
+this patch. For the others see the text.
 Compiled as a syntax check for v6, v7 and v9 to v14.
 
 Generated-by: LLM

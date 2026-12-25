@@ -239,7 +239,7 @@ ID; `sources.lock` still pins the 26.3 series.
   of 12 (v10 and later) or 36 (v6 to v9), BC5 16 in place of 24 or 40. A view of the other
   sign stays wrong as before. No change by default, with `small`, for images without the
   alias flag and with `PANVK_BC_SIGN_VIEWS=1`. Not run on a device yet.
-- `0069-…`: **draft**, the defaults per arch in one table. v11 stores unsigned BC6H from 64
+- `0069-…`: the defaults per arch in one table, values of the second candidate. v11 stores unsigned BC6H from 64
   KiB on as ASTC HDR: 8 in place of 32 bits per texel, 46.07 dB, and an upload of 2048x2048
   with 12 levels takes 14.43 ms of GPU time in place of 2.63. The first upload can wait up to
   about 0.6 s once, while the encoder compiles. Planned, not final: `PANVK_BC_ALIAS=keep` on
