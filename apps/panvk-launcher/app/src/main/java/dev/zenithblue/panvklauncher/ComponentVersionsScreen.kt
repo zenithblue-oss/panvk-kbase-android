@@ -199,7 +199,7 @@ fun LoadedParts(busy: Boolean) {
     val ctx = LocalContext.current
     var deleted by remember { mutableIntStateOf(0) }
     val parts = remember(busy, deleted, ComponentInstall.task.revision) {
-        HttpLoad.parts(ctx.cacheDir).filter { it.url != BindlessZip.URL } // that one is on its own card
+        HttpLoad.parts(ctx.cacheDir).filter { it.url != BindlessZip.URL && !Requirements.owns(it.url) } // those are on their own cards
     }
     if (busy || parts.isEmpty()) return
     PlainCard {
@@ -367,7 +367,8 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
     }
 }
 
-private fun prefixTitle(p: File) = if (p.name == ContentManager.PANPLAY) "PanPlay's Proton" else "Proton ${versionLabel(p.name)}"
+private fun prefixTitle(p: File) = prefixTitle(p.name)
+internal fun prefixTitle(use: String) = if (use == ContentManager.PANPLAY) "PanPlay's Proton" else "Proton ${versionLabel(use)}"
 
 /** One repository: its versions, or why they cannot be shown. */
 @Composable

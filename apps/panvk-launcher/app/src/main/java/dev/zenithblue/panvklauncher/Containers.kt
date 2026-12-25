@@ -47,7 +47,13 @@ object ContainerManager {
         @Volatile var exit: Int = Int.MIN_VALUE
         @Volatile var deviceLost = false
         @Volatile private var crashed: Pair<Long, String>? = null
-        fun line(s: String) { wineCrash(s)?.let { crashed = System.currentTimeMillis() to it } }
+        private val missing = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+        fun line(s: String) {
+            wineCrash(s)?.let { crashed = System.currentTimeMillis() to it }
+            if (missing.size < 200) missingDll(s)?.let { missing += it }
+        }
+        /** The DLL that the program did not start without, "" when the log names none. */
+        fun missing() = if (exit == NO_DLL) missingRoot(missing) else ""
         /** The crash that ended the session. Not one long before the end: that was a helper, the game went on. */
         fun crash(endMs: Long) = crashed?.takeIf { endMs - it.first < 60_000 }?.second.orEmpty()
     }
@@ -128,6 +134,13 @@ object ContainerManager {
         val dir = prefixOf(ctx, game).dir
         if (!endLeftovers(ctx) || claim { ProtonPrefix.moveOwnUsers(ctx.filesDir, dir); true } == null) throw UserMessage(BUSY_TEXT)
     }
+
+    /** The Windows files that are there: whose Proton they belong to, and their folder. */
+    fun containers(ctx: Context): List<Pair<String, File>> = if (!isSetup(ctx)) emptyList() else
+        listOf(originalUse(ctx) to original(ctx)) + extraPrefixes(ctx).filter { isSetup(it) }.map { readJson(File(it, "container.json")).optString(USE_PROTON).ifEmpty { it.name } to it }
+
+    /** Whose Windows files a game with these choices uses, see [containers]. */
+    fun containerOf(ctx: Context, game: Map<String, String>): String = prefixOf(ctx, game).use
 
     /** Folder of the prefix for Proton [version], when the original one does not belong to it. */
     fun extraPrefix(ctx: Context, version: String): File =
@@ -1024,7 +1037,8 @@ object ContainerManager {
         // nsiproxy.sys=d: on Android the driver's netlink bind is denied (errno 13) and GetAdaptersAddresses /
         // GetBestRoute then block forever. Games probe the network at startup (UPnP, Steam API, Unity), so
         // they sat on a black screen. Without the driver those calls fail fast; services/winebus stay up.
-        val dllOverrides = defaultDllOverrides(ctx)
+        // Not while Wine updates the prefix: that must not depend on what was installed into it.
+        val dllOverrides = defaultDllOverrides(ctx) + if (updating) "" else Requirements.overrides(containerDir)
 
         val envMap = mutableMapOf(
             "WINEPREFIX" to File(containerDir, ".wine").absolutePath,
@@ -1293,7 +1307,48 @@ object ContainerManager {
         graphics: Boolean = false
     ): Int = at(launchPrefix.get() ?: prefixOf(ctx, emptyMap())) { runHere(ctx, args, workDir, onLine, graphics) }
 
-    private fun runHere(ctx: Context, args: List<String>, workDir: File?, onLine: (String) -> Unit, graphics: Boolean): Int {
+    /**
+     * Runs [steps] as the only user of the Windows files of Proton [use]. It gets their folder and a function that runs one Windows program
+     * until it and what it started have ended. Returns what [steps] says, or why it could not run or finish. [BUSY]: something else runs.
+     */
+    fun install(ctx: Context, use: String, overrides: String, onLine: (String) -> Unit, steps: (File, (List<String>) -> Int) -> String?): String? {
+        var last = ""
+        var ran = false
+        var why: String? = null
+        at(prefixOf(ctx, mapOf("Proton" to use))) {
+            launchOpts.set(LaunchOptions(env = mapOf(EXTRA_DLL_OVERRIDES to overrides)))
+            try {
+                val code = runHere(ctx, emptyList(), null, { last = it; onLine(it) }, false) { run -> ran = true; why = steps(prefixDir(ctx), run) }
+                if (ran && why != null) why = if (userStopped) "The installation was stopped. Nothing is marked as installed."
+                    else if (code != 0) "The installer took more than 20 minutes and was stopped. Nothing is marked as installed." else why
+            } finally { launchOpts.remove() }
+        }
+        return if (ran) why else if (isRunning()) BUSY else last.ifEmpty { "Wine did not start." }
+    }
+    const val BUSY = "busy"
+
+    private fun runSteps(ctx: Context, dir: File, onLine: (String) -> Unit, steps: ((List<String>) -> Int) -> Unit): Int {
+        wineserver(ctx, "-k", 10) // else it writes system.reg again, over the next change
+        killPrefixProcesses(ctx)
+        selectWow64Emulator(ctx, false) // the last game may have used Box64
+        val inTime = limited(ctx, onLine) {
+            steps { args ->
+                if (stopped()) -1 else runInternal(ctx, args, dir, onLine).also {
+                    // An installer can go on in a second program after the first one has ended.
+                    val watch = watchEnd(ctx)
+                    wineserver(ctx, "-w", 0)
+                    watch.interrupt()
+                }
+            }
+            wineserver(ctx, "-k", 10) // saves the registry
+        }
+        killPrefixProcesses(ctx)
+        return if (inTime) 0 else -1
+    }
+
+    private fun runHere(
+        ctx: Context, args: List<String>, workDir: File?, onLine: (String) -> Unit, graphics: Boolean, steps: (((List<String>) -> Int) -> Unit)? = null
+    ): Int {
         synchronized(lifecycleLock) {
             if (state == State.SETTING_UP || state == State.STOPPING) {
                 val msg = busyText()
@@ -1339,6 +1394,7 @@ object ContainerManager {
             lastPrefix = containerDir
             if (synchronized(lifecycleLock) { stopRequested }) return -1
             stopOtherPrefixes(ctx)
+            Requirements.cleanUp(containerDir) // of an installation that was killed
             val opts = launchOpts.get() ?: LaunchOptions()
             if (graphics) {
                 val problems = ComponentChoice.problems(ctx, opts)
@@ -1395,6 +1451,7 @@ object ContainerManager {
                     onLine("Wine Graphics=null failed (exit=$regCode). Console launch continues.")
                 }
             }
+            if (steps != null) return runSteps(ctx, containerDir, onLine, steps)
             if (!graphics) return runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env)
             // A game from an earlier session (crashed launcher, detached child) must not keep its GPU and RAM.
             killPrefixProcesses(ctx)

@@ -8,8 +8,8 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.Locale
 
-/** How a run ended, in plain words. [bad]: a crash, or a start that failed. */
-data class RunResult(val title: String, val detail: String = "", val bad: Boolean = false)
+/** How a run ended, in plain words. [bad]: a crash, or a start that failed. [needs]: id of the [Requirement] that would help. */
+data class RunResult(val title: String, val detail: String = "", val bad: Boolean = false, val needs: String = "")
 
 private val LOST = Regex("(?i)device[_ ]lost")
 /** Whether a log says that the driver lost the GPU. */
@@ -19,12 +19,33 @@ private val UNHANDLED = Regex("""^wine: (Unhandled .+?)(?:, starting debugger.*)
 /** What Wine says of a program that it ends after a crash, else null. */
 internal fun wineCrash(line: String) = UNHANDLED.find(line.trimEnd())?.groupValues?.get(1)
 
+/** Exit code of a program that Windows could not load: 0xC0000135, of which Wine passes on the last 8 bits. Wine uses it for other reasons too. */
+internal const val NO_DLL = 53
+private val NEEDED = Regex("""Library (\S+) \(which is needed by L"(.+)"\) not found""")
+private val IL_ONLY = Regex("""(mscoree\.dll) not found, IL-only binary L"(.+)" cannot be loaded""")
+private val NOT_STARTED = Regex("""Importing dlls for L"(.+)" failed, status c0000135""")
+/** A DLL that Wine did not find, and the file that needs it. Or the program that did not start for that reason, and "". Else null. */
+internal fun missingDll(line: String): Pair<String, String>? =
+    (NEEDED.find(line) ?: IL_ONLY.find(line))?.let { it.groupValues[1] to it.groupValues[2].substringAfterLast('\\') }
+        ?: NOT_STARTED.find(line)?.let { it.groupValues[1].substringAfterLast('\\') to "" }
+
+/** Wine reports the innermost DLL first and the program last. So from the last one back to the DLL that was not there itself. */
+internal fun missingRoot(all: List<Pair<String, String>>): String {
+    var at = all.lastOrNull() ?: return ""
+    for (p in all.asReversed()) if (p.second.equals(at.first, true)) at = p
+    return if (at.second.isEmpty()) "" else at.first
+}
+
+private fun missingText(dll: String, r: Requirement?) = "The program needs $dll, which Wine could not load (exit code $NO_DLL)." +
+    (r?.let { " It belongs to ${it.title}. You can install that on the page \"Game requirements\"." } ?: "")
+
 /**
  * [started]: Wine ran. [exit]: null without an exit code; it is the one of the started program, which can be a launcher that ended long
  * before the game. [checks]: see [BuiltinTests.checks]. [why]: what is known of a failed start. [crash]: see [ContainerManager.RunInfo.crash].
+ * [missing]: see [ContainerManager.RunInfo.missing].
  */
 internal fun plainResult(
-    started: Boolean, deviceLost: Boolean, stopped: Boolean, exit: Int?, checks: String = "", why: String = "", crash: String = ""
+    started: Boolean, deviceLost: Boolean, stopped: Boolean, exit: Int?, checks: String = "", why: String = "", crash: String = "", missing: String = ""
 ): RunResult = when {
     !started -> RunResult("Did not start", why.ifEmpty { "Wine was not started. The launcher log says why." }, bad = true)
     deviceLost -> RunResult("Crashed", "The game ended unexpectedly. The graphics driver lost the GPU (VK_ERROR_DEVICE_LOST).", bad = true)
@@ -40,6 +61,7 @@ internal fun plainResult(
         9 -> "Android or another program ended it (SIGKILL), often because the memory was full."
         else -> "Wine was ended by signal ${exit - 128}."
     }, bad = true)
+    exit == NO_DLL && missing.isNotEmpty() -> Requirements.forDll(missing).let { RunResult("A Windows file is missing", missingText(missing, it), bad = true, needs = it?.id.orEmpty()) }
     else -> RunResult("Ended with an error", "Exit code $exit", bad = true)
 }
 
@@ -48,7 +70,7 @@ internal fun plainResult(s: JSONObject): RunResult {
     val reason = s.optString("reason")
     return plainResult(
         !reason.startsWith("No Wine run") && !reason.startsWith("Launch failed"), s.optBoolean("deviceLost"), s.optBoolean("userStopped"),
-        if (s.isNull("exit")) null else s.optInt("exit"), s.optString("checks"), crash = s.optString("wineCrash")
+        if (s.isNull("exit")) null else s.optInt("exit"), s.optString("checks"), crash = s.optString("wineCrash"), missing = s.optString("missingDll")
     )
 }
 

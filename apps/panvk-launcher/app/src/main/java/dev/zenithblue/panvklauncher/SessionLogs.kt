@@ -171,7 +171,7 @@ object SessionLogs {
             checks?.let { put("checks", it) }
             put("exit", if (exit == Int.MIN_VALUE) JSONObject.NULL else exit)
             put("userStopped", userStopped); put("crash", crash || deviceLost)
-            put("deviceLost", deviceLost); put("wineCrash", wineCrash); put("tombstone", tomb ?: JSONObject.NULL)
+            put("deviceLost", deviceLost); put("wineCrash", wineCrash); put("missingDll", run?.missing().orEmpty()); put("tombstone", tomb ?: JSONObject.NULL)
             put("errorCount", uniq.size); put("errors", JSONArray(uniq.take(60)))
             put("files", JSONArray((dir.listFiles() ?: emptyArray()).map { it.name }.sorted()))
             put("manifestInfo", manifestInfo)

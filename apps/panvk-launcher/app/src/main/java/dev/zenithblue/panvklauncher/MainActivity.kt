@@ -522,7 +522,7 @@ fun LauncherApp(
                 val run = ContainerManager.lastRun?.takeIf { it.startMs >= startMs - 1000 && "wineboot" !in it.command } // that one only updates the Windows files
                 val checks = if (sc != null && BuiltinTests.isBuiltin(sc)) run?.let { r -> runCatching { BuiltinTests.checks(r.logFile.readText()) }.getOrNull() } else null
                 val result = plainResult(run != null, run?.deviceLost == true, SessionFlow.stopped, run?.exit?.takeIf { it != Int.MIN_VALUE },
-                    checks.orEmpty(), lastLine, run?.crash(endMs).orEmpty())
+                    checks.orEmpty(), lastLine, run?.crash(endMs).orEmpty(), run?.missing().orEmpty())
                 val silent = refused || ContainerProblem.open || GameService.swiped // not over the dialog
                 when (afterSession(!gaming, silent, SessionFlow.stopped, run != null, result.bad)) {
                     AfterSession.BACK -> SessionFlow.clear(session)
@@ -1225,6 +1225,7 @@ fun LauncherApp(
                     onImportReg = { regLauncher.launch(arrayOf("*/*")) },
                     onRunManualExe = { path -> runExeWithPermission(path) }
                 )
+                "requirements" -> RequirementsScreen()
                 "recent" -> RecentExes(recentExes, wineReady) { path -> runExeWithPermission(path) }
                 "log" -> LogsScreen(logs)
                 "recording" -> RecordingSettings()

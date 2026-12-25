@@ -275,6 +275,9 @@ class SessionLogsActivity : ComponentActivity() {
         StatusPill(s.result.title, s.tone)
         if (s.result.detail.isNotEmpty()) Text(s.result.detail, style = MaterialTheme.typography.bodyMedium)
         Dim(s.time)
+        if (s.result.needs.isNotEmpty()) TextButton(
+            onClick = { RequirementsView.show(id = s.result.needs, from = this@SessionLogsActivity) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(0.dp)
+        ) { Text("Game requirements") }
         if (!found.isNullOrEmpty()) TextButton(onClick = onProblems, contentPadding = PaddingValues(0.dp)) { Text(counts(found)) }
     }
 

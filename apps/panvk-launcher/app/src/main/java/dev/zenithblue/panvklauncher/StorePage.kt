@@ -362,7 +362,8 @@ private fun StoreSheet(
                 val used by produceState<Long?>(null, local) { value = withContext(Dispatchers.IO) { StoreInstall.used(ctx, local) } }
                 Facts("On this device" to (used?.let(::sizeText) ?: "…"), "Free space" to free)
                 if (local.installed) {
-                    if (local.dependencies.isNotEmpty()) Text("This game may need: ${local.dependencies.joinToString()}. PanPlay does not install them.", color = dim)
+                    if (local.dependencies.isNotEmpty()) Text("This game may need: ${local.dependencies.joinToString()}. PanPlay does not install them with the game.", color = dim)
+                    if (local.dependencies.isNotEmpty()) TextButton(onClick = { onClose(); RequirementsView.show() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Game requirements") }
                     if (!onTab) Text("This game is not on the Games tab.", color = dim)
                     BigButton("Play", !wineBusy) { onPlay(local) }
                     if (load != null) { // its files are checked

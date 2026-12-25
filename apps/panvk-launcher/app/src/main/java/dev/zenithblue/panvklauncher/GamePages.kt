@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.History
@@ -286,6 +287,9 @@ fun GamePages(
                     }
                     if (!builtin) item { SettingsCard { StartFields(g) { change -> edit(change) } } }
                     item { SettingsCard { ComponentChoiceFields(listOf("Proton", "FEXCore", "Box64"), g.components) { v -> edit { it.copy(components = v) } } } }
+                    if (!builtin) item {
+                        FolderCard("Game requirements", listOf("Install .NET, Visual C++, PhysX and others, if this game needs them"), Icons.Rounded.Extension) { RequirementsView.show(game = g.components) }
+                    }
                     item {
                         InUse {
                             listOf(info.rootfs, info.wine, info.fex).forEach { InfoRow(it.label, it.name, it.version, subIsError = it.missing) }

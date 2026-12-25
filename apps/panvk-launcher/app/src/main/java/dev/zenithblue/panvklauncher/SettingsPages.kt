@@ -91,6 +91,8 @@ val SETTINGS: List<SettingsEntry> = listOf(
     SettingsEntry(SettingsTab.WINE, "environment", "Wine environment", Icons.Rounded.WineBar, "State and versions of Wine, and Stop", "container setup proton stop windows"),
     SettingsEntry(SettingsTab.WINE, "container", "Wine container", Icons.Rounded.FolderOpen, "The C: drive in the file manager, and old Windows files",
         "saves backup drive_c files storage delete"),
+    SettingsEntry(SettingsTab.WINE, "requirements", "Game requirements", Icons.Rounded.Extension, "Install .NET, Visual C++, PhysX and others that some games need",
+        "requirement dependencies runtime redistributable vcredist mono dotnet framework openal directx msvcp140 winetricks exit code 53 dll missing"),
     SettingsEntry(SettingsTab.WINE, "tools", "Wine tools", Icons.Rounded.Build, "Explorer, command line, run an .exe, import a registry file", "cmd reg regedit program path"),
     SettingsEntry(SettingsTab.WINE, "recent", "Recent executables", Icons.Rounded.History, "Programs that you ran by path or picked", "exe history run"),
 

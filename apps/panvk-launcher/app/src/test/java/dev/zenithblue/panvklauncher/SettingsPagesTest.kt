@@ -26,6 +26,7 @@ class SettingsPagesTest {
         assertEquals(ids("haptic"), ids("  H\u00c1PTIC "))
         for (s in listOf("spoof", "gt 1030", "vram", "graphics card")) assertTrue(s, "gpu" in ids(s))
         assertTrue(COMPONENT + "VKD3D" in ids("directx 12"))
+        for (s in listOf(".net", "msvcp140", "physx")) assertEquals(s, listOf("requirements"), ids(s))
         assertEquals(listOf("appearance"), ids("dark"))
         assertTrue("license" in ids("licence"))
         assertTrue("container" in ids("wine saves"))

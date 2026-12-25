@@ -229,6 +229,10 @@ private fun ColumnScope.State(v: SessionView) {
         Text(v.result?.title.orEmpty(), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = type.titleMedium, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
         v.result?.detail?.takeIf { it.isNotEmpty() }?.let { Text(it, style = type.bodyMedium, color = dim, textAlign = TextAlign.Center) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!v.result?.needs.isNullOrEmpty()) Button(onClick = {
+                SessionFlow.clear(v.id)
+                RequirementsView.show(v.game?.components, v.result?.needs, ctx)
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Game requirements") }
             if (v.collect != null) Button(onClick = { showLogs(ctx.applicationContext, v) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Show logs") }
             OutlinedButton(onClick = { SessionFlow.clear(v.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
         }
