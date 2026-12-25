@@ -17,15 +17,17 @@ import android.view.View
 import com.winlator.xserver.FramePacer
 import java.io.IOException
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** Width of the graph in dp. */
 private const val GRAPH = 40
 
-enum class OverlayCorner(val label: String, val right: Boolean, val bottom: Boolean) {
-    TOP_LEFT("Top left", false, false), TOP_RIGHT("Top right", true, false),
-    BOTTOM_RIGHT("Bottom right", true, true), BOTTOM_LEFT("Bottom left", false, true);
+/** Clockwise. [side]: 0 left, 0.5 middle, 1 right. */
+enum class OverlaySpot(val label: String, val side: Float, val bottom: Boolean) {
+    TOP_LEFT("Top left", 0f, false), TOP("Top center", 0.5f, false), TOP_RIGHT("Top right", 1f, false),
+    BOTTOM_RIGHT("Bottom right", 1f, true), BOTTOM("Bottom center", 0.5f, true), BOTTOM_LEFT("Bottom left", 0f, true);
 
     val next get() = entries[(ordinal + 1) % entries.size]
 }
@@ -33,12 +35,12 @@ enum class OverlayCorner(val label: String, val right: Boolean, val bottom: Bool
 /** The performance overlay of the app, for all games; "launcher" prefs. The overlay follows a change at once. */
 object FpsOverlayPrefs {
     internal const val ON = "fps_overlay"
-    internal const val CORNER = "fps_overlay_corner"
+    internal const val SPOT = "fps_overlay_spot"
     internal fun p(c: Context) = c.getSharedPreferences("launcher", Context.MODE_PRIVATE)
     fun on(c: Context) = p(c).getBoolean(ON, false)
     fun setOn(c: Context, v: Boolean) = p(c).edit().putBoolean(ON, v).apply()
-    fun corner(c: Context) = p(c).getString(CORNER, null).let { s -> OverlayCorner.entries.firstOrNull { it.name == s } } ?: OverlayCorner.TOP_LEFT
-    fun setCorner(c: Context, v: OverlayCorner) = p(c).edit().putString(CORNER, v.name).apply()
+    fun spot(c: Context) = p(c).getString(SPOT, null).let { s -> OverlaySpot.entries.firstOrNull { it.name == s } } ?: OverlaySpot.BOTTOM
+    fun setSpot(c: Context, v: OverlaySpot) = p(c).edit().putString(SPOT, v.name).apply()
 }
 
 /** The parts of the row in their order. [widest]: the place for the value, so that the row does not jump. */
@@ -91,22 +93,20 @@ internal fun graphLines(fps: List<Float>, top: Int, w: Float, h: Float): FloatAr
 }
 
 /**
- * Where a row of [w] x [h] goes in [area]: into the corner, or along the edge to the first place beside [controls], or past them
+ * Where a row of [w] x [h] goes in [area]: to its spot, or along the edge to the nearest place beside [controls], or past them
  * towards the middle.
  */
-internal fun overlayPlace(corner: OverlayCorner, w: Float, h: Float, area: Box, controls: List<Box>): Pair<Float, Float> {
-    val start = if (corner.right) area.r - w else area.l
-    val edge = if (corner.bottom) area.b - h else area.t
+internal fun overlayPlace(spot: OverlaySpot, w: Float, h: Float, area: Box, controls: List<Box>): Pair<Float, Float> {
+    val start = area.l + (area.r - area.l - w) * spot.side
+    val edge = if (spot.bottom) area.b - h else area.t
     var y = edge
     while (y >= area.t && y + h <= area.b) {
         val near = controls.filter { it.t < y + h && it.b > y }
-        var x = start
-        while (x >= area.l && x + w <= area.r) {
-            val hit = near.firstOrNull { it.l < x + w && it.r > x } ?: return x to y
-            x = if (corner.right) hit.l - w else hit.r
-        }
+        (listOf(start) + near.flatMap { listOf(it.r, it.l - w) })
+            .filter { x -> x >= area.l && x + w <= area.r + 0.5f && near.none { it.l + 0.5f < x + w && it.r - 0.5f > x } } // half a pixel: rounding
+            .minByOrNull { abs(it - start) }?.let { return it to y }
         if (near.isEmpty()) break // wider than the area
-        y = if (corner.bottom) near.maxOf { it.t } - h else near.minOf { it.b }
+        y = if (spot.bottom) near.maxOf { it.t } - h else near.minOf { it.b }
     }
     return start to edge // no free place
 }
@@ -131,7 +131,7 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
     }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF80D5C3.toInt(); strokeWidth = 1.5f * dp; strokeCap = Paint.Cap.ROUND }
     private val side = 5 * dp
-    private val gap = 8 * dp
+    private val gap = 6 * dp
 
     init {
         setBackgroundColor(0x99000000.toInt())
@@ -199,7 +199,7 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
                 ink.color = 0xCCFFFFFF.toInt()
                 canvas.drawText(p.label, x, base, ink)
                 ink.color = Color.WHITE
-                canvas.drawText(value, end - ink.measureText(value), base, ink)
+                canvas.drawText(value, x + ink.measureText(p.label) + 3 * dp, base, ink)
             }
             x = end + gap
         }
@@ -212,7 +212,7 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
         // The corners of phone screens are round: more space at the sides.
         val area = Box((cut?.safeInsetLeft ?: 0) + 16 * dp, 4 * dp, screen.width - (cut?.safeInsetRight ?: 0) - 16 * dp, screen.height - 4 * dp)
         val gap = 6 * dp
-        val (px, py) = overlayPlace(FpsOverlayPrefs.corner(context), width.toFloat(), height.toFloat(), area, controls().map { Box(it.l - gap, it.t, it.r + gap, it.b) })
+        val (px, py) = overlayPlace(FpsOverlayPrefs.spot(context), width.toFloat(), height.toFloat(), area, controls().map { Box(it.l - gap, it.t, it.r + gap, it.b) })
         x = px; y = py
     }
 
@@ -232,7 +232,7 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
     }
 
     override fun onSharedPreferenceChanged(p: SharedPreferences, key: String?) {
-        if (key == FpsOverlayPrefs.ON || key == FpsOverlayPrefs.CORNER) applyPrefs()
+        if (key == FpsOverlayPrefs.ON || key == FpsOverlayPrefs.SPOT) applyPrefs()
     }
 
     /** Also when the screen goes off or another app comes to the front. */
