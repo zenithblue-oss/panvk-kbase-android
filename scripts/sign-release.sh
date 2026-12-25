@@ -16,7 +16,8 @@ cd "$DIR"
 sha256sum -c SHA256SUMS
 for app in PanPlay PanProbe; do
     in=$(ls "$app"-*-unsigned.apk); VER=${in#"$app"-}; VER=${VER%-unsigned.apk}
-    "$APKSIGNER" sign --ks "$KS" --ks-key-alias "$ALIAS" --out "$app-$VER.apk" "$app-$VER-unsigned.apk"
+    # v1 too: some installers report "invalid package" without it, and apksigner leaves it out at minSdk 28.
+    "$APKSIGNER" sign --v1-signing-enabled true --ks "$KS" --ks-key-alias "$ALIAS" --out "$app-$VER.apk" "$app-$VER-unsigned.apk"
     if "$APKSIGNER" verify --print-certs "$app-$VER.apk" | grep -q "certificate SHA-256 digest: $WANT"; then
         echo "ok: $DIR/$app-$VER.apk is signed with the release certificate $WANT"
     else
