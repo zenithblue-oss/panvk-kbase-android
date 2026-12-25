@@ -127,20 +127,23 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 |---|---|---|
 | `PANVK_BC_MODE` | `lowmem` | `lowmem` (ETC2/EAC transcode, v10+) or `exact` |
 | `PANVK_BC_AFRC` | `16` / `24` / `32` | AFRC bitrate target for BC8 / BC12 / other formats (`0` = exact decode) |
-| `PANVK_BC_BC6H` | `exact` | `astc`, `astc_sf` or `exact` |
-| `PANVK_BC_BC6H_DECODE` | `block` | `block` or `fragment` |
+| `PANVK_BC_ALIAS` | `exact` | Mesa 27: BC images with `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures). `exact`: original blocks and a decoded picture. `keep`: original blocks and the ETC2/EAC/ASTC copy, also for BC6H; BC7 only on v11 and later without AFRC. `small`: BC1 to BC5 from `PANVK_BC_RAW_MIN` on keep only the copy, so a readback is not bit exact; BC6H and BC7 as with `keep`; no effect with `PANVK_BC_RAW=store` or `plane` |
+| `PANVK_BC_BC6H` | `exact` | `astc`: unsigned BC6H as ASTC HDR, 8 bits per texel, lossy. `astc_sf`: signed too, negative values become 0. `exact`: never. Mesa 27: also on v6, v7 and v9; unset, a table per architecture decides, where every line is off |
+| `PANVK_BC_BC6H_2P` | `1` | Mesa 27: two partitions in the encoder of `PANVK_BC_BC6H=astc`, `0` allows one only |
+| `PANVK_BC_BC6H_DECODE` | `block` | `block` or `fragment`. Mesa 27, v6, v7 and v9: `fragment` brings back the old path with 72 bits per texel, also against `PANVK_BC_BC6H`. `PANVK_DEBUG=bc_wide` implies it |
 | `PANVK_BC_BC7_DECODE` | `fast` | `fast` or `granite` |
 | `PANVK_BC_DECODE_TEXEL` | `1` | Per-texel BC decode toggle |
 | `PANVK_BC_LM_BATCH` | `4096` | Lowmem BC batch size |
 | `PANVK_BC_LM_OPTS` | `0x3020000` | Lowmem BC encoder options bitmask |
 | `PANVK_BC_LM_WG` | `8x8` | Lowmem BC compute workgroup size (`WxH`) |
 | `PANVK_BC_PREWARM` | `1` | Prewarm BC transcoder pipelines |
-| `PANVK_BC_RAW` | v10 and later: `lazy`; v6 to v9: see text | Where an emulated BC image keeps its original blocks for copies out of it. `lazy`: BC1 to BC5 images from `PANVK_BC_RAW_MIN` on keep none, so a copy to a buffer or to another format builds new blocks and is not bit exact. `store`: in a spill file, exact. `plane`: in the image memory, exact, about twice the memory for these textures. Unset on v6 to v9: BC1 to BC5 keep them in the image memory. Unset or `lazy`, all archs: BC7 images stored as ASTC keep none either. An unknown or empty value acts as `store` |
+| `PANVK_BC_RAW` | v10 and later: `lazy`; v6 to v9: see text | Where an emulated BC image keeps its original blocks for copies out of it. `lazy`: BC1 to BC5 images from `PANVK_BC_RAW_MIN` on keep none, so a copy to a buffer or to another format builds new blocks and is not bit exact. `store`: in a spill file, exact. `plane`: in the image memory, exact, about twice the memory for these textures. Unset on v6 to v9: like `lazy` since Mesa 27 `0044`, except for vkd3d-proton, where BC1 to BC5 keep them in the image memory; older drivers keep them for all programs. Unset or `lazy`, all archs: BC7 images stored as ASTC keep none either. An unknown or empty value acts as `store` |
 | `PANVK_BC_RAW_DIR` | unset | Directory of the spill file. If it is unset or not usable: `$TMPDIR`, the app's cache folder, `/data/local/tmp`, `/tmp`. Without any of them the blocks stay in memory |
 | `PANVK_BC_RAW_FLIP` | `0` | Raw BC flip debug option |
 | `PANVK_BC_RAW_MIN` | `65536` | Size of the original blocks (bytes) from which they leave the image memory, for the spill file or, with `lazy`, for good. Smaller images keep them there. No effect with `plane` |
 | `PANVK_BC_RAW_PIN` | `0` | Pin raw BC data after this many reloads (`0` = never) |
-| `PANVK_BC_RAW_STALE` | `1` | Raw BC staleness tracking |
+| `PANVK_BC_RAW_RESERVE` | `512` | Mesa 27: free storage (MiB) that the spill file leaves. With less, the original blocks stay in memory. `0` for no reserve |
+| `PANVK_BC_RAW_STALE` | `1` | Raw BC staleness tracking. Gone since Mesa 27 `0043` |
 | `PANVK_BC_XC_FIXED` | `1` | Fixed transcoder path |
 | `PANVK_GPU_PRERAST_ARENA` | lazy | `eager` commits the `gpu_prerast` arena at device creation |
 | `PANVK_GS_PT_SKIP` | `1` | Skip pass-through geometry shaders |
@@ -169,6 +172,10 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_GPU_STATS` | unset | Path to dump GPU memory/stat counters |
 | `PANVK_MEM_LOG` | unset | Enable periodic memory report logging |
 | `PANVK_MEM_LOG_MS` | `10000` | Memory report interval (ms) |
+| `PANVK_WLS_REUSE` | `1` | Mesa 27, v10 and later: a command buffer reuses the workgroup memory of finished dispatches. `0`: one block per dispatch |
+| `PANVK_WLS_BUDGET_MB` | `16` | Mesa 27, v10 and later: workgroup memory (MiB) of a command buffer above which the driver adds a wait to reuse a block, `0` never waits |
+| `PANVK_WLS_CACHE` | `1` | Mesa 27, v10 and later: one cache of idle workgroup memory blocks above 64 KiB for the device. `0`: one per command pool |
+| `PANVK_WLS_CACHE_MB` | `32` | Mesa 27, v10 and later: limit of that cache (MiB), `0` keeps nothing |
 | `PANVK_TRACE` | `0` | `1` enables `PANVK_TRACE_PRINTF` logs |
 | `PANVK_KBASE_DRI3` | unset | DRI3 on kbase (`raw`/`termux`, `0` = off) |
 | `WSI_X11_TERMUX` | unset | Termux X11 WSI compatibility flag |
