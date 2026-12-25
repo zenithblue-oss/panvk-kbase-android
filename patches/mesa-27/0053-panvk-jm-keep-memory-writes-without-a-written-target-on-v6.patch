@@ -1,0 +1,75 @@
+Subject: [PATCH] panvk/jm: keep the memory writes of an early tested shader without a written target on v6
+
+A draw with color write mask 0 lost the storage writes of its fragment shader
+on a Mali-G72 (v6) when the shader forces early fragment tests. In our Direct3D
+11 test scene the UAV of such a draw read 0x0 instead of 0x7.
+
+The loss needs two things together: early kill, and no enabled blend
+descriptor. Removing either condition is enough. That the hardware drops such
+a fragment as having no effect is an inference.
+
+Enable the unused blend descriptors of such a draw, with the equation of an
+opaque target. Their internal mode stays OFF, so the BLEND instruction still
+writes no color. The draw must not kill the fragments below it, because the
+opaque write that the descriptors claim never happens. This was chosen over a
+late kill, because it does not depend on a depth or stencil target.
+
+It acts only on draws whose shader writes memory and forces early tests, and
+only when no descriptor of the draw is enabled. v6 only.
+
+Tested GPU: Mali-G72 (v6, Galaxy S9), with a test driver that switched this
+repair at run time. Without it the check failed in 2 of 2 rounds, with it the
+check passed in 2 of 2. No other check of the scene changed, the picture shows
+no change, and the speed is the same (100.5 to 100.8 fps). A late kill alone
+and both together also passed 2 of 2.
+
+Not tested: a draw with a depth or stencil target, and several targets. The
+tested draw had one blend descriptor and neither depth nor stencil.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 98cc6e4..5626fc3 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -480,6 +480,28 @@ panvk_draw_prepare_fs_rsd(struct panvk_cmd_buffer *cmdbuf,
+       }
+    }
+ 
++#if PAN_ARCH == 6
++   /* v6 loses the memory writes of a fragment shader with forced early tests
++    * when no blend descriptor is enabled. Enable them, with the equation of an
++    * opaque target. Mode OFF, here and in the pushed descriptors that the
++    * BLEND instruction reads, still keeps color from being written.
++    */
++   bool enable_unused_bds = fs_info && fs_info->writes_global &&
++                            fs_info->fs.early_fragment_tests;
++   for (uint32_t i = 0; enable_unused_bds && i < bd_count; i++) {
++      pan_unpack(&bds[i], BLEND, bd);
++      enable_unused_bds = !bd.enable;
++   }
++
++   for (uint32_t i = 0; enable_unused_bds && i < bd_count; i++) {
++      pan_pack(&bds[i], BLEND, cfg) {
++         const struct pan_blend_equation opaque = {.color_mask = 0xf};
++         pan_blend_to_fixed_function_equation(opaque, &cfg.equation);
++         cfg.internal.mode = MALI_BLEND_MODE_OFF;
++      }
++   }
++#endif
++
+    pan_pack(rsd, RENDERER_STATE, cfg) {
+       bool alpha_to_coverage = dyns->ms.alpha_to_coverage_enable;
+ 
+@@ -509,6 +531,11 @@ panvk_draw_prepare_fs_rsd(struct panvk_cmd_buffer *cmdbuf,
+             fs_info->fs.can_fpk && !(rt_mask & ~rt_written) &&
+             !(rt_read & rt_written) && !alpha_to_coverage &&
+             !binfo->any_dest_read;
++#if PAN_ARCH == 6
++         /* They only look opaque: the fragments below are still needed. */
++         if (enable_unused_bds)
++            cfg.properties.allow_forward_pixel_to_kill = false;
++#endif
+ 
+          bool writes_zs = writes_z || writes_s;
+          bool zs_always_passes = ds_test_always_passes(cmdbuf);
