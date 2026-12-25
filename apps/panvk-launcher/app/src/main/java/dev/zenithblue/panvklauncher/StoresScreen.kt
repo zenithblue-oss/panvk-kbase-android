@@ -26,7 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Only in a build with -Pstores=true, until a real sign-in and a real download have worked (build.gradle.kts). */
+/** False only in a build with -Pstores=false (build.gradle.kts). */
 @Suppress("DEPRECATION") // get(): the value is a boolean or a text
 fun storesEnabled(ctx: Context): Boolean {
     val value = ctx.packageManager.getApplicationInfo(ctx.packageName, PackageManager.GET_META_DATA).metaData?.get("stores")

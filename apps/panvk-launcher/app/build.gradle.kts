@@ -174,9 +174,9 @@ android {
         versionName = "1.4.0"
         // Firebase game loop (GameLoop.kt): com.google.test.loops = number of scenarios in assets/gameloop.json.
         manifestPlaceholders["gameLoopScenarios"] = gameLoopScenarios.toString()
-        // -Pstores=true shows the Stores page (StoresScreen.kt). Off until a real sign-in and a real download have worked.
+        // The Stores page (StoresScreen.kt) is in every build. -Pstores=false hides it.
         // -Pstores=demo fills it with made-up games, for a look at the design (StoreDemo.kt). Never for a build that users get.
-        manifestPlaceholders["stores"] = providers.gradleProperty("stores").orNull?.takeIf { it == "true" || it == "demo" } ?: "false"
+        manifestPlaceholders["stores"] = providers.gradleProperty("stores").orNull?.takeIf { it == "false" || it == "demo" } ?: "true"
 
         ndk {
             abiFilters.add("arm64-v8a")
