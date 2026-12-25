@@ -154,6 +154,9 @@ ID; `sources.lock` still pins the 26.3 series.
   `PANVK_WLS_BUDGET_MB` (default 16, 0 never), after a wait of the driver. Before,
   every dispatch had its own block, 884 MiB in Ghostwire: Tokyo on a Mali-G615.
   `PANVK_WLS_REUSE=0` turns it off. Not run on a GPU yet.
+- `0055-…`: a request for workgroup or stack memory above 64 KiB takes the smallest
+  free block of its command pool that is large enough, not the first one. Smaller
+  requests no longer take a large block. All archs, no option. Not run on a GPU yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
