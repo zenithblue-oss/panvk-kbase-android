@@ -9,19 +9,32 @@ class FpsOverlayTest {
     private val area = Box(16f, 4f, 984f, 440f)
     private fun place(c: OverlayCorner, vararg controls: Box) = overlayPlace(c, 90f, 16f, area, controls.toList())
 
-    @Test fun twoValuesInALine() {
-        assertEquals("58 FPS  34 °C\nCPU 12 %  GPU 88 %\nRAM 1.4 GB", overlayText(57.6, 341, 12.4, "88 %", 1_468_006))
-        assertEquals("nothing is known yet", "– FPS  CPU –\nRAM –", overlayText(null, 0, Double.NaN, null, 0))
-        assertEquals("CPU 100 %", overlayText(60.0, 0, 100.7, null, 1).substringAfter("FPS  ").substringBefore("\n"))
+    private fun row(v: Map<OverlayPart, String>) = v.entries.joinToString("  ") { (p, s) -> "${p.label} $s".trim() }.trim()
+
+    @Test fun oneRow() {
+        assertEquals("FPS 58  CPU 12%  GPU 88%  RAM 1.4 GB  BAT 34 °C", row(overlayValues(57.6, 341, 12.4, "88%", 1_468_006)))
+        assertEquals("nothing is known yet", "FPS –  CPU –  RAM –", row(overlayValues(null, 0, Double.NaN, null, 0)))
+        assertEquals("FPS 60  CPU 100%  RAM 12 GB", row(overlayValues(60.0, 0, 100.7, null, 12_400_000)))
+        assertEquals("not wider than its place", "RAM 10 GB", row(overlayValues(60.0, 0, 1.0, null, 10_470_000)).substringAfter("1%  "))
+    }
+
+    @Test fun aNarrowScreenLosesTheGraphFirst() {
+        val all = OverlayPart.entries.toSet() // 6 parts of 50 with 5 gaps of 10
+        fun lost(max: Float) = all - fitting(all, max, 10f) { 50f }
+        assertEquals(emptySet<OverlayPart>(), lost(350f))
+        assertEquals(setOf(OverlayPart.GRAPH), lost(349f))
+        assertEquals(setOf(OverlayPart.GRAPH), lost(290f))
+        assertEquals(setOf(OverlayPart.GRAPH, OverlayPart.BATTERY), lost(289f))
+        assertEquals("the rest always stays", setOf(OverlayPart.GRAPH, OverlayPart.BATTERY), lost(10f))
     }
 
     @Test fun aPhoneThatHidesTheGpuLoadShowsNone() {
-        assertEquals("60 FPS  34 °C\nCPU 12 %  RAM 0.5 GB", overlayText(60.0, 340, 12.0, gpuLoad(null, 0), 524_288))
+        assertEquals("FPS 60  CPU 12%  RAM 0.5 GB  BAT 34 °C", row(overlayValues(60.0, 340, 12.0, gpuLoad(null, 0), 524_288)))
         assertNull(gpuLoad("", 0))
         assertNull(gpuLoad("vram=1", 0))
-        assertEquals("83 %", gpuLoad("load=83\nvram=165822464\n", 500))
-        assertEquals("0 %", gpuLoad("load=0\n", 500))
-        assertEquals("100 %", gpuLoad("load=104\n", 500))
+        assertEquals("83%", gpuLoad("load=83\nvram=165822464\n", 500))
+        assertEquals("0%", gpuLoad("load=0\n", 500))
+        assertEquals("100%", gpuLoad("load=104\n", 500))
         assertEquals("the game does not draw", "–", gpuLoad("load=83\n", 3001))
     }
 
@@ -56,6 +69,12 @@ class FpsOverlayTest {
         val lt = Box(7f, 8f, 69f, 46f); val lb = Box(75f, 8f, 137f, 46f); val rt = Box(931f, 8f, 993f, 46f)
         assertEquals(137f to 4f, place(OverlayCorner.TOP_LEFT, lb, lt, rt))
         assertEquals(841f to 4f, place(OverlayCorner.TOP_RIGHT, lb, lt, rt))
-        assertEquals(16f to 4f, place(OverlayCorner.TOP_LEFT, Box(0f, 0f, 1000f, 60f))) // no free place
+    }
+
+    @Test fun goesPastTheControlsWhenItsEdgeIsFull() {
+        assertEquals(16f to 60f, place(OverlayCorner.TOP_LEFT, Box(0f, 0f, 1000f, 60f)))
+        assertEquals(894f to 364f, place(OverlayCorner.BOTTOM_RIGHT, Box(0f, 400f, 1000f, 440f), Box(0f, 380f, 1000f, 420f)))
+        assertEquals("beside what is in the next row", 137f to 60f, place(OverlayCorner.TOP_LEFT, Box(0f, 0f, 1000f, 60f), Box(0f, 50f, 137f, 90f)))
+        assertEquals("no free place", 16f to 4f, place(OverlayCorner.TOP_LEFT, Box(0f, 0f, 1000f, 440f)))
     }
 }

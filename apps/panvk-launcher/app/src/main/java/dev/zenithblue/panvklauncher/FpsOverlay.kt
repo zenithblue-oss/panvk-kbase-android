@@ -12,15 +12,16 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.BatteryManager
 import android.os.Process
+import android.util.TypedValue
 import android.view.View
-import android.widget.TextView
 import com.winlator.xserver.FramePacer
 import java.io.IOException
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** Height of the graph in dp. */
-private const val GRAPH = 22
+/** Width of the graph in dp. */
+private const val GRAPH = 40
 
 enum class OverlayCorner(val label: String, val right: Boolean, val bottom: Boolean) {
     TOP_LEFT("Top left", false, false), TOP_RIGHT("Top right", true, false),
@@ -40,24 +41,37 @@ object FpsOverlayPrefs {
     fun setCorner(c: Context, v: OverlayCorner) = p(c).edit().putString(CORNER, v.name).apply()
 }
 
+/** The parts of the row in their order. [widest]: the place for the value, so that the row does not jump. */
+internal enum class OverlayPart(val label: String, val widest: String) {
+    FPS("FPS", "888"), CPU("CPU", "888%"), GPU("GPU", "888%"), RAM("RAM", "8.8 GB"), BATTERY("BAT", "88 °C"), GRAPH("", "")
+}
+
 /**
- * Two values in a line: "58 FPS  34 °C", "CPU 12 %  GPU 88 %", "RAM 1.4 GB". [fps]: null while no picture comes. [tenths]: battery
- * temperature in 0.1 °C, 0 if unknown. [cpu]: percent of all cores, NaN if not known yet. [gpu]: from [gpuLoad]. [ramKb]: 0 if unknown.
+ * [fps]: null while no picture comes. [tenths]: battery temperature in 0.1 °C, 0 if unknown. [cpu]: percent of all cores, NaN if not
+ * known yet. [gpu]: from [gpuLoad], null: not in the row. [ramKb]: 0 if unknown.
  */
-internal fun overlayText(fps: Double?, tenths: Int, cpu: Double, gpu: String?, ramKb: Long) = listOfNotNull(
-    "${fps?.roundToInt() ?: "–"} FPS",
-    if (tenths > 0) "${(tenths / 10f).roundToInt()} °C" else null,
-    "CPU " + if (cpu.isNaN()) "–" else "${cpu.roundToInt().coerceAtMost(100)} %",
-    gpu?.let { "GPU $it" },
-    "RAM " + if (ramKb == 0L) "–" else String.format(Locale.US, "%.1f GB", ramKb / 1048576.0)
-).chunked(2).joinToString("\n") { it.joinToString("  ") }
+internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?, ramKb: Long): Map<OverlayPart, String> = listOfNotNull(
+    OverlayPart.FPS to (fps?.roundToInt()?.toString() ?: "–"),
+    OverlayPart.CPU to if (cpu.isNaN()) "–" else "${cpu.roundToInt().coerceAtMost(100)}%",
+    gpu?.let { OverlayPart.GPU to it },
+    OverlayPart.RAM to (ramKb / 1048576.0).let { if (ramKb == 0L) "–" else String.format(Locale.US, if (it < 9.95) "%.1f GB" else "%.0f GB", it) },
+    if (tenths > 0) OverlayPart.BATTERY to "${(tenths / 10f).roundToInt()} °C" else null,
+    OverlayPart.GRAPH to ""
+).toMap()
+
+/** What of [parts] fits into [max], each with [gap] after it: the graph goes first, then the temperature. */
+internal fun fitting(parts: Set<OverlayPart>, max: Float, gap: Float, width: (OverlayPart) -> Float): Set<OverlayPart> {
+    var row = parts
+    for (p in listOf(OverlayPart.GRAPH, OverlayPart.BATTERY)) if (row.sumOf { (width(it) + gap).toDouble() } - gap > max) row = row - p
+    return row
+}
 
 private val LOAD = Regex("load=(\\d+)")
 
 /** [stats]: what the driver wrote [age] ms ago, about twice a second while the game draws. Null: this driver does not tell the load. */
 internal fun gpuLoad(stats: String?, age: Long): String? {
     val load = LOAD.find(stats ?: return null)?.groupValues?.get(1)?.toIntOrNull() ?: return null
-    return if (age > 3000) "–" else "${load.coerceAtMost(100)} %"
+    return if (age > 3000) "–" else "${load.coerceAtMost(100)}%"
 }
 
 /** Seconds in the graph. */
@@ -76,42 +90,63 @@ internal fun graphLines(fps: List<Float>, top: Int, w: Float, h: Float): FloatAr
     return (1 until fps.size).flatMap { listOf(x(it - 1), y(it - 1), x(it), y(it)) }.toFloatArray()
 }
 
-/** Where a panel of [w] x [h] goes in [area]: into the corner, or along the edge to the first place beside [controls]. */
+/**
+ * Where a row of [w] x [h] goes in [area]: into the corner, or along the edge to the first place beside [controls], or past them
+ * towards the middle.
+ */
 internal fun overlayPlace(corner: OverlayCorner, w: Float, h: Float, area: Box, controls: List<Box>): Pair<Float, Float> {
-    val y = if (corner.bottom) area.b - h else area.t
     val start = if (corner.right) area.r - w else area.l
-    var x = start
-    while (true) {
-        val hit = controls.firstOrNull { it.l < x + w && it.r > x && it.t < y + h && it.b > y } ?: return x to y
-        x = if (corner.right) hit.l - w else hit.r
-        if (x < area.l || x + w > area.r) return start to y // no free place
+    val edge = if (corner.bottom) area.b - h else area.t
+    var y = edge
+    while (y >= area.t && y + h <= area.b) {
+        val near = controls.filter { it.t < y + h && it.b > y }
+        var x = start
+        while (x >= area.l && x + w <= area.r) {
+            val hit = near.firstOrNull { it.l < x + w && it.r > x } ?: return x to y
+            x = if (corner.right) hit.l - w else hit.r
+        }
+        if (near.isEmpty()) break // wider than the area
+        y = if (corner.bottom) near.maxOf { it.t } - h else near.minOf { it.b }
     }
+    return start to edge // no free place
 }
 
 /**
- * A small panel over the game: the FPS that the menu shows too ([FramePacer]) with a graph, the battery temperature, the GPU load, and
- * the CPU and RAM of the game with Wine. Takes no touches, and the game is not drawn again for it. While it is off, it has no thread
- * and no receiver. [controls]: the touch controls on screen, px.
+ * One low row over the game: the FPS that the menu shows too ([FramePacer]), the CPU of the game with Wine, the GPU load, the RAM of the
+ * game with Wine, the battery temperature and a graph of the FPS. Takes no touches, and the game is not drawn again for it. While it is
+ * off, it has no thread and no receiver. [controls]: the touch controls on screen, px.
  */
 @SuppressLint("ViewConstructor")
-class FpsOverlay(context: Context, private val controls: () -> List<Box>) : TextView(context), SharedPreferences.OnSharedPreferenceChangeListener {
+class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View(context), SharedPreferences.OnSharedPreferenceChangeListener {
     private val dp = resources.displayMetrics.density
     private var tenths = 0
     private var battery: BroadcastReceiver? = null
     private var reader: Thread? = null
+    private var values = overlayValues(null, 0, Double.NaN, null, 0)
+    private var shown = emptySet<OverlayPart>()
     private val seconds = ArrayDeque<Float>()
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
+        fontFeatureSettings = "tnum"
+    }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF80D5C3.toInt(); strokeWidth = 1.5f * dp; strokeCap = Paint.Cap.ROUND }
-    private val scale = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 9 * dp }
+    private val side = 5 * dp
+    private val gap = 8 * dp
 
     init {
-        textSize = 12f
-        fontFeatureSettings = "tnum"
-        setTextColor(Color.WHITE)
         setBackgroundColor(0x99000000.toInt())
-        setPadding((5 * dp).toInt(), (2 * dp).toInt(), (5 * dp).toInt(), ((GRAPH + 7) * dp).toInt())
-        minWidth = paint.measureText("CPU 100 %  GPU 100 %").toInt() + paddingLeft + paddingRight // the width does not change with each value
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         applyPrefs()
+    }
+
+    private fun widthOf(p: OverlayPart) = if (p == OverlayPart.GRAPH) GRAPH * dp else ink.measureText(p.label) + 3 * dp + ink.measureText(p.widest)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val cut = rootWindowInsets?.displayCutout
+        val max = MeasureSpec.getSize(widthMeasureSpec) - (cut?.safeInsetLeft ?: 0) - (cut?.safeInsetRight ?: 0) - 32 * dp - 2 * side // see place()
+        shown = fitting(values.keys, max, gap, ::widthOf)
+        val w = 2 * side + shown.sumOf { (widthOf(it) + gap).toDouble() } - gap
+        setMeasuredDimension(ceil(w).toInt(), ceil(ink.fontSpacing + 6 * dp).toInt())
     }
 
     private fun applyPrefs() {
@@ -132,31 +167,42 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : Text
                     gpuLoad(try { f.readText() } catch (_: IOException) { null }, System.currentTimeMillis() - f.lastModified())
                 }
                 val fps = PerfMath.frames(FramePacer.frameTimes(System.nanoTime() - 1_000_000_000L))?.avgFps
-                post { if (reader === own) show(fps, overlayText(fps, tenths, load.cores / cores * 100, gpu, load.rssKb)) }
+                post { if (reader === own) show(fps, overlayValues(fps, tenths, load.cores / cores * 100, gpu, load.rssKb)) }
                 Thread.sleep(1000)
             }
         } catch (_: InterruptedException) {}
     }
 
-    private fun show(fps: Double?, s: String) {
+    private fun show(fps: Double?, new: Map<OverlayPart, String>) {
         seconds.addSecond(fps?.toFloat() ?: 0f)
-        if (s != text.toString()) text = s
+        if (new.keys != values.keys) requestLayout()
+        values = new
         invalidate()
         place() // the touch controls may have changed
     }
 
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val top = graphTop(seconds)
-        val w = width - paddingLeft - paddingRight - scale.measureText("240") - 3 * dp
-        canvas.save()
-        canvas.translate(paddingLeft.toFloat(), height - (GRAPH + 3) * dp)
-        scale.alpha = 0xCC
-        canvas.drawText("$top", w + 3 * dp, 4 * dp, scale)
-        scale.alpha = 0x4D
-        canvas.drawLine(0f, 0f, w, 0f, scale)
-        canvas.drawLines(graphLines(seconds, top, w, GRAPH * dp), line)
-        canvas.restore()
+        val base = (height - ink.ascent() - ink.descent()) / 2
+        var x = side
+        for (p in shown) {
+            val end = x + widthOf(p)
+            if (p == OverlayPart.GRAPH) {
+                val h = height - 8 * dp
+                canvas.save()
+                canvas.translate(x, 4 * dp)
+                ink.color = 0x4DFFFFFF
+                canvas.drawLine(0f, h, GRAPH * dp, h, ink)
+                canvas.drawLines(graphLines(seconds, graphTop(seconds), GRAPH * dp, h), line)
+                canvas.restore()
+            } else {
+                val value = values[p].orEmpty()
+                ink.color = 0xCCFFFFFF.toInt()
+                canvas.drawText(p.label, x, base, ink)
+                ink.color = Color.WHITE
+                canvas.drawText(value, end - ink.measureText(value), base, ink)
+            }
+            x = end + gap
+        }
     }
 
     private fun place() {

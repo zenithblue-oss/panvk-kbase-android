@@ -14,8 +14,8 @@
   Game rumble can vibrate the phone.
 - **In-game menu:** a new panel beside the game with the pages Quick, Display, Controls, Performance and Session. It shows the live FPS,
   can show and hide MangoHud, and can fill the screen. It is frosted glass over the game.
-  Its switch "Performance overlay" shows a small panel for every game and graphics API, at once: the FPS with a graph of the last minute,
-  the battery temperature, the GPU load, and the CPU and RAM that the game and Wine use. Without a GPU load from the driver, that value
+  Its switch "Performance overlay" shows one low row for every game and graphics API, at once: the FPS, the CPU and RAM that the game and
+  Wine use, the GPU load, the battery temperature, and a graph of the FPS of the last minute. Without a GPU load from the driver, that value
   is left out. At the top of the menu is the cover of a store game; before, Steam games had the icon of Steam there.
 - **Up to four players:** each controller is an Xbox controller of its own in the game, with its own vibration. Settings > Controller shows
   the four players, and there you can assign, swap and remove controllers and the touch controls. The in-game menu shows the players too.
