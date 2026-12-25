@@ -154,6 +154,11 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0052-…`: the original blocks of BC6H and BC7 images that lie in the raw store
   survive an upload that is recorded, but submitted later or never. Before, a readback
   could return random blocks then; found by reading, not yet shown on a device.
+- `0056-…`: v6, v7 and v9 store BC6H like v10 and later: 32 bits per texel for
+  unsigned (no longer exact there), 64 for signed, in place of 72, with the original
+  blocks in a file from 64 KiB on. `PANVK_BC_BC6H_DECODE=fragment` brings the old path
+  back. On all architectures such blocks stay in memory when less than 512 MiB of
+  storage is free (`PANVK_BC_RAW_RESERVE`). Not run on a device yet.
 - `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default: BC images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
