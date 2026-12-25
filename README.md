@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Vulkan-1.4-AC162C?style=flat-square&logo=vulkan&logoColor=white" alt="Vulkan 1.4">
   <img src="https://img.shields.io/badge/Mali-v6%20to%20v14-0091BD?style=flat-square&logo=arm&logoColor=white" alt="Mali arch v6 to v14">
   <img src="https://img.shields.io/badge/DXVK-D3D9%20%7C%2010%20%7C%2011-555?style=flat-square" alt="DXVK D3D9, D3D10, D3D11">
-  <img src="https://img.shields.io/badge/vkd3d--proton-D3D12%20FL%2011__x-555?style=flat-square" alt="vkd3d-proton D3D12 FL 11_x">
+  <img src="https://img.shields.io/badge/vkd3d--proton-D3D12%20FL%2011__0%20to%2012__1-555?style=flat-square" alt="vkd3d-proton D3D12 FL 11_0 to 12_1">
   <img src="https://img.shields.io/badge/Mesa-26.3--devel-6E4C9A?style=flat-square" alt="Mesa 26.3-devel">
 </p>
 
@@ -80,15 +80,15 @@ PanProbe passed 41/41 on the maintainer devices of v6, v7 and v9 to v14 with bui
 | | App | What it is |
 |:---:|---|---|
 | <img src="apps/panvk-launcher/docs/panplay-logo-512.png" width="48" alt="PanPlay logo"> | [**PanPlay**](apps/panvk-launcher) | Windows game launcher: Wine/Proton, FEX-Emu, built-in X server, bundled PanVK. |
-| <img src="apps/panvk-test/docs/panprobe-logo-512.png" width="48" alt="PanProbe logo"> | [**PanProbe**](apps/panvk-test) | Vulkan feature, conformance-style and performance tests (41). |
+| <img src="apps/panvk-test/docs/panprobe-logo-512.png" width="48" alt="PanProbe logo"> | [**PanProbe**](apps/panvk-test) | Vulkan feature, conformance-style and performance tests (49). |
 
 ### Direct3D and OpenGL in PanPlay
 
 | API | Path | Support |
 |---|---|---|
-| D3D9, 10, 11 | DXVK | D3D11 feature levels 10_0 to 11_1 |
-| D3D12 | vkd3d-proton | Feature level 11_x ([no 12_x](#known-issues)) |
-| D3D9 to 11 | WineD3D-Zink | OpenGL, then Zink on PanVK |
+| D3D8, 9, 10, 11 | DXVK | D3D11 feature levels 10_0 to 11_1 |
+| D3D12 | vkd3d-proton | Feature levels 11_0 to 12_1 with driver 27.0.0 ([what is tested](#known-issues)) |
+| D3D8 to 11 | WineD3D-Zink | OpenGL, then Zink on PanVK |
 | OpenGL | Mesa Zink 26.2.4 | OpenGL games |
 
 D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feature-level tests and MangoHud; the [full list](apps/panvk-launcher/app/src/main/java/dev/zenithblue/panvklauncher/WhatsNew.kt) is shown in the app after each update.
@@ -102,7 +102,8 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 ## Usage
 
 - **PanPlay:** add a Windows game or `.exe`, pick a Render API (Auto is fine) and launch.
-- **HUD:** the DXVK HUD and MangoHud are off by default. Switch them on in Settings > Graphics, or for one game in its menu under Edit.
+- **Stores:** PanPlay 1.4.0 can also sign in to GOG, Steam and Epic and download your Windows games. The stores have not approved this, so you use it at your own risk.
+- **HUD:** the DXVK HUD and MangoHud are off by default. Switch them on in Settings > Graphics, or for one game on its page under Graphics.
 - **Logs:** after a run, share them from the session logs screen.
 - **PanProbe:** open it and run all tests. The results show `driverInfo`, so you can confirm which build ran. For automation, see [Development](docs/DEVELOPMENT.md).
 
@@ -110,7 +111,10 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 
 - Fallout 4 on the DXVK path shows a black face.
 - D3D11 1 % low fps on v11 is below RC4 (an X server stall at high fps).
-- Direct3D 12 feature level 12_x is not supported in any release. It is reported unsupported and runs as 11_1. FL 12_0 on all archs, then 12_1 on v11 and newer, is in active development.
+- Direct3D 12 feature levels 12_0 and 12_1 need driver 27.0.0; 26.3.1 does not offer them. State with git-fd636af89c:
+  - v7, v9 and v11 to v14: our 3D test scenes for 12_0 and 12_1 pass, most of them run with an earlier build that has the same code for that GPU. On v7 (Mali-G52) they are very slow, 2.3 and 7.9 fps.
+  - v6 and v10: not run with this driver yet. Earlier 27.0.0 builds passed the direct Vulkan tests there, but on v6 rasterizer ordered views (12_1) were wrong through vkd3d-proton. The repair is not tested on v6.
+  - 12_2 is not supported by Mali GPUs.
 - Small slowdowns in single runs on v6, v7 and v10 PanPlay cubes need an A/B on a second device.
 - v15 is not fully supported.
 
