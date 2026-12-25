@@ -1,0 +1,371 @@
+Subject: [PATCH] panvk: write the original blocks in every BC copy, without a stale flag
+
+A copy between two BC images of the same ETC2/EAC (or ASTC) storage format can move
+the stored blocks. If the source kept no original blocks, the originals of the
+destination were not written then. The image got a flag (bc_raw_stale) instead, set
+and cleared while the commands were recorded, so that later reads fitted new blocks.
+
+An application may submit in another order than it records. Record a copy into an
+image, then an upload into it, and submit the upload first: the flag was off, the
+image showed the copy, but a readback of it, or a copy from it, gave the uploaded
+blocks. This is from reading the code; the test is "bc_decode <icd> <dir> order".
+
+Now the same command writes both, in GPU order, and the flag is gone, with it
+PANVK_BC_RAW_STALE. Originals in a raw store are written in the same way, but the
+store has an order fault of its own: recording an upload of a whole image can drop
+the blocks that lie in its file. That is older than this patch, see 0052.
+- Source without originals: blocks fitted to its texels go straight to the original
+  plane of the destination. That is one more dispatch per region, mostly for
+  images below 64 KiB. The memory log counts such copies as "fitted_copies", in place
+  of "stale".
+- Changed for a source with originals: the stored ETC2/EAC blocks are moved here
+  too, and the originals are copied bit by bit. Before, the destination was
+  transcoded again from the originals. Those may be fitted ones now, and each
+  transcode of them would lose quality.
+- BC2 and BC3 have the same storage format but not the same blocks, so a copy between
+  them no longer moves the stored blocks.
+
+A source without originals still gives fitted, not exact, blocks. Read in another
+format, as BC4 UNORM blocks in a BC4 SNORM image, they can look clearly different.
+
+Tested GPU: none yet. Compiled for v6 to v14 as a syntax check.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index f1efe2daa6f..6c5de9cc107 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -1133,7 +1133,6 @@ panvk_image_init(struct panvk_image *image,
+    image->bc_no_raw = false;
+    image->bc_raw_store = false;
+    image->bc_raw_lazy = false;
+-   image->bc_raw_stale = false;
+    if (image->bc_gfx && lowmem) {
+       const bool no_raw =
+          !(image->vk.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
+index 9362115fed1..7e58e71f8ac 100644
+--- a/src/panfrost/vulkan/panvk_image.h
++++ b/src/panfrost/vulkan/panvk_image.h
+@@ -104,12 +104,6 @@ struct panvk_image {
+     * blocks; a read of its raw blocks (copy to memory, to a non-BC or
+     * differently shadowed image) gets blocks fitted to the shadow. */
+    bool bc_raw_lazy;
+-   /* csf-v11 225: a shadow-only BC -> BC copy (bc_copy_image_shadow) wrote
+-    * the shadow of this image but not its raw blocks, which still hold
+-    * zeros or older data. Raw reads treat it like bc_raw_lazy (shadow copy
+-    * or fitted blocks) instead of reading those blocks, until a raw write covers
+-    * the whole image again. */
+-   bool bc_raw_stale;
+    /* Bytes counted by panvk_mem_bc_bind(), 0 while unbound. */
+    uint64_t bc_bound_B;
+    /* enum panvk_bc_refusal bits, 0 on the lowmem path. Only for the log. */
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
+index 138ad9e30c3..3d2db666d71 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.c
++++ b/src/panfrost/vulkan/panvk_priv_bo.c
+@@ -575,7 +575,7 @@ panvk_mem_report(struct panvk_device *dev, bool final)
+       " term_sync=%" PRIu64 " termq_max=%" PRIu64
+       " | bc resident=%.1f spilled=%.1f needed=%d spills=%" PRIu64
+       " remats=%" PRIu64 " pins=%" PRIu64 " lossy_reads=%" PRIu64
+-      " stale=%" PRIu64 "/%" PRIu64
++      " fitted_copies=%" PRIu64
+       " | trim bos=%" PRIu64 " %.1f tls_freed=%.1f"
+       " | slab_cache=%.1f/%" PRIu64 " hits=%" PRIu64 " freed=%" PRIu64
+       " %.1f evictable=%.1f/%" PRIu64 " reused=%" PRIu64 " lost=%" PRIu64
+@@ -609,8 +609,7 @@ panvk_mem_report(struct panvk_device *dev, bool final)
+       p_atomic_read_relaxed(&s->bc_spills), p_atomic_read_relaxed(&s->bc_remats),
+       p_atomic_read_relaxed(&s->bc_pins),
+       p_atomic_read_relaxed(&s->bc_lossy_reads),
+-      p_atomic_read_relaxed(&s->bc_stale_marks),
+-      p_atomic_read_relaxed(&s->bc_stale_reads),
++      p_atomic_read_relaxed(&s->bc_fitted_copies),
+       p_atomic_read_relaxed(&s->cmdpool_trim_bos),
+       MIB(p_atomic_read_relaxed(&s->cmdpool_trim_B)),
+       MIB(p_atomic_read_relaxed(&s->dev_tls_freed_B)),
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.h b/src/panfrost/vulkan/panvk_priv_bo.h
+index 90b2bc49977..d150f3e8c44 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.h
++++ b/src/panfrost/vulkan/panvk_priv_bo.h
+@@ -43,8 +43,8 @@ struct panvk_mem_stats {
+    uint64_t heap_ctx_live, heap_ctx_peak, heap_init_B, heap_renewals,
+       heap_term_sync, heap_term_queued_max;
+    /* BC raw store events (panvk_image.c, panvk_vX_cmd_meta.c). */
+-   uint64_t bc_spills, bc_remats, bc_pins, bc_lossy_reads, bc_stale_marks,
+-      bc_stale_reads;
++   uint64_t bc_spills, bc_remats, bc_pins, bc_lossy_reads,
++      bc_fitted_copies;
+    /* Command pool auto-trim (panvk_cmd_pool.c): BOs and bytes freed. */
+    uint64_t cmdpool_trim_bos, cmdpool_trim_B;
+    /* Device TLS BOs freed early (csf-v11 097 grow-only list). */
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+index a9cb0229c27..72979c0d7bf 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+@@ -1881,8 +1881,6 @@ panvk_per_arch(device_bc_finish)(struct panvk_device *dev)
+    vk_meta_device_finish(&dev->vk, &dev->meta);
+ }
+ 
+-static void bc_raw_written(struct panvk_image *img, bool full);
+-
+ /* csf-v11/201: make the raw blocks of a raw-store image resident for this
+  * command buffer before any raw access. full: the access overwrites every
+  * block (no read-back of a spilled store). False if that failed (the
+@@ -2105,7 +2103,6 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+       bool keep_raw = false;
+       if (!bc_img->bc_no_raw &&
+           bc_raw_use(cmdbuf, bc_img, true, bc_blocks_full(bc_img, blocks))) {
+-         bc_raw_written(bc_img, bc_blocks_full(bc_img, blocks));
+          if (fuse)
+             keep_raw = true;
+          else
+@@ -2235,7 +2232,7 @@ copy_memory_to_image_raw(
+ }
+ 
+ /* csf-v11/207: the device read the raw blocks of a BC image that keeps none
+- * (PANVK_BC_RAW=lazy) or holds stale ones. */
++ * (PANVK_BC_RAW=lazy). */
+ static void
+ bc_raw_lossy_read(struct panvk_device *dev)
+ {
+@@ -2333,11 +2330,13 @@ get_bc_reenc_pipeline(struct panvk_device *dev, uint32_t mode,
+                                           sizeof(key), pipeline_out);
+ }
+ 
+-/* Copy to memory of a transcoded BC image without valid raw blocks: BC
+- * blocks fitted to the texels of its shadow (panvk_bc_reenc.comp). */
++/* Copy to memory of a transcoded BC image without raw blocks: BC blocks
++ * fitted to the texels of its shadow (panvk_bc_reenc.comp). to: where the
++ * blocks of each region go, or NULL for the memory that the region names. */
+ static void
+ bc_reencode_to_memory(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+-                      const VkCopyDeviceMemoryImageInfoKHR *info)
++                      const VkCopyDeviceMemoryImageInfoKHR *info,
++                      const struct bc_decode_src *to)
+ {
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    const struct vk_device_dispatch_table *disp = &dev->vk.dispatch_table;
+@@ -2347,7 +2346,6 @@ bc_reencode_to_memory(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+    VkPipelineLayout layout;
+    VkPipeline pipeline;
+ 
+-   bc_raw_lossy_read(dev);
+    VkResult result = get_bc_reenc_pipeline(dev, bc_xcode_mode(img->vk.format),
+                                            &layout, &pipeline);
+    if (result != VK_SUCCESS) {
+@@ -2363,7 +2361,7 @@ bc_reencode_to_memory(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+    for (uint32_t i = 0; i < info->regionCount; i++) {
+       const VkDeviceMemoryImageCopyKHR *r = &info->pRegions[i];
+       const VkImageSubresourceLayers *subres = &r->imageSubresource;
+-      const struct bc_decode_src mem = bc_copy_region_src(r, blk_B);
++      const struct bc_decode_src mem = to ? to[i] : bc_copy_region_src(r, blk_B);
+       const uint32_t layers = vk_image_subresource_layer_count(&img->vk, subres);
+       const VkImageViewUsageCreateInfo view_usage = {
+          .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+@@ -2469,6 +2467,7 @@ bc_copy_image_reencoded(struct panvk_cmd_buffer *cmdbuf,
+          dst[i].imageExtent.depth = layers;
+    }
+ 
++   bc_raw_lossy_read(to_panvk_device(cmdbuf->vk.base.device));
+    bc_reencode_to_memory(cmdbuf, src_img,
+                          &(VkCopyDeviceMemoryImageInfoKHR){
+                             .sType =
+@@ -2476,7 +2475,8 @@ bc_copy_image_reencoded(struct panvk_cmd_buffer *cmdbuf,
+                             .image = info->srcImage,
+                             .regionCount = info->regionCount,
+                             .pRegions = src,
+-                         });
++                         },
++                         NULL);
+    bc_decode_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                      VK_ACCESS_2_MEMORY_READ_BIT);
+    panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -2491,27 +2491,6 @@ out:
+    STACK_ARRAY_FINISH(dst);
+ }
+ 
+-/* csf-v11 225: raw blocks that do not match the shadow (bc_raw_stale). */
+-static bool
+-bc_raw_unreadable(const struct panvk_image *img)
+-{
+-   if (img->bc_raw_lazy)
+-      return true;
+-   if (p_atomic_read(&img->bc_raw_stale)) {
+-      p_atomic_inc(&panvk_mem_stats.bc_stale_reads);
+-      return true;
+-   }
+-   return false;
+-}
+-
+-/* csf-v11 225: a raw write of every block makes the raw blocks valid. */
+-static void
+-bc_raw_written(struct panvk_image *img, bool full)
+-{
+-   if (full && p_atomic_read(&img->bc_raw_stale))
+-      p_atomic_set(&img->bc_raw_stale, false);
+-}
+-
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdCopyImageToMemoryKHR)(
+    VkCommandBuffer commandBuffer,
+@@ -2524,10 +2503,10 @@ panvk_per_arch(CmdCopyImageToMemoryKHR)(
+       panvk_meta_copy_get_image_properties(img, false, false);
+    struct panvk_cmd_meta_compute_save_ctx save = {0};
+ 
+-   /* csf-v11/207: no raw blocks to read (PANVK_BC_RAW=lazy), or (225)
+-    * raw blocks that a shadow-only copy left stale. */
+-   if (bc_raw_unreadable(img)) {
+-      bc_reencode_to_memory(cmdbuf, img, pCopyMemoryInfo);
++   /* csf-v11/207: no raw blocks to read (PANVK_BC_RAW=lazy). */
++   if (img->bc_raw_lazy) {
++      bc_raw_lossy_read(dev);
++      bc_reencode_to_memory(cmdbuf, img, pCopyMemoryInfo, NULL);
+       return;
+    }
+ 
+@@ -2861,8 +2840,8 @@ get_bc_scopy_pipeline(struct panvk_device *dev, bool wide,
+                                           sizeof(key), pipeline_out);
+ }
+ 
+-/* A BC -> BC copy whose source keeps no raw blocks can copy the shadow
+- * blocks: same ETC2/EAC or ASTC shadow format, 2D. */
++/* A BC -> BC copy can copy the shadow blocks: same kind of BC blocks (BC2 and
++ * BC3 share a shadow format), same ETC2/EAC or ASTC shadow format, 2D. */
+ static bool
+ bc_copy_shadow_ok(const struct panvk_image *src, const struct panvk_image *dst)
+ {
+@@ -2871,11 +2850,66 @@ bc_copy_shadow_ok(const struct panvk_image *src, const struct panvk_image *dst)
+           dst->bc_emul && dst->bc_lowmem == src->bc_lowmem &&
+           src->bc_format == dst->bc_format &&
+           src->vk.image_type != VK_IMAGE_TYPE_3D &&
+-          dst->vk.image_type != VK_IMAGE_TYPE_3D;
++          dst->vk.image_type != VK_IMAGE_TYPE_3D &&
++          bc_xcode_mode(src->vk.format) == bc_xcode_mode(dst->vk.format);
+ }
+ 
+-/* csf-v11/207: BC -> BC copy of the ETC2/EAC shadow blocks (no raw blocks
+- * involved; the destination's raw store, if it has one, is not written). */
++/* The raw blocks of a copy between two such images, in the image or in the raw
++ * store: from the source, or fitted to its shadow if it keeps none. */
++static void
++bc_copy_image_shadow_raw(struct panvk_cmd_buffer *cmdbuf,
++                         const VkCopyImageInfo2 *info)
++{
++   VK_FROM_HANDLE(panvk_image, src_img, info->srcImage);
++   VK_FROM_HANDLE(panvk_image, dst_img, info->dstImage);
++   uint64_t blocks = 0;
++
++   for (uint32_t i = 0; i < info->regionCount; i++)
++      blocks += bc_region_blocks(dst_img, &info->pRegions[i].dstSubresource,
++                                 info->pRegions[i].extent);
++   if ((!src_img->bc_no_raw && !bc_raw_use(cmdbuf, src_img, false, false)) ||
++       !bc_raw_use(cmdbuf, dst_img, true, bc_blocks_full(dst_img, blocks)))
++      return;
++
++   if (!src_img->bc_no_raw) {
++      copy_image_raw(panvk_cmd_buffer_to_handle(cmdbuf), info);
++      return;
++   }
++
++   STACK_ARRAY(VkDeviceMemoryImageCopyKHR, src, info->regionCount);
++   STACK_ARRAY(struct bc_decode_src, to, info->regionCount);
++
++   for (uint32_t i = 0; i < info->regionCount; i++) {
++      const VkImageCopy2 *r = &info->pRegions[i];
++
++      src[i] = (VkDeviceMemoryImageCopyKHR){
++         .sType = VK_STRUCTURE_TYPE_DEVICE_MEMORY_IMAGE_COPY_KHR,
++         .imageSubresource = r->srcSubresource,
++         .imageLayout = info->srcImageLayout,
++         .imageOffset = r->srcOffset,
++         .imageExtent = r->extent,
++      };
++      to[i] = bc_raw_plane_src(dst_img, &r->dstSubresource, r->dstOffset);
++   }
++
++   p_atomic_inc(&panvk_mem_stats.bc_fitted_copies);
++   bc_reencode_to_memory(cmdbuf, src_img,
++                         &(VkCopyDeviceMemoryImageInfoKHR){
++                            .sType =
++                               VK_STRUCTURE_TYPE_COPY_DEVICE_MEMORY_IMAGE_INFO_KHR,
++                            .image = info->srcImage,
++                            .regionCount = info->regionCount,
++                            .pRegions = src,
++                         },
++                         to);
++
++   STACK_ARRAY_FINISH(src);
++   STACK_ARRAY_FINISH(to);
++}
++
++/* csf-v11/207: BC -> BC copy of the ETC2/EAC shadow blocks. The raw blocks of
++ * the destination, if it keeps any, are written by the same command, so both
++ * follow the GPU order. For a raw store see also bc_raw_materialize(). */
+ static void
+ bc_copy_image_shadow(struct panvk_cmd_buffer *cmdbuf,
+                      const VkCopyImageInfo2 *info)
+@@ -2896,20 +2930,6 @@ bc_copy_image_shadow(struct panvk_cmd_buffer *cmdbuf,
+       return;
+    }
+ 
+-   /* csf-v11 225: the destination's raw blocks (raw store or in-image raw
+-    * plane) are not written, so they no longer match its shadow. A later
+-    * raw read of them (a second DXVK relocation of the texture) decoded
+-    * zero blocks into the next copy: black ETC2, NaN-lit EAC normals.
+-    * PANVK_BC_RAW_STALE=0: old (raw blocks trusted). */
+-   static int stale_on = -1;
+-   if (p_atomic_read(&stale_on) < 0)
+-      p_atomic_set(&stale_on, debug_get_bool_option("PANVK_BC_RAW_STALE", true));
+-   if (!dst_img->bc_no_raw && p_atomic_read(&stale_on) &&
+-       !p_atomic_read(&dst_img->bc_raw_stale)) {
+-      p_atomic_set(&dst_img->bc_raw_stale, true);
+-      p_atomic_inc(&panvk_mem_stats.bc_stale_marks);
+-   }
+-
+    /* The source shadow was written by a transcode or copy dispatch. */
+    bc_decode_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+@@ -2952,6 +2972,9 @@ bc_copy_image_shadow(struct panvk_cmd_buffer *cmdbuf,
+                         layers);
+    }
+    meta_compute_end(cmdbuf, &save);
++
++   if (!dst_img->bc_no_raw)
++      bc_copy_image_shadow_raw(cmdbuf, info);
+ }
+ 
+ static void cmd_copy_image(VkCommandBuffer commandBuffer,
+@@ -2986,13 +3009,16 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(panvk_image, bc_dst, pCopyImageInfo->dstImage);
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+ 
+-   /* csf-v11/207: a source without raw blocks (PANVK_BC_RAW=lazy), or
+-    * (225) with stale ones. */
+-   if (bc_raw_unreadable(bc_src)) {
+-      if (bc_copy_shadow_ok(bc_src, bc_dst))
+-         bc_copy_image_shadow(cmdbuf, pCopyImageInfo);
+-      else
+-         bc_copy_image_reencoded(cmdbuf, pCopyImageInfo);
++   /* Also for a source with raw blocks: they may be fitted ones, and a
++    * transcode of those would lose quality with every copy. */
++   if (bc_copy_shadow_ok(bc_src, bc_dst)) {
++      bc_copy_image_shadow(cmdbuf, pCopyImageInfo);
++      return;
++   }
++
++   /* csf-v11/207: a source without raw blocks (PANVK_BC_RAW=lazy). */
++   if (bc_src->bc_raw_lazy) {
++      bc_copy_image_reencoded(cmdbuf, pCopyImageInfo);
+       return;
+    }
+ 
+@@ -3010,8 +3036,6 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
+        (!bc_dst->bc_no_raw &&
+         !bc_raw_use(cmdbuf, bc_dst, true, bc_blocks_full(bc_dst, blocks))))
+       return;
+-   if (!bc_dst->bc_no_raw)
+-      bc_raw_written(bc_dst, bc_blocks_full(bc_dst, blocks));
+ 
+    if (bc_dst->bc_emul && bc_dst->bc_no_raw) {
+       bc_copy_image_no_raw(cmdbuf, pCopyImageInfo);

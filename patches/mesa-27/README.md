@@ -161,6 +161,37 @@ ID; `sources.lock` still pins the 26.3 series.
   memory above 64 KiB, at most `PANVK_WLS_CACHE_MB` (default 32, 0 keeps nothing).
   Before, every command pool kept its own, 792 MiB in the menu of Ghostwire: Tokyo
   on a Mali-G615. `PANVK_WLS_CACHE=0` turns it off. Not run on a GPU yet.
+- `0042-…`: the memory log (`PANVK_MEM_LOG`) shows the original blocks that BC
+  images keep beside their copy, the images from 2048 texels, and why an image
+  misses the small storage path (`panvk-mem-bc-refused`). Nothing else changes.
+- `0043-…`: a copy between BC images with the same storage format also writes the
+  original blocks of the destination. Before, a readback could give older blocks
+  when command buffers were submitted in another order than recorded; found by
+  reading, not yet shown on a device. `PANVK_BC_RAW_STALE` is gone.
+- `0044-…`: v6, v7 and v9 keep no original blocks beside the ETC2/EAC copy of a BC1
+  to BC5 image from 64 KiB on, half the memory (calculated). Only for formats the GPU
+  cannot sample, and not for vkd3d-proton, whose placed textures would get fitted
+  blocks. A readback is no longer bit exact there. `PANVK_BC_RAW=plane` brings the
+  old behaviour back. Not run on a device yet.
+- `0046-…`: new option `PANVK_BC_ALIAS=small`, off by default: BC1 to BC5 images with
+  `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) may take the small
+  storage path. Not run on a device yet.
+- `0052-…`: the original blocks of BC6H and BC7 images that lie in the raw store
+  survive an upload that is recorded, but submitted later or never. Before, a readback
+  could return random blocks then; found by reading, not yet shown on a device.
+- `0056-…`: v6, v7 and v9 store BC6H like v10 and later: 32 bits per texel for
+  unsigned (no longer exact there), 64 for signed, in place of 72, with the original
+  blocks in a file from 64 KiB on. `PANVK_BC_BC6H_DECODE=fragment` brings the old path
+  back. On all architectures such blocks stay in memory when less than 512 MiB of
+  storage is free (`PANVK_BC_RAW_RESERVE`). Not run on a device yet.
+- `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default: BC images with
+  `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
+  and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
+  changed on v6 to v10. A copy of an image whose blocks were written through another
+  image on its memory shows the old picture. Not run on a device yet.
+- `0065-…`: a BC image that is created in the layout `ZERO_INITIALIZED` and read back
+  before its first recorded upload runs gives zeros, no old memory. Found by reading,
+  not yet shown on a device.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the

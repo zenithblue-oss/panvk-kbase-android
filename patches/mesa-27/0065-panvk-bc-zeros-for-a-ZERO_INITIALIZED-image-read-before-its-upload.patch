@@ -1,0 +1,92 @@
+Subject: [PATCH] panvk/bc: zeros for a ZERO_INITIALIZED BC image that is read before its first upload runs
+
+An image that starts in VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT holds zeros. Its original
+blocks in the raw store are in a buffer that is made at the first use. If that use is an
+upload of the whole image, the buffer was not cleared, because the upload writes every
+block. But the upload is only being recorded: a readback that is recorded later and
+submitted before it returned whatever the memory held before.
+
+Such an image, and only such an image, gets a cleared buffer now. All others keep the
+shortcut: for them the first upload costs no clear and no cache flush. DXVK and
+vkd3d-proton create images in UNDEFINED, so nothing changes for them (by our knowledge,
+not checked).
+
+Found by reading, never seen on a device. Concerns images with a raw store: BC6H and BC7
+with AFRC from 64 KiB on, and all emulated BC formats with PANVK_BC_RAW=store.
+
+Tested GPU: none yet. Compiled as a syntax check of the changed file. No test covers it.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index d73a0b9..95712da 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -965,7 +965,8 @@ panvk_bc_lowmem_refusal(const struct panvk_image *image,
+ }
+ 
+ static VkResult panvk_bc_raw_create(struct panvk_device *dev,
+-                                    struct panvk_image *image);
++                                    struct panvk_image *image,
++                                    VkImageLayout initial_layout);
+ static void panvk_bc_raw_destroy(struct panvk_image *image);
+ static void panvk_bc_raw_rebind(struct panvk_image *image);
+ 
+@@ -1585,7 +1586,7 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+    }
+ 
+    if (image->bc_raw_store) {
+-      result = panvk_bc_raw_create(dev, image);
++      result = panvk_bc_raw_create(dev, image, pCreateInfo->initialLayout);
+       if (result != VK_SUCCESS) {
+          panvk_DestroyImage(device, image->bc_shadow, pAllocator);
+          goto err_destroy_image;
+@@ -2281,6 +2282,7 @@ struct panvk_bc_raw {
+    uint32_t gen;      /* bumped by every acquire */
+    uint32_t remat;    /* times read back from the spill file */
+    bool written;      /* blocks were ever written (else all zero) */
++   bool zero_init;    /* created in the layout ZERO_INITIALIZED */
+    bool on_disk;      /* the spill file holds the blocks */
+    bool pinned;       /* never spilled again */
+    bool spill_queued;
+@@ -2297,7 +2299,8 @@ bc_raw_plane_size(const struct panvk_image *image)
+ }
+ 
+ static VkResult
+-panvk_bc_raw_create(struct panvk_device *dev, struct panvk_image *image)
++panvk_bc_raw_create(struct panvk_device *dev, struct panvk_image *image,
++                    VkImageLayout initial_layout)
+ {
+    struct panvk_bc_raw *raw =
+       vk_zalloc(&dev->vk.alloc, sizeof(*raw), 8,
+@@ -2310,6 +2313,7 @@ panvk_bc_raw_create(struct panvk_device *dev, struct panvk_image *image)
+    raw->size = bc_raw_plane_size(image);
+    raw->refs = 1;
+    raw->file_off = -1;
++   raw->zero_init = initial_layout == VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT;
+    image->bc_raw = raw;
+    /* Nothing resident until the first raw access. */
+    image->planes[0].plane.base = 0;
+@@ -2539,9 +2543,10 @@ bc_raw_pin_after(void)
+ }
+ 
+ /* Called with bc_raw_lock held. full: the caller overwrites every block, so new
+- * contents are not zeroed. Blocks in the spill file are read back all the same:
+- * the overwrite is only being recorded, a copy from the store may be submitted
+- * before it, and the overwrite itself may never be submitted. */
++ * contents are not zeroed, unless the image starts in ZERO_INITIALIZED. Those
++ * zeros, like blocks in the spill file, are needed all the same: the overwrite
++ * is only being recorded, a copy from the store may be submitted before it, and
++ * the overwrite itself may never be submitted. */
+ static VkResult
+ bc_raw_materialize(struct panvk_bc_raw *raw, bool full)
+ {
+@@ -2555,7 +2560,7 @@ bc_raw_materialize(struct panvk_bc_raw *raw, bool full)
+       return result;
+ 
+    bool from_file = false;
+-   if (full && !raw->written) {
++   if (full && !raw->written && !raw->zero_init) {
+       /* The GPU copy writes every block: no CPU write to flush. */
+       raw->bo = bo;
+       dev->bc_raw.resident_B += raw->size;
