@@ -247,7 +247,7 @@ internal fun GameQuestion(
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     val padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-    Column(Modifier.widthIn(max = 360.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.widthIn(max = 360.dp).border(1.dp, cs.outlineVariant, RoundedCornerShape(24.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
             if (strong != null) Text(strong, style = MaterialTheme.typography.titleMedium, color = cs.primary)

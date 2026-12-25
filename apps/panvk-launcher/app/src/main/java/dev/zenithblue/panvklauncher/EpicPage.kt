@@ -88,7 +88,7 @@ internal fun epicPageNotice(ctx: Context, game: SurfaceView) = ComposeView(ctx).
             val picture by produceState<Bitmap?>(null, loading) { if (!loading && !systemBlurs(ctx)) value = glassPicture(game) }
             CompositionLocalProvider(LocalGlassPicture provides picture) {
                 GameQuestion(
-                    "Epic needs your approval", "The game wants to open this page in your browser. Later you find it in the menu, under Session.",
+                    "Epic needs your approval", "The game asks for this page. It is also in the menu, under Session.",
                     "Open in browser", { EpicPage.open(ctx) }, "Not now", { EpicPage.notNow() },
                     MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, strong = EpicPage.host(link),
                     tapBeside = false // it can appear while the user taps in the game
