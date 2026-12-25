@@ -199,7 +199,8 @@ ID; `sources.lock` still pins the 26.3 series.
   off for one game. Placed images can use it with `PANVK_BC_ALIAS=keep`, 16 in place of
   40 bits per texel. Signed data in a typeless BC6H texture is decoded as unsigned,
   before and after. Not run on a device yet.
-- `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default: BC images with
+- `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default here, `0069` switches it on
+  for v10 to v14: BC images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
   changed on v6 to v10. A copy of an image whose blocks were written through another
@@ -237,14 +238,17 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0068-…`: `PANVK_BC_ALIAS=keep` also covers BC4 and BC5 images that may get a view of the
   other sign, as vkd3d-proton creates all of them. Calculated: BC4 8 bits per texel in place
   of 12 (v10 and later) or 36 (v6 to v9), BC5 16 in place of 24 or 40. A view of the other
-  sign stays wrong as before. No change by default, with `small`, for images without the
+  sign stays wrong as before. No change by default here, but `0069` switches `keep` on for
+  v10 to v14. No change with `small`, for images without the
   alias flag and with `PANVK_BC_SIGN_VIEWS=1`. Not run on a device yet.
 - `0069-…`: the defaults per arch in one table, values of the second candidate. v11 stores unsigned BC6H from 64
   KiB on as ASTC HDR: 8 in place of 32 bits per texel, 46.07 dB, and an upload of 2048x2048
   with 12 levels takes 14.43 ms of GPU time in place of 2.63. The first upload can wait up to
   about 0.6 s once, while the encoder compiles. Planned, not final: `PANVK_BC_ALIAS=keep` on
   v10 to v14. A value that the user sets always wins, `exact` too, see "Ways back" in
-  `docs/ENVIRONMENT-VARIABLES.md`. Measured on v11 with `git-006626ac4a` and the options set
+  `docs/ENVIRONMENT-VARIABLES.md`. The ASTC default is for unsigned BC6H only, and not with
+  `PANVK_BC_RAW=plane`. With `keep` the first upload of each kind can wait once for the
+  compile of its encoder. Measured on v11 with `git-006626ac4a` and the options set
   by hand; this patch has not run on a device yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
@@ -353,6 +357,9 @@ run them too.
   through a UINT image on the same memory, a copy of a placed BC1 to BC5 texture shows the old
   picture, with the new blocks. Seen on v11 with `git-006626ac4a`. `PANVK_BC_ALIAS=exact`
   avoids it.
+- With `PANVK_BC_ALIAS=keep`, vkd3d-proton refuses a BC texture that is placed in a heap with
+  `D3D12_HEAP_FLAG_SHARED` ("Heap too small for the texture"). Found by reading, no known
+  game does it. `PANVK_BC_ALIAS=exact` avoids it.
 
 ## Other directories
 

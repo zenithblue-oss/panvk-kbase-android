@@ -21,10 +21,12 @@ back:
   PANVK_WLS_BUDGET_MB, PANVK_WLS_CACHE_MB: 0 to 4096; the defaults stay 16 (0054) and 32
   (0064)
 
-"exact" is told apart from "not set". An unknown value of PANVK_BC_ALIAS now means the
-default of the arch, not exact, and the log names it. An empty value counts as not set, and
-PANVK_BC_ALIAS=small with PANVK_BC_RAW=store or plane is exact, both as before.
-PANVK_DEBUG=bc_wide still implies fragment.
+"exact" is told apart from "not set". An unknown value of the three PANVK_BC options now
+means the default of the arch, and the log names it. An empty value counts as not set.
+PANVK_BC_ALIAS=small with PANVK_BC_RAW=store or plane still means exact, also where the
+default is keep. PANVK_DEBUG=bc_wide still implies fragment. On v11 PANVK_BC_BC6H_DECODE has
+no effect on unsigned BC6H from 64 KiB on, because ASTC comes first: set PANVK_BC_BC6H=exact
+too.
 
 Every reader gets the same answer: vkCreateImage(), the size query, the reasons in the
 memory log and the exception of 0044 for vkd3d-proton all ask panvk_bc_alias_mode(). The
@@ -32,7 +34,11 @@ first three do so through panvk_image_init(). The answer depends on the arch and
 options only.
 
 PANVK_BC_ALIAS=keep, see 0059 and 0068 for the memory and the losses. The proof is v11; v10
-and v12 to v14 take the same path in the code and have not run it.
+and v12 to v14 take the same path in the code and have not run it. Uploads into placed
+images now use the compute encoders, and the first upload of each kind can wait once for
+its compile. A BC texture that is placed in a heap with D3D12_HEAP_FLAG_SHARED fails in
+vkd3d-proton with "Heap too small for the texture", see 0059; no known game does that.
+PANVK_BC_ALIAS=exact avoids it.
 
 PANVK_BC_BC6H on v11, unsigned BC6H from 64 KiB of blocks on is stored as ASTC HDR with two
 partitions, 8 in place of 32 bits per texel, lossy (0057). Measured on v11, 2048x2048 with 12
@@ -40,7 +46,8 @@ levels: 46.07 dB, and an upload takes 14.43 ms of GPU time in place of 2.63. The
 takes 588 ms to compile. That starts in the background when the first such image is created.
 An upload that comes earlier waits for it once, up to about 0.6 s on a Mali-G615. Later
 starts take the encoder from the disk cache, until the driver changes.
-PANVK_BC_BC6H=exact turns it off.
+PANVK_BC_BC6H=exact turns it off. Signed BC6H stays exact, and with PANVK_BC_RAW=plane
+unsigned BC6H too.
 
 Tested GPU: v11 for the BC6H line, with git-006626ac4a and the options set by hand, not with
 this patch. For the others see the text.
@@ -150,7 +157,23 @@ diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image
   * blocks go to the raw store by their size. */
  static bool
  panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
-@@ -1068,14 +1090,12 @@ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
+@@ -1058,24 +1080,23 @@ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
+    if (p_atomic_read(&cached) == UNREAD) {
+       const char *mode = os_get_option("PANVK_BC_BC6H");
+ 
+-      if (mode && strcmp(mode, "astc") && strcmp(mode, "astc_sf") &&
+-          strcmp(mode, "exact"))
+-         mesa_logw("panvk: unknown PANVK_BC_BC6H=%s, using exact", mode);
+-      p_atomic_set(&cached, !mode                      ? DEFAULT
++      if (!mode)
++         mode = "";
++      p_atomic_set(&cached, !strcmp(mode, "exact")     ? EXACT
+                             : !strcmp(mode, "astc_sf") ? ASTC_SF
+                             : !strcmp(mode, "astc")    ? ASTC
+-                                                       : EXACT);
++                                                       : DEFAULT);
++      if (*mode && p_atomic_read(&cached) == DEFAULT)
++         mesa_logw("panvk: unknown PANVK_BC_BC6H=%s, using the default", mode);
     }
  
     const int mode = p_atomic_read(&cached);
@@ -166,7 +189,7 @@ diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image
          !panvk_bc_raw_store_wanted(image)))
        return false;
  
-@@ -1148,36 +1168,44 @@ panvk_bc_raw_lazy_mode(void)
+@@ -1148,36 +1169,44 @@ panvk_bc_raw_lazy_mode(void)
     return panvk_bc_raw_mode() <= PANVK_BC_RAW_LAZY;
  }
  
@@ -218,7 +241,7 @@ diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image
  }
  
  /* v6-v9 with vkd3d-proton: BC1-BC5 images keep their raw blocks in the image
-@@ -1194,7 +1222,8 @@ panvk_bc_keeps_raw(const struct panvk_image *image)
+@@ -1194,7 +1223,8 @@ panvk_bc_keeps_raw(const struct panvk_image *image)
     return pan_arch(to_panvk_physical_device(pdev)->kmod.dev->props.gpu_id) < 10 &&
            engine && !strcmp(engine, "vkd3d") &&
            panvk_bc_raw_mode() == PANVK_BC_RAW_DEFAULT &&
@@ -228,7 +251,7 @@ diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image
  }
  
  /* PANVK_BC_RAW_MIN (bytes, default 64 KiB): raw block planes at least that
-@@ -1252,8 +1281,9 @@ panvk_image_init(struct panvk_image *image,
+@@ -1252,8 +1282,9 @@ panvk_image_init(struct panvk_image *image,
        image->bc_emul ? panvk_bc_lowmem_refusal(image, pCreateInfo) : 0;
     image->bc_sign_layer = panvk_bc_get_sign_layer(image, pCreateInfo);
     const enum panvk_bc_alias_mode alias_mode =
@@ -240,7 +263,7 @@ diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image
     /* small: images below the size limit stay exact, like others there. */
     const bool alias_small = alias_mode == PANVK_BC_ALIAS_SMALL &&
                              image->vk.format <= VK_FORMAT_BC5_SNORM_BLOCK &&
-@@ -1287,7 +1317,7 @@ panvk_image_init(struct panvk_image *image,
+@@ -1287,7 +1318,7 @@ panvk_image_init(struct panvk_image *image,
     image->bc_gfx = image->bc_emul &&
                     (pan_arch(phys_dev->kmod.dev->props.gpu_id) >= 10 ||
                      (lowmem && (lm_format != VK_FORMAT_UNDEFINED ||
@@ -249,7 +272,7 @@ diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image
                      (phys_dev->kbase_sparse &&
                       (image->vk.create_flags &
                        VK_IMAGE_CREATE_2_SPARSE_BINDING_BIT_KHR))) &&
-@@ -1348,7 +1378,7 @@ panvk_image_init(struct panvk_image *image,
+@@ -1348,7 +1379,7 @@ panvk_image_init(struct panvk_image *image,
           image->bc_raw_lazy = lazy;
        } else if ((image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
                    image->vk.format == VK_FORMAT_BC6H_SFLOAT_BLOCK) &&
