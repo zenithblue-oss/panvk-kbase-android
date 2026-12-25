@@ -136,6 +136,9 @@ ID; `sources.lock` still pins the 26.3 series.
   and D3D9 programs ended there before their first frame, now the two cubes run
   at 51.3 and 54.4 fps. With `/dev/dma_heap` nothing changes. Not run on a phone
   where ION works.
+- `0042-…`: the memory log (`PANVK_MEM_LOG`) shows the original blocks that BC
+  images keep beside their copy, the images from 2048 texels, and why an image
+  misses the small storage path (`panvk-mem-bc-refused`). Nothing else changes.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the

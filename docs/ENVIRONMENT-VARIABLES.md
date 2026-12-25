@@ -167,7 +167,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_FPS_LOG` | unset | Path template for driver FPS log (`%p` = PID) |
 | `PANVK_FPS_LOG_MS` | `1000` | Driver FPS log interval (ms) |
 | `PANVK_GPU_STATS` | unset | Path to dump GPU memory/stat counters |
-| `PANVK_MEM_LOG` | unset | Enable periodic memory report logging |
+| `PANVK_MEM_LOG` | unset | File for a periodic memory report. From `0042` on, `panvk-mem-bc` also shows kept original blocks (`BCn.original`) and large images (`BCn.large`), and `panvk-mem-bc-refused` why BC images miss the small storage path |
 | `PANVK_MEM_LOG_MS` | `10000` | Memory report interval (ms) |
 | `PANVK_TRACE` | `0` | `1` enables `PANVK_TRACE_PRINTF` logs |
 | `PANVK_KBASE_DRI3` | unset | DRI3 on kbase (`raw`/`termux`, `0` = off) |

@@ -1,0 +1,309 @@
+Subject: [PATCH] panvk: log the kept original blocks of BC images and why an image is not small
+
+PANVK_MEM_LOG (or PANVK_DEBUG=mem) shows in addition, live/peak in KiB:
+- panvk-mem-bc: BCn.original, the original blocks that an emulated image keeps in
+  its own memory beside the decoded or transcoded copy, and BCn.large, the images
+  with a side of 2048 texels or more. Both are parts of the other values and not
+  added to the sum. Original blocks in a raw store stay under bc_raw.
+- panvk-mem-bc-refused: the memory of the emulated images that miss the lowmem
+  path, by the reasons for it: sparse, alias, texel_view, disjoint, linear,
+  host_copy, external, sign (BC4/BC5 that may be viewed with the other sign), 3d,
+  other (format, size or PANVK_BC_MODE). An image with several reasons counts once,
+  under all of them ("alias+sign"). So "alias" alone means that nothing else was in
+  the way.
+
+Sparse images do not appear: the counters work at vkBindImageMemory.
+
+panvk_bc_lowmem_allowed() returns the reasons now. It decides as before.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index b154eb49566..ab56e9fde7f 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -855,13 +855,22 @@ panvk_image_bc_account(struct panvk_image *image, bool bind)
+       !image->bc_emul ? PANVK_BC_NATIVE
+       : image->bc_lowmem == 1 || image->bc_lowmem == 3 ? PANVK_BC_XCODED
+                                                        : PANVK_BC_DECODED;
+-   if (bind) {
++   if (bind)
+       image->bc_bound_B = panvk_image_get_total_size(image);
+-      panvk_mem_bc_bind(idx, storage, image->bc_bound_B);
+-   } else {
+-      panvk_mem_bc_unbind(idx, storage, image->bc_bound_B);
++
++   void (*count)(unsigned, enum panvk_bc_storage, uint64_t) =
++      bind ? panvk_mem_bc_bind : panvk_mem_bc_unbind;
++   count(idx, storage, image->bc_bound_B);
++   if (image->bc_emul && !image->bc_no_raw && !image->bc_raw_store)
++      count(idx, PANVK_BC_ORIGINAL,
++            image->bc_bound_B - image->bc_decoded.plane.layout.data_size_B);
++   if (MAX2(image->vk.extent.width, image->vk.extent.height) >= 2048)
++      count(idx, PANVK_BC_LARGE, image->bc_bound_B);
++   if (image->bc_refused)
++      panvk_mem_bc_refused(image->bc_refused, image->bc_bound_B, bind);
++
++   if (!bind)
+       image->bc_bound_B = 0;
+-   }
+ }
+ 
+ /* Report the VA ranges of a bound non-sparse image. Disjoint images can place
+@@ -908,25 +917,31 @@ panvk_image_get_sparse_size(const struct panvk_image *image)
+  * memory nothing but panvk touches. Sparse, aliased, disjoint, external and
+  * host-transfer images, images with uncompressed (block-texel) views, and
+  * BC4/BC5 images that may be viewed with the other signedness keep the
+- * exact path. */
+-static bool
+-panvk_bc_lowmem_allowed(const struct panvk_image *image,
++ * exact path. Returns the reasons against it (enum panvk_bc_refusal). */
++static unsigned
++panvk_bc_lowmem_refusal(const struct panvk_image *image,
+                         const VkImageCreateInfo *info)
+ {
+-   const VkImageCreateFlags reject =
+-      VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
+-      VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT |
+-      VK_IMAGE_CREATE_SPARSE_ALIASED_BIT |
+-      VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT |
+-      VK_IMAGE_CREATE_DISJOINT_BIT | VK_IMAGE_CREATE_ALIAS_BIT;
+-
++   const VkImageCreateFlags2KHR flags = image->vk.create_flags;
++   unsigned reasons = 0;
++
++   if (flags & (VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
++                VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT |
++                VK_IMAGE_CREATE_SPARSE_ALIASED_BIT))
++      reasons |= PANVK_BC_REFUSED_SPARSE;
++   if (flags & VK_IMAGE_CREATE_ALIAS_BIT)
++      reasons |= PANVK_BC_REFUSED_ALIAS;
++   if (flags & VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT)
++      reasons |= PANVK_BC_REFUSED_TEXEL_VIEW;
++   if (flags & VK_IMAGE_CREATE_DISJOINT_BIT)
++      reasons |= PANVK_BC_REFUSED_DISJOINT;
++   if (image->vk.tiling != VK_IMAGE_TILING_OPTIMAL)
++      reasons |= PANVK_BC_REFUSED_LINEAR;
+    /* Host image copies only see the raw plane. */
+-   if (image->vk.tiling != VK_IMAGE_TILING_OPTIMAL ||
+-       (image->vk.create_flags & reject) ||
+-       (image->vk.usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT) ||
+-       vk_find_struct_const(info->pNext,
+-                            EXTERNAL_MEMORY_IMAGE_CREATE_INFO))
+-      return false;
++   if (image->vk.usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT)
++      reasons |= PANVK_BC_REFUSED_HOST_COPY;
++   if (vk_find_struct_const(info->pNext, EXTERNAL_MEMORY_IMAGE_CREATE_INFO))
++      reasons |= PANVK_BC_REFUSED_EXTERNAL;
+ 
+    if ((image->vk.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
+        image->vk.format >= VK_FORMAT_BC4_UNORM_BLOCK &&
+@@ -935,14 +950,14 @@ panvk_bc_lowmem_allowed(const struct panvk_image *image,
+          vk_find_struct_const(info->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
+ 
+       if (!list || !list->viewFormatCount)
+-         return false;
+-      for (uint32_t i = 0; i < list->viewFormatCount; i++) {
++         reasons |= PANVK_BC_REFUSED_SIGN;
++      for (uint32_t i = 0; list && i < list->viewFormatCount; i++) {
+          if (list->pViewFormats[i] != image->vk.format)
+-            return false;
++            reasons |= PANVK_BC_REFUSED_SIGN;
+       }
+    }
+ 
+-   return true;
++   return reasons;
+ }
+ 
+ static VkResult panvk_bc_raw_create(struct panvk_device *dev,
+@@ -1079,8 +1094,10 @@ panvk_image_init(struct panvk_image *image,
+    image->bc_emul = panvk_bc_format_emulated(phys_dev, image->vk.format);
+    /* Decided on the application's flags and usage, before the meta
+     * adjustments below add MUTABLE/BLOCK_TEXEL_VIEW_COMPATIBLE. */
++   image->bc_refused =
++      image->bc_emul ? panvk_bc_lowmem_refusal(image, pCreateInfo) : 0;
+    const bool lowmem = image->bc_emul && panvk_bc_lowmem_enabled(phys_dev) &&
+-                       panvk_bc_lowmem_allowed(image, pCreateInfo);
++                       !image->bc_refused;
+    const bool bc7_astc =
+       lowmem && panvk_bc_bc7_astc(phys_dev, image->vk.format);
+    const VkFormat lm_format = bc7_astc
+@@ -1163,6 +1180,10 @@ panvk_image_init(struct panvk_image *image,
+          image->bc_raw_store = raw_store;
+       }
+    }
++   if (image->bc_emul && !image->bc_lowmem && !image->bc_refused)
++      image->bc_refused = image->vk.image_type == VK_IMAGE_TYPE_3D
++                             ? PANVK_BC_REFUSED_3D
++                             : PANVK_BC_REFUSED_OTHER;
+    if (panvk_bc_xcoded(image)) {
+       struct panvk_device *dev = to_panvk_device(image->vk.base.device);
+ 
+diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
+index 679b875f8a8..9362115fed1 100644
+--- a/src/panfrost/vulkan/panvk_image.h
++++ b/src/panfrost/vulkan/panvk_image.h
+@@ -112,6 +112,8 @@ struct panvk_image {
+    bool bc_raw_stale;
+    /* Bytes counted by panvk_mem_bc_bind(), 0 while unbound. */
+    uint64_t bc_bound_B;
++   /* enum panvk_bc_refusal bits, 0 on the lowmem path. Only for the log. */
++   uint16_t bc_refused;
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
+index d67cd9097ef..138ad9e30c3 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.c
++++ b/src/panfrost/vulkan/panvk_priv_bo.c
+@@ -418,23 +418,34 @@ panvk_mem_report_enabled(void)
+    return on;
+ }
+ 
+-/* Live and peak bytes of each [format][storage], then of their sum. */
+-static struct {
++/* Live and peak bytes of each [format][storage], of their sum, and of each set
++ * of reasons that kept images off the lowmem path. */
++static struct panvk_mem_bc_counter {
+    uint64_t live, peak;
+-} panvk_mem_bc[7][PANVK_BC_STORAGE_COUNT], panvk_mem_bc_total;
++} panvk_mem_bc[7][PANVK_BC_STORAGE_COUNT], panvk_mem_bc_total,
++   panvk_mem_bc_refusals[1 << PANVK_BC_REFUSED_BITS];
+ static simple_mtx_t panvk_mem_bc_lock = SIMPLE_MTX_INITIALIZER;
+ 
++/* Bits of enum panvk_bc_refusal. */
++static const char *const panvk_mem_bc_refusal_names[PANVK_BC_REFUSED_BITS] = {
++   "sparse",    "alias",    "texel_view", "disjoint", "linear",
++   "host_copy", "external", "sign",       "3d",       "other",
++};
++
++static void
++panvk_mem_bc_add(struct panvk_mem_bc_counter *c, uint64_t size)
++{
++   c->live += size;
++   c->peak = MAX2(c->peak, c->live);
++}
++
+ void
+ panvk_mem_bc_bind(unsigned format, enum panvk_bc_storage storage, uint64_t size)
+ {
+-   __typeof__(&panvk_mem_bc_total) c = (void *)&panvk_mem_bc[format][storage];
+-
+    simple_mtx_lock(&panvk_mem_bc_lock);
+-   c->live += size;
+-   c->peak = MAX2(c->peak, c->live);
+-   panvk_mem_bc_total.live += size;
+-   panvk_mem_bc_total.peak =
+-      MAX2(panvk_mem_bc_total.peak, panvk_mem_bc_total.live);
++   panvk_mem_bc_add(&panvk_mem_bc[format][storage], size);
++   if (storage <= PANVK_BC_XCODED)
++      panvk_mem_bc_add(&panvk_mem_bc_total, size);
+    simple_mtx_unlock(&panvk_mem_bc_lock);
+ }
+ 
+@@ -444,7 +455,19 @@ panvk_mem_bc_unbind(unsigned format, enum panvk_bc_storage storage,
+ {
+    simple_mtx_lock(&panvk_mem_bc_lock);
+    panvk_mem_bc[format][storage].live -= size;
+-   panvk_mem_bc_total.live -= size;
++   if (storage <= PANVK_BC_XCODED)
++      panvk_mem_bc_total.live -= size;
++   simple_mtx_unlock(&panvk_mem_bc_lock);
++}
++
++void
++panvk_mem_bc_refused(unsigned reasons, uint64_t size, bool bind)
++{
++   simple_mtx_lock(&panvk_mem_bc_lock);
++   if (bind)
++      panvk_mem_bc_add(&panvk_mem_bc_refusals[reasons], size);
++   else
++      panvk_mem_bc_refusals[reasons].live -= size;
+    simple_mtx_unlock(&panvk_mem_bc_lock);
+ }
+ 
+@@ -609,7 +632,9 @@ panvk_mem_report(struct panvk_device *dev, bool final)
+       mesa_logi("%s", line);
+ 
+    /* BC image memory in KiB, live/peak. */
+-   static const char *const storage[] = {"native", "decoded", "xcoded"};
++   static const char *const storage[] = {"native", "decoded", "xcoded",
++                                         "original", "large"};
++   static_assert(ARRAY_SIZE(storage) == PANVK_BC_STORAGE_COUNT, "name missing");
+    int n = snprintf(line, sizeof(line),
+                     "panvk-mem-bc%s devmem_KiB=%" PRIu64 " bc=%" PRIu64
+                     "/%" PRIu64, final ? "-final" : "", devmem / 1024,
+@@ -630,6 +655,30 @@ panvk_mem_report(struct panvk_device *dev, bool final)
+       else
+          mesa_logi("%s", line);
+    }
++
++   /* Emulated images off the lowmem path, by their set of reasons. */
++   const int start = snprintf(line, sizeof(line), "panvk-mem-bc-refused%s",
++                              final ? "-final" : "");
++   n = start;
++   for (unsigned r = 1; r < ARRAY_SIZE(panvk_mem_bc_refusals); r++) {
++      if (!panvk_mem_bc_refusals[r].peak || n > (int)sizeof(line) - 160)
++         continue;
++      const char *sep = " ";
++      u_foreach_bit(i, r) {
++         n += snprintf(line + n, sizeof(line) - n, "%s%s", sep,
++                       panvk_mem_bc_refusal_names[i]);
++         sep = "+";
++      }
++      n += snprintf(line + n, sizeof(line) - n, "=%" PRIu64 "/%" PRIu64,
++                    panvk_mem_bc_refusals[r].live / 1024,
++                    panvk_mem_bc_refusals[r].peak / 1024);
++   }
++   if (n > start) {
++      if (fp)
++         fprintf(fp, "%s\n", line);
++      else
++         mesa_logi("%s", line);
++   }
+    simple_mtx_unlock(&panvk_mem_report_lock);
+ }
+ 
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.h b/src/panfrost/vulkan/panvk_priv_bo.h
+index 3180e1ed135..90b2bc49977 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.h
++++ b/src/panfrost/vulkan/panvk_priv_bo.h
+@@ -68,6 +68,9 @@ enum panvk_bc_storage {
+    PANVK_BC_NATIVE,  /* blocks sampled by the GPU */
+    PANVK_BC_DECODED, /* decoded texels, plus raw blocks if kept */
+    PANVK_BC_XCODED,  /* ETC2/EAC/ASTC blocks, plus raw blocks if kept */
++   /* Parts of the three above, not added to the sum: */
++   PANVK_BC_ORIGINAL, /* raw blocks kept beside a decoded or transcoded copy */
++   PANVK_BC_LARGE,    /* images with a side of 2048 texels or more */
+    PANVK_BC_STORAGE_COUNT,
+ };
+ 
+@@ -77,6 +80,25 @@ void panvk_mem_bc_bind(unsigned format, enum panvk_bc_storage storage,
+ void panvk_mem_bc_unbind(unsigned format, enum panvk_bc_storage storage,
+                          uint64_t size);
+ 
++/* Why an emulated BC image is not on the lowmem path (panvk_image::bc_refused).
++ * Names in the log: panvk_mem_bc_refusal_names. */
++enum panvk_bc_refusal {
++   PANVK_BC_REFUSED_SPARSE = 1 << 0,
++   PANVK_BC_REFUSED_ALIAS = 1 << 1,
++   PANVK_BC_REFUSED_TEXEL_VIEW = 1 << 2,
++   PANVK_BC_REFUSED_DISJOINT = 1 << 3,
++   PANVK_BC_REFUSED_LINEAR = 1 << 4,
++   PANVK_BC_REFUSED_HOST_COPY = 1 << 5,
++   PANVK_BC_REFUSED_EXTERNAL = 1 << 6,
++   PANVK_BC_REFUSED_SIGN = 1 << 7, /* BC4/BC5 with views of the other sign */
++   PANVK_BC_REFUSED_3D = 1 << 8,
++   PANVK_BC_REFUSED_OTHER = 1 << 9, /* format, size or PANVK_BC_MODE */
++   PANVK_BC_REFUSED_BITS = 10,
++};
++
++/* Count the memory of an image under its set of reasons. */
++void panvk_mem_bc_refused(unsigned reasons, uint64_t size, bool bind);
++
+ static inline void
+ panvk_mem_stat_add(uint64_t *v, uint64_t d)
+ {
