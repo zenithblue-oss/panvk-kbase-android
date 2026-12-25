@@ -127,9 +127,15 @@ public class XConnectorEpoll implements Runnable {
             }
             else requestHandler.handleRequest(client);
         }
-        catch (IOException e) {
-            killConnection(client);
+        catch (IOException | RuntimeException e) {
+            drop(client, e);
         }
+    }
+
+    /** panvk-launcher: only this program loses its connection. Uncaught here, the exception would end the app. */
+    private void drop(Client client, Exception e) {
+        if (e instanceof RuntimeException) com.winlator.core.XLog.log("connection dropped", e);
+        killConnection(client);
     }
 
     private void handleRequests(Client client) throws IOException {
@@ -149,8 +155,8 @@ public class XConnectorEpoll implements Runnable {
             try {
                 handleRequests(client);
             }
-            catch (IOException e) {
-                killConnection(client);
+            catch (IOException | RuntimeException e) {
+                drop(client, e);
             }
         }
         setTimer();

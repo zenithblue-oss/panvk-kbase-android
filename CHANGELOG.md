@@ -67,7 +67,9 @@
 - Fixed: PanPlay crashed when a game was started within about a second after "Stop game".
 - Fixed: deleting in Android's Files app followed links into Download and the shared storage.
 - Fixed: PanPlay's log recorded the keys pressed in games, and session reports included it. Keys are no longer recorded, and the old logs are deleted at the first start.
+- Fixed: a game that crashed or lost the GPU was shown as ended normally when a launcher had started it. The page now says that it ended unexpectedly.
 - Fixed: the session logs page could cover the next game, cut its buttons on narrow screens, and counted only the launcher of some games as the duration.
+- Fixed: "Explorer" in the Wine tools closed by itself after a few seconds. It now opens a window with the files of drive C and stays open.
 - **Picture:** the EGL present path uses three buffers per window and a GPU fence, to prevent shifted lines on some phones.
 
 ### PanProbe 1.4.0 (versionCode 22)

@@ -45,6 +45,11 @@ object ContainerManager {
     /** Last real (non-registry) Wine run: log file, env, exit code. Read by [SessionLogs] after the run returns. */
     class RunInfo(val logFile: File, val startMs: Long, val command: List<String>, val env: Map<String, String>) { // command: as shown, see SecretArgs
         @Volatile var exit: Int = Int.MIN_VALUE
+        @Volatile var deviceLost = false
+        @Volatile private var crashed: Pair<Long, String>? = null
+        fun line(s: String) { wineCrash(s)?.let { crashed = System.currentTimeMillis() to it } }
+        /** The crash that ended the session. Not one long before the end: that was a helper, the game went on. */
+        fun crash(endMs: Long) = crashed?.takeIf { endMs - it.first < 60_000 }?.second.orEmpty()
     }
     @Volatile var lastRun: RunInfo? = null
 
@@ -1244,6 +1249,7 @@ object ContainerManager {
         fun read(from: InputStream) = from.bufferedReader().forEachLine {
             val l = secret.clean(EpicPage.take(it))
             log(l)
+            info.line(l)
             onLine(l)
         }
         if (pipe != null) output = Thread({
@@ -1525,6 +1531,7 @@ object ContainerManager {
             val logs = SessionLogs.gfxLogDir(ctx).listFiles { f -> f.isFile && f.lastModified() >= t0 - 5000 }?.toList() ?: emptyList()
             val runLog = try { lastRun?.logFile?.takeIf { it.lastModified() >= t0 - 5000 }?.readText() ?: "" } catch (_: Exception) { "" }
             lastUsedApi = RenderApi.used(logs, runLog, gl, ddraw != null)
+            lastRun?.takeIf { it.startMs >= t0 }?.deviceLost = lostGpu(runLog) || logs.any { f -> runCatching { f.useLines { it.any(::lostGpu) } }.getOrDefault(false) }
         }
     }
 
@@ -1637,7 +1644,8 @@ object ContainerManager {
     fun runExplorer(ctx: Context, onLine: (String) -> Unit = {}): Int {
         launchOpts.set(withShownGpu(ctx, LaunchOptions(), null, false, null, emptyList(), onLine))
         try {
-            return run(ctx, listOf("explorer", "/desktop=shell,1280x720"), onLine = onLine, graphics = true)
+            // The second explorer is the file window. Wine closes a desktop that no program uses after a second.
+            return run(ctx, listOf("explorer", "/desktop=shell,1280x720", "explorer", """C:\"""), onLine = onLine, graphics = true)
         } finally {
             launchOpts.remove()
         }

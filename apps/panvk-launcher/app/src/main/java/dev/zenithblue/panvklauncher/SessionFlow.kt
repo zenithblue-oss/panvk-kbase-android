@@ -43,7 +43,7 @@ enum class AfterSession { BACK, LOGS, RESULT }
 internal fun afterSession(logging: Boolean, silent: Boolean, stopped: Boolean, ran: Boolean, failed: Boolean) = when {
     silent || stopped && !ran -> AfterSession.BACK
     logging -> AfterSession.LOGS
-    failed && !stopped -> AfterSession.RESULT
+    failed -> AfterSession.RESULT // also after a stop: a game that lost the GPU stands still, and the user ends it
     else -> AfterSession.BACK
 }
 

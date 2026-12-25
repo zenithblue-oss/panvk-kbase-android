@@ -124,7 +124,11 @@ class XServerActivity : ComponentActivity() {
                         onStretch = { Stretch.on = it; view.renderer.setFullscreen(it); pad.updateXform() },
                         onControlsChanged = { overlay.reload() },
                         onEditLayout = { menuOpen = false; editLayout() },
-                        onKeyboard = { menuOpen = false; pad.requestFocus(); keyboardWanted = true },
+                        onKeyboard = {
+                            menuOpen = false; pad.requestFocus(); keyboardWanted = true
+                            // By default Android hides the keyboard of a window that gets the focus, also just after it was shown.
+                            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED)
+                        },
                         askStop = askStop, onAskStop = { askStop = it },
                         onStop = { stopGame() },
                         onDismiss = { menuOpen = false; pad.requestFocus() }
@@ -252,7 +256,10 @@ class XServerActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars() else releaseInput()
+        if (hasFocus) hideSystemBars() else {
+            releaseInput()
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED) // see onKeyboard
+        }
         if (hasFocus && keyboardWanted) touchpad?.let { pad ->
             keyboardWanted = false
             pad.post { getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(pad, 0) }

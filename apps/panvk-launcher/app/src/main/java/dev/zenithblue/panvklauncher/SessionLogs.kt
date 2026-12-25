@@ -135,15 +135,17 @@ object SessionLogs {
 
         // Exit reason.
         val exit = run?.exit ?: Int.MIN_VALUE
-        val deviceLost = Regex("(?i)device[_ ]lost").containsMatchIn(wineLog + logcat)
+        val deviceLost = run?.deviceLost == true || lostGpu(wineLog + logcat)
+        val wineCrash = run?.crash(endMs).orEmpty()
         var crash = false
         val checks = if (sc != null && BuiltinTests.isBuiltin(sc)) BuiltinTests.checks(wineLog) else null
         val finished = if (exit == 1 && !deviceLost) BuiltinTests.finished(checks) else null
         val reason = when {
             run == null -> if (ok) "No Wine run recorded" else "Launch failed before Wine started"
             userStopped -> "User exit (overlay EXIT or Stop)"
-            exit == 0 -> "Game exited normally (exit 0)"
             finished != null -> finished
+            wineCrash.isNotEmpty() && checks.isNullOrEmpty() -> { crash = true; "Crash: $wineCrash" }
+            exit == 0 -> "Game exited normally (exit 0)"
             exit > 128 -> { crash = true; "Crash: Wine killed by ${sig(exit - 128)} (exit $exit)" }
             exit == Int.MIN_VALUE -> { crash = true; "Run aborted (no exit code)" }
             else -> { crash = true; "Abnormal exit (code $exit)" }
@@ -169,7 +171,7 @@ object SessionLogs {
             checks?.let { put("checks", it) }
             put("exit", if (exit == Int.MIN_VALUE) JSONObject.NULL else exit)
             put("userStopped", userStopped); put("crash", crash || deviceLost)
-            put("deviceLost", deviceLost); put("tombstone", tomb ?: JSONObject.NULL)
+            put("deviceLost", deviceLost); put("wineCrash", wineCrash); put("tombstone", tomb ?: JSONObject.NULL)
             put("errorCount", uniq.size); put("errors", JSONArray(uniq.take(60)))
             put("files", JSONArray((dir.listFiles() ?: emptyArray()).map { it.name }.sorted()))
             put("manifestInfo", manifestInfo)

@@ -521,7 +521,8 @@ fun LauncherApp(
                 val collect = { SessionLogs.collect(app, sc, exePath, startMs, launcherLog.toString(), launched, endMs) }
                 val run = ContainerManager.lastRun?.takeIf { it.startMs >= startMs - 1000 && "wineboot" !in it.command } // that one only updates the Windows files
                 val checks = if (sc != null && BuiltinTests.isBuiltin(sc)) run?.let { r -> runCatching { BuiltinTests.checks(r.logFile.readText()) }.getOrNull() } else null
-                val result = plainResult(run != null, false, SessionFlow.stopped, run?.exit?.takeIf { it != Int.MIN_VALUE }, checks.orEmpty(), lastLine)
+                val result = plainResult(run != null, run?.deviceLost == true, SessionFlow.stopped, run?.exit?.takeIf { it != Int.MIN_VALUE },
+                    checks.orEmpty(), lastLine, run?.crash(endMs).orEmpty())
                 val silent = refused || ContainerProblem.open || GameService.swiped // not over the dialog
                 when (afterSession(!gaming, silent, SessionFlow.stopped, run != null, result.bad)) {
                     AfterSession.BACK -> SessionFlow.clear(session)

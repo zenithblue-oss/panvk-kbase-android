@@ -112,7 +112,7 @@ class SessionFlowTest {
         assertEquals(AfterSession.LOGS, after(true, failed = true))
         assertEquals(AfterSession.LOGS, after(true, ran = false, failed = true))
         assertEquals(AfterSession.BACK, after(false))
-        assertEquals(AfterSession.BACK, after(false, stopped = true, failed = true))
+        assertEquals(AfterSession.RESULT, after(false, stopped = true, failed = true)) // stopped after the GPU was lost
         assertEquals(AfterSession.RESULT, after(false, failed = true))
         assertEquals(AfterSession.RESULT, after(false, ran = false, failed = true))
         assertEquals(AfterSession.BACK, after(true, stopped = true, ran = false, failed = true)) // cancelled
