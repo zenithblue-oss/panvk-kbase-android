@@ -1,0 +1,72 @@
+Subject: [PATCH] panvk/kbase: log the tiler heap at a timeout
+
+When a queue times out, log the address of its tiler heap, the passes since its
+renewal, the number of retired heaps and of all renewals. This tells whether a
+hang came with an old or a new heap. The number of chunks is known to the kernel
+only.
+
+Also log the interval of the renewal when the queue is created, and the first and
+then every 64th renewal, so that a log shows that the renewal is on.
+
+Tested GPU: Mali-G615 MC6 (v11): a test driver with nearly the same line logged
+it at a hang in Fallout 4.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 7c4637b..b48a2b3 100755
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -345,6 +345,18 @@ kbase_log_queue_syncobjs(struct panvk_gpu_queue *queue)
+    }
+ }
+ 
++/* The number of chunks is known to the kernel only. */
++static void
++kbase_log_tiler_heap(const struct panvk_gpu_queue *queue)
++{
++   mesa_logi("kbase: tiler heap at the timeout: queue %p, context 0x%" PRIx64
++             ", %" PRIu64 " passes since its renewal, %u retired, %" PRIu64
++             " renewals in this process",
++             (const void *)queue, queue->tiler_heap.context.dev_addr,
++             queue->kbase_tiler_pass_count, queue->kbase_retired_heap_count,
++             p_atomic_read_relaxed(&panvk_mem_stats.heap_renewals));
++}
++
+ static void
+ kbase_log_stream_prefix(uint32_t subqueue, uint64_t stream_addr,
+                         uint32_t stream_size, const uint64_t *stream)
+@@ -1154,6 +1166,7 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                    kbase_ring_qword(subq, extract_line + 56));
+ 
+          kbase_log_queue_syncobjs(queue);
++         kbase_log_tiler_heap(queue);
+ 
+          for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
+             kbase_log_subqueue_state(queue, i, "timeout snapshot");
+@@ -2579,6 +2592,10 @@ kbase_spare_heap_init(struct panvk_gpu_queue *queue)
+ 
+    if (kbase_tiler_heap_renews_often(queue))
+       kbase_spare_heap_kick(queue);
++
++   if (kbase_tiler_heap_recycles(queue))
++      mesa_logi("kbase: tiler heap renewal every %" PRIu64 " passes (0: never)",
++                kbase_tiler_heap_renew_passes(queue));
+ }
+ 
+ static void
+@@ -2879,7 +2896,13 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
+       queue->subqueues[PANVK_SUBQUEUE_VERTEX_TILER].kbase.emitted_jobs;
+    queue->kbase_retired_heaps[r].frag_jobs =
+       queue->subqueues[PANVK_SUBQUEUE_FRAGMENT].kbase.emitted_jobs;
+-   p_atomic_inc(&panvk_mem_stats.heap_renewals);
++
++   /* Not every time, a long run would fill the log. */
++   const uint64_t renewals =
++      p_atomic_inc_return(&panvk_mem_stats.heap_renewals);
++   if (kbase_tiler_heap_recycles(queue) && renewals % 64 == 1)
++      mesa_logi("kbase: tiler heap renewal %" PRIu64 " in this process",
++                renewals);
+    return VK_SUCCESS;
+ }
+ #endif
