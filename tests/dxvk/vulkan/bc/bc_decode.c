@@ -200,7 +200,8 @@ on_segv(int sig)
  * readback may be inexact (PANVK_BC_RAW=lazy), its loss is printed and
  * limited.
  * order: a copy and an upload into one image, submitted in another order than
- * recorded. */
+ * recorded.
+ * pairs: copies between images of two BC formats with the same block size. */
 #define PW 508u /* 127x95 blocks: over 64 KiB in every format, odd levels */
 #define PH 380u
 #define PMIPS 9 /* down to 1x1 */
@@ -453,7 +454,9 @@ texels(struct ctx *c, const struct tex *t)
 static double
 psnr(const float *a, const float *b, uint32_t n, VkFormat f)
 {
-   const int nc = f >= VK_FORMAT_BC5_UNORM_BLOCK        ? 2
+   const int nc = f >= VK_FORMAT_BC7_UNORM_BLOCK        ? 4
+                  : f >= VK_FORMAT_BC6H_UFLOAT_BLOCK    ? 3
+                  : f >= VK_FORMAT_BC5_UNORM_BLOCK      ? 2
                   : f >= VK_FORMAT_BC4_UNORM_BLOCK      ? 1
                   : f >= VK_FORMAT_BC1_RGBA_UNORM_BLOCK ? 4
                                                         : 3;
@@ -469,7 +472,69 @@ psnr(const float *a, const float *b, uint32_t n, VkFormat f)
    return sq ? 10 * log10((double)n * nc / sq) : INFINITY;
 }
 
-/* Blocks of a picture in the layout of regions(). */
+/* Largest and mean difference of a channel, in steps of 1/255 (SNORM: 1/127). */
+static double
+max_diff(const float *a, const float *b, uint32_t n, VkFormat f, double *mean)
+{
+   const int nc = f == VK_FORMAT_BC4_UNORM_BLOCK || f == VK_FORMAT_BC4_SNORM_BLOCK
+                     ? 1
+                  : f == VK_FORMAT_BC5_UNORM_BLOCK || f == VK_FORMAT_BC5_SNORM_BLOCK
+                     ? 2
+                     : 4;
+   const int scale =
+      f == VK_FORMAT_BC4_SNORM_BLOCK || f == VK_FORMAT_BC5_SNORM_BLOCK ? 127
+                                                                       : 255;
+   double m = 0, sum = 0;
+   for (uint32_t i = 0; i < n * 4; i++)
+      if ((int)(i % 4) < nc) {
+         m = fmax(m, fabs(a[i] - b[i]));
+         sum += fabs(a[i] - b[i]);
+      }
+   *mean = sum / n / nc * scale;
+   return m * scale;
+}
+
+/* One BC7 block of mode 6: the corners of the colour box as ends. */
+static void
+bc7_enc(int ch[4][16], uint32_t *w)
+{
+   int e[2][4], len = 0, pos = 0;
+   uint32_t idx[16];
+#define PUT(v, n)                                                              \
+   for (int b_ = 0; b_ < (n); b_++, pos++)                                     \
+      w[pos / 32] |= (((uint32_t)(v) >> b_) & 1u) << (pos % 32)
+   for (int k = 0; k < 4; k++) {
+      e[0][k] = 255;
+      e[1][k] = 0;
+      for (int t = 0; t < 16; t++) {
+         e[0][k] = ch[k][t] < e[0][k] ? ch[k][t] : e[0][k];
+         e[1][k] = ch[k][t] > e[1][k] ? ch[k][t] : e[1][k];
+      }
+      len += (e[1][k] - e[0][k]) * (e[1][k] - e[0][k]);
+   }
+   for (int t = 0; t < 16; t++) {
+      int dot = 0;
+      for (int k = 0; k < 4; k++)
+         dot += (ch[k][t] - e[0][k]) * (e[1][k] - e[0][k]);
+      idx[t] = len ? (dot * 15 + len / 2) / len : 0;
+   }
+   /* The top bit of the first index is not stored. */
+   const int swap = idx[0] > 7;
+   w[0] = w[1] = w[2] = w[3] = 0;
+   PUT(0x40, 7);
+   for (int k = 0; k < 4; k++) {
+      PUT(e[swap][k] >> 1, 7);
+      PUT(e[!swap][k] >> 1, 7);
+   }
+   PUT(0, 1);
+   PUT(0, 1);
+   for (int t = 0; t < 16; t++)
+      PUT(swap ? 15 - idx[t] : idx[t], t ? 4 : 3);
+#undef PUT
+}
+
+/* Blocks of a picture in the layout of regions(). BC6H gets those of BC3: any
+ * bits will do, its copies must be exact. */
 static void
 picture(const struct tex *im, int kind, uint32_t *w)
 {
@@ -490,7 +555,12 @@ picture(const struct tex *im, int kind, uint32_t *w)
                if (k < 3)
                   rgb[t][k] = ch[k][t];
             }
-         if (f >= VK_FORMAT_BC4_UNORM_BLOCK) {
+         if (f >= VK_FORMAT_BC7_UNORM_BLOCK) {
+            bc7_enc(ch, w);
+            w += 4;
+            continue;
+         }
+         if (f >= VK_FORMAT_BC4_UNORM_BLOCK && f <= VK_FORMAT_BC5_SNORM_BLOCK) {
             for (int k = 0; k < (f >= VK_FORMAT_BC5_UNORM_BLOCK ? 2 : 1); k++) {
                bc4_enc(ch[k], w, w + 1);
                *w ^= flip;
@@ -793,14 +863,116 @@ order_format(struct ctx *c, VkFormat f, const char *name, int alias)
    return fails;
 }
 
+/* From an image with a picture to one of each other format of its block size.
+ * small: D takes level 1 and stays below 64 KiB. Expected is what an upload of
+ * the same blocks gives.
+ * D: the picture sampled from D. blocks: those of D, read as the format of S.
+ * A driver may keep no exact blocks of S ("fitted"). Then only the pairs that
+ * differ in sRGB must look the same in D, and the blocks count only for a small
+ * D; "lossy" marks what is only measured.
+ * half: got/expected for a block that is 0.5 everywhere in BC4 and BC5. */
+static int
+pairs_format(struct ctx *c, VkFormat f, const char *name)
+{
+   struct tex src = mktex(c, f, PW, PH, 2, 1, 0, USAGE, NULL, NULL);
+   VkBufferImageCopy lv[2];
+   const uint32_t bytes = regions(&src, lv);
+   struct buf in = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+   struct buf back = mkbuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+   const int one_channel = blk_B(f) == 8;
+   int fails = 0;
+
+   picture(&src, 0, in.p);
+   if (f >= VK_FORMAT_BC4_UNORM_BLOCK && f <= VK_FORMAT_BC5_SNORM_BLOCK) {
+      const uint32_t v = f == VK_FORMAT_BC4_UNORM_BLOCK ||
+                               f == VK_FORMAT_BC5_UNORM_BLOCK
+                            ? 0x8080
+                            : 0x4040;
+      for (int l = 0; l < 2; l++) {
+         uint32_t *b = (uint32_t *)((char *)in.p + lv[l].bufferOffset);
+         b[0] = v;
+         b[1] = 0;
+         if (!one_channel) {
+            b[2] = v;
+            b[3] = 0;
+         }
+      }
+   }
+   DO(c, cmd_upload(c->cb, &in, &src));
+   DO(c, cmd_readback(c->cb, &src, &back));
+   const int exact = !memcmp(in.p, back.p, bytes);
+   float *st = texels(c, &src);
+
+   for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
+      const VkFormat g = fmts[i].f;
+      if (g == f || blk_B(g) != blk_B(f))
+         continue;
+      const int same = (f < VK_FORMAT_BC4_UNORM_BLOCK ||
+                        f > VK_FORMAT_BC6H_SFLOAT_BLOCK) &&
+                       (f - 1) / 2 == (g - 1) / 2;
+      for (int small = 0; small < 2; small++) {
+         const uint32_t w = PW >> small, h = PH >> small, n = w * h;
+         const VkImageUsageFlags no_read =
+            USAGE & ~VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+         struct tex d = mktex(c, g, w, h, 1, 1, 0, USAGE, NULL, NULL);
+         struct tex pd = mktex(c, g, w, h, 1, 1, 0, no_read, NULL, NULL);
+         struct tex ps = mktex(c, f, w, h, 1, 1, 0, no_read, NULL, NULL);
+         const uint32_t size = (w + 3) / 4 * ((h + 3) / 4) * blk_B(f);
+         struct buf one = mkbuf(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+
+         memcpy(one.p, (char *)in.p + lv[small].bufferOffset, size);
+         DO(c, cmd_upload(c->cb, &one, &pd));
+         DO(c, cmd_copy(c->cb, &src, small, &d));
+         DO(c, cmd_readback(c->cb, &d, &back));
+         const int same_bits = !memcmp(one.p, back.p, size);
+         DO(c, cmd_upload(c->cb, &back, &ps));
+         float *want = texels(c, &pd), *got = texels(c, &d);
+         float *blocks = texels(c, &ps);
+         const float *s0 = small ? st + 4 * texel_off(&src, 1) : st;
+         const int same_d = !memcmp(want, got, n * 16);
+         const double d_db = same_d ? INFINITY : psnr(want, got, n, g);
+         const double b_db = same_bits ? INFINITY : psnr(s0, blocks, n, f);
+         const int d_ok = same_d || (!exact && (!same || d_db >= MIN_DB));
+         const int b_ok = same_bits || (!exact && (!small || b_db >= MIN_DB));
+         double mean = 0, max = same_d ? 0 : max_diff(want, got, n, g, &mean);
+
+         printf("PAIR %s to %s %s src=%s D=%s %.1fdB max=%.1f mean=%.2f "
+                "blocks=%s %.1fdB half=%.3f/%.3f\n",
+                name, fmts[i].name, small ? "small" : "large",
+                exact ? "exact" : "fitted",
+                !d_ok ? "FAIL" : same_d || same ? "PASS" : "lossy", d_db, max,
+                mean, !b_ok ? "FAIL" : same_bits || small ? "PASS" : "lossy",
+                b_db, got[0], want[0]);
+         fails += !d_ok + !b_ok;
+         free(want);
+         free(got);
+         free(blocks);
+         rmtex(&d);
+         rmtex(&pd);
+         rmtex(&ps);
+         rmbuf(&one);
+      }
+   }
+   free(st);
+   rmtex(&src);
+   rmbuf(&in);
+   rmbuf(&back);
+   return fails;
+}
+
 static int
 extra(struct ctx *c, const char *mode)
 {
-   const int order = !strcmp(mode, "order");
+   const int order = !strcmp(mode, "order"), pairs = !strcmp(mode, "pairs");
    int fails = 0;
 
    c->out = mkbuf(PW * PH * 16 * 3, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
    for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
+      if (pairs) {
+         fails += pairs_format(c, fmts[i].f, fmts[i].name);
+         continue;
+      }
       if (fmts[i].f > VK_FORMAT_BC5_SNORM_BLOCK || strstr(fmts[i].name, "SRGB"))
          continue;
       if (order)
@@ -809,7 +981,8 @@ extra(struct ctx *c, const char *mode)
       else
          fails += paths_format(c, fmts[i].f, fmts[i].name);
    }
-   printf("BC_%s_FAILS=%d\n", order ? "ORDER" : "PATHS", fails);
+   printf("BC_%s_FAILS=%d\n", order ? "ORDER" : pairs ? "PAIRS" : "PATHS",
+          fails);
    return fails ? 1 : 0;
 }
 
@@ -819,7 +992,7 @@ main(int argc, char **argv)
    signal(SIGSEGV, on_segv);
    signal(SIGABRT, on_segv);
    if (argc < 3) {
-      printf("usage: %s <icd.so> <outdir> [paths|order]\n", argv[0]);
+      printf("usage: %s <icd.so> <outdir> [paths|order|pairs]\n", argv[0]);
       return 2;
    }
    const char *outdir = argv[2];
