@@ -5,6 +5,8 @@ import com.winlator.xconnector.RequestHandler;
 import com.winlator.xconnector.XInputStream;
 import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
+import com.winlator.xserver.errors.BadAlloc;
+import com.winlator.xserver.errors.BadImplementation;
 import com.winlator.xserver.errors.XRequestError;
 import com.winlator.xserver.extensions.Extension;
 import com.winlator.xserver.requests.AtomRequests;
@@ -421,9 +423,10 @@ public class XClientRequestHandler implements RequestHandler {
             client.skipRequest();
             e.sendError(client, opcode);
         }
-        catch (RuntimeException e) {
+        catch (RuntimeException | OutOfMemoryError e) { // a fault of ours: an error for this client, never the end of the app
             com.winlator.core.XLog.log("request failed opcode=" + opcode, e);
-            throw e;
+            client.skipRequest();
+            (e instanceof OutOfMemoryError ? new BadAlloc() : new BadImplementation()).sendError(client, opcode);
         }
         if (t0 != 0) com.winlator.core.XTiming.request(opcode, requestData, System.nanoTime() - t0);
 

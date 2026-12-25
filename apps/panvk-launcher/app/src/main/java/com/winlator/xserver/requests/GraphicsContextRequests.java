@@ -38,6 +38,8 @@ public abstract class GraphicsContextRequests {
     }
 
     public static void freeGC(XClient client, XInputStream inputStream, XOutputStream outputStream) throws XRequestError {
-        client.xServer.graphicsContextManager.freeGraphicsContext(inputStream.readInt());
+        int gcId = inputStream.readInt();
+        if (client.xServer.graphicsContextManager.getGraphicsContext(gcId) == null) throw new BadGraphicsContext(gcId);
+        client.xServer.graphicsContextManager.freeGraphicsContext(gcId);
     }
 }
