@@ -1644,7 +1644,8 @@ object ContainerManager {
     fun runExplorer(ctx: Context, onLine: (String) -> Unit = {}): Int {
         launchOpts.set(withShownGpu(ctx, LaunchOptions(), null, false, null, emptyList(), onLine))
         try {
-            return run(ctx, listOf("explorer", "/desktop=shell,1280x720"), onLine = onLine, graphics = true)
+            // The second explorer is the file window. Wine closes a desktop that no program uses after a second.
+            return run(ctx, listOf("explorer", "/desktop=shell,1280x720", "explorer", """C:\"""), onLine = onLine, graphics = true)
         } finally {
             launchOpts.remove()
         }
