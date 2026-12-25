@@ -1,12 +1,19 @@
-![All 49 tests pass, Lenovo TB336FU, Mali-G57 (v9), test build of 2026-12-23](https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-results.png)
-
-<img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-running.png" width="360" alt="A test run in portrait format">
-
 # PanProbe 1.4.0
 
 Vulkan test app for the Mesa PanVK driver on Mali GPUs. It loads the bundled driver, the system driver or an imported `.so`, shows what the driver reports, and runs **49** tests on the device.
 
 Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0), `git-fd636af89c`. Its changes, tested GPUs and known issues are in the driver release.
+
+<table>
+<tr>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-results.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-results.png" width="195" alt="Results: 49 of 49 pass"></a><br><sub>Results: 49 of 49 pass</sub></td>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-running-wide.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-running-wide.png" width="195" alt="Tests are running"></a><br><sub>Tests are running</sub></td>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-list.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-list.png" width="195" alt="List with the state of each test"></a><br><sub>List with the state of each test</sub></td>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-driver.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-driver.png" width="195" alt="Driver tab"></a><br><sub>Driver tab</sub></td>
+</tr>
+</table>
+
+Lenovo TB336FU, Mali-G57 (v9), test builds of 1.4.0 with earlier driver builds.
 
 ## What is new since 1.3.2
 

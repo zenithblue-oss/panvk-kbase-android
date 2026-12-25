@@ -1,14 +1,28 @@
-![In-game menu beside the Direct3D 11 cube, Lenovo TB336FU, Mali-G57 (v9)](https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-in-game-menu.jpg)
-
-![Settings: up to four players](https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-players.png)
-
-![Built-in tests, grouped by DirectX version](https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-test-folders.png)
-
 # PanPlay 1.4.0
 
 Windows games on Android through Wine, DXVK and vkd3d-proton, on the Mesa PanVK driver for Mali GPUs.
 
 Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0), `git-fd636af89c`. Its changes, tested GPUs and known issues are in the driver release.
+
+<table>
+<tr>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-stores.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-stores.png" width="260" alt="Stores: Steam, GOG, Epic *"></a><br><sub>Stores: Steam, GOG, Epic *</sub></td>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-download.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-download.png" width="260" alt="Download in the notification *"></a><br><sub>Download in the notification *</sub></td>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-test-page.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-test-page.png" width="260" alt="Page of a game or test"></a><br><sub>Page of a game or test</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-in-game-menu.jpg"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-in-game-menu.jpg" width="260" alt="In-game menu: touch controls"></a><br><sub>In-game menu: touch controls</sub></td>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-fps-limit.jpg"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-fps-limit.jpg" width="260" alt="In-game menu: FPS limit"></a><br><sub>In-game menu: FPS limit</sub></td>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-fps-counter.jpg"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-fps-counter.jpg" width="260" alt="Touch layout and MangoHud FPS"></a><br><sub>Touch layout and MangoHud FPS</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-players.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-players.png" width="260" alt="Settings: up to four players"></a><br><sub>Settings: up to four players</sub></td>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-performance.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-performance.png" width="260" alt="Performance of the last session"></a><br><sub>Performance of the last session</sub></td>
+<td align="center"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-test-folder.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panplay-test-folder.png" width="260" alt="Built-in DirectX tests"></a><br><sub>Built-in DirectX tests</sub></td>
+</tr>
+</table>
+
+\* Demo data: the games and numbers are made up. All pictures are from test builds of 1.4.0.
 
 ## What is new since 1.3.1
 
