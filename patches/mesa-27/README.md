@@ -143,6 +143,11 @@ ID; `sources.lock` still pins the 26.3 series.
   original blocks of the destination. Before, a readback could give older blocks
   when command buffers were submitted in another order than recorded; found by
   reading, not yet shown on a device. `PANVK_BC_RAW_STALE` is gone.
+- `0044-…`: v6, v7 and v9 keep no original blocks beside the ETC2/EAC copy of a BC1
+  to BC5 image from 64 KiB on, half the memory (calculated). Only for formats the GPU
+  cannot sample, and not for vkd3d-proton, whose placed textures would get fitted
+  blocks. A readback is no longer bit exact there. `PANVK_BC_RAW=plane` brings the
+  old behaviour back. Not run on a device yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the

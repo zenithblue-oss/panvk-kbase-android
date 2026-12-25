@@ -1,0 +1,183 @@
+Subject: [PATCH] panvk/bc: v6 to v9 keep no original blocks beside the ETC2/EAC copy
+
+A BC1 to BC5 image that the GPU cannot sample itself, and that can be read back, kept
+its original blocks on v6, v7 and v9 beside the ETC2/EAC copy: twice the memory. From
+64 KiB of blocks on (PANVK_BC_RAW_MIN) it keeps only the copy now, as v10 and later
+do. So a BC1 or BC4 texture takes 4 instead of 8 bits per texel, BC2, BC3 and BC5
+take 8 instead of 16 (calculated). Formats with native support are not touched, and
+images below 64 KiB stay exact.
+
+The price is the one of v10 and later: a readback, and a copy to an image that has
+another storage format or misses the small path, get blocks that are fitted to the
+copy. Copies between images of the same format keep every sampled bit.
+
+Programs with the Vulkan engine name "vkd3d" (vkd3d-proton) keep
+the originals on v6 to v9. Its placed textures have VK_IMAGE_CREATE_ALIAS_BIT, so
+they miss the small path, and a normal Direct3D 12 copy from a committed to a placed
+texture is exact there today. Correct pictures go before memory. The memory log names
+these images "vkd3d" in panvk-mem-bc-refused.
+
+PANVK_BC_RAW, when set, wins over the engine name: lazy drops the originals in every
+program, plane keeps them in every program.
+
+Also repaired: an unknown or empty PANVK_BC_RAW acted as "store" for BC1 to BC5,
+although the log said "using the default". It is the default now.
+
+Tested GPU: none yet. Compiled as a syntax check of the changed files.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index 6c5de9cc107..a45aa9dcb3b 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -1037,23 +1037,59 @@ panvk_bc_bc7_astc(const struct panvk_physical_device *phys_dev, VkFormat format)
+ }
+ 
+ /* Raw blocks of an image that can be read back (TRANSFER_SRC, which DXVK sets
+- * on every texture). PANVK_BC_RAW unset: BC1-BC5 keep none on v10+
+- * (lazy) and keep them in the image memory on v6-v9 (4 or 8 bits per texel,
+- * exact readback); BC7 with an ASTC shadow keeps none, other BC7 and BC6H
+- * use a raw store. store: BC1-BC5 use a raw
++ * on every texture). PANVK_BC_RAW unset: BC1-BC5 keep none (lazy), except on
++ * v6-v9 for vkd3d-proton, see panvk_bc_keeps_raw(); BC7 with an ASTC shadow
++ * keeps none, other BC7 and BC6H use a raw store. store: BC1-BC5 use a raw
+  * store too: no idle memory, but every upload is written to the spill file by
+  * the CPU. plane: image memory for all. lazy: BC1-BC5 keep none, a readback
+  * fits new blocks to the shadow on the GPU (bc_reencode_to_memory(), lossy). */
++enum panvk_bc_raw_mode {
++   PANVK_BC_RAW_DEFAULT, /* also for an empty or unknown value */
++   PANVK_BC_RAW_LAZY,
++   PANVK_BC_RAW_STORE,
++   PANVK_BC_RAW_PLANE,
++};
++
++static enum panvk_bc_raw_mode
++panvk_bc_raw_mode(void)
++{
++   static const char *const names[] = {"", "lazy", "store", "plane"};
++   static int cached = -1;
++
++   if (p_atomic_read(&cached) < 0) {
++      const char *s = os_get_option("PANVK_BC_RAW");
++      int mode = 0;
++
++      while (s && mode < (int)ARRAY_SIZE(names) && strcmp(s, names[mode]))
++         mode++;
++      if (mode == ARRAY_SIZE(names)) {
++         mesa_logw("panvk: unknown PANVK_BC_RAW=%s, using the default", s);
++         mode = PANVK_BC_RAW_DEFAULT;
++      }
++      p_atomic_set(&cached, mode);
++   }
++   return p_atomic_read(&cached);
++}
++
+ static bool
+ panvk_bc_raw_lazy_mode(void)
+ {
+-   static int lazy = -1;
++   return panvk_bc_raw_mode() <= PANVK_BC_RAW_LAZY;
++}
+ 
+-   if (p_atomic_read(&lazy) < 0) {
+-      const char *mode = os_get_option("PANVK_BC_RAW");
+-      p_atomic_set(&lazy, !mode || !strcmp(mode, "lazy"));
+-   }
+-   return p_atomic_read(&lazy);
++/* v6-v9 with vkd3d-proton: BC1-BC5 images keep their raw blocks in the image
++ * memory (4 or 8 bits per texel). Its placed textures have
++ * VK_IMAGE_CREATE_ALIAS_BIT and so exact blocks, and a copy to them from an
++ * image without raw blocks would write fitted ones. v10+ has that loss. */
++static bool
++panvk_bc_keeps_raw(const struct panvk_image *image)
++{
++   struct vk_physical_device *pdev = image->vk.base.device->physical;
++   const char *engine = pdev->instance->app_info.engine_name;
++
++   return pan_arch(to_panvk_physical_device(pdev)->kmod.dev->props.gpu_id) < 10 &&
++          engine && !strcmp(engine, "vkd3d") &&
++          panvk_bc_raw_mode() == PANVK_BC_RAW_DEFAULT;
+ }
+ 
+ /* PANVK_BC_RAW_MIN (bytes, default 64 KiB): raw block planes at least that
+@@ -1064,14 +1100,11 @@ panvk_bc_raw_store_wanted(const struct panvk_image *image)
+    static int64_t min_B = -1;
+ 
+    if (min_B < 0) {
+-      const char *mode = os_get_option("PANVK_BC_RAW");
+       int64_t v = debug_get_num_option("PANVK_BC_RAW_MIN", 64 * 1024);
+ 
+-      if (mode && strcmp(mode, "store") && strcmp(mode, "plane") &&
+-          strcmp(mode, "lazy"))
+-         mesa_logw("panvk: unknown PANVK_BC_RAW=%s, using the default", mode);
+-      p_atomic_set(&min_B,
+-                   (mode && !strcmp(mode, "plane")) ? INT64_MAX : MAX2(v, 0));
++      p_atomic_set(&min_B, panvk_bc_raw_mode() == PANVK_BC_RAW_PLANE
++                              ? INT64_MAX
++                              : MAX2(v, 0));
+    }
+ 
+    const uint32_t blk_B = vk_format_get_blocksize(image->vk.format);
+@@ -1140,8 +1173,7 @@ panvk_image_init(struct panvk_image *image,
+        * in the raw store instead of the image memory. */
+       const bool raw_store = !no_raw && panvk_bc_raw_store_wanted(image) &&
+                              (lm_format == VK_FORMAT_UNDEFINED || bc7_astc ||
+-                              pan_arch(phys_dev->kmod.dev->props.gpu_id) >= 10 ||
+-                              os_get_option("PANVK_BC_RAW"));
++                              !panvk_bc_keeps_raw(image));
+ 
+       if ((image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
+            image->vk.format == VK_FORMAT_BC6H_SFLOAT_BLOCK) &&
+@@ -1165,6 +1197,9 @@ panvk_image_init(struct panvk_image *image,
+          image->bc_lowmem = bc7_astc ? 3 : 1;
+          image->bc_format = lm_format;
+          image->bc_no_raw = no_raw || lazy;
++         if (!no_raw && !bc7_astc && panvk_bc_keeps_raw(image) &&
++             panvk_bc_raw_store_wanted(image))
++            image->bc_refused = PANVK_BC_REFUSED_VKD3D;
+          image->bc_raw_store = raw_store && !lazy;
+          image->bc_raw_lazy = lazy;
+       } else if ((image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
+diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
+index 7e58e71f8ac..7b31e146913 100644
+--- a/src/panfrost/vulkan/panvk_image.h
++++ b/src/panfrost/vulkan/panvk_image.h
+@@ -106,7 +106,8 @@ struct panvk_image {
+    bool bc_raw_lazy;
+    /* Bytes counted by panvk_mem_bc_bind(), 0 while unbound. */
+    uint64_t bc_bound_B;
+-   /* enum panvk_bc_refusal bits, 0 on the lowmem path. Only for the log. */
++   /* enum panvk_bc_refusal bits, 0 on the lowmem path (PANVK_BC_REFUSED_VKD3D:
++    * on it, but with raw blocks). Only for the log. */
+    uint16_t bc_refused;
+ };
+ 
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
+index 3d2db666d71..9456e0fa14a 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.c
++++ b/src/panfrost/vulkan/panvk_priv_bo.c
+@@ -429,7 +429,7 @@ static simple_mtx_t panvk_mem_bc_lock = SIMPLE_MTX_INITIALIZER;
+ /* Bits of enum panvk_bc_refusal. */
+ static const char *const panvk_mem_bc_refusal_names[PANVK_BC_REFUSED_BITS] = {
+    "sparse",    "alias",    "texel_view", "disjoint", "linear",
+-   "host_copy", "external", "sign",       "3d",       "other",
++   "host_copy", "external", "sign",       "3d",       "other", "vkd3d",
+ };
+ 
+ static void
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.h b/src/panfrost/vulkan/panvk_priv_bo.h
+index d150f3e8c44..72546da9df8 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.h
++++ b/src/panfrost/vulkan/panvk_priv_bo.h
+@@ -93,7 +93,9 @@ enum panvk_bc_refusal {
+    PANVK_BC_REFUSED_SIGN = 1 << 7, /* BC4/BC5 with views of the other sign */
+    PANVK_BC_REFUSED_3D = 1 << 8,
+    PANVK_BC_REFUSED_OTHER = 1 << 9, /* format, size or PANVK_BC_MODE */
+-   PANVK_BC_REFUSED_BITS = 10,
++   /* On the lowmem path, but panvk_bc_keeps_raw(). */
++   PANVK_BC_REFUSED_VKD3D = 1 << 10,
++   PANVK_BC_REFUSED_BITS = 11,
+ };
+ 
+ /* Count the memory of an image under its set of reasons. */
