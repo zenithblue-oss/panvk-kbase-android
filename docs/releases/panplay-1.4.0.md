@@ -12,13 +12,17 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
 
 ## What is new since 1.3.1
 
-- **In-game menu:** a new panel beside the game for FPS limit, display, controls, performance and session. A small performance overlay works with every graphics API.
+- **GOG, Steam and Epic:** each store has its own page. Sign in, see the Windows games that you own, download them and start them from the Games page.
+  - **Downloads** run in a queue that you can pause and continue. A download that was interrupted goes on where it stopped.
+  - **Sign-in:** for GOG and Epic on the store's own page; for Steam with a QR code in the Steam app, or with name and password. PanPlay does not keep your password.
+  - **Steam client:** Valve's own Windows program can be installed too. Games that need Steam's functions or protection start through it.
+- **In-game menu:** a new panel beside the game for FPS limit, display, controls, performance and session. The new performance overlay shows FPS with a graph, CPU, RAM, GPU load and battery temperature in one row, with every graphics API.
 - **Up to four players:** each controller is an Xbox controller of its own, with its own vibration.
 - **Touch controls:** edit, import and export layouts, for all games or per game.
 - **New look:** search and list view for the games, a page for each game with its play time, and settings with tabs and a search.
 - **Component versions:** choose DXVK, vkd3d-proton, FEX, Box64 and Proton for all games or per game, and download other versions. FEX 2611.1 and Box64 0.4.5-2 are built in.
 - **Damaged Windows files** can be repaired in place. PanPlay no longer deletes a used container.
-- **Start, end and logs:** pages show what a start or a stop is doing, a notification leads back to the game, and each run has a log summary in plain words.
+- **Loading and exit pages** show what a start or a stop is doing, with the art of the game for store games. A notification leads back to the game, and each run has a log summary in plain words.
 - **GPU shown to games:** Direct3D and OpenGL games see an NVIDIA GeForce GT 1030 with 2 GB, so that they do not choose settings that are too high. You can change it.
 - **DirectX tests:** 3D scenes for Direct3D 8 to 12_2, in folders by DirectX version. The DXVK HUD and MangoHud are now off by default.
 - **Fixed:** Ren'Py and other OpenGL games that did not start, hangs at the start with the Xbox pad layout, lost clicks and keys, and a black picture after Android recreated the game screen. The log no longer records the keys pressed in games.
@@ -31,6 +35,9 @@ PanPlay's built-in tests ran with test builds of 1.4.0 on Mali v7 (G52), v9 (G57
 
 ## Known issues
 
+- **Stores:** PanPlay is not made or approved by GOG, Valve or Epic. Their terms do not allow every program to do this, and they could block the sign-in or limit your account. You use it at your own risk, and PanPlay cannot help you with that.
+- Some Epic games need your approval on a page of Epic. PanPlay asks before it opens that page in your browser.
+- GOG games in an older format cannot be installed yet. Games with anti-cheat may not start, and online play could get you banned.
 - The check `SECOND_SO_STREAM` of the Direct3D 11 test scene fails. The cause is not proven.
 - Feature level 12_2 is not supported by Mali GPUs, so its test ends as failed.
 
