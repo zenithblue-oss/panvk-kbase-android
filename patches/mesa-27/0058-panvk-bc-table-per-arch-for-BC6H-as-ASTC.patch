@@ -55,14 +55,12 @@ no image changes.
 Generated-by: LLM
 ---
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index 95712dad41a..0649d0439f0 100644
+index 95712dad41a..4ff81bd33b3 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
-@@ -969,13 +969,8 @@ static VkResult panvk_bc_raw_create(struct panvk_device *dev,
-                                     VkImageLayout initial_layout);
+@@ -970,12 +970,8 @@ static VkResult panvk_bc_raw_create(struct panvk_device *dev,
  static void panvk_bc_raw_destroy(struct panvk_image *image);
  static void panvk_bc_raw_rebind(struct panvk_image *image);
-+static bool panvk_bc_raw_store_wanted(const struct panvk_image *image);
  
 -/* csf-v11/202: BC6H UF16 lowmem shadows can be ASTC 4x4 HDR when the GPU
 - * samples that natively. PANVK_BC_BC6H=exact (default) | astc: the ASTC
@@ -70,10 +68,12 @@ index 95712dad41a..0649d0439f0 100644
 - * sampling cost of B10G11R11) and is lossier, so it is opt-in. */
 -/* PANVK_BC_BC6H=exact (default) | astc (UF16 -> ASTC 4x4 HDR) | astc_sf
 - * (UF16 and SF16 -> ASTC 4x4 HDR, SF16 negatives become 0, csf-v11/208). */
++static bool panvk_bc_raw_store_wanted(const struct panvk_image *image);
++
  /* csf-v11/210: PANVK_BC_BC6H_DECODE=block (default) decodes the exact BC6H
   * shadow with one compute invocation per 4x4 block, written straight into
   * a U-interleaved shadow; fragment keeps the per-texel fragment decode of
-@@ -999,22 +994,54 @@ panvk_bc_bc6h_block_decode(void)
+@@ -999,22 +995,54 @@ panvk_bc_bc6h_block_decode(void)
     return p_atomic_read(&on);
  }
  
@@ -134,7 +134,7 @@ index 95712dad41a..0649d0439f0 100644
        return false;
  
     const struct pan_format fmt =
-@@ -1023,8 +1050,7 @@ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
+@@ -1023,8 +1051,7 @@ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
                    pan_query_compressed_formats(&phys_dev->kmod.dev->props)))
        return true;
  
@@ -144,7 +144,7 @@ index 95712dad41a..0649d0439f0 100644
     return false;
  }
  
-@@ -1255,11 +1281,10 @@ panvk_image_init(struct panvk_image *image,
+@@ -1255,11 +1282,10 @@ panvk_image_init(struct panvk_image *image,
  
        if ((image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
             image->vk.format == VK_FORMAT_BC6H_SFLOAT_BLOCK) &&
