@@ -42,7 +42,7 @@
 - **GPU shown to games:** Direct3D and OpenGL games are now told that the graphics card is an NVIDIA GeForce GT 1030 with 2 GB, so that they
   do not choose settings that are too high. Settings > Graphics and the page of a game offer other cards, the memory, and the device's own GPU.
   It does not change the speed, and a game that has already saved its settings keeps them. Vulkan games still see the device's own GPU.
-- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-0fd4d9ddda), was 26.3.0-devel. Its changes are in the part "Driver" below.
+- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-c2bb995fb9), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - **Tests:** a 3D scene each for Direct3D 8, 9, 10 and 11 that checks 36 to 50 features (ARM64EC only), more D3D12 tests for 12_0, 12_1 and 12_2, and the Bindless Sponza test as a download.
 - **Test folders:** the built-in tests are grouped by DirectX version, with one folder per test. A folder shows all variants of the test
   (x86, x64, ARM64EC) and the last result of each.
@@ -69,12 +69,14 @@
 - Fixed: PanPlay's log recorded the keys pressed in games, and session reports included it. Keys are no longer recorded, and the old logs are deleted at the first start.
 - Fixed: a game that crashed or lost the GPU was shown as ended normally when a launcher had started it. The page now says that it ended unexpectedly.
 - Fixed: the session logs page could cover the next game, cut its buttons on narrow screens, and counted only the launcher of some games as the duration.
+- Fixed: PanPlay crashed when the options of Fallout 4's launcher were opened. A faulty request of a Windows program no longer ends the app.
+- Fixed: "Keyboard" (Show keyboard) in the in-game menu opened the keyboard, but it closed again at once.
 - Fixed: "Explorer" in the Wine tools closed by itself after a few seconds. It now opens a window with the files of drive C and stays open.
 - **Picture:** the EGL present path uses three buffers per window and a GPU fence, to prevent shifted lines on some phones.
 
 ### PanProbe 1.4.0 (versionCode 22)
 
-- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-0fd4d9ddda), was 26.3.0-devel. Its changes are in the part "Driver" below.
+- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-c2bb995fb9), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - 49 tests (1.3.2 had 41): new are `upstream_port`, `dx12_fl12_phase0`, `s0_gpu_sparse_gate`, `dx12_fl12_sparse_shadow`,
   `fl12_0_exec`, `fl12_1_exec`, `sparse_alias` and `wait_latency`. A full game loop leaves out `wait_latency`.
 - **Quick run:** all tests with short budgets. The results are marked as quick.
@@ -97,9 +99,14 @@
 - **Second stream output stream:** the check `SECOND_SO_STREAM` of the Direct3D 11 test scene fails. The cause is not proven.
 - **Feature level 12_2:** Mali GPUs do not support it, so its test ends as failed.
 
-### Driver: Mesa PanVK 27.0.0-devel (git-0fd4d9ddda)
+### Driver: Mesa PanVK 27.0.0-devel (git-c2bb995fb9)
 
-Changed since git-fd636af89c:
+Fixed since git-0fd4d9ddda:
+
+- **Mali v6 (Mali-G71 and Mali-G72):** a draw that writes no color but writes memory with early depth tests no longer loses these writes.
+  Seen in a Direct3D 11 test on a Mali-G72. Games that use this for hair, transparency or lighting could miss these effects.
+
+Changed in git-0fd4d9ddda, since git-fd636af89c:
 
 - **Mali v11, v12 and v13 with a kernel interface (kbase uAPI) below 1.34:** the driver renews its tiler heap every 2048 render passes.
   This makes a GPU hang in games with nearly full memory much less likely. The hang was seen in Fallout 4 on a Mali-G615. Its cause is
@@ -131,12 +138,20 @@ Fixed in git-b3879d113f:
 - **Mali v7:** Direct3D 12 feature level 12_1 now draws correctly on Mali v7 (tested on a G52): programs that use rasterizer ordered
   views gave wrong pictures with the earlier 27.0.0 test driver.
 
+Tests of git-c2bb995fb9:
+
+- **Mali v6 (Mali-G72, Galaxy S9):** a test driver with the same repair passed the Direct3D 11 check for these writes in 2 of 2 rounds. It
+  was not tested with a depth buffer. git-c2bb995fb9 itself has not run on v6 yet.
+- For all other Mali GPUs the code is the same as in git-0fd4d9ddda, apart from the name of the driver and line numbers for the log.
+
 Tests of git-0fd4d9ddda:
 
+- **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** PanProbe passes 49 of 49, and the 12_0 and 12_1 test scenes pass. The uncapped Direct3D 8 cube
+  passes in 12 of 12 runs. The Direct3D 9 and 11 test scenes fail only in checks that failed before as well.
+- **Mali v10 (Pixel 7):** PanProbe passes 49 of 49. Of the direct 12_1 tests, 87 pass and none fails.
 - **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** a test build of the same code ran Fallout 4 for 30 minutes without a hang, with nearly full
   memory. Before, the game hung in 2 of 2 runs. git-0fd4d9ddda itself has not run on this device yet.
 - **Mali v12 and v13:** the renewal has not run there yet.
-- For all other Mali GPUs the driver works as git-fd636af89c does.
 
 Tests of git-fd636af89c:
 
@@ -169,7 +184,7 @@ Other changes since driver 26.3.1:
 - `VK_KHR_maintenance10` is offered only on Mali v10 and later: with it, DXVK 3.2.1 drew small black blocks in a D3D9 game on a
   Mali-G57 (v9).
 
-### Known issues of driver git-0fd4d9ddda
+### Known issues of driver git-c2bb995fb9
 
 - **GPU hang without free memory:** on Mali v11 to v13 with a kbase uAPI below 1.34, a game can still hang the GPU when the phone has no
   memory left at all. `PANVK_KBASE_TILER_IR=0` in the environment of the game avoids it, but heavy geometry gets slower.
@@ -183,7 +198,7 @@ Other changes since driver 26.3.1:
   186. This is not new in this driver.
 - **Mali v7 (Mali-G52):** heavy tests are still slow: the Direct3D 12 cube runs at 1.7 fps and 12_0 at 2.3 fps, and the Direct3D 10
   scene runs below 1 fps in its first second.
-- **Mali v6 and v10:** not tested on a device with this driver.
+- **Mali v6:** this driver has not run on a device yet. **Mali v10:** PanPlay and its tests have not run there with this driver.
 
 ## Unreleased (115)
 
