@@ -35,7 +35,7 @@ object WhatsNew {
         "A new menu beside the game, with an FPS limit that works at once, and vibration of the phone for game rumble",
         "Up to four players, each with a controller and a vibration of their own",
         "Performance overlay in the menu of the game: FPS with a graph, battery temperature, GPU load, and the CPU and RAM that the game uses",
-        "Comes with the driver Mesa PanVK 27.0.0-devel (git-fd636af89c)",
+        "Comes with the driver Mesa PanVK 27.0.0-devel (git-0fd4d9ddda)",
         "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
         "Games are told that the graphics card is a GeForce GT 1030 with 2 GB, so that they do not choose settings that are too high. Change it in Settings, Graphics, or for one game",
         "Render API Auto now picks OpenGL for Ren'Py games",
@@ -54,6 +54,7 @@ object WhatsNew {
         "PanPlay's log recorded the keys pressed in games, and session reports included it. Keys are no longer recorded, and the old logs are deleted",
     )
     val driver = listOf(
+        "Mali v11 to v13 with an older kernel interface, for example G615: a GPU hang in games with nearly full memory is much less likely (seen in Fallout 4). It can still happen when the phone has no memory left",
         "32-bit Direct3D 8 and 9 programs no longer crash at the start on phones with an old memory interface of the kernel, for example the Galaxy A05",
         "Mali v6 and v7: geometry shaders run much faster in draws whose size only the GPU knows",
         "Mali v6 and v7: a query for the texture detail level respects the levels of the view",
@@ -70,7 +71,7 @@ object WhatsNew {
 }
 
 fun LazyListScope.whatsNew() {
-    for ((head, lines) in listOf("Added" to WhatsNew.added, "Fixed" to WhatsNew.fixed, "Driver git-fd636af89c" to WhatsNew.driver)) {
+    for ((head, lines) in listOf("Added" to WhatsNew.added, "Fixed" to WhatsNew.fixed, "Driver git-0fd4d9ddda" to WhatsNew.driver)) {
         item { SectionTitle(head) }
         items(lines) { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
     }

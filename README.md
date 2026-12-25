@@ -110,9 +110,10 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 ## Known issues
 
 - Fallout 4 on the DXVK path shows a black face.
+- v11 to v13 with a kbase uAPI below 1.34: a game that nearly fills the memory can hang the GPU (seen in Fallout 4). Driver git-0fd4d9ddda makes this much less likely, but it can still happen when the phone has no memory left at all. `PANVK_KBASE_TILER_IR=0` in the environment of the game avoids it, but heavy geometry gets slower.
 - D3D11 1 % low fps on v11 is below RC4 (an X server stall at high fps).
-- Direct3D 12 feature levels 12_0 and 12_1 need driver 27.0.0; 26.3.1 does not offer them. State with git-fd636af89c:
-  - v7, v9 and v11 to v14: our 3D test scenes for 12_0 and 12_1 pass, most of them run with an earlier build that has the same code for that GPU. On v7 (Mali-G52) they are very slow, 2.3 and 7.9 fps.
+- Direct3D 12 feature levels 12_0 and 12_1 need driver 27.0.0; 26.3.1 does not offer them. State with git-0fd4d9ddda:
+  - v7, v9 and v11 to v14: our 3D test scenes for 12_0 and 12_1 pass, most of them run with an earlier build. Since then, only the renewal of the tiler heap on v11 to v13 is new for these GPUs. On v7 (Mali-G52) they are very slow, 2.3 and 7.9 fps.
   - v6 and v10: not run with this driver yet. Earlier 27.0.0 builds passed the direct Vulkan tests there, but on v6 rasterizer ordered views (12_1) were wrong through vkd3d-proton. The repair is not tested on v6.
   - 12_2 is not supported by Mali GPUs.
 - Small slowdowns in single runs on v6, v7 and v10 PanPlay cubes need an A/B on a second device.
