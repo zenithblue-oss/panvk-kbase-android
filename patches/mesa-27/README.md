@@ -164,6 +164,9 @@ ID; `sources.lock` still pins the 26.3 series.
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
   changed on v6 to v10. A copy of an image whose blocks were written through another
   image on its memory shows the old picture. Not run on a device yet.
+- `0065-…`: a BC image that is created in the layout `ZERO_INITIALIZED` and read back
+  before its first recorded upload runs gives zeros, no old memory. Found by reading,
+  not yet shown on a device.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
