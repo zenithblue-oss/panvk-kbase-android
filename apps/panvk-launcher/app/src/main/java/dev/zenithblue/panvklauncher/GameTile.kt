@@ -94,11 +94,11 @@ fun SearchField(text: String, onText: (String) -> Unit, hint: String, modifier: 
         text, onText, modifier.focusRequester(requester), enabled, textStyle = MaterialTheme.typography.bodyLarge, singleLine = true, shape = MaterialTheme.shapes.medium,
         placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-        trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear the search") } })
+        trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, contentDescription = Lang.s(R.string.common_clear_search)) } })
     )
 }
 
-const val SEARCH_GAMES = "Search your games"
+val SEARCH_GAMES get() = Lang.s(R.string.games_search)
 
 /** Height of a top bar that can hold a [SearchField]: that one grows with the system font. */
 @Composable
@@ -112,7 +112,7 @@ fun ListSwitch() {
     IconButton(onClick = {
         asList = !list
         ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit().putBoolean(AS_LIST, !list).apply()
-    }) { Icon(if (list) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList, contentDescription = if (list) "Show as grid" else "Show as list") }
+    }) { Icon(if (list) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList, contentDescription = Lang.s(if (list) R.string.games_as_grid else R.string.games_as_list)) }
 }
 
 @Composable
@@ -126,8 +126,8 @@ fun SearchRow(text: String, onText: (String) -> Unit, enabled: Boolean = true) {
 /** When [search] has no result. */
 @Composable
 fun NothingFound(search: String, onClear: () -> Unit) =
-    EmptyState(Icons.Rounded.SearchOff, "No game found", if (search.isBlank()) "No game is in this list." else "No game here has “${search.trim()}” in its name.") {
-        OutlinedButton(onClick = onClear) { Text("Show all games") }
+    EmptyState(Icons.Rounded.SearchOff, Lang.s(R.string.games_none_found), if (search.isBlank()) Lang.s(R.string.games_none_in_list) else Lang.s(R.string.games_none_named, search.trim())) {
+        OutlinedButton(onClick = onClear) { Text(Lang.s(R.string.games_show_all)) }
     }
 
 @Composable
@@ -177,7 +177,7 @@ fun Cover(title: String, store: String, id: String, url: String = "", blank: @Co
             // Cropping a picture of clearly another shape would cut its logo.
             val fits = it.width.toFloat() / it.height in 1.6f..1.96f
             Image(
-                it, contentDescription = "Cover of $title", contentScale = if (fits) ContentScale.Crop else ContentScale.Fit,
+                it, contentDescription = Lang.s(R.string.games_cover, title), contentScale = if (fits) ContentScale.Crop else ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }
             )
         } ?: if (none) blank() else Unit
@@ -223,7 +223,7 @@ fun GameTile(
             cover()
             if (brand != null) Surface(
                 Modifier.align(Alignment.BottomStart).padding(8.dp), shape = MaterialTheme.shapes.small, color = cs.surface.copy(alpha = 0.9f), contentColor = cs.onSurface
-            ) { Icon(painterResource(brand.icon), contentDescription = "From ${brand.title}", modifier = Modifier.padding(5.dp).size(18.dp)) }
+            ) { Icon(painterResource(brand.icon), contentDescription = Lang.s(R.string.games_from_store, brand.title), modifier = Modifier.padding(5.dp).size(18.dp)) }
         }
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             // Always the height of two lines, so that the buttons of a row stand side by side.

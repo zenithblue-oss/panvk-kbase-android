@@ -190,7 +190,7 @@ fun ErrorBanner(text: String, onDismiss: (() -> Unit)? = null, modifier: Modifie
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Error: $text" },
+            .semantics { contentDescription = Lang.s(R.string.ui_error_spoken, text) },
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -209,7 +209,7 @@ fun ErrorBanner(text: String, onDismiss: (() -> Unit)? = null, modifier: Modifie
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             )
             if (onDismiss != null) {
-                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Dismiss error") }
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = Lang.s(R.string.ui_error_dismiss)) }
             }
         }
     }
@@ -235,7 +235,7 @@ fun DropdownField(
             enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics { contentDescription = "$label: $current. Double tap to change." }
+                .semantics { contentDescription = Lang.s(R.string.ui_dropdown_spoken, label, current) }
         ) {
             Row(
                 modifier = Modifier
@@ -274,8 +274,8 @@ fun ResolutionField(label: String, value: String, onValue: (String) -> Unit, def
     val opts = buildList {
         if (defaultLabel != null) add("" to defaultLabel)
         presets.forEach { add(it to "$it  (${Resolution.parse(it)?.let { p -> Resolution.aspect(p.first, p.second) }})") }
-        if (value.isNotEmpty() && value !in presets) add(value to "$value  (custom)")
-        add("__custom__" to "Custom…")
+        if (value.isNotEmpty() && value !in presets) add(value to Lang.s(R.string.ui_resolution_own_value, value))
+        add("__custom__" to Lang.s(R.string.ui_resolution_own))
     }
     DropdownField(label, opts, value, { if (it == "__custom__") custom = true else onValue(it) }, enabled = enabled)
     if (custom) {
@@ -285,37 +285,37 @@ fun ResolutionField(label: String, value: String, onValue: (String) -> Unit, def
         val err = Resolution.error(w.toIntOrNull(), h.toIntOrNull())
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { custom = false },
-            title = { Text("Custom resolution") },
+            title = { Text(Lang.s(R.string.ui_resolution_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         androidx.compose.material3.OutlinedTextField(
-                            w, { w = it.filter(Char::isDigit).take(4) }, label = { Text("Width") }, singleLine = true,
+                            w, { w = it.filter(Char::isDigit).take(4) }, label = { Text(Lang.s(R.string.ui_resolution_width)) }, singleLine = true,
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                             modifier = Modifier.weight(1f)
                         )
                         Text("×")
                         androidx.compose.material3.OutlinedTextField(
-                            h, { h = it.filter(Char::isDigit).take(4) }, label = { Text("Height") }, singleLine = true,
+                            h, { h = it.filter(Char::isDigit).take(4) }, label = { Text(Lang.s(R.string.ui_resolution_height)) }, singleLine = true,
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                             modifier = Modifier.weight(1f)
                         )
                     }
                     Text(
-                        err ?: "Aspect ${Resolution.aspect(w.toInt(), h.toInt())}. The game sees this as its screen; it is scaled to fit the display.",
+                        err ?: Lang.s(R.string.ui_resolution_hint, Resolution.aspect(w.toInt(), h.toInt())),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (err != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "${Resolution.MIN_W}x${Resolution.MIN_H} to ${Resolution.MAX_W}x${Resolution.MAX_H}, even numbers.",
+                        Lang.s(R.string.ui_resolution_range, Resolution.MIN_W, Resolution.MIN_H, Resolution.MAX_W, Resolution.MAX_H),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { onValue("${w.toInt()}x${h.toInt()}"); custom = false }, enabled = err == null) { Text("Use") }
+                androidx.compose.material3.TextButton(onClick = { onValue("${w.toInt()}x${h.toInt()}"); custom = false }, enabled = err == null) { Text(Lang.s(R.string.ui_resolution_use)) }
             },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { custom = false }) { Text("Cancel") } }
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { custom = false }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
 }
