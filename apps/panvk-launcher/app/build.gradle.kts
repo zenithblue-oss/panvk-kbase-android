@@ -224,7 +224,11 @@ android {
         disable += "ExpiredTargetSdkVersion"
     }
 
-    testOptions.unitTests.isIncludeAndroidResources = true
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        // Else Robolectric gives its own TLS to all tests of the process, and that one waits for ever in SteamApiTest.
+        all { it.systemProperty("robolectric.conscryptMode", "OFF") }
+    }
 
     packaging {
         jniLibs {
