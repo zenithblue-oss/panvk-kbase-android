@@ -224,9 +224,7 @@ object GameLoop {
         if (ContainerManager.isRunning()) throw IllegalStateException("a Windows program is still running")
         val prefs = ctx.getSharedPreferences("components", Context.MODE_PRIVATE)
         val stamp = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
-        val installed = ContentManager.list(ctx)
-        val todo = ContentManager.CATALOG.map { ContentManager.stateFor(it, installed) }
-            .filter { it.status != ComponentStatus.Installed && ContentManager.bundledAsset(ctx, it.entry) != null }
+        val todo = ContentManager.toUnpack(ctx)
         var failed = false
         for (st in todo) {
             val e = st.entry

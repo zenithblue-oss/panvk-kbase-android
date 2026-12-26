@@ -41,7 +41,9 @@ data class CatalogEntry(
     val versionName: String = "",
     @param:StringRes val noteId: Int,
     /** APK asset holding this exact archive (bundled builds, see app/bundled-components.json). */
-    val asset: String? = null
+    val asset: String? = null,
+    /** Bytes of [asset] on the storage when it is unpacked, in blocks of 4 KiB, links not counted. FirstStartTest compares them with the archives. */
+    val unpacked: Long = 0
 ) {
     val title get() = Lang.s(titleId)
     val note get() = Lang.s(noteId)
@@ -68,7 +70,8 @@ object ContentManager {
             titleId = R.string.component_rootfs,
             versionName = "bionic",
             noteId = R.string.component_rootfs_about,
-            asset = "components/imagefs_bionic.txz"
+            asset = "components/imagefs_bionic.txz",
+            unpacked = 901_230_592
         ),
         CatalogEntry(
             type = "Proton",
@@ -78,7 +81,8 @@ object ContentManager {
             titleId = R.string.component_proton,
             versionName = "11.0-2-arm64ec",
             noteId = R.string.component_proton_about,
-            asset = "components/proton-11.0-2-arm64ec.wcp"
+            asset = "components/proton-11.0-2-arm64ec.wcp",
+            unpacked = 808_316_928
         ),
         // FEX and DXVK are built from upstream source (scripts/build-*.sh) and only ship inside the APK.
         CatalogEntry(
@@ -89,7 +93,8 @@ object ContentManager {
             titleId = R.string.component_fex,
             versionName = "2611.1",
             noteId = R.string.component_fex_about,
-            asset = "components/fexcore-2611.1.wcp"
+            asset = "components/fexcore-2611.1.wcp",
+            unpacked = 10_600_448
         ),
         CatalogEntry(
             type = "DXVK",
@@ -99,7 +104,8 @@ object ContentManager {
             titleId = R.string.component_dxvk,
             versionName = "3.1.1-5-arm64ec",
             noteId = R.string.direct3d_dxvk_about,
-            asset = "components/dxvk-3.1.1-5-arm64ec.wcp"
+            asset = "components/dxvk-3.1.1-5-arm64ec.wcp",
+            unpacked = 47_337_472
         ),
         CatalogEntry(
             type = "VKD3D",
@@ -109,7 +115,8 @@ object ContentManager {
             titleId = R.string.component_vkd3d,
             versionName = "3.0.1-452-2-g22307558",
             noteId = R.string.component_vkd3d_about,
-            asset = "components/vkd3d-3.0.1-452-2-g22307558.wcp"
+            asset = "components/vkd3d-3.0.1-452-2-g22307558.wcp",
+            unpacked = 13_811_712
         ),
         CatalogEntry(
             type = "Box64",
@@ -119,7 +126,8 @@ object ContentManager {
             titleId = R.string.component_box64,
             versionName = "0.4.5-2-76a690c",
             noteId = R.string.component_box64_about,
-            asset = "components/box64-0.4.5-2-76a690c.wcp"
+            asset = "components/box64-0.4.5-2-76a690c.wcp",
+            unpacked = 4_726_784
         ),
         // Game audio (scripts/build-audio.sh); the driver is picked per game / on this page (GameAudio).
         CatalogEntry(
@@ -130,7 +138,8 @@ object ContentManager {
             titleId = R.string.component_pulse,
             versionName = "17.0-2",
             noteId = R.string.component_pulse_about,
-            asset = "components/PulseAudio-17.0-2.wcp"
+            asset = "components/PulseAudio-17.0-2.wcp",
+            unpacked = 2_408_448
         ),
         CatalogEntry(
             type = "ALSA",
@@ -140,7 +149,8 @@ object ContentManager {
             titleId = R.string.component_alsa,
             versionName = "1.2.16.1-2",
             noteId = R.string.component_alsa_about,
-            asset = "components/ALSA-1.2.16.1-2.wcp"
+            asset = "components/ALSA-1.2.16.1-2.wcp",
+            unpacked = 794_624
         ),
         // OpenGL for Wine (scripts/build-mesa-zink.sh): Mesa EGL + Zink on PanVK, used through winex11's EGL backend (RenderApi).
         CatalogEntry(
@@ -151,7 +161,8 @@ object ContentManager {
             titleId = R.string.component_zink,
             versionName = "26.2.4-1",
             noteId = R.string.component_zink_about,
-            asset = "components/Mesa-Zink-26.2.4-1.wcp"
+            asset = "components/Mesa-Zink-26.2.4-1.wcp",
+            unpacked = 19_701_760
         ),
         // Performance overlay (scripts/build-mangohud.sh); enabled and configured on the MangoHud page (MangoHudSettings).
         CatalogEntry(
@@ -162,13 +173,27 @@ object ContentManager {
             titleId = R.string.component_mangohud,
             versionName = "0.8.4-1",
             noteId = R.string.component_mangohud_about,
-            asset = "components/MangoHud-0.8.4-1.wcp"
+            asset = "components/MangoHud-0.8.4-1.wcp",
+            unpacked = 5_001_216
         )
     )
 
     /** Asset path if this APK bundles [entry], else null (lite build or no asset). */
     fun bundledAsset(context: Context, entry: CatalogEntry): String? = entry.asset?.takeIf { a ->
         try { context.assets.openFd(a).close(); true } catch (_: IOException) { false }
+    }
+
+    /** Compressed bytes of the archive in this APK, 0 without one. */
+    fun bundledSize(context: Context, entry: CatalogEntry): Long = bundledAsset(context, entry)?.let { a -> context.assets.openFd(a).use { it.length } } ?: 0
+
+    /** Bundled components that are missing, broken or older than the ones in this APK. */
+    fun toUnpack(context: Context, installed: List<InstalledContent> = list(context)): List<ComponentState> =
+        CATALOG.map { stateFor(it, installed) }.filter { it.status != ComponentStatus.Installed && bundledAsset(context, it.entry) != null }
+
+    /** What unpacking [todo] still writes, and the first container after it if there is none. Not on the main thread. */
+    fun space(context: Context, todo: List<ComponentState> = toUnpack(context)): Space {
+        staging(context.filesDir) // what a killed app left there is deleted first
+        return Space(todo.sumOf { it.entry.unpacked } + if (ContainerManager.isSetup(context)) 0 else ContainerRescue.SPACE, context.filesDir.usableSpace)
     }
 
     /** Leading numeric part of a version ("11.0-2-arm64ec" -> [11,0,2]); empty if not numeric ("bionic"). */

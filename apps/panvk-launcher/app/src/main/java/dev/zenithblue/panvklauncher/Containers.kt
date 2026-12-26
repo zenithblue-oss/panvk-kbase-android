@@ -426,6 +426,7 @@ object ContainerManager {
                 throw why
             }
             progress = CREATING
+            part = Words(R.string.first_prepare_copy)
             updating = true
             // Left by a killed launcher, they could still write there.
             stopOtherPrefixes(ctx)
@@ -511,10 +512,12 @@ object ContainerManager {
 
             if (repair) removeCutOff(winePrefix, wine.dir).forEach(onLine)
             // -r leaves out the Run keys and the StartUp folder: a launcher there would stay open, and this would never end.
+            part = Words(R.string.first_prepare_start)
             val result = boot(ctx, listOf("-u", "-r"), dir, wine.dir, CREATING_LONG, onLine)
             stopHere()
             slow = result.slow
             var done = result.done
+            part = Words(R.string.first_prepare_settings)
             val pending = !extra && ContainerRescue.isPending(ctx.filesDir)
             if (setupFailed(ContainerCheck.hasWindowsFiles(dir), done, repair, pending, result.wineFailed))
                 throw UserMessage(if (slow) R.string.windows_too_slow else R.string.windows_not_finished)
@@ -557,6 +560,7 @@ object ContainerManager {
             Result.failure(t)
         } finally {
             updating = false
+            part = null
             synchronized(lifecycleLock) {
                 state = State.IDLE
                 creating = false
@@ -584,6 +588,8 @@ object ContainerManager {
     /** True while a prefix is created or updated. Apart from [progress], which a last tick of the watchdog can still set. */
     @Volatile var updating = false; private set
     @Volatile private var progress = UPDATING
+    /** What a set-up does now, for the pages of the first start. */
+    @Volatile var part: Words? = null; private set
 
     /** Runs [block] as the only user of the container, or returns null when it is busy. */
     internal fun <T> claim(block: () -> T): T? {
