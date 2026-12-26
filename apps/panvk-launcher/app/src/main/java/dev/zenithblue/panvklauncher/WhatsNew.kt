@@ -38,7 +38,7 @@ object WhatsNew {
         "Frame generation (experimental): 2x to 4x as many pictures, with FG quality Fast, Balanced or High. Off by default, in the menu of the game",
         "Up to four players, each with a controller and a vibration of their own",
         "Performance overlay in the menu of the game: FPS with a graph, battery temperature, GPU load, and the CPU and RAM that the game uses",
-        "Comes with the driver Mesa PanVK 27.0.0-devel (git-c2bb995fb9)",
+        "Comes with the driver Mesa PanVK 27.0.0-devel (git-521d5e60aa)",
         "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
         "Games are told that the graphics card is a GeForce GT 1030 with 2 GB, so that they do not choose settings that are too high. Change it in Settings, Graphics, or for one game",
         "Render API Auto now picks OpenGL for Ren'Py games",
@@ -61,6 +61,9 @@ object WhatsNew {
         "Explorer in the Wine tools closed by itself after a few seconds",
     )
     val driver = listOf(
+        "Mali v7, v9 and v11 to v14: compressed textures in Direct3D 12 games need less memory",
+        "Mali v7 and v9: a draw that reads what the draw before has written now waits for it. Without this, pictures could be wrong",
+        "Mali v9, for example G57: some compute work runs several times as fast",
         "Mali v6 (G71 and G72): draws that write only memory and no color no longer lose these writes. Hair, transparency or lighting could be missing in some games",
         "Mali v11 to v13 with an older kernel interface, for example G615: a GPU hang in games with nearly full memory is much less likely (seen in Fallout 4). It can still happen when the phone has no memory left",
         "32-bit Direct3D 8 and 9 programs no longer crash at the start on phones with an old memory interface of the kernel, for example the Galaxy A05",
@@ -79,7 +82,7 @@ object WhatsNew {
 }
 
 fun LazyListScope.whatsNew() {
-    for ((head, lines) in listOf("Added" to WhatsNew.added, "Fixed" to WhatsNew.fixed, "Driver git-c2bb995fb9" to WhatsNew.driver)) {
+    for ((head, lines) in listOf("Added" to WhatsNew.added, "Fixed" to WhatsNew.fixed, "Driver git-521d5e60aa" to WhatsNew.driver)) {
         item { SectionTitle(head) }
         items(lines) { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
     }
