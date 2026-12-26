@@ -28,6 +28,8 @@ import java.util.zip.DeflaterOutputStream
 
 /** Made-up lists, blocks and answers. No network, nothing from an account. */
 class EpicApiTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
     private val root get() = File(tmp.root, "game")
 

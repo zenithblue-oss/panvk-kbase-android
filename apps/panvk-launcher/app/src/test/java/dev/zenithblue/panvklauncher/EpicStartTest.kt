@@ -13,6 +13,8 @@ import java.io.IOException
 
 /** All codes, names and answers are made up. "echo" stands for a Wine or a game that prints its whole command line. */
 class EpicStartTest {
+    init { englishTexts() }
+
     private val account = "0123456789abcdef0123456789abcdef"
     private val proof = "eyJhbGciOi.made.up"
     private var asked = 0

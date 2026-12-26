@@ -50,8 +50,6 @@ object GogApi : StoreApi {
     private const val CONTENT = "https://content-system.gog.com/products"
     private const val META = "https://gog-cdn-fastly.gog.com/content-system/v2/meta"
     private const val MAX = 64 shl 20 // bytes of one answer
-    private const val OLD_FORMAT = "This game uses an older GOG format that PanPlay does not support yet. " +
-        "You can download the offline installer from gog.com and start it with Add game."
     private val HASH = Regex("[0-9a-f]{32}")
     private val ID = Regex("[0-9]+")
     private val PLACEHOLDER = Regex("""\{(\w+)\}""")
@@ -104,7 +102,7 @@ object GogApi : StoreApi {
         files(game.link, game.language).let { (repo, files) -> StoreContent(files, repo.dependencies) }
 
     private suspend fun build(ctx: Context, id: String): GogBuild =
-        pickBuild(signed(ctx, "$CONTENT/${digits(id)}/os/windows/builds?generation=2", "list of builds")) ?: throw UserMessage(OLD_FORMAT)
+        pickBuild(signed(ctx, "$CONTENT/${digits(id)}/os/windows/builds?generation=2", "list of builds")) ?: throw UserMessage(R.string.gog_old_format, Words(R.string.games_add))
 
     /** [language]: a tag like "de" or "pt-BR". */
     private suspend fun files(link: String, language: String): Pair<GogRepo, StoreFiles> {
@@ -184,7 +182,7 @@ object GogApi : StoreApi {
         }
     }
 
-    internal fun unknown(what: String, form: String, who: String = "GOG") = UserMessage("$who sent an answer that PanPlay does not know. Please send us this text: $what: ${form.take(600)}")
+    internal fun unknown(what: String, form: String, who: String = "GOG") = UserMessage(R.string.stores_unknown_answer, who, "$what: ${form.take(600)}")
 
     /** A field name as it is, but nothing that could be a number, an address or an account. */
     private fun name(key: String) = if (FIELD.matches(key)) key else "?"
@@ -254,7 +252,7 @@ object GogApi : StoreApi {
                 })
             "DepotDirectory" -> folders += i.getString("path")
             // DepotLink, or something new: a game without it would be incomplete.
-            else -> throw UserMessage("This game has a kind of file that is not supported yet.")
+            else -> throw UserMessage(R.string.stores_unknown_file)
         }
         StoreFiles(files, folders)
     }

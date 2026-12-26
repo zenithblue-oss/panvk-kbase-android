@@ -69,7 +69,7 @@ internal object EpicPage {
         val link = page.value?.link ?: return
         page.update { it?.run { Page(this.link, false, quiet, seen) } }
         val opened = runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link).normalizeScheme()).addCategory(Intent.CATEGORY_BROWSABLE)) }.isSuccess
-        if (!opened) Toast.makeText(ctx, "No browser could be opened.", Toast.LENGTH_LONG).show()
+        if (!opened) Toast.makeText(ctx, Lang.s(R.string.epic_page_no_browser), Toast.LENGTH_LONG).show()
     }
 
     /** After the game. */
@@ -88,8 +88,8 @@ internal fun epicPageNotice(ctx: Context, game: SurfaceView) = ComposeView(ctx).
             val picture by produceState<Bitmap?>(null, loading) { if (!loading && !systemBlurs(ctx)) value = glassPicture(game) }
             CompositionLocalProvider(LocalGlassPicture provides picture) {
                 GameQuestion(
-                    "Epic needs your approval", "The game asks for this page. It is also in the menu, under Session.",
-                    "Open in browser", { EpicPage.open(ctx) }, "Not now", { EpicPage.notNow() },
+                    Lang.s(R.string.menu_epic), Lang.s(R.string.epic_page_about, Words(R.string.menu_page_session)),
+                    Lang.s(R.string.epic_page_open), { EpicPage.open(ctx) }, Lang.s(R.string.common_not_now), { EpicPage.notNow() },
                     MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, strong = EpicPage.host(link),
                     tapBeside = false // it can appear while the user taps in the game
                 )

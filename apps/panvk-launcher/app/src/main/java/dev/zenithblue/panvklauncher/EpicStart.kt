@@ -36,7 +36,7 @@ class SecretArgs(private val args: List<String>, secrets: List<String>, private 
 }
 
 /** The game needs Epic's sign-in and did not get it. [signedOut]: the user must sign in, else a new try can help. */
-class SignInNeeded(message: String, val signedOut: Boolean) : IOException(message)
+class SignInNeeded(message: UserMessage, val signedOut: Boolean) : UserMessage(listOf(message))
 
 /** What Epic gives for one start. [code] works once and only for some minutes. [ownership]: null if the game does not want it. */
 class EpicTicket(val code: String, val account: String, val name: String, val ownership: String?)
@@ -54,10 +54,10 @@ internal object EpicStart {
         val job = CoroutineScope(Dispatchers.IO).async { ask() }
         var signedOut = false
         val why = try { return runBlocking { withTimeout(limitMs) { job.await() } } }
-        catch (_: TimeoutCancellationException) { job.cancel(); "Epic did not answer within ${limitMs / 1000} seconds." }
-        catch (e: UserMessage) { signedOut = e is SignInAgain; if (signedOut) "You are not signed in to Epic." else e.text }
-        catch (e: IOException) { "The connection to Epic failed. (${e.message})" }
-        say(why + if (game.offline) " The game can run offline, so it starts without the sign-in." else "")
+        catch (_: TimeoutCancellationException) { job.cancel(); UserMessage(R.string.epic_timeout, limitMs / 1000) }
+        catch (e: UserMessage) { signedOut = e is SignInAgain; if (signedOut) UserMessage(R.string.epic_signed_out) else e }
+        catch (e: IOException) { UserMessage(R.string.epic_failed, e.message) }
+        say(why.message + if (game.offline) " The game can run offline, so it starts without the sign-in." else "")
         if (!game.offline) throw SignInNeeded(why, signedOut)
         return null
     }
