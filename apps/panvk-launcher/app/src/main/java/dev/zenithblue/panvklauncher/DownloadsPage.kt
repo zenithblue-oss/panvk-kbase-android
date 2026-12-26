@@ -58,7 +58,7 @@ fun DownloadsIcon() {
     val queue = StoreInstall.queue(LocalContext.current)
     val n by remember { derivedStateOf { queue.all.count { it.state != LoadState.DONE } } }
     Box {
-        IconButton(onClick = { DownloadsView.open = true }) { Icon(Icons.Rounded.Download, contentDescription = if (n > 0) "Downloads, $n not finished" else "Downloads") }
+        IconButton(onClick = { DownloadsView.open = true }) { Icon(Icons.Rounded.Download, contentDescription = if (n > 0) Lang.q(R.plurals.downloads_unfinished_spoken, n, n) else Lang.s(R.string.downloads_title)) }
         // Not a BadgedBox: it covers half of the icon, and the button cuts off what is outside its circle.
         if (n > 0) Badge(Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 2.dp).clearAndSetSemantics {}) { Text("$n") }
     }
@@ -74,19 +74,19 @@ fun DownloadsPage(wineBusy: Boolean, onLaunch: (Shortcut) -> Unit, onStores: () 
     fun play(d: Download) {
         if (StoreDemo.on) return
         scope.launch {
-            val (entry, why) = withContext(Dispatchers.IO) { StoreInstall.read(StoreInstall.root(ctx, d.store, d.game.id))?.let { StoreInstall.entry(ctx, it) } ?: (null to "This game is not on the device any more.") }
+            val (entry, why) = withContext(Dispatchers.IO) { StoreInstall.read(StoreInstall.root(ctx, d.store, d.game.id))?.let { StoreInstall.entry(ctx, it) } ?: (null to Lang.s(R.string.downloads_game_gone)) }
             if (entry != null) onLaunch(entry) else error = why
         }
     }
 
-    StoreScaffold(null, onBack, title = "Downloads") {
+    StoreScaffold(null, onBack, title = Lang.s(R.string.downloads_title)) {
         val all = queue.all
         PageList {
             error?.let { item(key = "error") { ErrorBanner(it, onDismiss = { error = null }) } }
             item(key = "head") { Head(queue) }
             if (SteamClient.task.run { progress != null || error != null }) item(key = "steam") { SteamLoading() }
-            if (all.isEmpty()) item(key = "empty") { EmptyState(Icons.Rounded.DownloadDone, "No downloads", "Games that you install from a store show here while they load.") {
-                Button(onClick = onStores, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open the stores") }
+            if (all.isEmpty()) item(key = "empty") { EmptyState(Icons.Rounded.DownloadDone, Lang.s(R.string.downloads_none), Lang.s(R.string.downloads_none_about)) {
+                Button(onClick = onStores, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.downloads_open_stores)) }
             } }
             fun section(title: String, vararg states: LoadState) {
                 val some = all.filter { it.state in states }
@@ -95,7 +95,7 @@ fun DownloadsPage(wineBusy: Boolean, onLaunch: (Shortcut) -> Unit, onStores: () 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SectionTitle(title, Modifier.weight(1f))
                         if (LoadState.DONE in states) TextButton(onClick = queue::forgetDone, modifier = Modifier.padding(top = 8.dp)) { // as SectionTitle
-                            Text("Clear list") }
+                            Text(Lang.s(R.string.downloads_clear)) }
                     }
                 }
                 items(some, key = { it.key }) { d ->
@@ -103,10 +103,10 @@ fun DownloadsPage(wineBusy: Boolean, onLaunch: (Shortcut) -> Unit, onStores: () 
                     else DownloadCard(queue, d, next = d == some.first(), wineBusy) { play(d) }
                 }
             }
-            section("Running", LoadState.RUNNING)
-            section("Waiting", LoadState.WAITING)
-            section("Paused or failed", LoadState.PAUSED, LoadState.FAILED)
-            section("Finished", LoadState.DONE)
+            section(Lang.s(R.string.downloads_section_running), LoadState.RUNNING)
+            section(Lang.s(R.string.downloads_section_waiting), LoadState.WAITING)
+            section(Lang.s(R.string.downloads_section_stopped), LoadState.PAUSED, LoadState.FAILED)
+            section(Lang.s(R.string.downloads_section_done), LoadState.DONE)
         }
     }
     DownloadsView.stopping?.let { key ->
@@ -123,13 +123,13 @@ private fun Head(queue: DownloadQueue) {
     val all = queue.all
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         NotificationNotice()
-        LabeledValue("Free space", free)
+        LabeledValue(Lang.s(R.string.stores_free), free)
         WifiSwitch()
         if (all.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = queue::pauseAll, enabled = all.any { it.active }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Pause all") }
+            OutlinedButton(onClick = queue::pauseAll, enabled = all.any { it.active }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(Lang.s(R.string.downloads_pause_all)) }
             OutlinedButton(
                 onClick = queue::resumeAll, enabled = all.any { it.state == LoadState.PAUSED || it.state == LoadState.FAILED }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-            ) { Text("Continue all") }
+            ) { Text(Lang.s(R.string.downloads_continue_all)) }
         }
     }
 }
@@ -154,7 +154,7 @@ private fun DownloadCard(queue: DownloadQueue, d: Download, next: Boolean, wineB
                 Box(Modifier.width(if (big) 144.dp else 112.dp).aspectRatio(16f / 9).clip(MaterialTheme.shapes.small)) { Cover(d.game.title, d.store, d.game.id, d.game.image) }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (brand != null) Icon(painterResource(brand.icon), contentDescription = "From ${brand.title}", modifier = Modifier.size(18.dp))
+                        if (brand != null) Icon(painterResource(brand.icon), contentDescription = Lang.s(R.string.games_from_store, brand.title), modifier = Modifier.size(18.dp))
                         Text(d.game.title, style = if (big) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Text(loadText(d, p), style = if (big) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
@@ -166,7 +166,7 @@ private fun DownloadCard(queue: DownloadQueue, d: Download, next: Boolean, wineB
             else if (big) LinearProgressIndicator(Modifier.fillMaxWidth().height(8.dp))
             if (big) {
                 val speed = p?.takeIf { it.part != null }?.speed ?: 0
-                Facts("Speed" to if (speed > 0) "${mib(speed)}/s" else "…", "Time left" to if (speed > 0) timeText((p!!.total - p.done) / speed) else "…")
+                Facts(Lang.s(R.string.downloads_speed) to if (speed > 0) "${perSecond(speed)}" else "…", Lang.s(R.string.downloads_time) to if (speed > 0) timeText((p!!.total - p.done) / speed) else "…")
                 SpeedGraph(queue, d.key)
             }
             if (d.reason.isNotEmpty()) Text(d.reason, style = MaterialTheme.typography.bodyMedium, color = if (d.state == LoadState.FAILED) cs.error else cs.onSurface)
@@ -174,14 +174,14 @@ private fun DownloadCard(queue: DownloadQueue, d: Download, next: Boolean, wineB
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val tall = Modifier.heightIn(min = 48.dp)
                 if (d.state == LoadState.DONE) {
-                    Button(onClick = onPlay, enabled = !wineBusy, modifier = tall) { Text("Play") }
-                    TextButton(onClick = { queue.forget(d.key) }, modifier = tall) { Text("Remove from list") }
+                    Button(onClick = onPlay, enabled = !wineBusy, modifier = tall) { Text(Lang.s(R.string.common_play)) }
+                    TextButton(onClick = { queue.forget(d.key) }, modifier = tall) { Text(Lang.s(R.string.downloads_forget)) }
                 } else {
-                    if (d.active) OutlinedButton(onClick = { queue.pause(d.key) }, modifier = tall) { Text("Pause") }
-                    else if (signIn != null) Button(onClick = { signedIn.launch(Intent(ctx, signIn)) }, modifier = tall) { Text("Sign in") }
+                    if (d.active) OutlinedButton(onClick = { queue.pause(d.key) }, modifier = tall) { Text(Lang.s(R.string.downloads_pause)) }
+                    else if (signIn != null) Button(onClick = { signedIn.launch(Intent(ctx, signIn)) }, modifier = tall) { Text(Lang.s(R.string.stores_sign_in)) }
                     else Button(onClick = { queue.resume(d.key) }, modifier = tall) { Text(goOnText(d)) }
-                    if (d.state == LoadState.WAITING && !next) OutlinedButton(onClick = { queue.first(d.key) }, modifier = tall) { Text("Load next") }
-                    TextButton(onClick = { DownloadsView.stopping = d.key }, modifier = tall) { Text("Stop") }
+                    if (d.state == LoadState.WAITING && !next) OutlinedButton(onClick = { queue.first(d.key) }, modifier = tall) { Text(Lang.s(R.string.downloads_next)) }
+                    TextButton(onClick = { DownloadsView.stopping = d.key }, modifier = tall) { Text(Lang.s(R.string.common_stop)) }
                 }
             }
         }
@@ -214,26 +214,26 @@ private fun SpeedGraph(queue: DownloadQueue, key: String) {
 /** A waiting or finished game that has nothing more to say. */
 @Composable
 private fun DownloadRow(queue: DownloadQueue, d: Download, next: Boolean, wineBusy: Boolean, onPlay: () -> Unit) = GameRow(
-    d.game.title, listOf(loadText(d, null), listOfNotNull(StoreBrand.of(d.store)?.title, loadFacts(d, null).ifEmpty { null }).joinToString("  ·  ")),
+    d.game.title, listOf(loadText(d, null), Lang.line(listOfNotNull(StoreBrand.of(d.store)?.title, loadFacts(d, null).ifEmpty { null }))),
     cover = { Cover(d.game.title, d.store, d.game.id, d.game.image) }
 ) {
     if (d.state == LoadState.DONE) {
-        FilledTonalIconButton(onClick = onPlay, enabled = !wineBusy, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.PlayArrow, contentDescription = "Play ${d.game.title}") }
-        IconButton(onClick = { queue.forget(d.key) }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Close, contentDescription = "Remove ${d.game.title} from the list") }
+        FilledTonalIconButton(onClick = onPlay, enabled = !wineBusy, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.PlayArrow, contentDescription = Lang.s(R.string.downloads_play_spoken, d.game.title)) }
+        IconButton(onClick = { queue.forget(d.key) }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Close, contentDescription = Lang.s(R.string.downloads_forget_spoken, d.game.title)) }
     } else {
         var menu by remember { mutableStateOf(false) }
-        IconButton(onClick = { queue.pause(d.key) }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Pause, contentDescription = "Pause ${d.game.title}") }
+        IconButton(onClick = { queue.pause(d.key) }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Pause, contentDescription = Lang.s(R.string.downloads_pause_spoken, d.game.title)) }
         Box {
-            IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.MoreVert, contentDescription = "Options for ${d.game.title}") }
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.MoreVert, contentDescription = Lang.s(R.string.games_menu_spoken, d.game.title)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (!next) DropdownMenuItem(text = { Text("Load next") }, onClick = { menu = false; queue.first(d.key) }, modifier = Modifier.heightIn(min = 48.dp))
-                DropdownMenuItem(text = { Text("Stop") }, onClick = { menu = false; DownloadsView.stopping = d.key }, modifier = Modifier.heightIn(min = 48.dp))
+                if (!next) DropdownMenuItem(text = { Text(Lang.s(R.string.downloads_next)) }, onClick = { menu = false; queue.first(d.key) }, modifier = Modifier.heightIn(min = 48.dp))
+                DropdownMenuItem(text = { Text(Lang.s(R.string.common_stop)) }, onClick = { menu = false; DownloadsView.stopping = d.key }, modifier = Modifier.heightIn(min = 48.dp))
             }
         }
     }
 }
 
-internal fun goOnText(d: Download?) = if (d?.state == LoadState.FAILED) "Try again" else "Continue"
+internal fun goOnText(d: Download?) = if (d?.state == LoadState.FAILED) Lang.s(R.string.common_try_again) else Lang.s(R.string.common_continue)
 
 @Composable
 private fun StopDialog(d: Download, onClose: (stop: Boolean) -> Unit) {
@@ -246,15 +246,15 @@ private fun StopDialog(d: Download, onClose: (stop: Boolean) -> Unit) {
     val w = what
     AlertDialog(
         onDismissRequest = { onClose(false) },
-        title = { Text("Stop ${d.game.title}?") },
+        title = { Text(Lang.s(R.string.downloads_stop_title, d.game.title)) },
         text = {
             Text(
                 if (w == null) "…"
-                else if (w.second) "The game stays installed, with its saved games. Only new parts that are not finished are deleted (${sizeText(w.first)})."
-                else "The files that are already loaded are deleted (${sizeText(w.first)}). To keep them and go on later, use Pause."
+                else if (w.second) Lang.s(R.string.downloads_stop_installed, size(w.first))
+                else Lang.s(R.string.downloads_stop_new, size(w.first), Words(R.string.downloads_pause))
             )
         },
-        confirmButton = { TextButton(onClick = { onClose(true) }, enabled = w != null) { Text("Stop and delete") } },
-        dismissButton = { TextButton(onClick = { onClose(false) }) { Text("Cancel") } }
+        confirmButton = { TextButton(onClick = { onClose(true) }, enabled = w != null) { Text(Lang.s(R.string.downloads_stop_yes)) } },
+        dismissButton = { TextButton(onClick = { onClose(false) }) { Text(Lang.s(R.string.common_cancel)) } }
     )
 }

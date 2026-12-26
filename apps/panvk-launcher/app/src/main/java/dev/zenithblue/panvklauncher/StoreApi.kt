@@ -32,12 +32,15 @@ internal object StoreNotes {
     fun otherProgram(name: String) = "This game is installed by another program ($name), so PanPlay cannot install it."
 
     fun text(stored: String): String = when (stored) {
-        NOT_FOR_WINDOWS -> "Steam has no Windows version of this game that PanPlay can install."
-        ANTI_CHEAT -> "This game uses an anti-cheat program. It may not start in PanPlay, and online play could get you banned."
-        EpicApi.NEEDS_SIGN_IN -> "Epic signs this game in at every start: stay signed in and connected to the internet. " +
-            "PanPlay does not have Epic's launcher, its overlay or anti-cheat programs. A game that needs one of them may not start."
-        else -> OTHER.matchEntire(stored)?.let { "This game is installed by another program (${it.groupValues[1]}), so PanPlay cannot install it." } ?: stored
+        NOT_FOR_WINDOWS -> Lang.s(R.string.stores_note_not_for_windows)
+        ANTI_CHEAT -> Lang.s(R.string.stores_note_anti_cheat)
+        EpicApi.NEEDS_SIGN_IN -> Lang.s(R.string.stores_note_epic)
+        else -> OTHER.matchEntire(stored)?.let { Lang.s(R.string.stores_note_other, it.groupValues[1]) } ?: stored
     }
+
+    /** In [StoreGame.dependencies] of a game of Steam, also stored in English. The other stores have names there. */
+    const val RUNTIMES = "Microsoft runtimes (Visual C++, DirectX or .NET)"
+    fun needs(stored: List<String>) = stored.map { if (it == RUNTIMES) Words(R.string.steam_runtimes) else it }
 }
 
 /** [list]: the store's own file list, if it must stay in the game folder because the store does not keep old ones. */
@@ -72,7 +75,7 @@ interface StoreApi {
 }
 
 /** The sign-in of [store] is missing or worthless, and only the user can help. The code asks for this type, never for the text. */
-class SignInAgain(store: StoreApi) : UserMessage("Sign in to ${store.label} again.")
+class SignInAgain(store: StoreApi) : UserMessage(R.string.stores_sign_in_again, store.label)
 
 /** The tokens of one store. [renew]: a refresh token to new tokens; [HttpFail] 400 or 401 means [SignInAgain]. */
 internal class StoreSession(private val store: StoreApi, private val renew: suspend (String) -> Tokens) {

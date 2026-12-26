@@ -370,7 +370,7 @@ class DownloadQueueTest {
 
     @Test fun withoutWifiItWaitsAndGoesOnByItself() {
         val f = file("big.bin", 1, 2, 3, 4, 5, 6, 7, 8)
-        val off = LoadPaused("No Wi-Fi.", auto = true)
+        val off = LoadPaused(UserMessage("No Wi-Fi."), auto = true)
         before = { if (it == f.chunks[1].id) network = off; true }
         val q = queue()
         q.load(game("10", f)); q.load(game("11", file("x", 11)))
@@ -392,7 +392,7 @@ class DownloadQueueTest {
 
     /** A metered Wi-Fi has the same transports as any other: the decision does not know the word. */
     @Test fun onlyOnWifi() {
-        fun why(vararg t: Int) = StoreInstall.blocked(t.toList(), wifiOnly = true)
+        fun why(vararg t: Int) = StoreInstall.blocked(t.toList(), wifiOnly = true)?.text
         assertEquals("Wi-Fi", null, why(TRANSPORT_WIFI))
         assertEquals("Ethernet", null, why(TRANSPORT_ETHERNET))
         assertEquals("VPN over Wi-Fi", null, why(TRANSPORT_VPN, TRANSPORT_WIFI))
@@ -401,10 +401,10 @@ class DownloadQueueTest {
         assertTrue(why(TRANSPORT_VPN)!!.startsWith("The VPN does not say"))
         assertTrue(why(TRANSPORT_BLUETOOTH)!!.startsWith("This connection is not Wi-Fi."))
         assertEquals("the switch is off", null, StoreInstall.blocked(listOf(TRANSPORT_CELLULAR), wifiOnly = false))
-        for (on in listOf(true, false)) assertTrue(StoreInstall.blocked(null, on)!!.startsWith("No internet connection"))
+        for (on in listOf(true, false)) assertTrue(StoreInstall.blocked(null, on)!!.text.startsWith("No internet connection"))
         // Wi-Fi without internet: tried, and only then a pause. An answer of the store is no fault of the network.
         val lost = PartFailed(java.net.SocketTimeoutException())
-        assertEquals(StoreInstall.NO_INTERNET, (StoreInstall.ended(lost, store, internet = false) as LoadPaused).also { assertTrue(it.auto); assertEquals("nointernet", it.why) }.text)
+        assertEquals(StoreInstall.NO_INTERNET.text, (StoreInstall.ended(lost, store, internet = false) as LoadPaused).also { assertTrue(it.auto); assertEquals("nointernet", it.why) }.text)
         assertFalse(StoreInstall.ended(lost, store, internet = true) is LoadPaused)
         assertFalse(StoreInstall.ended(PartFailed(HttpFail(404, "part")), store, internet = false) is LoadPaused)
     }

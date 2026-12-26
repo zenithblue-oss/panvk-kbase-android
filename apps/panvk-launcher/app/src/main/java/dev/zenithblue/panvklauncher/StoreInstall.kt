@@ -95,12 +95,13 @@ object StoreInstall {
     private const val MAX_SIZE = 1L shl 32
     private const val TRIES = 5
     private const val BUFFER = 64 shl 10
-    private const val KEPT = "The loaded files are kept."
     /** GOG has numbers, Epic also names. Never "." or "..". */
     private val ID = Regex("[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,99}")
     /** Preferences "launcher": the switch "Only on Wi-Fi", on by default. */
     const val WIFI_ONLY = "stores_wifi_only"
-    internal const val NO_INTERNET = "This network has no internet access. The download goes on when it has, or tap Continue to try again."
+    /** The button that the texts name. */
+    private val GO_ON get() = Words(R.string.common_continue)
+    internal val NO_INTERNET get() = UserMessage(R.string.downloads_no_internet, GO_ON)
 
     private var queue: DownloadQueue? = null
 
@@ -157,12 +158,12 @@ object StoreInstall {
     /** Deletes the game and its shortcut, not the ones that the user made. Null, or the reason why not. Blocking: not on the main thread. */
     fun uninstall(ctx: Context, game: StoreGame): String? {
         val dir = root(ctx, game.store, game.id)
-        if (dir.canonicalFile.parentFile != File(ctx.filesDir, "games/${game.store}").canonicalFile) return "This folder does not belong to the store."
-        if (queue?.find("${game.store}/${game.id}")?.active == true) return "Pause the download first."
+        if (dir.canonicalFile.parentFile != File(ctx.filesDir, "games/${game.store}").canonicalFile) return Lang.s(R.string.stores_not_our_folder)
+        if (queue?.find("${game.store}/${game.id}")?.active == true) return Lang.s(R.string.stores_pause_first)
         StoreApi.of(game.store).filesChanged(ctx, game.id)
         val trash = trash(ctx)
-        val moved = ContainerManager.whenIdle(ctx.filesDir) { dir.renameTo(trash) } ?: return "Close the running game first."
-        if (!moved) return "The game could not be deleted. Try again."
+        val moved = ContainerManager.whenIdle(ctx.filesDir) { dir.renameTo(trash) } ?: return Lang.s(R.string.stores_close_first)
+        if (!moved) return Lang.s(R.string.stores_delete_failed)
         queue?.forget("${game.store}/${game.id}")
         ShortcutStore.list(ctx).filter { ours(it, game, dir) }.forEach { ShortcutStore.delete(ctx, it) }
         try { ContentManager.deleteTree(trash) } catch (_: Exception) {} // the next start deletes the rest
@@ -215,7 +216,7 @@ object StoreInstall {
     fun addShortcut(ctx: Context, game: StoreGame): String? {
         val dir = root(ctx, game.store, game.id)
         if (ShortcutStore.list(ctx).any { ours(it, game, dir) }) return null
-        val (s, folder) = shortcutFor(dir, game, ShortcutStore.newId()) ?: return "Installed, but PanPlay did not find the program to start. Use Add game."
+        val (s, folder) = shortcutFor(dir, game, ShortcutStore.newId()) ?: return Lang.s(R.string.downloads_no_program, Words(R.string.games_add))
         // shortcut: PanPlay starts every program in its own folder. Add a folder to Shortcut when a game does not start because of it.
         if (folder.isNotEmpty()) Log.i("PanPlayDownload", "${game.store} ${game.id}: the store wants the working folder $folder")
         ShortcutStore.save(ctx, s)
@@ -261,7 +262,7 @@ object StoreInstall {
     /** What the user can put right is a pause and no failure. */
     internal fun ended(t: Throwable, store: StoreApi, internet: Boolean = true): UserMessage = t as? LoadPaused
         ?: errorText(t, store).let { if (t is SignInAgain) LoadPaused(it, auto = false, LoadPaused.SIGN_IN) else if (fullStorage(t)) LoadPaused(it, auto = false)
-            else if (!internet && noAnswer(t)) LoadPaused(NO_INTERNET, auto = true, LoadPaused.NO_INTERNET) else UserMessage(it) }
+            else if (!internet && noAnswer(t)) LoadPaused(NO_INTERNET, auto = true, LoadPaused.NO_INTERNET) else it }
 
     private fun network(ctx: Context) = ctx.getSystemService(ConnectivityManager::class.java).run { getNetworkCapabilities(activeNetwork) }
 
@@ -284,16 +285,16 @@ object StoreInstall {
      * Why nothing may be loaded now, or null. [transports] of the active network, null without one; a VPN also has those of the
      * networks under it. Metered or not does not count: Android also calls some Wi-Fi networks metered.
      */
-    internal fun blocked(transports: List<Int>?, wifiOnly: Boolean): String? {
+    internal fun blocked(transports: List<Int>?, wifiOnly: Boolean): UserMessage? {
         val why = when {
-            transports == null -> return "No internet connection, or Android blocks it for PanPlay. The download goes on when it is back."
+            transports == null -> return UserMessage(R.string.downloads_offline)
             !wifiOnly -> return null
-            NetworkCapabilities.TRANSPORT_CELLULAR in transports -> "This connection uses mobile data."
+            NetworkCapabilities.TRANSPORT_CELLULAR in transports -> R.string.downloads_mobile
             NetworkCapabilities.TRANSPORT_WIFI in transports || NetworkCapabilities.TRANSPORT_ETHERNET in transports -> return null
-            NetworkCapabilities.TRANSPORT_VPN in transports -> "The VPN does not say if it runs over Wi-Fi."
-            else -> "This connection is not Wi-Fi."
+            NetworkCapabilities.TRANSPORT_VPN in transports -> R.string.downloads_vpn
+            else -> R.string.downloads_not_wifi
         }
-        return "$why The download goes on over Wi-Fi, or when you turn off \"Load games only on Wi-Fi\"."
+        return UserMessage(why, Words(R.string.downloads_wifi_only))
     }
 
     /** For a download that waits for the network, when [blocked] is null. Without [internet] it would stop again for the same reason. */
@@ -313,7 +314,9 @@ object StoreInstall {
         val content: StoreContent
         if (renewed) {
             // On the device before anything of the new version is: finished files of the old one can have the right size.
-            q.change(d.key) { copy(check = true, info = "${store.label} has a newer version of this game${game.version.let { if (it.isEmpty()) "" else " ($it)" }}. PanPlay loads that one and keeps the files that did not change.") }
+            q.change(d.key) { copy(
+                check = true, info = if (game.version.isEmpty()) Lang.s(R.string.downloads_newer, store.label) else Lang.s(R.string.downloads_newer_version, store.label, game.version)
+            ) }
             q.save()
             val before = try { clean(store.content(ctx, old).files) } catch (_: IOException) { null } // the store may not have it any more
             content = store.content(ctx, game)
@@ -332,7 +335,7 @@ object StoreInstall {
         if (repair && bad.isEmpty()) return
 
         val left = missing(root, files, bad)
-        if (free() < left + RESERVE) throw LoadPaused("Not enough free space: ${sizeText(left + RESERVE)} needed, ${sizeText(free())} free. Free some space, then tap Continue.", auto = false)
+        if (free() < left + RESERVE) throw LoadPaused(UserMessage(R.string.downloads_no_space, size(left + RESERVE), size(free()), GO_ON), auto = false)
 
         store.filesChanged(ctx, game.id)
         content.list?.let { list ->
@@ -347,7 +350,7 @@ object StoreInstall {
         val parts = store.parts(ctx, game)
         write(root, files, {
             gate()
-            if (free() < MIN_FREE) throw LoadPaused("The device is almost full: ${sizeText(free())} free. $KEPT Free some space, then tap Continue.", auto = false)
+            if (free() < MIN_FREE) throw LoadPaused(UserMessage(R.string.downloads_almost_full, size(free()), GO_ON), auto = false)
             parts(it)
         }, onBytes = { n ->
             synchronized(files) {
@@ -379,13 +382,14 @@ object StoreInstall {
     private fun noAnswer(t: Throwable) = t is PartFailed && t.cause !is HttpFail || t is java.net.UnknownHostException || t is java.net.SocketException ||
         t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException
 
-    internal fun errorText(t: Throwable, store: StoreApi): String = when {
-        t is UserMessage -> if (t is SignInAgain) "${t.text} $KEPT" else t.text
-        fullStorage(t) -> "The device ran out of free space. $KEPT Free some space, then tap Continue."
-        t is DamagedPart -> "${store.label} sent a damaged file. Try again later."
-        t is PartFailed || t is HttpFail || noAnswer(t) ->
-            "The connection to ${store.label} failed. $KEPT" + if (t is HttpFail || t.cause is HttpFail) " (${t.message})" else ""
-        else -> "The installation stopped. $KEPT (${t.message ?: t.javaClass.simpleName})"
+    internal fun errorText(t: Throwable, store: StoreApi): UserMessage = when {
+        t is SignInAgain -> UserMessage(R.string.downloads_sign_in_again, store.label)
+        t is UserMessage -> t
+        fullStorage(t) -> UserMessage(R.string.downloads_full, GO_ON)
+        t is DamagedPart -> UserMessage(R.string.downloads_damaged_file, store.label)
+        t is HttpFail || t is PartFailed && t.cause is HttpFail -> UserMessage(R.string.downloads_no_answer_detail, store.label, t.message)
+        t is PartFailed || noAnswer(t) -> UserMessage(R.string.downloads_no_answer, store.label)
+        else -> UserMessage(R.string.downloads_stopped, t.message ?: t.javaClass.simpleName)
     }
 
     // ---- state file --------------------------------------------------------------------------------------------
@@ -406,7 +410,7 @@ object StoreInstall {
      * for all, and of two entries for the same file the last one.
      */
     internal fun clean(list: StoreFiles): StoreFiles {
-        fun refuse(path: String): Nothing = throw UserMessage("The file list of this game is not valid, so it was not loaded. (${path.take(80)})")
+        fun refuse(path: String): Nothing = throw UserMessage(R.string.downloads_bad_list, path.take(80))
         fun parts(path: String) = path.replace('\\', '/').removePrefix("/").split('/').onEach { p ->
             if (p.isEmpty() || p == "." || p == ".." || p.any { it == ':' || it.isISOControl() } ||
                 p.startsWith(".panplay-", true) || p.endsWith(PART, true)) refuse(path)

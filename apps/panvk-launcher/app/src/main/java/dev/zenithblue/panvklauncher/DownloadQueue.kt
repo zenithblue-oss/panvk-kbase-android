@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,15 +58,15 @@ data class Download(
     }
 }
 
-enum class LoadStage(val text: String) { PREPARING("Preparing"), CHECKING("Checking files"), LOADING("Downloading") }
+enum class LoadStage(@param:StringRes val text: Int) { PREPARING(R.string.downloads_preparing), CHECKING(R.string.downloads_checking), LOADING(R.string.downloads_loading) }
 
 /** [loaded]: bytes of this run, for the [speed] in bytes per second. */
 data class LoadProgress(val key: String, val step: LoadStage, val done: Long, val total: Long, val loaded: Long = 0, val speed: Long = 0) {
     val part get() = if (step == LoadStage.LOADING && total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
 }
 
-/** Ends a download without a failure: the user can continue it, or it does so itself ([Download.auto]). [why]: see [Download.why]. */
-class LoadPaused(text: String, val auto: Boolean, val why: String = "") : UserMessage(text) {
+/** Ends a download without a failure, with [message]: the user can continue it, or it does so itself ([Download.auto]). [why]: see [Download.why]. */
+class LoadPaused(message: UserMessage, val auto: Boolean, val why: String = "") : UserMessage(listOf(message)) {
     /** Stored in the file of the queue: never change the values. */
     companion object {
         const val SIGN_IN = "signin"
@@ -181,7 +182,7 @@ class DownloadQueue(
             if (jobKey == key) job?.join()
             withContext(Dispatchers.IO) { find(key)?.let(delete) }
             edit { l -> l.filter { it.key != key } }
-        } catch (e: IOException) { change(key) { copy(reason = "The loaded files could not be deleted. Try again. (${e.message})", why = "") } }
+        } catch (e: IOException) { change(key) { copy(reason = Lang.s(R.string.downloads_not_deleted, e.message), why = "") } }
         finally { stopping.remove(key) }
         revision++
         pump(); store()
@@ -215,7 +216,7 @@ class DownloadQueue(
                 }
                 end = { copy(state = LoadState.DONE, done = total, reason = "", check = false) }
             } catch (_: CancellationException) {
-                if (isActive) end = { copy(state = LoadState.FAILED, reason = "The download was interrupted.") } // by itself, not by a pause
+                if (isActive) end = { copy(state = LoadState.FAILED, reason = Lang.s(R.string.downloads_interrupted)) } // by itself, not by a pause
             } catch (e: LoadPaused) { end = { copy(state = LoadState.PAUSED, reason = e.text, why = e.why, auto = e.auto) } }
             catch (t: Throwable) { end = { copy(state = LoadState.FAILED, reason = (t as? UserMessage)?.text ?: t.toString()) } }
             // Paused in the meantime: stays so, except when it was finished before that.
@@ -245,13 +246,15 @@ class DownloadQueue(
 
 /** A few words, for a card. [p] counts only for the running game. */
 internal fun loadText(d: Download, p: LoadProgress?): String {
-    val percent = if (d.total > 0) ", ${d.done * 100 / d.total} %" else ""
+    fun state(@StringRes text: Int, @StringRes withPart: Int) = if (d.total > 0) Lang.s(withPart, d.done * 100 / d.total) else Lang.s(text)
     return when (d.state) {
-        LoadState.RUNNING -> p?.takeIf { it.key == d.key }.let { r -> r?.part?.let { "${r.step.text}, ${(it * 100).toInt()} %" } ?: "${(r?.step ?: LoadStage.PREPARING).text}…" }
-        LoadState.WAITING -> "Waiting$percent"
-        LoadState.PAUSED -> "Paused$percent"
-        LoadState.FAILED -> "Failed$percent"
-        LoadState.DONE -> "Installed"
+        LoadState.RUNNING -> p?.takeIf { it.key == d.key }.let { r ->
+            r?.part?.let { Lang.s(R.string.downloads_loading_part, (it * 100).toInt()) } ?: Lang.s((r?.step ?: LoadStage.PREPARING).text)
+        }
+        LoadState.WAITING -> state(R.string.downloads_waiting, R.string.downloads_waiting_part)
+        LoadState.PAUSED -> state(R.string.downloads_paused, R.string.downloads_paused_part)
+        LoadState.FAILED -> state(R.string.downloads_failed, R.string.downloads_failed_part)
+        LoadState.DONE -> Lang.s(R.string.common_installed)
     }
 }
 
@@ -262,13 +265,16 @@ internal fun loadFacts(d: Download, p: LoadProgress?): String {
     val total = r?.total ?: d.total
     if (total <= 0) return ""
     if (d.state == LoadState.DONE) return sizeText(total)
-    val size = "${sizeText(done)} of ${sizeText(total)}"
-    return if (r == null || r.part == null || r.speed <= 0) size else "$size, ${mib(r.speed)}/s, ${timeText((total - done) / r.speed)} left"
+    if (r == null || r.part == null || r.speed <= 0) return Lang.s(R.string.downloads_done_of, size(done), size(total))
+    val left = (total - done) / r.speed
+    return if (left < 60) Lang.s(R.string.downloads_done_of_soon, size(done), size(total), perSecond(r.speed))
+        else Lang.s(R.string.downloads_done_of_left, size(done), size(total), perSecond(r.speed), duration(left))
 }
 
 /** For the notification, the most important first. [waiting]: number of games after this one. */
-internal fun loadLines(d: Download, p: LoadProgress?, waiting: Int): List<String> = listOf(
-    loadText(d, p), loadFacts(d, p), when (waiting) { 0 -> ""; 1 -> "1 more game waits"; else -> "$waiting more games wait" }
-).filter { it.isNotEmpty() }
+internal fun loadLines(d: Download, p: LoadProgress?, waiting: Int): List<String> =
+    listOf(loadText(d, p), loadFacts(d, p), if (waiting > 0) Lang.q(R.plurals.downloads_more_wait, waiting, waiting) else "").filter { it.isNotEmpty() }
 
-internal fun timeText(seconds: Long): String = if (seconds < 60) "less than a minute" else duration(seconds).toString()
+internal fun perSecond(bytes: Long) = Words(R.string.downloads_per_second, size(bytes, mib = true))
+
+internal fun timeText(seconds: Long): String = if (seconds < 60) Lang.s(R.string.downloads_soon) else duration(seconds).toString()

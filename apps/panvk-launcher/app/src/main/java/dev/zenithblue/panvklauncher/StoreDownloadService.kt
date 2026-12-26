@@ -40,7 +40,7 @@ class StoreDownloadService : Service() {
 
         private fun manager(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
 
-        fun channel(ctx: Context) = manager(ctx).createNotificationChannel(NotificationChannel(CHANNEL, "Game downloads", NotificationManager.IMPORTANCE_LOW))
+        fun channel(ctx: Context) = manager(ctx).createNotificationChannel(NotificationChannel(CHANNEL, Lang.s(R.string.downloads_channel), NotificationManager.IMPORTANCE_LOW))
 
         /** The name of the channel, if there is one, in the language of the app. */
         fun renew(ctx: Context) { if (manager(ctx).getNotificationChannel(CHANNEL) != null) channel(ctx) }
@@ -119,27 +119,27 @@ class StoreDownloadService : Service() {
 
     private fun notification(queue: DownloadQueue): Notification {
         val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentIntent(open()).setOngoing(true).setOnlyAlertOnce(true)
-        val d = queue.running ?: return b.setContentTitle("Game downloads").build()
+        val d = queue.running ?: return b.setContentTitle(Lang.s(R.string.downloads_channel)).build()
         val p = queue.progress
         val waiting = queue.all.count { it.state == LoadState.WAITING }
         val lines = loadLines(d, p, waiting)
         // Android shows three buttons at most. After "Pause this" the next game starts.
-        b.addAction(action(if (waiting > 0) "Pause this" else "Pause", 2, PAUSE, d.key))
-        if (waiting > 0) b.addAction(action("Pause all", 4, PAUSE, ""))
+        b.addAction(action(Lang.s(if (waiting > 0) R.string.downloads_pause_this else R.string.downloads_pause), 2, PAUSE, d.key))
+        if (waiting > 0) b.addAction(action(Lang.s(R.string.downloads_pause_all), 4, PAUSE, ""))
         return b.setContentTitle(d.game.title)
             .setSubText(StoreBrand.of(d.store)?.title)
-            .setContentText(lines.joinToString(", ")).setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n")))
+            .setContentText(Lang.line(lines, ", ")).setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n")))
             .setProgress(100, ((p?.part ?: 0f) * 100).toInt(), p?.part == null)
-            .addAction(action("Stop", open(d.key))) // the page asks first
+            .addAction(action(Lang.s(R.string.common_stop), open(d.key))) // the page asks first
             .build()
     }
 
     private fun ended(d: Download): Notification {
-        val text = listOf(loadText(d, null), d.reason).filter { it.isNotEmpty() }.joinToString(". ")
+        val text = loadText(d, null).let { if (d.reason.isEmpty()) it else Lang.s(R.string.downloads_state_reason, it, d.reason) }
         val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(d.game.title).setSubText(StoreBrand.of(d.store)?.title)
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open()).setAutoCancel(true)
         if (d.state == LoadState.DONE) return b.build()
         val all = pausedAll && d.key == paused
-        return b.addAction(action(if (all) "Continue all" else goOnText(d), 3, GO_ON, if (all) "" else d.key)).addAction(action("Stop", open(d.key))).build()
+        return b.addAction(action(if (all) Lang.s(R.string.downloads_continue_all) else goOnText(d), 3, GO_ON, if (all) "" else d.key)).addAction(action(Lang.s(R.string.common_stop), open(d.key))).build()
     }
 }
