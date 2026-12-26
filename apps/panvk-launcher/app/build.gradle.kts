@@ -229,7 +229,7 @@ android {
         // Else Robolectric gives its own TLS to all tests of the process, and that one waits for ever in SteamApiTest.
         all {
             it.systemProperty("robolectric.conscryptMode", "OFF")
-            it.maxHeapSize = "1g" // the pictures of LangScreenTest fill the 512 MB that Gradle gives, and a later test of the process fails
+            it.maxHeapSize = "2g" // the pictures of the screen tests fill the 512 MB that Gradle gives, and MainActivity in FirstStartScreenTest reads a whole component into memory
         }
     }
 
