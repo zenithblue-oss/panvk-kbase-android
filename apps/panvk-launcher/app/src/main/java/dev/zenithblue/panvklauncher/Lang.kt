@@ -103,9 +103,19 @@ object Lang {
     /** Several facts in one line, with dots between them. */
     fun line(parts: List<String>) = parts.joinToString("  ·  ") { shown.isolate(it) }
 
-    /** Isolated in a language from right to left: else "5.7 GiB" shows as "GiB 5.7". */
+    /**
+     * Isolated in a language from right to left: else "5.7 GiB" shows as "GiB 5.7". Android's StaticLayout mixes up the words of an isolated
+     * text that has another one in it, or words from right to left. So there is never one in another, and a text that starts from right to left has no marks.
+     */
     private fun Shown.text(words: Words) = isolate(text(words.id, null, words.args))
-    private fun Shown.isolate(s: String) = if (rtl) "\u2068$s\u2069" else s
+    private fun Shown.isolate(s: String): String {
+        if (!rtl) return s
+        val way = ISOLATED.replace(s, "").firstOrNull(Char::isLetter)?.directionality
+        if (way == CharDirectionality.RIGHT_TO_LEFT || way == CharDirectionality.RIGHT_TO_LEFT_ARABIC) return s
+        return "\u2068${s.filter { it != '\u2068' && it != '\u2069' }}\u2069"
+    }
+
+    private val ISOLATED = Regex("\u2068[^\u2069]*\u2069")
 
     private fun Shown.text(id: Int, count: Int?, args: Array<out Any?>): String {
         val text = when {
