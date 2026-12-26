@@ -128,7 +128,6 @@ fun GamesScreen(
     busy: Boolean,
     runningName: String?,
     onStop: () -> Unit,
-    onRunExe: (String) -> Unit,
     onLaunch: (Shortcut) -> Unit,
     onSettings: () -> Unit
 ) {
@@ -335,7 +334,7 @@ fun GamesScreen(
     }
 
     if (showStores) StoresPage(
-        busy, onRunExe = { showStores = false; onRunExe(it) }, onLaunch = { showStores = false; DownloadsView.open = false; refresh(); onLaunch(it) }
+        busy, onLaunch = { showStores = false; DownloadsView.open = false; refresh(); onLaunch(it) }
     ) { showStores = false; refresh() }
 
     val storeGame = remember(deleting) { deleting?.takeIf { it.store.isNotEmpty() }?.let { g -> StoreInstall.list(ctx, g.store).firstOrNull { it.id == g.storeId } } }

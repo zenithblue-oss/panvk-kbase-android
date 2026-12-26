@@ -134,6 +134,7 @@ class PerfReportActivity : ComponentActivity() {
             "RAM peak (game RSS)" to n("ramPeakMb", "%.0f", " MB"),
             "Free RAM min" to n("memAvailMinMb", "%.0f", " MB"),
             "Swap peak (whole phone)" to n("swapPeakMb", "%.0f", " MB"),
+            fileReadsRow(s),
             "VRAM peak (DXVK)" to n("vidmemPeakMb", "%.0f", " MB"),
             "Battery temp avg / max" to if (s.has("battTempAvgC")) n("battTempAvgC") + " / " + n("battTempMaxC") + " C" else null,
             "Power avg" to n("powerAvgMw", "%.0f", " mW"),

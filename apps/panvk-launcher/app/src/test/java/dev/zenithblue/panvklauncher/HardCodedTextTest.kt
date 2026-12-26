@@ -77,7 +77,7 @@ class HardCodedTextTest {
             "GamePages.kt", "GameService.kt", "GamesScreen.kt", "GogApi.kt", "LaunchInfo.kt", "MainActivity.kt",
             "MangoHud.kt", "OldContainers.kt", "PerfReportActivity.kt", "PlayersCard.kt", "ProtonPrefix.kt", "RenderApi.kt", "Requirements.kt",
             "RequirementsScreen.kt", "SessionFlow.kt", "SessionLogs.kt", "SessionLogsActivity.kt", "SessionScreens.kt", "SessionSummary.kt", 
-            "Shortcuts.kt", "ShownGpu.kt", "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamLink.kt",
+            "Shortcuts.kt", "ShownGpu.kt", "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamHost.kt", "SteamLink.kt",
             "SteamSignInActivity.kt", "SteamStart.kt", "StoreApi.kt", "StoreDownloadService.kt", "StoreInstall.kt", "StorePage.kt", "StoreSignInActivity.kt",
             "StoresScreen.kt", "TouchControls.kt", "TouchLayout.kt", "TouchLayoutEditor.kt", "TouchLayouts.kt", 
             "UploadLogs.kt", "WhatsNew.kt", "XServerActivity.kt"

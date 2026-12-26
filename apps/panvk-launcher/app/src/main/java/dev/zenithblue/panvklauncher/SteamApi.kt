@@ -44,10 +44,12 @@ object SteamApi : StoreApi {
 
     /** Also without a connection: then the token stays valid at Valve until it ends, or until the user removes the device there. */
     override suspend fun signOut(ctx: Context) {
-        try { StoreTokens.load(ctx, STORE)?.let { t -> withTimeoutOrNull(15_000) { SteamNet.use(ctx) { it.revoke(t.refresh) } } } } catch (_: IOException) {}
+        val old = StoreTokens.load(ctx, STORE)
+        try { old?.let { t -> withTimeoutOrNull(15_000) { SteamNet.use(ctx) { it.revoke(t.refresh) } } } } catch (_: IOException) {}
         finally {
             StoreTokens.delete(ctx, STORE)
             library(ctx).delete()
+            SteamHost.revoke(ctx, old?.userId.orEmpty())
         }
         SteamNet.reset()
     }

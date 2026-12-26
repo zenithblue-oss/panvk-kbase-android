@@ -129,6 +129,10 @@ internal fun gameStats(played: String, playSec: Long, report: JSONObject?, bytes
     )
 }
 
+/** The line of a report about the switch with the same name. No value: it was off, or the report is older. */
+internal fun fileReadsRow(report: JSONObject): Pair<String, String?> = "Data files outside the swap" to
+    if (!report.has("fileReadsMb")) null else report.optLong("fileReadsMb").let { if (it > 0) "$it MB" else "This game did not use it" }
+
 /** Whether a tap on "Play" starts the game: not for [wait] ms after the button was "Return to game", and not while a finger is still on it from then. */
 internal class PlayTap(private val wait: Long = 1000) {
     var starts = true
@@ -431,7 +435,7 @@ private fun InUse(rows: @Composable ColumnScope.() -> Unit) = Card(colors = Card
     }
 }
 
-/** Feature level, overlays and the textures of Fallout 4. All but MangoHud are variables of the game: "" removes one, and any other value can be typed on the page Compatibility. */
+/** Feature level, overlays, data files and the textures of Fallout 4. All but MangoHud are variables of the game: "" removes one, and any other value can be typed on the page Compatibility. */
 @Composable
 private fun Overlays(g: Shortcut, onEnv: (String, String) -> Unit) {
     val ctx = LocalContext.current
@@ -445,15 +449,25 @@ private fun Overlays(g: Shortcut, onEnv: (String, String) -> Unit) {
             "fps" to "fps", "fps,frametimes" to "fps,frametimes", "devinfo,fps,frametimes,gpuload,memory" to "devinfo,fps,frametimes,gpuload,memory"),
         g.env["DXVK_HUD"] ?: "", { onEnv("DXVK_HUD", it) }
     )
-    val fo4 = remember(g.exe) { File(ShortcutStore.resolveExe(ctx, g.exe, g.components)).name.lowercase() in ContainerManager.FO4_EXES }
-    if (fo4) DropdownField(
-        "Data files that the game keeps in memory", listOf("" to "Mapped from the files, less swap (default)", "0" to "Copied to memory"),
-        g.env[ContainerManager.FILE_READS] ?: "", { onEnv(ContainerManager.FILE_READS, it) }
+    val exe = remember(g.exe) { File(ShortcutStore.resolveExe(ctx, g.exe, g.components)) }
+    val fo4 = exe.name.lowercase() in ContainerManager.FO4_EXES
+    SwitchRow(
+        "Data files outside the swap",
+        "Less swap, but only for a game that keeps large parts of its files in memory. Can cause short stutters. " +
+            (if (fo4) "On by default for this game." else "Not tested with most games: turn it off if the game has problems.") + " Applies at the next start.",
+        ContainerManager.fileReads(g.env, exe), { on -> onEnv(ContainerManager.FILE_READS, if (on == ContainerManager.fileReads(emptyMap(), exe)) "" else if (on) "1" else "0") }
     )
     if (fo4) DropdownField(
         "Small textures (Mali-G615, G715)", listOf("" to "PC size, less memory (default)", "65536" to "With exact copies, more memory"),
         g.env["PANVK_BC_RAW_MIN"] ?: "", { onEnv("PANVK_BC_RAW_MIN", it) }
     )
+    if (g.store == SteamApi.STORE && !SteamGames.throughSteam(g)) {
+        DropdownField(
+            "Steam", listOf("" to "Without Steam's window (default)", SteamHost.WINDOW to "Steam's normal window"),
+            g.env[SteamHost.WAY] ?: "", { onEnv(SteamHost.WAY, it) }
+        )
+        Note("Without its window, Steam starts faster and uses less memory. Valve does not support this way, and it does not synchronize cloud saves.")
+    }
     var mango by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { mango = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("MangoHud for this game…") }
     if (mango) MangoHudPage(g.id, g.name) { mango = false }

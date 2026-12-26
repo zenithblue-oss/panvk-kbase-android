@@ -13,7 +13,7 @@ import java.io.IOException
  * Arguments that only the started process gets. Everything that is printed or stored uses [shown], and the output of the process
  * goes through [clean], because Wine, the emulators and the game itself can print their command line.
  */
-class SecretArgs(private val args: List<String>, secrets: List<String>) {
+class SecretArgs(private val args: List<String>, secrets: List<String>, private val input: ByteArray? = null) {
     private val secrets = secrets.filter { it.length >= MIN }
     val shown = args.map { a -> a.substringBefore('=').let { if (it in HIDDEN) "$it=$MASK" else a } }
 
@@ -22,7 +22,9 @@ class SecretArgs(private val args: List<String>, secrets: List<String>) {
     /** Starts [command] with the arguments. Null: it did not start, and [say] got the reason. */
     fun start(command: List<String>, say: (String) -> Unit, prepare: ProcessBuilder.() -> Unit = {}): Process? {
         say("$ " + (command + shown).joinToString(" "))
-        return try { ProcessBuilder(command + args).apply(prepare).start() } catch (e: Exception) { say(clean(e.message ?: e.toString())); null }
+        return try {
+            ProcessBuilder(command + args).apply(prepare).start().also { p -> if (input != null) try { p.outputStream.use { it.write(input) } } catch (_: IOException) {} } // it has ended already
+        } catch (e: Exception) { say(clean(e.message ?: e.toString())); null } finally { input?.fill(0) }
     }
 
     companion object {

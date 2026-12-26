@@ -4,8 +4,17 @@
 
 - **Performance overlay:** shows how much swap the phone uses, beside the RAM of the game. The row stays between the touch controls. The performance report shows the highest value.
 - **Fallout 4 on Mali-G615 and G715:** small compressed textures take as much memory as on a PC. The page of the game has a choice for it.
-- **Fallout 4:** up to 800 MB of its data files that it keeps in memory are mapped from the files and do not fill the swap. The page of the game has a choice for it.
+- **Data files outside the swap:** a switch on the page Graphics of every game, on by default only for Fallout 4, where up to 800 MB do not fill the swap. It helps only games that keep large parts of their files in memory, and is not tested with other games. The performance report shows how much it was.
 - **Memory:** the cover pictures of store games, up to 64 MB, leave the memory when a game starts.
+- **Valve's Steam program:** Proton no longer looks for a Steam outside the Windows files, which could end Steam soon after its start. When Steam closes by itself, PanPlay says so.
+- **Steam games without Steam's window:** a game that needs Steam now starts with Valve's own files and no window, which is faster and uses
+  less memory. Valve does not support this way, and cloud saves are missing: they need Steam's normal window. PanPlay asks once, directly
+  after the sign-in, before it gives your sign-in to Valve's files on the device. The page of the game has a choice for the normal window.
+- **Steam page:** sign in, install, play. "Install" also loads Valve's own Steam files when a game needs them. The start modes and Steam's
+  normal window are in the menu of the page, under "Advanced".
+- **Settings of a game that starts through Steam:** those that PanPlay knows for a game, such as Fallout 4, now also apply then.
+- **Sign out of Steam:** also deletes the sign-ins that Steam itself has kept in the Windows files. They are no longer in Android's backup.
+- **Uninstalling a store game:** the three buttons of the question are one below the other, so their texts no longer run out of the window.
 
 ## PanPlay 1.4.0 and PanProbe 1.4.0
 

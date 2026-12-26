@@ -265,6 +265,9 @@ object StoreInstall {
 
     private fun network(ctx: Context) = ctx.getSystemService(ConnectivityManager::class.java).run { getNetworkCapabilities(activeNetwork) }
 
+    /** False: no network at all, so nothing can be reached. */
+    fun online(ctx: Context) = network(ctx) != null
+
     /** Android has reached the internet over the network. Only a hint: some networks block the server that Android asks. */
     private fun internet(ctx: Context) = network(ctx)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
@@ -320,6 +323,8 @@ object StoreInstall {
             content = store.content(ctx, game)
             files = clean(content.files)
         }
+        // shortcut: a game with only Steam's protection and no library is found at its first start, which then asks.
+        if (d.store == SteamApi.STORE && files.files.any { SteamStart.isLibrary(it.path) }) SteamClient.load(ctx)
         val total = files.files.sumOf { it.size }
         val check = d.check || renewed
         if (check) q.report(LoadProgress(d.key, LoadStage.CHECKING, 0, total))

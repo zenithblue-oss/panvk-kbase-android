@@ -84,6 +84,7 @@ fun DownloadsPage(wineBusy: Boolean, onLaunch: (Shortcut) -> Unit, onStores: () 
         PageList {
             error?.let { item(key = "error") { ErrorBanner(it, onDismiss = { error = null }) } }
             item(key = "head") { Head(queue) }
+            if (SteamClient.task.run { progress != null || error != null }) item(key = "steam") { SteamLoading() }
             if (all.isEmpty()) item(key = "empty") { EmptyState(Icons.Rounded.DownloadDone, "No downloads", "Games that you install from a store show here while they load.") {
                 Button(onClick = onStores, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open the stores") }
             } }
