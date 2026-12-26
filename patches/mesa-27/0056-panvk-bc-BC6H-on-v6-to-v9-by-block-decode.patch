@@ -1,0 +1,239 @@
+Subject: [PATCH] panvk/bc: BC6H on v6 to v9 by block decode, without the original in memory
+
+An emulated BC6H image took 72 bits per texel on v6, v7 and v9: its blocks and a linear
+RGBA16F picture. It takes the path of v10 and later now: a compute shader decodes each
+block into a tiled B10G11R11 (unsigned) or RGBA16F (signed) picture, and the original
+blocks go to the raw store, a file, from 64 KiB on. Bits per texel (calculated):
+
+  BC6H on v6 to v9                             before   now
+  unsigned                                     72       32
+  signed                                       72       64
+  below 64 KiB, unsigned / signed              72       40 / 72
+  alias image with PANVK_BC_ALIAS=keep (0059)  72       40 / 72
+
+Alias images without that option, sparse, 3D and the other images that never take the
+small path stay as they are. GPUs that sample BC6H themselves are not touched.
+
+NOT EXACT for unsigned BC6H: B10G11R11 has 6 and 5 mantissa bits, where RGBA16F had
+10. That is 63.6 dB against the exact decode over ten HDR pictures (on the PC, with our
+own model of a BC6H encoder), the picture that v10 and later have. Signed BC6H stays
+exact, and so do copies and readbacks of both, which use the original blocks.
+
+PANVK_BC_BC6H=astc works on v6 to v9 now too, as an option (8 bits per texel, lossy).
+
+PANVK_BC_BC6H_DECODE=fragment brings the old path of v6 to v9 back, also against
+PANVK_BC_BC6H. On v10 and later it means the fragment decode, as before.
+
+The raw store on v6 to v9. A command buffer holds the store from recording until it is
+reset or destroyed, when it can no longer be pending, and each new use counts up a
+number that makes a running write to the file give up. By reading the code this is safe
+with the job manager too, but it was never shown on such a device: until now only
+PANVK_BC_RAW=store used a store there. Blocks that lie in the file are read back while
+a copy is recorded, under one lock for all images.
+
+On ALL architectures:
+- The raw store leaves 512 MiB of the storage free (PANVK_BC_RAW_RESERVE=<MiB>, 0 for
+  none). With less, the blocks stay in memory, and the log says so once. The next
+  command buffer that uses such an image tries again. Before, only a failed write kept
+  them in memory. The question for the free space (fstatvfs) runs under the lock of all
+  raw stores, once per spill. This concerns BC6H and AFRC BC7 on v10 and later by default.
+- PANVK_DEBUG=bc_wide implies PANVK_BC_BC6H_DECODE=fragment. The block decoder writes 4
+  bytes per texel for unsigned BC6H, and bc_wide made the image one of 8 bytes: a wrong
+  picture (by reading).
+- PANVK_BC_BC6H=astc on a GPU that does not report ASTC HDR is logged once.
+- The memory log counts BC6H_UF and BC6H_SF in place of BC6.
+
+Tested GPU: none yet. Compiled as a syntax check of the changed files. The tests are
+"spill" of the program bc_alias in work/bcn-alias-test, and bc_alias without a mode for
+small images, on a Mali device below v10.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index eb9e621f1fb..ce28a5e2091 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -847,10 +847,12 @@ panvk_image_bc_account(struct panvk_image *image, bool bind)
+    if (!panvk_format_is_bc(f) || bind == !!image->bc_bound_B)
+       return;
+ 
+-   /* BC1 has four formats, BC2..BC7 two each. */
+-   const unsigned idx = f <= VK_FORMAT_BC1_RGBA_SRGB_BLOCK
+-                           ? 0
+-                           : (f - VK_FORMAT_BC2_UNORM_BLOCK) / 2 + 1;
++   /* BC1 has four formats, the others two each. Only those of BC6H count
++    * apart: they are stored differently. */
++   const unsigned idx = f <= VK_FORMAT_BC1_RGBA_SRGB_BLOCK ? 0
++                        : f < VK_FORMAT_BC6H_UFLOAT_BLOCK
++                           ? (f - VK_FORMAT_BC2_UNORM_BLOCK) / 2 + 1
++                           : MIN2(f - VK_FORMAT_BC6H_UFLOAT_BLOCK, 2) + 5;
+    const enum panvk_bc_storage storage =
+       !image->bc_emul ? PANVK_BC_NATIVE
+       : image->bc_lowmem == 1 || image->bc_lowmem == 3 ? PANVK_BC_XCODED
+@@ -976,7 +978,9 @@ static void panvk_bc_raw_rebind(struct panvk_image *image);
+ /* csf-v11/210: PANVK_BC_BC6H_DECODE=block (default) decodes the exact BC6H
+  * shadow with one compute invocation per 4x4 block, written straight into
+  * a U-interleaved shadow; fragment keeps the per-texel fragment decode of
+- * csf-v11/150 (bc5). */
++ * csf-v11/150 (bc5), and on v6-v9 the linear RGBA16F decode beside the raw
++ * blocks. PANVK_DEBUG=bc_wide implies fragment: the block decoder cannot write
++ * UF16 as RGBA16F. */
+ static bool
+ panvk_bc_bc6h_block_decode(void)
+ {
+@@ -988,7 +992,8 @@ panvk_bc_bc6h_block_decode(void)
+       if (mode && strcmp(mode, "block") && strcmp(mode, "fragment"))
+          mesa_logw("panvk: unknown PANVK_BC_BC6H_DECODE=%s, using block",
+                    mode);
+-      p_atomic_set(&on, !mode || strcmp(mode, "fragment") != 0);
++      p_atomic_set(&on, (!mode || strcmp(mode, "fragment") != 0) &&
++                           !PANVK_DEBUG(BC_WIDE));
+    }
+    return p_atomic_read(&on);
+ }
+@@ -1013,9 +1018,13 @@ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
+ 
+    const struct pan_format fmt =
+       phys_dev->formats.all[PIPE_FORMAT_ASTC_4x4_FLOAT];
+-   return fmt.hw &&
+-          (BITFIELD_BIT(fmt.texfeat_bit) &
+-           pan_query_compressed_formats(&phys_dev->kmod.dev->props));
++   if (fmt.hw && (BITFIELD_BIT(fmt.texfeat_bit) &
++                  pan_query_compressed_formats(&phys_dev->kmod.dev->props)))
++      return true;
++
++   mesa_logw_once("panvk: this GPU does not report ASTC HDR, PANVK_BC_BC6H "
++                  "has no effect");
++   return false;
+ }
+ 
+ /* BC7 -> ASTC 4x4 LDR shadow (8 bits per texel, 46-69 dB against the exact
+@@ -1168,13 +1177,17 @@ panvk_image_init(struct panvk_image *image,
+    const VkFormat lm_format = bc7_astc
+                                  ? VK_FORMAT_ASTC_4x4_UNORM_BLOCK
+                                  : panvk_bc_lowmem_format(image->vk.format);
++   const bool bc6h = image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
++                     image->vk.format == VK_FORMAT_BC6H_SFLOAT_BLOCK;
+    /* Fragment decode needs layered rendering with gl_Layer in the FS
+     * (geometryShader, v10+) and 2D layers; 3D images stay on compute. The
+-    * ETC2/EAC shadow is written by compute, so v6-v9 can have one too. Sparse
+-    * images need a shadow with tiles, where v6-v9 decode layer by layer. */
++    * ETC2/EAC shadow and the block decode of BC6H are written by compute, so
++    * v6-v9 can have them too. Sparse images need a shadow with tiles, where
++    * v6-v9 decode layer by layer. */
+    image->bc_gfx = image->bc_emul &&
+                    (pan_arch(phys_dev->kmod.dev->props.gpu_id) >= 10 ||
+-                    (lowmem && lm_format != VK_FORMAT_UNDEFINED) ||
++                    (lowmem && (lm_format != VK_FORMAT_UNDEFINED ||
++                                (bc6h && panvk_bc_bc6h_block_decode()))) ||
+                     (phys_dev->kbase_sparse &&
+                      (image->vk.create_flags &
+                       VK_IMAGE_CREATE_2_SPARSE_BINDING_BIT_KHR))) &&
+@@ -2202,10 +2215,12 @@ panvk_BindImageMemory2(VkDevice device, uint32_t bindInfoCount,
+  * updated or copied from all the time). Without a usable spill directory
+  * ($PANVK_BC_RAW_DIR, $TMPDIR, the Android app cache directory,
+  * /data/local/tmp, /tmp; the one used is logged) stores stay resident,
+- * which costs what the in-image raw plane did.
++ * which costs what the in-image raw plane did. So do stores that are released
++ * while the storage is almost full (PANVK_BC_RAW_RESERVE).
+  */
+ #include <errno.h>
+ #include <fcntl.h>
++#include <sys/statvfs.h>
+ #include <unistd.h>
+ #include "util/detect_os.h"
+ #include "util/u_android_app_dir.h"
+@@ -2368,6 +2383,28 @@ bc_raw_file(struct panvk_device *dev)
+    return fd;
+ }
+ 
++/* PANVK_BC_RAW_RESERVE=<MiB> (default 512): a spill must leave that much free
++ * storage. Called with bc_raw_lock held. */
++static bool
++bc_raw_space_low(int fd, uint64_t size)
++{
++   static int64_t reserve_MiB = -1;
++   struct statvfs st;
++
++   if (reserve_MiB < 0)
++      reserve_MiB = MAX2(debug_get_num_option("PANVK_BC_RAW_RESERVE", 512), 0);
++   if (fstatvfs(fd, &st))
++      return false;
++
++   const uint64_t free_B = (uint64_t)st.f_bavail * st.f_frsize;
++   if (free_B >= size && (free_B - size) >> 20 >= (uint64_t)reserve_MiB)
++      return false;
++
++   mesa_logw_once("panvk: only %" PRIu64 " MiB of storage free, BC raw blocks "
++                  "stay in memory", free_B >> 20);
++   return true;
++}
++
+ static void
+ bc_raw_spill_job(void *data, void *gdata, int thread_index)
+ {
+@@ -2392,6 +2429,9 @@ bc_raw_spill_job(void *data, void *gdata, int thread_index)
+          p_atomic_inc(&panvk_mem_stats.bc_pins);
+          goto out;
+       }
++      /* Not pinned: the next command buffer that uses it tries again. */
++      if (bc_raw_space_low(fd, raw->size))
++         goto out;
+       if (raw->file_off < 0) {
+          raw->file_off = dev->bc_raw.file_end;
+          dev->bc_raw.file_end += ALIGN_POT(raw->size, 4096);
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
+index 9456e0fa14a..66487d607c1 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.c
++++ b/src/panfrost/vulkan/panvk_priv_bo.c
+@@ -422,7 +422,7 @@ panvk_mem_report_enabled(void)
+  * of reasons that kept images off the lowmem path. */
+ static struct panvk_mem_bc_counter {
+    uint64_t live, peak;
+-} panvk_mem_bc[7][PANVK_BC_STORAGE_COUNT], panvk_mem_bc_total,
++} panvk_mem_bc[PANVK_BC_FORMAT_COUNT][PANVK_BC_STORAGE_COUNT], panvk_mem_bc_total,
+    panvk_mem_bc_refusals[1 << PANVK_BC_REFUSED_BITS];
+ static simple_mtx_t panvk_mem_bc_lock = SIMPLE_MTX_INITIALIZER;
+ 
+@@ -634,6 +634,9 @@ panvk_mem_report(struct panvk_device *dev, bool final)
+    static const char *const storage[] = {"native", "decoded", "xcoded",
+                                          "original", "large"};
+    static_assert(ARRAY_SIZE(storage) == PANVK_BC_STORAGE_COUNT, "name missing");
++   static const char *const format[] = {"BC1", "BC2",     "BC3",     "BC4",
++                                        "BC5", "BC6H_UF", "BC6H_SF", "BC7"};
++   static_assert(ARRAY_SIZE(format) == PANVK_BC_FORMAT_COUNT, "name missing");
+    int n = snprintf(line, sizeof(line),
+                     "panvk-mem-bc%s devmem_KiB=%" PRIu64 " bc=%" PRIu64
+                     "/%" PRIu64, final ? "-final" : "", devmem / 1024,
+@@ -643,7 +646,7 @@ panvk_mem_report(struct panvk_device *dev, bool final)
+       for (unsigned m = 0; m < PANVK_BC_STORAGE_COUNT; m++) {
+          if (panvk_mem_bc[f][m].peak)
+             n += snprintf(line + n, sizeof(line) - n,
+-                          " BC%u.%s=%" PRIu64 "/%" PRIu64, f + 1, storage[m],
++                          " %s.%s=%" PRIu64 "/%" PRIu64, format[f], storage[m],
+                           panvk_mem_bc[f][m].live / 1024,
+                           panvk_mem_bc[f][m].peak / 1024);
+       }
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.h b/src/panfrost/vulkan/panvk_priv_bo.h
+index 72546da9df8..694c8c9134e 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.h
++++ b/src/panfrost/vulkan/panvk_priv_bo.h
+@@ -62,7 +62,7 @@ struct panvk_mem_stats {
+ 
+ extern struct panvk_mem_stats panvk_mem_stats;
+ 
+-/* PANVK_DEBUG=mem: image memory bound to BC images, by format (BC1..BC7) and
++/* PANVK_DEBUG=mem: image memory bound to BC images, by format and
+  * storage. Raw stores are not image memory: they are counted as bc_raw. */
+ enum panvk_bc_storage {
+    PANVK_BC_NATIVE,  /* blocks sampled by the GPU */
+@@ -74,7 +74,8 @@ enum panvk_bc_storage {
+    PANVK_BC_STORAGE_COUNT,
+ };
+ 
+-/* format: 0 = BC1 .. 6 = BC7. */
++/* format: 0 = BC1 .. 4 = BC5, 5 and 6 = BC6H unsigned and signed, 7 = BC7. */
++#define PANVK_BC_FORMAT_COUNT 8
+ void panvk_mem_bc_bind(unsigned format, enum panvk_bc_storage storage,
+                        uint64_t size);
+ void panvk_mem_bc_unbind(unsigned format, enum panvk_bc_storage storage,

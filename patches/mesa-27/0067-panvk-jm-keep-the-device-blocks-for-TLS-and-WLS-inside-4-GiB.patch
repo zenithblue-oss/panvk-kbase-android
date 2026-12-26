@@ -1,0 +1,100 @@
+Subject: [PATCH] panvk/jm: keep the device blocks for TLS and WLS inside 4 GiB
+
+A region for thread or workgroup memory must not cross a 4 GiB boundary: the
+GPU adds the offset to the low 32 bits of the base only.
+panvk_cmd_alloc_tls_mem() has checked that since jm-v7 0145, but the blocks of
+the device (PANVK_JM_DEVICE_TLS, on by default) are allocated without the
+check, and they are used first. The kernel chooses their address.
+
+Allocate them with the same check. After four crossing allocations the memory
+of the command buffer is used, as after any other failure.
+
+v6, v7 and v9. Found by reading: a crossing block was not seen on these GPUs,
+the fault behind the check was seen on a Mali-G1-Ultra. The chance is about the
+size of the block divided by 4 GiB for each block: 1 in 1000 for 4 MiB, 1 in 90
+for the 47 MiB of TLS on a Galaxy S9. No new switch.
+
+Tested GPU: none yet. Only the syntax is checked, for v6, v7 and v9.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -138,6 +138,32 @@
+    cmd_close_batch_impl(cmdbuf);
+ }
+ 
++/* Device-level TLS or WLS block that does not cross a 4 GiB boundary, see
++ * panvk_cmd_alloc_tls_mem(). A crossing BO stays in jm_tls_bos until the
++ * device is destroyed, so that the next one gets another address. Returns 0
++ * on failure. The caller holds jm_tls_lock. */
++static uint64_t
++jm_alloc_device_tls(struct panvk_device *dev, uint64_t size, const char *label)
++{
++   const uint32_t flags = panvk_device_adjust_bo_flags(
++      dev, PAN_KMOD_BO_FLAG_NO_MMAP | PAN_KMOD_BO_FLAG_NO_ZERO);
++
++   for (unsigned i = 0; i < 4; i++) {
++      struct panvk_priv_bo *bo = NULL;
++      if (panvk_priv_bo_create(dev, size, flags,
++                               VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, label,
++                               &bo) != VK_SUCCESS || !bo)
++         return 0;
++
++      util_dynarray_append(&dev->jm_tls_bos, bo);
++      const uint64_t va = bo->addr.dev;
++      if ((va >> 32) == ((va + size - 1) >> 32))
++         return va;
++   }
++
++   return 0;
++}
++
+ static void
+ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+ {
+@@ -202,16 +228,12 @@
+          if (dev->jm_tls_half[h].tls_ptr && dev->jm_tls_half[h].tls_size >= size) {
+             batch->tlsinfo.tls.ptr = dev->jm_tls_half[h].tls_ptr;
+          } else {
+-            struct panvk_priv_bo *bo = NULL;
+-            uint32_t bo_flags = panvk_device_adjust_bo_flags(
+-               dev, PAN_KMOD_BO_FLAG_NO_MMAP | PAN_KMOD_BO_FLAG_NO_ZERO);
+-            if (panvk_priv_bo_create(dev, size, bo_flags,
+-                                     VK_SYSTEM_ALLOCATION_SCOPE_DEVICE,
+-                                     "JM device TLS", &bo) == VK_SUCCESS && bo) {
+-               util_dynarray_append(&dev->jm_tls_bos, bo);
+-               dev->jm_tls_half[h].tls_ptr = bo->addr.dev;
++            const uint64_t va =
++               jm_alloc_device_tls(dev, size, "JM device TLS");
++            if (va) {
++               dev->jm_tls_half[h].tls_ptr = va;
+                dev->jm_tls_half[h].tls_size = size;
+-               batch->tlsinfo.tls.ptr = bo->addr.dev;
++               batch->tlsinfo.tls.ptr = va;
+             }
+          }
+          simple_mtx_unlock(&dev->jm_tls_lock);
+@@ -252,16 +274,12 @@
+              dev->jm_tls_half[h].wls_size >= batch->wls_total_size) {
+             batch->tlsinfo.wls.ptr = dev->jm_tls_half[h].wls_ptr;
+          } else {
+-            struct panvk_priv_bo *bo = NULL;
+-            uint32_t bo_flags = panvk_device_adjust_bo_flags(
+-               dev, PAN_KMOD_BO_FLAG_NO_MMAP | PAN_KMOD_BO_FLAG_NO_ZERO);
+-            if (panvk_priv_bo_create(dev, batch->wls_total_size, bo_flags,
+-                                     VK_SYSTEM_ALLOCATION_SCOPE_DEVICE,
+-                                     "JM device WLS", &bo) == VK_SUCCESS && bo) {
+-               util_dynarray_append(&dev->jm_tls_bos, bo);
+-               dev->jm_tls_half[h].wls_ptr = bo->addr.dev;
++            const uint64_t va =
++               jm_alloc_device_tls(dev, batch->wls_total_size, "JM device WLS");
++            if (va) {
++               dev->jm_tls_half[h].wls_ptr = va;
+                dev->jm_tls_half[h].wls_size = batch->wls_total_size;
+-               batch->tlsinfo.wls.ptr = bo->addr.dev;
++               batch->tlsinfo.wls.ptr = va;
+             }
+          }
+          simple_mtx_unlock(&dev->jm_tls_lock);

@@ -1,0 +1,301 @@
+Subject: [PATCH] panvk/csf: reuse the workgroup memory of finished dispatches
+
+On v10 and later every dispatch with groupshared memory got its own block, for
+all core IDs, and the command buffer kept it until its reset. A 32 KiB shader
+with groups of 8x8 needs 21 MiB per dispatch on a Mali-G615. Ghostwire: Tokyo
+reached 884 MiB in this way.
+
+A command buffer now keeps a list of its blocks and gives a dispatch the smallest
+idle one that is large enough. Blocks become idle at two places, both at the top
+level of the command stream:
+- CmdPipelineBarrier2, if the barrier made the compute subqueue wait for all its
+  iterators. The emitted wait decides, not the stages the application named: a
+  barrier from transfer to compute counts, because copies can run on this
+  subqueue and the driver waits for all of it. One from top of pipe does not.
+- A dispatch of the application that finds no idle block and would bring the
+  command buffer above the budget. The driver then emits that wait itself.
+Allocated bytes count, so a command buffer stays below about the budget plus
+twice its largest block. Dispatches that the driver adds for geometry shaders,
+tessellation and its own kernels reuse idle blocks too, but never wait: they are
+prepared first and launched later, partly inside GPU loops and branches. They can
+go above the budget. An event never makes a block idle. A secondary command
+buffer has its own blocks and its own budget.
+
+Not with SIMULTANEOUS_USE: such a command buffer can be pending on both queues of
+the family at once, and a dispatch of one run must not share a block with another
+dispatch of the other run. It keeps one block per dispatch, without a wait.
+
+Options:
+- PANVK_WLS_REUSE=0: one block per dispatch and no added wait, as before.
+- PANVK_WLS_BUDGET_MB: the budget in MiB, default 16, 0 never waits.
+
+The added wait costs speed where many dispatches with large groupshared memory
+follow each other without a barrier. Small groups are the worst case: 32 KiB with
+groups of 4x4 needs 84 MiB for one dispatch on a Mali-G615, so each command
+buffer with such a dispatch still holds that much.
+
+v6, v7 and v9 do not use this code.
+
+Tested GPU: none yet. Not measured: the memory it saves and what the waits cost.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+index b1165c8..0260e38 100644
+--- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+@@ -619,6 +619,14 @@ struct panvk_cs_chunk {
+    uint32_t size;
+ };
+ 
++/* Workgroup memory of the recording, see panvk_cmd_buffer::wls_blocks. */
++struct panvk_wls_block {
++   uint64_t va;
++   uint64_t size;
++   /* A dispatch since the last full compute wait uses it. */
++   bool busy;
++};
++
+ struct panvk_cmd_buffer {
+    struct vk_command_buffer vk;
+    VkCommandBufferUsageFlags flags;
+@@ -680,6 +688,9 @@ struct panvk_cmd_buffer {
+     * buffer's TLS descriptors point at, released when it is reset or
+     * freed, so outgrown device TLS BOs can go. */
+    struct util_dynarray dev_tls_refs;
++
++   /* struct panvk_wls_block, from tls_pool (PANVK_WLS_REUSE). */
++   struct util_dynarray wls_blocks;
+ };
+ 
+ struct panvk_vmr_segment {
+@@ -692,6 +703,16 @@ struct panvk_vmr_segment {
+ VK_DEFINE_HANDLE_CASTS(panvk_cmd_buffer, vk.base, VkCommandBuffer,
+                        VK_OBJECT_TYPE_COMMAND_BUFFER)
+ 
++/* Only for a wait for all compute iterators at the top level of the command
++ * stream: inside a GPU loop or branch, recording order is not run order.
++ */
++static inline void
++panvk_cmd_wls_mark_idle(struct panvk_cmd_buffer *cmdbuf)
++{
++   util_dynarray_foreach(&cmdbuf->wls_blocks, struct panvk_wls_block, block)
++      block->busy = false;
++}
++
+ struct panvk_cond_render_ctx {
+    bool active;
+    struct cs_if_else if_else;
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+index 0b32e2b..84f0fce 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+@@ -1374,6 +1374,13 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+ 
+    panvk_per_arch(emit_barrier)(cmdbuf, deps);
+ 
++   /* The barrier waits for every dispatch recorded so far. Before the BC decode
++    * below, whose dispatches it does not wait for.
++    */
++   const uint32_t all_iters = dev->csf.sb.all_iters_mask;
++   if ((deps.src[PANVK_SUBQUEUE_COMPUTE].wait_sb_mask & all_iters) == all_iters)
++      panvk_cmd_wls_mark_idle(cmdbuf);
++
+    STACK_ARRAY_FINISH(crc_addrs);
+ 
+    panvk_per_arch(cmd_bc_decode_zero_initialized)(cmdbuf, pDependencyInfo);
+@@ -1647,6 +1654,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+    panvk_pool_reset(&cmdbuf->cs_pool);
+    panvk_pool_reset(&cmdbuf->desc_pool);
+    panvk_pool_reset(&cmdbuf->tls_pool);
++   util_dynarray_clear(&cmdbuf->wls_blocks);
+ 
+    for (uint32_t i = 0; i < ARRAY_SIZE(cmdbuf->utrace.uts); i++) {
+       struct u_trace *ut = &cmdbuf->utrace.uts[i];
+@@ -1679,6 +1687,7 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
+    panvk_per_arch(cmd_bc_release)(cmdbuf);
+    dev_tls_release(cmdbuf);
+    util_dynarray_fini(&cmdbuf->dev_tls_refs);
++   util_dynarray_fini(&cmdbuf->wls_blocks);
+    util_dynarray_fini(&cmdbuf->bc_timing);
+    util_dynarray_fini(&cmdbuf->bc_raw_refs);
+    util_dynarray_fini(&cmdbuf->vmr_segs);
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
+index ee34c14..884ca94 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
+@@ -12,6 +12,8 @@
+ 
+ #include "genxml/gen_macros.h"
+ 
++#include "util/u_debug.h"
++
+ #include "panvk_buffer.h"
+ #include "panvk_cmd_alloc.h"
+ #include "panvk_cmd_buffer.h"
+@@ -136,14 +138,128 @@ prepare_driver_set(struct panvk_cmd_buffer *cmdbuf)
+    return VK_SUCCESS;
+ }
+ 
++/* PANVK_WLS_REUSE=0: every dispatch gets its own workgroup memory (old).
++ *
++ * Off with SIMULTANEOUS_USE. Two runs on one queue never overlap, because
++ * finish_cs() waits for all slots, but the command buffer can be pending on
++ * both queues of the family at once. Then a dispatch of one run can be beside
++ * any dispatch of the other, and those must not share a block.
++ */
++static bool
++wls_reuse(const struct panvk_cmd_buffer *cmdbuf)
++{
++   static int v = -1;
++   if (p_atomic_read(&v) < 0)
++      p_atomic_set(&v, debug_get_bool_option("PANVK_WLS_REUSE", true));
++   return p_atomic_read(&v) &&
++          !(cmdbuf->flags & VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
++}
++
++/* PANVK_WLS_BUDGET_MB: workgroup memory of a command buffer from which on a
++ * dispatch waits for the earlier ones rather than allocate. 0 never waits.
++ */
++static uint64_t
++wls_budget(void)
++{
++   static int v = -1;
++   if (p_atomic_read(&v) < 0) {
++      int64_t mb = debug_get_num_option("PANVK_WLS_BUDGET_MB", 16);
++      p_atomic_set(&v, CLAMP(mb, 0, 4096));
++   }
++   return p_atomic_read(&v) ? (uint64_t)p_atomic_read(&v) << 20 : UINT64_MAX;
++}
++
++static uint64_t
++wls_total_size(const struct panvk_cmd_buffer *cmdbuf,
++               const struct panvk_shader_variant *cs,
++               const struct pan_compute_dim *dim, bool indirect,
++               unsigned *instances)
++{
++   const struct pan_kmod_dev_props *props =
++      &to_panvk_physical_device(cmdbuf->vk.base.device->physical)
++          ->kmod.dev->props;
++
++   *instances = pan_calc_wls_instances(&cs->cs.local_size, props,
++                                       indirect ? NULL : dim);
++   return pan_calc_total_wls_size(cs->info.wls_size, *instances,
++                                  pan_query_core_id_range(props));
++}
++
++/* The smallest idle block that is large enough. */
++static struct panvk_wls_block *
++wls_find_idle(struct panvk_cmd_buffer *cmdbuf, uint64_t size)
++{
++   struct panvk_wls_block *best = NULL;
++
++   util_dynarray_foreach(&cmdbuf->wls_blocks, struct panvk_wls_block, block) {
++      if (!block->busy && block->size >= size &&
++          (!best || block->size < best->size))
++         best = block;
++   }
++   return best;
++}
++
++static uint64_t
++wls_alloc(struct panvk_cmd_buffer *cmdbuf, uint64_t size)
++{
++   if (!wls_reuse(cmdbuf))
++      return panvk_cmd_alloc_tls_mem(cmdbuf, size);
++
++   struct panvk_wls_block *block = wls_find_idle(cmdbuf, size);
++   if (!block) {
++      uint64_t va = panvk_cmd_alloc_tls_mem(cmdbuf, size);
++      if (!va)
++         return 0;
++
++      block = util_dynarray_grow(&cmdbuf->wls_blocks, struct panvk_wls_block, 1);
++      /* No host memory: nobody else gets this block, as without reuse. */
++      if (!block)
++         return va;
++      *block = (struct panvk_wls_block){.va = va, .size = size};
++   }
++
++   block->busy = true;
++   return block->va;
++}
++
++/* Bounds the workgroup memory of dispatches without a barrier between them to
++ * about the budget plus twice the largest block. Only at the top level of the
++ * command stream, see panvk_cmd_wls_mark_idle().
++ */
++static void
++wls_wait_over_budget(struct panvk_cmd_buffer *cmdbuf,
++                     const struct panvk_shader_variant *cs,
++                     const struct pan_compute_dim *dim, bool indirect)
++{
++   if (!cs->info.wls_size || !wls_reuse(cmdbuf))
++      return;
++
++   unsigned instances;
++   uint64_t size = wls_total_size(cmdbuf, cs, dim, indirect, &instances);
++   uint64_t allocated = 0;
++   bool busy = false;
++
++   util_dynarray_foreach(&cmdbuf->wls_blocks, struct panvk_wls_block, block) {
++      allocated += block->size;
++      busy |= block->busy;
++   }
++
++   if (!busy || allocated + size <= wls_budget() ||
++       wls_find_idle(cmdbuf, size))
++      return;
++
++   const struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
++
++   cs_wait_slots(panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE),
++                 dev->csf.sb.all_iters_mask);
++   panvk_cmd_wls_mark_idle(cmdbuf);
++}
++
+ uint64_t
+ panvk_per_arch(cmd_dispatch_prepare_tls)(
+    struct panvk_cmd_buffer *cmdbuf, const struct panvk_shader_variant *cs,
+    const struct pan_compute_dim *dim, bool indirect)
+ {
+-   struct panvk_physical_device *phys_dev =
+-      to_panvk_physical_device(cmdbuf->vk.base.device->physical);
+-
+    struct pan_ptr tsd = panvk_cmd_alloc_desc(cmdbuf, LOCAL_STORAGE);
+    if (!tsd.gpu)
+       return tsd.gpu;
+@@ -154,21 +270,10 @@ panvk_per_arch(cmd_dispatch_prepare_tls)(
+    };
+ 
+    if (tlsinfo.wls.size) {
+-      unsigned core_id_range =
+-         pan_query_core_id_range(&phys_dev->kmod.dev->props);
+-
+-      tlsinfo.wls.instances = pan_calc_wls_instances(
+-         &cs->cs.local_size, &phys_dev->kmod.dev->props, indirect ? NULL : dim);
++      uint64_t size =
++         wls_total_size(cmdbuf, cs, dim, indirect, &tlsinfo.wls.instances);
+ 
+-      unsigned wls_total_size = pan_calc_total_wls_size(
+-         tlsinfo.wls.size, tlsinfo.wls.instances, core_id_range);
+-
+-      /* TODO: Reuse WLS allocation for all dispatch commands in the command
+-       * buffer, similar to what we do for TLS in draw. As WLS size (and
+-       * instance count) might differ significantly between dispatch commands,
+-       * rather than track a single maximum size, we might want to consider
+-       * multiple allocations for different size buckets. */
+-      tlsinfo.wls.ptr = panvk_cmd_alloc_tls_mem(cmdbuf, wls_total_size);
++      tlsinfo.wls.ptr = wls_alloc(cmdbuf, size);
+       if (!tlsinfo.wls.ptr)
+          return 0;
+    }
+@@ -380,6 +485,8 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+    };
+    bool indirect = info->indirect.buffer_dev_addr != 0;
+ 
++   wls_wait_over_budget(cmdbuf, cs, &dim, indirect);
++
+    uint64_t tsd =
+       panvk_per_arch(cmd_dispatch_prepare_tls)(cmdbuf, cs, &dim, indirect);
+    if (!tsd)

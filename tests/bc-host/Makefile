@@ -50,7 +50,7 @@ MESA_DEFS = -DHAVE_PTHREAD -D_GNU_SOURCE -DHAVE_ENDIAN_H -I$(MESA)/src -I$(MESA)
 astc_ref.o: astc_ref.cpp libastcenc.a
 	$(CXX) -O2 -std=c++14 -I$(ASTCENC)/Source -c $< -o $@
 test_astc: test_astc.c $(BC)/panvk_bc_astc_enc.h astc_ref.o libastcenc.a
-	$(CC) $(CFLAGS) -I$(BC) $(MESA_DEFS) $< $(MESA)/src/util/half_float.c \
+	$(CC) $(CFLAGS) -fsingle-precision-constant -I$(BC) $(MESA_DEFS) $< $(MESA)/src/util/half_float.c \
 	   astc_ref.o libastcenc.a -lstdc++ -lm -o $@
 
 run: all

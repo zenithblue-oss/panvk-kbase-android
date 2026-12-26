@@ -1,0 +1,46 @@
+Subject: [PATCH] panvk: take the best free block for large workgroup memory
+
+A command pool keeps free blocks above 64 KiB for workgroup and stack memory. The
+allocation took the first one that was large enough. It could give a block of
+21 MiB to a request of 64 KiB, and the next large request then allocated again.
+
+Take the smallest block that is large enough, and none for a request that fits
+into a normal slab of 64 KiB: that one gets a slab.
+
+All archs. There is no option.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_mempool.c b/src/panfrost/vulkan/panvk_mempool.c
+index 4410b3d..4aacf40 100644
+--- a/src/panfrost/vulkan/panvk_mempool.c
++++ b/src/panfrost/vulkan/panvk_mempool.c
+@@ -275,17 +275,18 @@ panvk_pool_alloc_backing(struct panvk_pool *pool, size_t sz)
+           bo_sz == pool->base.slab_size)
+          bo = panvk_slab_cache_take(pool->bo_pool->cache);
+ 
+-      if (bo == NULL && pool->big_bo_pool) {
+-         list_for_each_entry_safe(struct panvk_priv_bo, pooled_bo,
+-                                  &pool->big_bo_pool->free_bos, node) {
++      /* The smallest sufficient BO, and none for a slab: a small request must
++       * not take the BO that the next large one needs. */
++      if (bo == NULL && pool->big_bo_pool && bo_sz > pool->base.slab_size) {
++         list_for_each_entry(struct panvk_priv_bo, pooled_bo,
++                             &pool->big_bo_pool->free_bos, node) {
+             const size_t picked_bo_sz = pan_kmod_bo_size(pooled_bo->bo);
+-            /* check if we have any sufficient match */
+-            if (picked_bo_sz >= bo_sz) {
++            if (picked_bo_sz >= bo_sz &&
++                (bo == NULL || picked_bo_sz < pan_kmod_bo_size(bo->bo)))
+                bo = pooled_bo;
+-               list_del(&bo->node);
+-               break;
+-            }
+          }
++         if (bo != NULL)
++            list_del(&bo->node);
+       }
+ 
+       if (bo == NULL) {

@@ -1,0 +1,61 @@
+Subject: [PATCH] panvk/bc: keep the stored blocks when an upload is only recorded
+
+The original blocks of some BC images lie in a raw store: in a temporary buffer while
+command buffers use them, else in a file. By default these are BC6H, and BC7 that is
+not stored as ASTC, from 64 KiB on v10 and later; with PANVK_BC_RAW=store all formats.
+
+When an upload of the whole image was recorded while the blocks lay in the file, the
+new buffer was left without them, because the upload writes every block. But the
+upload is only recorded then. A readback of the image that is submitted before the
+upload got random contents. If the upload was never submitted, the random contents
+replaced the good blocks for good. Sampling is not affected: it uses the decoded copy.
+
+Now the blocks are read back from the file, unless nothing was ever written to the
+store. The price is one file read for each such upload of an image whose blocks are
+in the file. PANVK_BC_RAW_PIN does not count these reads, so it works as before.
+
+Found by reading. The test is "bc_decode <icd> <dir> store".
+
+Tested GPU: Mali-G615 (v11) and Mali-G57 (v9), with a test driver that has the BC patches
+of this series: bcn-order-test has 0 failures in 12 runs on v11, and the same result on v9.
+With git-0fd4d9ddda it fails on v11 (48 / 6 / 8 / 0 by default, 22 in the store pass). The
+fault was only in readbacks and copies, sampled pictures were right.
+Compiled as a syntax check of the changed file.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index b673db9ec53..eb9e621f1fb 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -2463,8 +2463,10 @@ bc_raw_pin_after(void)
+    return (uint32_t)p_atomic_read(&v);
+ }
+ 
+-/* Called with bc_raw_lock held. full: the caller overwrites every block,
+- * so the old contents are neither read back nor zeroed. */
++/* Called with bc_raw_lock held. full: the caller overwrites every block, so new
++ * contents are not zeroed. Blocks in the spill file are read back all the same:
++ * the overwrite is only being recorded, a copy from the store may be submitted
++ * before it, and the overwrite itself may never be submitted. */
+ static VkResult
+ bc_raw_materialize(struct panvk_bc_raw *raw, bool full)
+ {
+@@ -2478,7 +2480,7 @@ bc_raw_materialize(struct panvk_bc_raw *raw, bool full)
+       return result;
+ 
+    bool from_file = false;
+-   if (full) {
++   if (full && !raw->written) {
+       /* The GPU copy writes every block: no CPU write to flush. */
+       raw->bo = bo;
+       dev->bc_raw.resident_B += raw->size;
+@@ -2492,7 +2494,7 @@ bc_raw_materialize(struct panvk_bc_raw *raw, bool full)
+                    strerror(errno));
+       } else {
+          p_atomic_inc(&panvk_mem_stats.bc_remats);
+-         if (++raw->remat >= bc_raw_pin_after()) {
++         if (!full && ++raw->remat >= bc_raw_pin_after()) {
+             raw->pinned = true;
+             p_atomic_inc(&panvk_mem_stats.bc_pins);
+          }

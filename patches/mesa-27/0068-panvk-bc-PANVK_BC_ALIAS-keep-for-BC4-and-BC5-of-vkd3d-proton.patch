@@ -1,0 +1,70 @@
+Subject: [PATCH] panvk/bc: PANVK_BC_ALIAS=keep also for BC4 and BC5 images that may get the other sign
+
+vkd3d-proton creates every texture without a render target or depth stencil flag as
+MUTABLE_FORMAT without a format list. A BC4 or BC5 image like that may get views of the
+other sign (UNORM and SNORM), so it missed the small path for the reason "sign", and
+PANVK_BC_ALIAS=keep (0059) saved nothing for it.
+
+That reason protected nothing here. A view of the other sign is wrong on the exact path
+too: it gets the format and the texels of the image (panvk_bc_view_pfmt()), decoded with
+the sign of the image. Over an EAC picture the same function gives the EAC format of the
+image, so the descriptor always fits the memory. The view shows the same wrong values as
+before, with the loss of EAC on top.
+
+With PANVK_BC_ALIAS=keep the reason "sign" no longer counts for a BC4 or BC5 image with
+VK_IMAGE_CREATE_ALIAS_BIT. Its original blocks stay in its memory as with 0059. Bits per
+texel, original included (calculated, not measured):
+
+  format   exact, v6 to v9   exact, v10 to v14   keep
+  BC4      36                12                  8
+  BC5      40                24                  16
+
+What does not change:
+- The default, PANVK_BC_ALIAS=exact.
+- PANVK_BC_ALIAS=small: it drops the original blocks, so "sign" still counts there.
+- Images without the flag (committed textures of Direct3D 12): "sign" still counts, they
+  keep their blocks and the exact decode.
+- Images with a further reason against the small path (sparse, block-texel view, 3D,
+  external, linear, host copy, disjoint).
+- PANVK_BC_SIGN_VIEWS=1 (0066): "sign" still counts, and the image gets the texels of both
+  signs on the exact path. The two options together save nothing for BC4 and BC5.
+
+Copies: two images of one format on the small path move the EAC blocks and the original
+blocks. All others, also two images of opposite signs, go through the blocks of the source
+and encode again for the destination (bc_copy_shadow_ok() compares the EAC formats). A
+source without original blocks gives fitted ones, as before.
+
+What is worse than with "exact" is what 0059 lists: the loss of EAC, and the old picture in
+a copy after a write through another image on the memory of the source. Both now also
+concern the BC4 and BC5 textures of vkd3d-proton, which are mostly normal maps and masks.
+
+Tested GPU: Mali-G52 (v7), Mali-G615 (v11), Mali-G720 (v12), Mali-G925 (v13) and
+Mali-G1-Ultra (v14), with git-34a57998b5: "alias-mutable" of work/bcn-alias-test-k10, 0 fails.
+v6, v9 and v10: not run.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -953,7 +953,8 @@ panvk_bc_get_sign_layer(const struct panvk_image *image,
+  * memory nothing but panvk touches. Sparse, aliased, disjoint, external and
+  * host-transfer images, images with uncompressed (block-texel) views, and
+  * BC4/BC5 images that may be viewed with the other signedness keep the
+- * exact path. Returns the reasons against it (enum panvk_bc_refusal). */
++ * exact path. Returns the reasons against it (enum panvk_bc_refusal), of
++ * which PANVK_BC_ALIAS takes back some in panvk_image_init(). */
+ static unsigned
+ panvk_bc_lowmem_refusal(const struct panvk_image *image,
+                         const VkImageCreateInfo *info)
+@@ -1265,6 +1266,10 @@ panvk_image_init(struct panvk_image *image,
+       panvk_bc_alias_can_keep(phys_dev, image->vk.format);
+    if (alias_small || alias_keep)
+       image->bc_refused &= ~PANVK_BC_REFUSED_ALIAS;
++   /* No reason here: a view of the other sign reads texels of the image's sign
++    * on the exact path too, and the raw blocks stay. */
++   if (alias_keep && !panvk_bc_sign_views())
++      image->bc_refused &= ~PANVK_BC_REFUSED_SIGN;
+    const bool lowmem = image->bc_emul && panvk_bc_lowmem_enabled(phys_dev) &&
+                        !image->bc_refused;
+    const bool bc7_astc =
