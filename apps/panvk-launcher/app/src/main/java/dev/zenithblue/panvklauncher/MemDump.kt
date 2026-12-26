@@ -34,6 +34,27 @@ internal object MemDump {
                 fun name(m: M) = m.head.trim().split(Regex("\\s+"), 6).let { it[1] + " " + (it.getOrNull(5) ?: "anon") }
                 group("name") { name(it) }
                 group("anonymous by size") { m -> if (name(m).endsWith("anon")) "2^" + (63 - java.lang.Long.numberOfLeadingZeros(m.n("Size:").coerceAtLeast(1))) + " kB " + name(m) else "named" }
+                w.println("## content, one page of 64: pages read, all zero, one repeated word, address, first other bytes")
+                try {
+                    java.io.RandomAccessFile("/proc/$pid/mem", "r").use { mem ->
+                        for (m in all.filter { it.head.contains(" rw-p ") }.sortedByDescending { it.use() }.take(12)) {
+                            val (a, b) = m.head.substringBefore(' ').split('-').map { it.toLong(16) }
+                            var read = 0; var zero = 0; var same = 0; var seen = ""
+                            val buf = ByteArray(4096); val q = java.nio.ByteBuffer.wrap(buf).asLongBuffer()
+                            var at = a
+                            while (at < b) {
+                                try {
+                                    mem.seek(at); mem.readFully(buf); read++
+                                    val first = q.get(0)
+                                    if ((1 until 512).all { q.get(it) == first }) { if (first == 0L) zero++ else same++ }
+                                    else if (seen.length < 400) seen += " " + (at - a).toString(16) + ":" + buf.take(24).joinToString("") { "%02x".format(it) }
+                                } catch (_: java.io.IOException) {}
+                                at += 64 * 4096
+                            }
+                            w.println("$read $zero $same ${m.head.substringBefore(' ')}$seen")
+                        }
+                    }
+                } catch (e: Exception) { w.println("$e") }
                 w.println("## largest: size rss swap")
                 for (m in all.sortedByDescending { it.use() }.take(150)) w.println("${m.n("Size:")} ${m.n("Rss:")} ${m.n("Swap:")} ${m.head}")
             }
