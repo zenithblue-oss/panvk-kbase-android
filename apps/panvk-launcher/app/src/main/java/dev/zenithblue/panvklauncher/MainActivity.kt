@@ -463,7 +463,7 @@ fun LauncherApp(
                     if (!BuiltinTests.isBuiltin(sc)) ShortcutStore.save(context, sc.copy(lastPlayed = System.currentTimeMillis()))
                     mainHandler.post { addLog("Launch shortcut '${sc.name}' (${sc.id})") }
                 }
-                val options = sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions(env = if (window) mapOf(SteamHost.WAY to SteamHost.WINDOW) else emptyMap())
+                val options = (sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()).let { if (window) it.copy(env = it.env + (SteamHost.WAY to SteamHost.WINDOW)) else it }
                 if (signIn) steam = SteamStart.prepare(context, exePath, options) { postLog(it) }
                 if (!SessionFlow.stopped) {
                     launched = true
@@ -552,8 +552,7 @@ fun LauncherApp(
                             when (problem.repair) {
                                 SteamHost.Repair.SIGN_IN -> context.startActivity(Intent(context, SteamApi.signInPage))
                                 SteamHost.Repair.AGAIN -> if (wineIdle()) startWineExe(exePath, sc)
-                                // The start saves this choice for the game; its page can change it back.
-                                SteamHost.Repair.WINDOW -> if (wineIdle()) startWineExe(exePath, sc?.let { it.copy(env = it.env + (SteamHost.WAY to SteamHost.WINDOW)) }, window = true)
+                                SteamHost.Repair.WINDOW -> if (wineIdle()) startWineExe(exePath, sc, window = true) // only this time: the page of the game has the lasting choice
                             }
                         })
                     }

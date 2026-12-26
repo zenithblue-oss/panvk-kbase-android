@@ -1480,7 +1480,8 @@ object ContainerManager {
             // The started exe can exit while the game it spawned keeps running (Fallout4Launcher, start.exe), and a
             // finished game can leave Wine processes behind that hold its memory into the next launch. Wait until
             // wineserver is gone (EXIT's "wineserver -k" ends this wait), then kill whatever is left.
-            if (!synchronized(lifecycleLock) { stopRequested }) {
+            // Not after SteamHost: it waits for all of the game itself, and Valve's library leaves a helper that never ends.
+            if (File(args.first()).name != SteamHost.EXE && !synchronized(lifecycleLock) { stopRequested }) {
                 val watch = if (SessionFlow.view.value != null) watchEnd(ctx) else null
                 wineserver(ctx, "-w", 0)
                 watch?.interrupt()
