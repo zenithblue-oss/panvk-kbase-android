@@ -82,7 +82,7 @@
 - Fixed: "Explorer" in the Wine tools closed by itself after a few seconds. It now opens a window with the files of drive C and stays open.
 - Fixed: the Direct3D 11 test scene showed `BC6H_AND_BC7` as failed on Mali GPUs, where the driver stores these textures smaller on purpose. It now judges them by limits.
 - Fixed: a large download on weak Wi-Fi gave up after five interruptions, although it moved on between them.
-- **Support:** Settings > About has a link to ko-fi.com/zentithblue.
+- **Support:** Settings > About has a link to ko-fi.com/zenithblue.
 - **Picture:** the EGL present path uses three buffers per window and a GPU fence, to prevent shifted lines on some phones.
 
 ### PanProbe 1.4.0 (versionCode 22)
@@ -98,7 +98,7 @@
   run hung.
 - `tests/panprobe/verify_zip.py` checks a result zip against the app's own test list and the SHA-256 values in its manifest, and
   can check for one driver (`--driver`).
-- **Support:** the Driver page has a link to ko-fi.com/zentithblue at its end.
+- **Support:** the Driver page has a link to ko-fi.com/zenithblue at its end.
 
 ### Known issues of PanPlay 1.4.0
 

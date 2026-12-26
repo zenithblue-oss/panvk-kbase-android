@@ -17,7 +17,7 @@ class SettingsPagesTest {
         assertEquals(ContentManager.CATALOG.map { COMPONENT + it.type } + listOf("audio", "own"), SETTINGS.filter { it.tab == SettingsTab.COMPONENTS }.map { it.id })
         assertEquals(listOf("About", "License"), SettingsTab.entries.takeLast(2).map { it.title })
         assertTrue(SETTINGS_LINKS.keys.all { l -> SETTINGS.any { it.id == l && it.tab == SettingsTab.ABOUT } })
-        assertEquals("https://ko-fi.com/zentithblue", SETTINGS_LINKS["support"])
+        assertEquals("https://ko-fi.com/zenithblue", SETTINGS_LINKS["support"])
     }
 
     @Test fun searchFindsPages() {
