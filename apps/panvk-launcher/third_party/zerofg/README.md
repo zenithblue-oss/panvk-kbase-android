@@ -5,8 +5,8 @@
 - License: `Apache-2.0 OR GPL-2.0-or-later`, used here under Apache-2.0 (`LICENSE` in this directory, copied from upstream)
 - Local changes: none
 
-Copied: the interface (`include/`), the engine ReallyZero (`src/zerofg.cc`, `src/df/`, the headers in `src/`) and its shaders as
+Copied: the interface (`include/`), the engines ReallyZero and Zero (`src/zerofg.cc`, `src/df/`, `src/rc7/`, the headers in `src/`) and their shaders as
 compiled by upstream (`shaders/prebuilt/rc3/`). Their sources are in `shaders/` of the upstream repository.
 
-Not copied: the engine Zero, the code of the HUD layer (only its header), `host/` and `legacy/`. `app/src/main/cpp/framegen.cc`
-has empty functions in their place and is PanPlay's own code, like everything that calls ZeroFG.
+Not copied: the code of the HUD layer (only its header), `host/` and `legacy/`. `app/src/main/cpp/framegen.cc`
+has empty functions in the place of the HUD layer and is PanPlay's own code, like everything that calls ZeroFG.

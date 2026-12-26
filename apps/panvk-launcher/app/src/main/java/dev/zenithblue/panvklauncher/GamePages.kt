@@ -244,7 +244,7 @@ fun GamePages(
                             }
                             DropdownField("Frame generation", listOf("0" to "Off", "2" to "2x", "3" to "3x", "4" to "4x"), "${g.frameGen}", { v ->
                                 edit { it.copy(frameGen = v.toInt()) }
-                                if (busy && GameSession.shortcutId == g.id) FrameGen.factor = v.toInt()
+                                if (busy && GameSession.shortcutId == g.id) FrameGen.choose(v.toInt())
                             })
                             DropdownField(
                                 "PanVK driver", ComponentChoice.driverOptions("Default (${DriverManager.chosen(ctx, drivers, "")?.label ?: "not installed"})", drivers, driverId),

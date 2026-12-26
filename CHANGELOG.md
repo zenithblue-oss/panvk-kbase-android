@@ -31,8 +31,8 @@
   Its switch "Performance overlay" shows one low row, at the bottom center or at five other places, for every game and graphics API: the FPS, the CPU and RAM that the game and
   Wine use, the GPU load, the battery temperature, and a graph of the FPS of the last minute. Without a GPU load from the driver, that value
   is left out. At the top of the menu is the cover of a store game.
-- **Frame generation (experimental):** the in-game menu can show 2x, 3x or 4x as many pictures with ZeroFG, which needs a phone with Vulkan 1.3
-  and adds some delay to the controls; PanPlay turns it off by itself when it is too slow for the game.
+- **Frame generation (experimental):** the in-game menu can show 2x, 3x or 4x as many pictures with ZeroFG, in the quality Fast, Balanced or High.
+  It needs a phone with Vulkan 1.3 and adds some delay to the controls; when it is too slow for the game, PanPlay lowers the quality, then turns it off.
 - **Up to four players:** each controller is an Xbox controller of its own in the game, with its own vibration. Settings > Controller shows
   the four players, and there you can assign, swap and remove controllers and the touch controls. The in-game menu shows the players too.
   Before, all controllers were player 1.

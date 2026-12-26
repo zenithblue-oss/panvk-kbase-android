@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
@@ -126,7 +127,7 @@ private fun measured(now: Long = System.nanoTime()): Pair<PerfMath.Frames, PerfM
 }
 
 /** Why there is no frame generation in this session, null: there can be. Off the main thread, see [FrameGen.missing]. */
-private fun noFrameGen(): String? = if (!Drawable.eglPresent) "Needs present path EGL" else FrameGen.missing() ?: FrameGen.stopped
+private fun noFrameGen(): String? = if (!Drawable.eglPresent) "Needs present path EGL" else FrameGen.missing()
 
 /**
  * The in-game menu: a panel over the running game, with a column of pages at its left. Resume and Stop are always there, Stop
@@ -168,8 +169,12 @@ fun GameMenu(
         if (stored) ShortcutStore.find(ctx, id!!)?.let { ShortcutStore.save(ctx, it.copy(fpsLimit = n)) }
     }
     fun setFrameGen(n: Int) {
-        FrameGen.factor = n
+        FrameGen.choose(n)
         if (stored) ShortcutStore.find(ctx, id!!)?.let { ShortcutStore.save(ctx, it.copy(frameGen = n)) }
+    }
+    fun setFrameGenQuality(q: Int) {
+        FrameGen.quality = q
+        if (stored) ShortcutStore.find(ctx, id!!)?.let { ShortcutStore.save(ctx, it.copy(frameGenQuality = q)) }
     }
     val perf by produceState(measured()) { while (true) { delay(500); value = measured() } }
     val shown by produceState(shownFps()) { while (true) { delay(500); value = shownFps() } }
@@ -250,7 +255,7 @@ fun GameMenu(
                         key(page) { // each page starts at its top
                             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 when (page) {
-                                    MenuPage.QUICK -> QuickPage(hidden, onHide, onKeyboard) { FpsLimit(fps, ::setFps); FrameGenRow(::setFrameGen) }
+                                    MenuPage.QUICK -> QuickPage(hidden, onHide, onKeyboard) { FpsLimit(fps, ::setFps); FrameGenRows(::setFrameGen, ::setFrameGenQuality) }
                                     MenuPage.DISPLAY -> DisplayPage(onStretch) { FpsLimit(fps, ::setFps) }
                                     MenuPage.CONTROLS -> ControlsPage(id, rev, hidden, onHide, onEditLayout, onControlsChanged, ::reload) { editing = true }
                                     MenuPage.PERFORMANCE -> PerformancePage(game, perf, fg)
@@ -451,17 +456,21 @@ private fun FpsLimit(fps: Int, onFps: (Int) -> Unit) = FpsSlider(fps, onFps, Mod
     }
 }
 
-/** For the running session; [onStore] also keeps it for the game. */
+/** For the running session, and kept for the game. Both change by themselves too, when it is too slow. */
 @Composable
-private fun FrameGenRow(onStore: (Int) -> Unit) {
-    var factor by remember { mutableIntStateOf(FrameGen.factor) }
-    val no by produceState(FrameGen.stopped) { while (true) { value = withContext(Dispatchers.IO) { noFrameGen() }; delay(500) } }
+private fun FrameGenRows(onFactor: (Int) -> Unit, onQuality: (Int) -> Unit) {
+    fun now() = Triple(if (FrameGen.on()) FrameGen.factor else 0, FrameGen.quality(), FrameGen.hint())
+    var state by remember { mutableStateOf(now()) }
+    LaunchedEffect(Unit) { while (true) { delay(500); state = now() } }
+    val (factor, quality, hint) = state
+    val no by produceState<String?>(null) { while (true) { value = withContext(Dispatchers.IO) { noFrameGen() }; delay(500) } }
     no?.let {
         return MenuRow(Icons.Rounded.Animation, "Frame generation") {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    ChoiceRow(Icons.Rounded.Animation, "Frame generation", listOf(0, 2, 3, 4), factor, { if (it == 0) "Off" else "${it}x" }) { factor = it; onStore(it) }
+    ChoiceRow(Icons.Rounded.Animation, "Frame generation", listOf(0, 2, 3, 4), factor, { if (it == 0) "Off" else "${it}x" }, note = hint) { onFactor(it); state = now() }
+    if (factor > 1) ChoiceRow(Icons.Rounded.AutoAwesome, "FG quality", listOf(1, 2, 3), quality, { listOf("Fast", "Balanced", "High")[it - 1] }) { onQuality(it); state = now() }
 }
 
 /** The performance overlay, with [place] also where it is. */
@@ -510,9 +519,12 @@ private fun MenuRow(icon: ImageVector, name: String, modifier: Modifier = Modifi
     }
 
 @Composable
-private fun RowName(icon: ImageVector, name: String, width: Dp = 0.dp) {
+private fun RowName(icon: ImageVector, name: String, width: Dp = 0.dp, note: String? = null) {
     Icon(icon, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(name, Modifier.widthIn(min = width), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column {
+        Text(name, Modifier.widthIn(min = width), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
 }
 
 @Composable
@@ -554,14 +566,14 @@ private fun PickRow(
     MenuButton(editDesc, onEdit) { Icon(Icons.Rounded.Edit, contentDescription = null, Modifier.size(20.dp)) }
 }
 
-/** One of a few values. [fill]: many of them, below the name; fewer go there only if they do not fit beside it. [icon] of a value: in place of its text. */
+/** One of a few values. [fill]: many of them, below the name; fewer go there only if they do not fit beside it. [icon] of a value: in place of its text. [note]: a few words below the name. */
 @Composable
 private fun <T> ChoiceRow(
     rowIcon: ImageVector, name: String, options: List<T>, selected: T, label: (T) -> String, fill: Boolean = false,
-    icon: ((T) -> ImageVector)? = null, onPick: (T) -> Unit
+    icon: ((T) -> ImageVector)? = null, note: String? = null, onPick: (T) -> Unit
 ) = FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.heightIn(min = if (fill) 36.dp else 48.dp).padding(end = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { RowName(rowIcon, name) }
+    Row(Modifier.heightIn(min = if (fill) 36.dp else 48.dp).padding(end = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { RowName(rowIcon, name, note = note) }
     Box(if (fill) Modifier.fillMaxWidth() else Modifier) {
         Box(Modifier.matchParentSize().look(cs.surfaceContainerHighest))
         Row(Modifier.selectableGroup()) {

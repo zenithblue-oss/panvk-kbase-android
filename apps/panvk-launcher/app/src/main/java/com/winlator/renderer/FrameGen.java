@@ -4,6 +4,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Process;
+import android.os.SystemClock;
 import android.view.Choreographer;
 import android.view.Display;
 
@@ -11,6 +12,9 @@ import com.winlator.core.FrameLog;
 import com.winlator.core.XLog;
 import com.winlator.xserver.Drawable;
 import com.winlator.xserver.FramePacer;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * panvk-launcher: frame generation for one window with one factor. ZeroFG (framegen.cc) makes frames between the real ones on a
@@ -25,16 +29,40 @@ public final class FrameGen implements Choreographer.FrameCallback {
 
     /** 0 = off, else 2 to 4 pictures for each real frame. Any thread; counts from the next frame on. */
     public static volatile int factor;
+    /** 1 fast, 2 balanced, 3 high; 0 = what suits the GPU. Any thread, like [factor]. */
+    public static volatile int quality;
+    private static volatile int suits = 1; // see missing()
     /** Why it is off for the rest of the session, null while it is not. */
     public static volatile String stopped;
     /** The pictures that went to the screen while [factor] is on, real and generated. */
     public static final FrameLog shown = new FrameLog();
 
-    /** A new session. */
-    public static void start(int f) {
+    /** A new session. Not on the main thread, see missing(). */
+    public static void start(int f, int q) {
+        if (f > 1) missing();
+        quality = q;
+        choose(f);
+        shown.clear();
+    }
+
+    /** By the user, who may also start it again after it has stopped. */
+    public static void choose(int f) {
         factor = f;
         stopped = null;
-        shown.clear();
+        idle = false;
+    }
+
+    /** 1 to 3. */
+    public static int quality() {
+        return quality > 0 ? quality : suits;
+    }
+
+    private static volatile boolean idle; // no frame fits between the real ones
+    static volatile boolean small; // the window on top is no game window
+
+    /** Why there are no more pictures although it is on, or why it is off. Null: nothing to say. */
+    public static String hint() {
+        return stopped != null ? stopped : !on() ? null : small ? "Window too small" : idle ? "Screen limit reached" : null;
     }
 
     public static boolean on() {
@@ -49,6 +77,9 @@ public final class FrameGen implements Choreographer.FrameCallback {
             try {
                 System.loadLibrary("framegen");
                 phone = check();
+                // shortcut: only Mali GPUs with 6 or more cores, a measured choice when other GPUs matter
+                final Matcher cores = Pattern.compile("MC(\\d+)").matcher(note());
+                if (phone == null && cores.find() && Integer.parseInt(cores.group(1)) >= 6) suits = 2;
             }
             catch (UnsatisfiedLinkError e) {
                 phone = "Not supported by this GPU driver";
@@ -59,7 +90,8 @@ public final class FrameGen implements Choreographer.FrameCallback {
     }
 
     final Drawable window;
-    final int steps;
+    final int steps, level;
+    volatile boolean ended;
     private final GLRenderer renderer;
     private final HandlerThread thread = new HandlerThread("framegen", Process.THREAD_PRIORITY_URGENT_DISPLAY);
     private final Handler handler;
@@ -83,10 +115,11 @@ public final class FrameGen implements Choreographer.FrameCallback {
     private final FrameFence[] fences; // the last draw of a slot
 
     /** [old]: the one before, whose end comes first. */
-    FrameGen(GLRenderer renderer, Drawable window, int steps, FrameGen old) {
+    FrameGen(GLRenderer renderer, Drawable window, int steps, int level, FrameGen old) {
         this.renderer = renderer;
         this.window = window;
         this.steps = steps;
+        this.level = level;
         orderedAt = new long[steps + 1];
         outputs = new long[steps + 1];
         textures = new Texture[steps + 1];
@@ -105,7 +138,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
             stop(why);
             return;
         }
-        final long g = create(window.width, window.height, steps);
+        final long g = create(window.width, window.height, steps, level);
         final String device = note();
         if (g == 0) {
             stop(FAILED);
@@ -120,13 +153,21 @@ public final class FrameGen implements Choreographer.FrameCallback {
         synchronized (this) {
             gen = g;
         }
-        if (!ok) {
+        // One frame of each kind for nobody: the driver makes some programs only with the first one, which takes up to a second.
+        if (!ok || !tryOut(0.5f) || (steps > 2 && !tryOut(1f / steps))) {
             stop(FAILED);
             return;
         }
         choreographer = Choreographer.getInstance();
-        XLog.log("frame generation " + steps + "x for a window of " + window.width + "x" + window.height + " on " + Build.MODEL + ": " + device);
+        XLog.log("frame generation " + steps + "x, quality " + level + ", for a window of " + window.width + "x" + window.height + " on " + Build.MODEL + ": " + device);
         ready = true;
+    }
+
+    private boolean tryOut(float phase) {
+        if (!generate(gen, 0, 1, 0, 0, phase, 0)) return false;
+        long t;
+        while ((t = done(gen, 0)) == -1) SystemClock.sleep(2);
+        return t >= 0;
     }
 
     /** X server thread, after a write into the window. True: this class shows the frame and asks for the draws. */
@@ -187,9 +228,18 @@ public final class FrameGen implements Choreographer.FrameCallback {
         beforeSequence = sequence;
         final boolean slow = plan.tooSlow(now, FramePacer.limit);
         final String report = plan.report();
-        if (report != null) XLog.log("frame generation " + n + "x: " + report);
-        if (slow) stop(TOO_SLOW);
-        else if (ready && !waiting) {
+        if (report != null) {
+            idle = n == 1;
+            XLog.log("frame generation " + n + "x: " + report);
+        }
+        if (slow && level > 1) {
+            if (quality() == level) {
+                XLog.log("frame generation: too slow, one quality lower");
+                quality = level - 1; // GLRenderer starts anew with it
+            }
+        }
+        else if (slow) stop(TOO_SLOW);
+        if (ready && !waiting) {
             waiting = true;
             choreographer.postFrameCallback(this);
         }
@@ -277,6 +327,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
     private void stop(String why) {
         XLog.log("frame generation off: " + why + (why == FAILED ? ", " + note() : ""));
         stopped = why;
+        ended = true;
         end();
     }
 
@@ -328,7 +379,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
 
     private static native String check();
     private static native String note();
-    private static native long create(int width, int height, int factor);
+    private static native long create(int width, int height, int factor, int quality);
     private static native boolean importWindow(long gen, long[] buffers);
     private static native long output(long gen, int slot);
     private static native boolean generate(long gen, int a, int b, long sequenceA, long sequenceB, float phase, int slot);

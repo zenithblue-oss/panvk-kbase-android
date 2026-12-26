@@ -138,5 +138,7 @@ class FramePacerTest {
         assertEquals("off by default", 0, ShortcutStore.fromJson(JSONObject("""{"id":"g1","exe":"/game.exe"}""")).frameGen)
         fun stored(n: Int) = ShortcutStore.fromJson(JSONObject(ShortcutStore.toJson(s.copy(frameGen = n)).toString())).frameGen
         assertEquals(listOf(0, 0, 2, 3, 4, 0), listOf(0, 1, 2, 3, 4, 5).map(::stored))
+        fun quality(n: Int) = ShortcutStore.fromJson(JSONObject(ShortcutStore.toJson(s.copy(frameGenQuality = n)).toString())).frameGenQuality
+        assertEquals(listOf(0, 1, 3, 0), listOf(0, 1, 3, 4).map(::quality))
     }
 }

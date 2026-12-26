@@ -25,6 +25,7 @@ add_library(framegen SHARED
     framegen.cc
     ${ZEROFG}/src/zerofg.cc
     ${ZEROFG}/src/df/df_context.cc
+    ${ZEROFG}/src/rc7/rc7_context.cc
 )
 target_include_directories(framegen PRIVATE ${ZEROFG}/include ${ZEROFG}/src ${ZEROFG}/shaders/prebuilt/rc3)
 target_compile_features(framegen PRIVATE cxx_std_20)

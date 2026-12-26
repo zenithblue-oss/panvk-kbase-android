@@ -23,9 +23,8 @@ static char note[512];
 #define LOG(...) do { snprintf(note, sizeof(note), __VA_ARGS__); __android_log_write(ANDROID_LOG_INFO, "PanPlayFG", note); } while (0)
 #define VK(call) do { const VkResult r_ = (call); if (r_ != VK_SUCCESS) { LOG("%s: %d", #call, int(r_)); return false; } } while (0)
 
-// Left out of the copy of ZeroFG: its engine Zero and its HUD layer, which its zerofg.cc names.
+// Left out of the copy of ZeroFG: its HUD layer, which its zerofg.cc names.
 namespace zerofg {
-std::unique_ptr<AlgorithmContext> CreateRc7Context(const CreateInfo&, Status* status) { if (status) *status = Status::kUnsupported; return nullptr; }
 class HudLayer::Impl {};
 std::unique_ptr<HudLayer> HudLayer::Create(const CreateInfo&) { return nullptr; }
 HudLayer::~HudLayer() = default;
@@ -137,7 +136,8 @@ struct Gen {
     return true;
   }
 
-  bool Create(uint32_t width, uint32_t height, uint32_t factor) {
+  // quality 1: ReallyZero, 2: Zero light, 3: Zero.
+  bool Create(uint32_t width, uint32_t height, uint32_t factor, int quality) {
     w = width; h = height;
     if (const char* why = Open()) { LOG("%s", why); return false; }
     if (!CreateDevice()) return false;
@@ -159,7 +159,8 @@ struct Gen {
     }
     zerofg::CreateInfo ci;
     ci.vulkan.instance = instance; ci.vulkan.physical_device = physical; ci.vulkan.device = device; ci.vulkan.get_instance_proc_addr = vkGetInstanceProcAddr;
-    ci.mode = zerofg::Mode::kReallyZero;
+    ci.mode = quality > 1 ? zerofg::Mode::kZero : zerofg::Mode::kReallyZero;
+    if (quality == 2) ci.zero_options = zerofg::kZeroLight | zerofg::kZeroQuarterBase;
     ci.frame_context_count = uint32_t(slots.size());
     auto& c = ci.capabilities;
     c.effective_api_version = VK_API_VERSION_1_3;
@@ -276,18 +277,20 @@ struct Gen {
 
 #define JNI(type, name) extern "C" JNIEXPORT type JNICALL Java_com_winlator_renderer_FrameGen_##name
 
-// Null: this phone can generate frames. Else why not.
+// Null: this phone can generate frames, and note() is its GPU. Else why not.
 JNI(jstring, check)(JNIEnv* env, jclass) {
-  const char* why = std::make_unique<Gen>()->Open();
+  auto g = std::make_unique<Gen>();
+  const char* why = g->Open();
+  if (!why) LOG("%s", g->props.properties.deviceName);
   return why ? env->NewStringUTF(why) : nullptr;
 }
 
 JNI(jstring, note)(JNIEnv* env, jclass) { return env->NewStringUTF(note); }
 
 // Takes up to a second, for the shaders. 0: failed.
-JNI(jlong, create)(JNIEnv*, jclass, jint w, jint h, jint factor) {
+JNI(jlong, create)(JNIEnv*, jclass, jint w, jint h, jint factor, jint quality) {
   auto g = std::make_unique<Gen>();
-  return g->Create(uint32_t(w), uint32_t(h), uint32_t(factor)) ? jlong(g.release()) : 0;
+  return g->Create(uint32_t(w), uint32_t(h), uint32_t(factor), quality) ? jlong(g.release()) : 0;
 }
 
 JNI(jboolean, importWindow)(JNIEnv* env, jclass, jlong gen, jlongArray buffers) {

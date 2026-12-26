@@ -1410,7 +1410,7 @@ object ContainerManager {
             }
             if (graphics) {
                 FramePacer.start(opts.startLimit)
-                FrameGen.start(opts.frameGen)
+                FrameGen.start(opts.frameGen, opts.frameGenQuality)
                 MangoHudSettings.live = null // env() sets it when this session loads MangoHud
                 SessionFlow.step(LoadStep.WINE)
                 session = DisplayServer.prepare(ctx, onLine, launchOpts.get()?.let { it.env["PANPLAY_PRESENT"] ?: it.present } ?: "")

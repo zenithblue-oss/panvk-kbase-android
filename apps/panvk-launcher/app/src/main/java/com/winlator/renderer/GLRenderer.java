@@ -212,7 +212,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             final Drawable game = gameWindow;
             final int wanted = !paused && FrameGen.on() ? FrameGen.factor : 0;
             FrameGen gen = frameGen;
-            if (gen != null && (gen.steps != wanted || (content == game && gen.window != game))) {
+            if (gen != null && (gen.ended || gen.steps != wanted || gen.level != FrameGen.quality() || (content == game && gen.window != game))) {
                 closeFrameGen();
                 gen = null;
             }
@@ -222,7 +222,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             }
             if (gen != null) return gen.frame();
             // Only a game presents like this, see FramePacer. Not the first pictures of a window: it may be a launcher.
-            if (wanted > 1 && game.getAhbCount() > 0 && FramePacer.frameTimes(System.nanoTime() - 1_000_000_000L).length >= 10) frameGen = lastFrameGen = new FrameGen(this, game, wanted, lastFrameGen);
+            if (wanted > 1 && game.getAhbCount() > 0 && FramePacer.frameTimes(System.nanoTime() - 1_000_000_000L).length >= 10) frameGen = lastFrameGen = new FrameGen(this, game, wanted, FrameGen.quality(), lastFrameGen);
             return false;
         }
     }
@@ -395,6 +395,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             collectRenderableWindows(xServer.windowManager.rootWindow, xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY());
             final Drawable top = renderableWindows.isEmpty() ? null : renderableWindows.get(renderableWindows.size() - 1).content;
             gameWindow = top != null && top.width * top.height * 2 >= xServer.screenInfo.width * xServer.screenInfo.height ? top : null;
+            FrameGen.small = top != null && gameWindow == null;
         }
     }
 
