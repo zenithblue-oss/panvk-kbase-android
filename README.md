@@ -176,6 +176,7 @@ This project builds on the work of many people. Thank you.
 ### PanPlay
 
 - [Winlator](https://github.com/brunodev85/winlator) (LGPL-2.1): built-in X server, renderer and touchpad view (vendored in `apps/panvk-launcher/third_party/winlator`).
+- [ZeroFG](https://github.com/ZeroFGLabs/ZeroFG) (Apache-2.0): frame generation in PanPlay (vendored in `apps/panvk-launcher/third_party/zerofg`).
 - [Wine](https://gitlab.winehq.org/wine/wine) (LGPL-2.1-or-later) and Valve's [Proton](https://github.com/ValveSoftware/Proton), via the [GameNative proton-wine](https://github.com/GameNative/proton-wine) arm64ec build. Wine 11.19 `d3dcompiler_43` / `wined3d` (with vkd3d-shader) as the HLSL compiler fix.
 - [GameNative](https://github.com/GameNative): `imagefs_bionic` Android userland for Wine.
 - [FEX-Emu](https://github.com/FEX-Emu/FEX) (MIT): x86 / x86-64 emulation (ARM64EC and WoW64).

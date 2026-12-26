@@ -54,6 +54,7 @@ class SettingsPagesTest {
         assertEquals("MIT", of("cnc-ddraw 7.1.0.0").license)
         assertEquals("Microsoft's own terms", of("Microsoft Foundation Classes").license)
         assertEquals("MIT, BSD-3-Clause, Apache-2.0", of("Libraries for the Steam library").license)
+        assertEquals("Apache-2.0", of("ZeroFG 1.3.0").license)
         assertTrue(all.filter { it.text.isNotEmpty() }.all { it.license.isNotEmpty() })
         // Nothing of the file is lost: a title without a text stands in the list, any other in the first paragraph.
         val shown = all.joinToString(" ") { n -> n.text.ifEmpty { listOf(n.title) }.joinToString(" ") }

@@ -114,6 +114,13 @@ Vendored locations:
 These files stay LGPL-2.1 and are not relicensed. Full source is in this
 repository so recipients can modify the code and rebuild the launcher APK.
 
+## 7a. ZeroFG — VENDORED (Apache-2.0)
+
+Frame generation in PanPlay. `apps/panvk-launcher/third_party/zerofg/`: a part of version 1.3.0, commit
+`1e4b887c535d68d94051a9603026d04f60994e0b`, of https://github.com/ZeroFGLabs/ZeroFG, unmodified.
+Copyright 2026 hy300leosquizz and the ZeroFG contributors. Upstream offers `Apache-2.0 OR GPL-2.0-or-later`; this repository
+uses it under Apache-2.0. The license text is in that directory, which also lists the copied files.
+
 ## 8. FristOneRR-Panvk-Source (Mesa-derived, MIT)
 
 `https://github.com/FristOneRR-Admin/FristOneRR-Panvk-Source` at commit `efd07ba`:
