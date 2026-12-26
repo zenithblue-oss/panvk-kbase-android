@@ -121,7 +121,7 @@ object BindlessTest {
     fun delete(context: Context) {
         val ctx = context.applicationContext
         task.start(Lang.s(R.string.common_deleting)) {
-            try { ContentManager.deleteTree(dir(ctx)) } catch (_: IOException) { throw UserMessage(R.string.bindless_not_deleted) }
+            try { ContentManager.deleteTree(dir(ctx)) } catch (_: IOException) { throw UserMessage(R.string.common_not_deleted) }
         }
     }
 }
