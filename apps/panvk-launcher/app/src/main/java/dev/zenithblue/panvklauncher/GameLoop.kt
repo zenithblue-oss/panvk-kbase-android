@@ -553,7 +553,7 @@ object GameLoop {
             val p = ps.getJSONObject(i)
             val dr = p.optJSONObject("driverFps"); val dx = p.optJSONObject("dxvkFps"); val c = p.optJSONObject("compositor")
             appendLine(String.format(Locale.US, "%-3s %-8s %-9s %-5s %8s %7s %7s %7s %8s %8s %6s %6s %6s %8s  %s",
-                "%02d".format(p.optInt("index")), p.optString("task"), p.optString("envSet"), p.optString("status"),
+                String.format(Locale.US, "%02d", p.optInt("index")), p.optString("task"), p.optString("envSet"), p.optString("status"),
                 f1(dr?.opt("fps")), f1(dr?.opt("minIntervalFps")), f1(dr?.opt("maxIntervalFps")), f1(dr?.opt("maxFrameMs")),
                 f1(dx?.opt("avgFps")), f1(dx?.opt("low1Fps")), f1(dx?.opt("p50Ms")), f1(dx?.opt("p95Ms")), f1(dx?.opt("p99Ms")),
                 f1(c?.opt("drawnFps")), p.optString("reason").ifEmpty { p.optJSONObject("test")?.optString("line") ?: "" }))
