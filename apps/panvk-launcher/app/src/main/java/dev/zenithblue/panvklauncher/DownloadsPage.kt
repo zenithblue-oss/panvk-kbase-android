@@ -140,7 +140,7 @@ private fun DownloadCard(queue: DownloadQueue, d: Download, next: Boolean, wineB
     val p = if (d.state == LoadState.RUNNING) queue.progress else null // only this card draws again every second
     val brand = StoreBrand.of(d.store)
     val ctx = LocalContext.current
-    val signIn = brand?.api?.takeIf { d.state == LoadState.PAUSED && d.reason.startsWith(it.signInAgain) }?.signInPage
+    val signIn = brand?.api?.takeIf { d.state == LoadState.PAUSED && d.why == LoadPaused.SIGN_IN }?.signInPage
     val signedIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == Activity.RESULT_OK) queue.resume(d.key) }
     val big = d.state == LoadState.RUNNING
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow), shape = MaterialTheme.shapes.medium) { Box {

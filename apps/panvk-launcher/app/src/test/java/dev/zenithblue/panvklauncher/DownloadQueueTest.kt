@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -401,14 +402,14 @@ class DownloadQueueTest {
         for (on in listOf(true, false)) assertTrue(StoreInstall.blocked(null, on)!!.startsWith("No internet connection"))
         // Wi-Fi without internet: tried, and only then a pause. An answer of the store is no fault of the network.
         val lost = PartFailed(java.net.SocketTimeoutException())
-        assertEquals(StoreInstall.NO_INTERNET, (StoreInstall.ended(lost, store, internet = false) as LoadPaused).also { assertTrue(it.auto) }.text)
+        assertEquals(StoreInstall.NO_INTERNET, (StoreInstall.ended(lost, store, internet = false) as LoadPaused).also { assertTrue(it.auto); assertEquals("nointernet", it.why) }.text)
         assertFalse(StoreInstall.ended(lost, store, internet = true) is LoadPaused)
         assertFalse(StoreInstall.ended(PartFailed(HttpFail(404, "part")), store, internet = false) is LoadPaused)
     }
 
     @Test fun goesOnByItselfWhenTheNetworkIsRight() {
         val q = queue()
-        fun back(internet: Boolean) = on { q.resumeAuto { StoreInstall.goesOn(it.reason, internet) } }
+        fun back(internet: Boolean) = on { q.resumeAuto { StoreInstall.goesOn(it.why, internet) } }
         network = LoadPaused(StoreInstall.blocked(listOf(TRANSPORT_CELLULAR), wifiOnly = true)!!, auto = true)
         q.load(game("10", file("x", 1)))
         q.wait("10", LoadState.PAUSED)
@@ -417,7 +418,7 @@ class DownloadQueueTest {
         network = null
         back(internet = false) // a new Wi-Fi, before Android has checked it
         q.wait("10", LoadState.DONE)
-        network = LoadPaused(StoreInstall.NO_INTERNET, auto = true)
+        network = LoadPaused(StoreInstall.NO_INTERNET, auto = true, LoadPaused.NO_INTERNET)
         q.load(game("11", file("y", 2)))
         q.wait("11", LoadState.PAUSED)
         network = null
@@ -453,6 +454,8 @@ class DownloadQueueTest {
         q.load(game("10", f))
         q.wait("10", LoadState.PAUSED)
         assertEquals("Sign in to GOG again. The loaded files are kept.", on { q.find("gog/10")!!.reason })
+        assertEquals("for the button", "signin", on { q.find("gog/10")!!.why })
+        until("saved") { "signin" in saved.readText() }
         signedOut = false
         freely()
         on { q.resume("gog/10") }
@@ -485,8 +488,34 @@ class DownloadQueueTest {
     }
 
     @Test fun entryKeepsEverything() {
-        val d = Download("epic", StoreTitle("a", "A \"b\"", "s/c", "note", offline = false, ownership = true, image = "https://x"), LoadState.PAUSED, "why", true, true, "info", 5, 9)
+        val d = Download("epic", StoreTitle("a", "A \"b\"", "s/c", "note", offline = false, ownership = true, image = "https://x"), LoadState.PAUSED, "why", true, true, "info", 5, 9, "signin")
         assertEquals(d.toJson().toString(), Download.fromJson(d.toJson())!!.toJson().toString())
+    }
+
+    /** As PanPlay 1.4.0 wrote it, without "why". */
+    @Test fun fileOfTheReleasedVersion() {
+        fun entry(id: String, reason: String, auto: Boolean) = """{"store":"gog","id":"$id","title":"Game $id","item":"","note":"","offline":true,"ownership":false,"image":"",
+            "state":"PAUSED","reason":"$reason","auto":$auto,"check":false,"info":"","done":5,"total":9}"""
+        game("3", file("x", 1))
+        saved.writeText("""{"boot":1,"all":[
+            ${entry("1", "Sign in to GOG again. The loaded files are kept.", false)},
+            ${entry("2", "The device ran out of free space. The loaded files are kept. Free some space, then tap Continue.", false)},
+            ${entry("3", "This network has no internet access. The download goes on when it has, or tap Continue to try again.", true)}]}""")
+        val q = queue()
+        q.wait("3", LoadState.DONE) // by itself
+        val all = on { q.all }
+        assertEquals(listOf("signin", "", ""), all.map { it.why })
+        assertEquals(listOf(LoadState.PAUSED, LoadState.PAUSED), all.take(2).map { it.state })
+        assertEquals("shown as it is", "Sign in to GOG again. The loaded files are kept.", all[0].reason)
+        on { q.resume("gog/2") }
+        until("read again") { "\"why\"" in saved.readText() }
+    }
+
+    /** A sentence in another language still has its button after the next start. */
+    @Test fun whyIsKeptWithoutTheEnglishSentence() {
+        val d = Download("gog", StoreTitle("1", "X"), LoadState.PAUSED, "Снова войдите в GOG.", why = LoadPaused.SIGN_IN)
+        assertEquals("signin", Download.fromJson(JSONObject(d.toJson().toString()))!!.why)
+        assertEquals("the new field counts", "", Download.fromJson(d.copy(reason = "Sign in to GOG again.", why = "").toJson())!!.why)
     }
 
     @Test fun demoStoresNothing() {

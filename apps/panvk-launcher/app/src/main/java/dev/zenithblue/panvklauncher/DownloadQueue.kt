@@ -23,20 +23,22 @@ import java.io.IOException
 enum class LoadState { RUNNING, WAITING, PAUSED, FAILED, DONE }
 
 /**
- * One game in the [DownloadQueue]. [reason]: why it is paused or failed. [auto]: paused by the network, goes on by itself when that
+ * One game in the [DownloadQueue]. [reason]: why it is paused or failed, a sentence for the user; [why]: the same for the code, one
+ * of the constants of [LoadPaused] or "". [auto]: paused by the network, goes on by itself when that
  * is back. [check]: compare every file with the list before going on, because the ones on the device may be wrong or of another
  * version. [info]: something that the user should know, whatever the state. [done] and [total]: unpacked bytes, 0 if not known.
  */
 data class Download(
     val store: String, val game: StoreTitle, val state: LoadState = LoadState.WAITING, val reason: String = "", val auto: Boolean = false,
-    val check: Boolean = false, val info: String = "", val done: Long = 0, val total: Long = 0
+    val check: Boolean = false, val info: String = "", val done: Long = 0, val total: Long = 0,
+    val why: String = ""
 ) {
     val key get() = "$store/${game.id}"
     val active get() = state == LoadState.RUNNING || state == LoadState.WAITING
 
     fun toJson(): JSONObject = JSONObject().put("store", store).put("id", game.id).put("title", game.title).put("item", game.item).put("note", game.note)
         .put("offline", game.offline).put("ownership", game.ownership).put("image", game.image).put("state", state.name).put("reason", reason)
-        .put("auto", auto).put("check", check).put("info", info).put("done", done).put("total", total)
+        .put("auto", auto).put("check", check).put("info", info).put("done", done).put("total", total).put("why", why)
 
     companion object {
         /** Null for an entry that this version of the app cannot read. */
@@ -46,9 +48,12 @@ data class Download(
                 StoreTitle(j.getString("id"), j.getString("title"), j.optString("item"), j.optString("note"), offline = j.optBoolean("offline", true),
                     ownership = j.optBoolean("ownership"), image = j.optString("image")),
                 LoadState.valueOf(j.getString("state")), j.optString("reason"), j.optBoolean("auto"), j.optBoolean("check"), j.optString("info"),
-                j.optLong("done"), j.optLong("total")
+                j.optLong("done"), j.optLong("total"), if (j.has("why")) j.optString("why") else oldWhy(j.optString("reason"))
             )
         } catch (_: JSONException) { null } catch (_: IllegalArgumentException) { null }
+
+        /** Up to PanPlay 1.4.0 there was only the English sentence. That of [LoadPaused.NO_INTERNET] is not needed: [DownloadQueue.restore] tries those again. */
+        private fun oldWhy(reason: String) = if (Regex("Sign in to .+ again\\..*").matches(reason)) LoadPaused.SIGN_IN else ""
     }
 }
 
@@ -63,8 +68,14 @@ data class LoadProgress(val key: String, val step: String, val done: Long, val t
     }
 }
 
-/** Ends a download without a failure: the user can continue it, or it does so itself ([Download.auto]). */
-class LoadPaused(text: String, val auto: Boolean) : UserMessage(text)
+/** Ends a download without a failure: the user can continue it, or it does so itself ([Download.auto]). [why]: see [Download.why]. */
+class LoadPaused(text: String, val auto: Boolean, val why: String = "") : UserMessage(text) {
+    /** Stored in the file of the queue: never change the values. */
+    companion object {
+        const val SIGN_IN = "signin"
+        const val NO_INTERNET = "nointernet"
+    }
+}
 
 /** Bytes per second over the last ten seconds. */
 internal class Speed {
@@ -113,7 +124,7 @@ class DownloadQueue(
         val off = j.optInt("boot") != boot
         all = saved.map { d ->
             if (d.state == LoadState.RUNNING) d.copy(state = LoadState.WAITING, check = d.check || off)
-            else if (d.auto) d.copy(state = LoadState.WAITING, auto = false, reason = "") else d
+            else if (d.auto) d.copy(state = LoadState.WAITING, auto = false, reason = "", why = "") else d
         } + more.filter { m -> saved.none { it.key == m.key } }
         pump()
     }
@@ -140,7 +151,7 @@ class DownloadQueue(
         pump(); store()
     }
 
-    private fun Download.again() = copy(state = LoadState.WAITING, reason = "", auto = false)
+    private fun Download.again() = copy(state = LoadState.WAITING, reason = "", why = "", auto = false)
     private fun Download.canGoOn() = (state == LoadState.PAUSED || state == LoadState.FAILED) && key !in stopping
 
     fun resume(key: String) { change(key) { if (canGoOn()) again() else this }; pump(); store() }
@@ -154,7 +165,7 @@ class DownloadQueue(
     fun pauseAll() = pause { true }
     private fun pause(which: (Download) -> Boolean) {
         val runs = running?.takeIf(which)
-        edit { l -> l.map { if (which(it) && (it.active || it.auto)) it.at(now).copy(state = LoadState.PAUSED, reason = "", auto = false) else it } }
+        edit { l -> l.map { if (which(it) && (it.active || it.auto)) it.at(now).copy(state = LoadState.PAUSED, reason = "", why = "", auto = false) else it } }
         if (runs != null) { progress = null; job?.cancel() }
         store()
     }
@@ -174,7 +185,7 @@ class DownloadQueue(
             if (jobKey == key) job?.join()
             withContext(Dispatchers.IO) { find(key)?.let(delete) }
             edit { l -> l.filter { it.key != key } }
-        } catch (e: IOException) { change(key) { copy(reason = "The loaded files could not be deleted. Try again. (${e.message})") } }
+        } catch (e: IOException) { change(key) { copy(reason = "The loaded files could not be deleted. Try again. (${e.message})", why = "") } }
         finally { stopping.remove(key) }
         revision++
         pump(); store()
@@ -209,7 +220,7 @@ class DownloadQueue(
                 end = { copy(state = LoadState.DONE, done = total, reason = "", check = false) }
             } catch (_: CancellationException) {
                 if (isActive) end = { copy(state = LoadState.FAILED, reason = "The download was interrupted.") } // by itself, not by a pause
-            } catch (e: LoadPaused) { end = { copy(state = LoadState.PAUSED, reason = e.text, auto = e.auto) } }
+            } catch (e: LoadPaused) { end = { copy(state = LoadState.PAUSED, reason = e.text, why = e.why, auto = e.auto) } }
             catch (t: Throwable) { end = { copy(state = LoadState.FAILED, reason = (t as? UserMessage)?.text ?: t.toString()) } }
             // Paused in the meantime: stays so, except when it was finished before that.
             change(d.key) { at(now).let { a -> a.end().takeIf { state == LoadState.RUNNING || it.state == LoadState.DONE } ?: this } }

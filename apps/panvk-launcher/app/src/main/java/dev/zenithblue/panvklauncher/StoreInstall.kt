@@ -119,7 +119,7 @@ object StoreInstall {
         queue = q
         // Started before there was a queue, or the queue was lost. Nobody knows what is in the files, so they are compared.
         q.restore(StoreApi.ALL.flatMap { s -> list(app, s.id) }.filter { !it.installed }.map { Download(it.store, title(it), LoadState.PAUSED, check = true) })
-        fun goOn() { scope.launch { if (noNetwork(app) == null) internet(app).let { ok -> q.resumeAuto { goesOn(it.reason, ok) } } } }
+        fun goOn() { scope.launch { if (noNetwork(app) == null) internet(app).let { ok -> q.resumeAuto { goesOn(it.why, ok) } } } }
         app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, now: NetworkCapabilities) = goOn()
             override fun onBlockedStatusChanged(network: Network, blocked: Boolean) = goOn() // Android blocks apps in the background
@@ -260,7 +260,8 @@ object StoreInstall {
 
     /** What the user can put right is a pause and no failure. */
     internal fun ended(t: Throwable, store: StoreApi, internet: Boolean = true): UserMessage = t as? LoadPaused
-        ?: errorText(t, store).let { if (fullStorage(t) || needsSignIn(t, store)) LoadPaused(it, auto = false) else if (!internet && noAnswer(t)) LoadPaused(NO_INTERNET, auto = true) else UserMessage(it) }
+        ?: errorText(t, store).let { if (needsSignIn(t, store)) LoadPaused(it, auto = false, LoadPaused.SIGN_IN) else if (fullStorage(t)) LoadPaused(it, auto = false)
+            else if (!internet && noAnswer(t)) LoadPaused(NO_INTERNET, auto = true, LoadPaused.NO_INTERNET) else UserMessage(it) }
 
     private fun network(ctx: Context) = ctx.getSystemService(ConnectivityManager::class.java).run { getNetworkCapabilities(activeNetwork) }
 
@@ -293,7 +294,7 @@ object StoreInstall {
     }
 
     /** For a download that waits for the network, when [blocked] is null. Without [internet] it would stop again for the same reason. */
-    internal fun goesOn(reason: String, internet: Boolean) = internet || reason != NO_INTERNET
+    internal fun goesOn(why: String, internet: Boolean) = internet || why != LoadPaused.NO_INTERNET
 
     /** One run of the queue. [gate] throws [LoadPaused] when nothing may be loaded now; [free]: bytes of free storage. */
     internal suspend fun load(ctx: Context, store: StoreApi, d: Download, q: DownloadQueue, gate: () -> Unit, free: () -> Long) {
