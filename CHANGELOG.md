@@ -6,6 +6,7 @@
 - **Fallout 4 on Mali-G615 and G715:** small compressed textures take as much memory as on a PC. The page of the game has a choice for it.
 - **Data files outside the swap:** a switch on the page Graphics of every game, on by default only for Fallout 4, where up to 800 MB do not fill the swap. It helps only games that keep large parts of their files in memory, and is not tested with other games. The performance report shows how much it was.
 - **Memory:** the cover pictures of store games, up to 64 MB, leave the memory when a game starts.
+- **Uninstalling a store game:** the three buttons of the question are one below the other, so their texts no longer run out of the window.
 
 ## PanPlay 1.4.0 and PanProbe 1.4.0
 

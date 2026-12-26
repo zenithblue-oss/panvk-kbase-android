@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -19,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -151,26 +154,26 @@ fun UninstallDialog(g: StoreGame, onShortcutOnly: (() -> Unit)?, onClose: () -> 
         onDismissRequest = { if (!working) onClose() },
         title = { Text("Uninstall ${g.title}?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("This deletes the game and frees ${used?.let { mib(it) } ?: "…"}. Saved games inside the game folder are deleted too. " +
                     "Shortcuts that you made yourself stay.")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
+        // One below the other: three do not fit side by side on a phone, and other languages need more room.
         confirmButton = {
-            TextButton(enabled = !working, onClick = {
-                working = true
-                scope.launch {
-                    error = withContext(Dispatchers.IO) { StoreInstall.uninstall(ctx, g) }
-                    working = false
-                    if (error == null) onClose()
-                }
-            }) { Text("Uninstall") }
-        },
-        dismissButton = {
-            Row {
-                if (onShortcutOnly != null) TextButton(onClick = onShortcutOnly, enabled = !working) { Text("Remove from Games only") }
-                TextButton(onClick = onClose, enabled = !working) { Text("Cancel") }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val size = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                Button(enabled = !working, modifier = size, colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError), onClick = {
+                    working = true
+                    scope.launch {
+                        error = withContext(Dispatchers.IO) { StoreInstall.uninstall(ctx, g) }
+                        working = false
+                        if (error == null) onClose()
+                    }
+                }) { Text(if (working) "Uninstalling…" else "Uninstall", textAlign = TextAlign.Center) }
+                if (onShortcutOnly != null) OutlinedButton(onClick = onShortcutOnly, enabled = !working, modifier = size) { Text("Remove from Games only", textAlign = TextAlign.Center) }
+                TextButton(onClick = onClose, enabled = !working, modifier = size) { Text("Cancel") }
             }
         }
     )
