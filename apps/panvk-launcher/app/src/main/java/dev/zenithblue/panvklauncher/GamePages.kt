@@ -83,6 +83,7 @@ import org.json.JSONObject
 import java.io.File
 
 private val ARCHES = listOf("auto", "i386", "x86_64", "arm64ec")
+internal fun archText(arch: String) = if (arch == "auto") Lang.s(R.string.game_arch_auto) else arch
 
 /** What opens from the launch page of a game. */
 enum class GamePage(@param:StringRes val title: Int, val icon: ImageVector) {
@@ -286,7 +287,7 @@ fun GamePages(
                                 Lang.s(if (box) R.string.game_box64_mode else R.string.game_fex_mode), (if (box) Box64Presets.modes else FexPresets.modes).map { it to Box64Presets.label(it) }, mode, { v -> edit { it.copy(fex = v) } }
                             )
                             Note(if (box) Box64Presets.hint(mode) else FexPresets.hint(mode))
-                            if (!builtin) DropdownField(Lang.s(R.string.game_arch), ARCHES.map { it to it }, g.arch, { v -> edit { ShortcutStore.ensureMeta(ctx, it.copy(arch = v)) } })
+                            if (!builtin) DropdownField(Lang.s(R.string.game_arch), ARCHES.map { it to archText(it) }, g.arch, { v -> edit { ShortcutStore.ensureMeta(ctx, it.copy(arch = v)) } })
                         }
                     }
                     if (!builtin) item { SettingsCard { StartFields(g) { change -> edit(change) } } }

@@ -411,6 +411,19 @@ private fun MhSwitch(title: String, subtitle: String?, checked: Boolean, enabled
     }
 }
 
+/** Values of MangoHud that are words. The others are numbers and names of Vulkan. */
+private val CHOICES = mapOf(
+    "top-left" to R.string.mangohud_at_top_left,
+    "top-center" to R.string.mangohud_at_top_center,
+    "top-right" to R.string.mangohud_at_top_right,
+    "middle-left" to R.string.mangohud_at_middle_left,
+    "middle-right" to R.string.mangohud_at_middle_right,
+    "bottom-left" to R.string.mangohud_at_bottom_left,
+    "bottom-center" to R.string.mangohud_at_bottom_center,
+    "bottom-right" to R.string.mangohud_at_bottom_right,
+    "late" to R.string.mangohud_limit_late, "early" to R.string.mangohud_limit_early
+)
+
 @Composable
 private fun MhOption(o: MangoHudSettings.Opt, value: String, editable: Boolean, onValue: (String) -> Unit) {
     val na = MangoHudSettings.NOT_AVAILABLE[o.key]
@@ -419,7 +432,7 @@ private fun MhOption(o: MangoHudSettings.Opt, value: String, editable: Boolean, 
     val note = Lang.line(listOfNotNull(o.key + (if (o.kind == 'k') " (RRGGBB)" else ""), na?.let { Lang.s(it) }), " · ")
     when (o.kind) {
         'b' -> MhSwitch(label, note, value == "1" && na == null, enabled) { onValue(if (it) "1" else "0") }
-        'c' -> DropdownField(label, o.choices.map { it to it.ifEmpty { Lang.s(R.string.common_default) } }, value, onValue, enabled = enabled)
+        'c' -> DropdownField(label, o.choices.map { it to (CHOICES[it]?.let { id -> Lang.s(id) } ?: it.ifEmpty { Lang.s(R.string.common_default) }) }, value, onValue, enabled = enabled)
         else -> OutlinedTextField(
             value, onValue, enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth(),
             label = { Text(label) },

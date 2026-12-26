@@ -527,7 +527,7 @@ private fun GameCard(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) = GameTile(
-    title = g.name, lines = listOf(if (gamesAsList()) StoreBrand.of(g.store)?.title ?: Lang.s(R.string.games_own) else Lang.line(listOf(g.arch, g.resolution.ifEmpty { defaultResolution })), played(g)),
+    title = g.name, lines = listOf(if (gamesAsList()) StoreBrand.of(g.store)?.title ?: Lang.s(R.string.games_own) else Lang.line(listOf(archText(g.arch), g.resolution.ifEmpty { defaultResolution })), played(g)),
     onOpen = onOptions, openLabel = Lang.s(R.string.games_open_page_spoken, g.name), brand = StoreBrand.of(g.store),
     cover = { if (g.store.isEmpty()) IconCover(g) else Cover(g.name, g.store, g.storeId, blank = { IconCover(g) }) }
 ) {
@@ -574,7 +574,7 @@ private fun TestCard(g: Shortcut, busy: Boolean, defaultResolution: String, onPl
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(g.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    Lang.line(listOf(g.arch, res)),
+                    Lang.line(listOf(archText(g.arch), res)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
