@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -110,9 +111,6 @@ internal val PLACES = listOf(
     OverlaySpot.BOTTOM_LEFT to Icons.Rounded.SouthWest, OverlaySpot.BOTTOM to Icons.Rounded.South, OverlaySpot.BOTTOM_RIGHT to Icons.Rounded.SouthEast
 )
 
-/** The limits to offer on a screen with [rate] Hz. */
-internal fun fpsSteps(rate: Int) = FPS_STEPS.filter { it <= maxOf(rate, 60) }
-
 /** "1:02:03" or "2:03". */
 internal fun runningTime(ms: Long): String = (ms.coerceAtLeast(0) / 1000).let { s ->
     if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
@@ -158,10 +156,10 @@ fun GameMenu(
 
     val stored = game != null && !BuiltinTests.isBuiltin(game)
     var fps by remember { mutableIntStateOf(FramePacer.limit) }
-    fun setFps(n: Int, save: Boolean) {
+    fun setFps(n: Int) {
         fps = n
         FramePacer.limit = n
-        if (save && stored) ShortcutStore.find(ctx, id!!)?.let { ShortcutStore.save(ctx, it.copy(fpsLimit = n)) }
+        if (stored) ShortcutStore.find(ctx, id!!)?.let { ShortcutStore.save(ctx, it.copy(fpsLimit = n)) }
     }
     val perf by produceState(measured()) { while (true) { delay(500); value = measured() } }
     var page by remember { mutableStateOf(MenuPage.QUICK) }
@@ -228,8 +226,8 @@ fun GameMenu(
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
-                    HeadButton(Icons.Rounded.PlayArrow, "Resume", cs.primaryContainer, cs.onPrimaryContainer, Modifier.focusRequester(first), onDismiss)
-                    HeadButton(Icons.Rounded.Stop, "Stop game", cs.surfaceContainerHighest, cs.error) { onAskStop(true) }
+                    HeadButton(Icons.Rounded.PlayArrow, "Resume", cs.primaryContainer, cs.onPrimaryContainer, Modifier.focusRequester(first), onClick = onDismiss)
+                    HeadButton(Icons.Rounded.Stop, "Stop game", cs.surfaceContainerHighest, cs.error, text = if (width < 420.dp) null else "Stop") { onAskStop(true) }
                 }
                 HorizontalDivider(color = cs.outlineVariant)
                 Row(Modifier.weight(1f, fill = false).drawBehind { drawLine(cs.outlineVariant, Offset(TABS.toPx(), 0f), Offset(TABS.toPx(), size.height), 1.dp.toPx()) }) {
@@ -344,7 +342,7 @@ private fun ControlsPage(
             size = it; OverlayPrefs.setSize(ctx, it)
             if (TouchLayouts.padRef(ctx) != pad) reload() else onControlsChanged() // the automatic pad depends on the size
         }
-        ChoiceRow(Icons.Rounded.TouchApp, "Haptics", listOf("off", "light", "strong"), haptics, { it.replaceFirstChar(Char::uppercase) }) {
+        ChoiceRow(Icons.Rounded.Fingerprint, "Haptics", listOf("off", "light", "strong"), haptics, { it.replaceFirstChar(Char::uppercase) }) {
             haptics = it; OverlayPrefs.setHaptics(ctx, it); onControlsChanged()
         }
         MenuSwitch(Icons.Rounded.Vibration, "Game vibration", rumble) { rumble = it; OverlayPrefs.setGameRumble(ctx, it) }
@@ -352,7 +350,7 @@ private fun ControlsPage(
     MenuCard {
         repeat(PLAYERS) { s ->
             val slot = ControllerSlots.slot(s)
-            InfoLine("Player ${s + 1}", slot.owner?.let { if (slot.connected) it.name else "${it.name}, not connected" } ?: "–")
+            slot.owner?.let { InfoLine("Player ${s + 1}", if (slot.connected) it.name else "${it.name}, not connected") }
         }
         if (id == null) return@MenuCard
         val ref = remember(rev) { ControllerLibrary.assignment(ctx, id) }
@@ -433,27 +431,13 @@ private fun screenRate(): Int {
     return remember(display) { display?.supportedModes?.maxOfOrNull { it.refreshRate }?.roundToInt() ?: 60 }
 }
 
-/** Stands for a limit that is not one of the steps. */
-private const val OTHER = -1
-
-/** [onFps]: the value, and whether to store it: not while the slider still moves. */
 @Composable
-private fun FpsLimit(fps: Int, onFps: (Int, Boolean) -> Unit) {
-    val rate = screenRate()
-    val steps = fpsSteps(rate)
-    val custom = fps > 0 && fps !in steps
-    var slider by remember { mutableStateOf(false) }
-    ChoiceRow(
-        Icons.Rounded.Speed, "FPS limit", listOf(0) + steps + OTHER, if (custom) OTHER else fps,
-        { if (it == 0) "Off" else if (it != OTHER) "$it" else if (custom) "$fps" else "…" }, fill = true,
-        desc = { if (it == 0) "Off" else if (it != OTHER) "$it FPS" else if (custom) "$fps FPS, other value" else "Other value" }
-    ) { if (it == OTHER) slider = !slider else onFps(it, true) }
-    if (slider) {
-        val max = maxOf(rate, 60).toFloat()
-        SliderRow(
-            Icons.Rounded.Tune, "Any value", if (fps == 0) "Off" else "$fps", if (fps == 0) max else fps.toFloat().coerceIn(10f, max), 10f..max,
-            { onFps(FramePacer.limit, true) } // not [fps]: after a tap it is still the old one here
-        ) { onFps(it.roundToInt(), false) }
+private fun FpsLimit(fps: Int, onFps: (Int) -> Unit) = Box(Modifier.padding(horizontal = 8.dp)) {
+    FpsSlider(fps, onFps, Modifier.focusOutline()) {
+        Row(Modifier.heightIn(min = 36.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            RowName(Icons.Rounded.Speed, "FPS limit")
+            Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End)
+        }
     }
 }
 
@@ -535,7 +519,7 @@ private fun PickRow(
             Text(current, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, Modifier.size(20.dp))
         }
-        DropdownMenu(open, { open = false }) {
+        DropdownMenu(open, { open = false }, shape = SHAPE, containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
             options.forEach { (ref, text) ->
                 DropdownMenuItem(
                     { Text(text) }, { open = false; onPick(ref) }, Modifier.heightIn(min = 48.dp).semantics { this.selected = ref == selected },
@@ -550,7 +534,7 @@ private fun PickRow(
 /** One of a few values. [fill]: many of them, below the name; fewer go there only if they do not fit beside it. [icon] of a value: in place of its text. */
 @Composable
 private fun <T> ChoiceRow(
-    rowIcon: ImageVector, name: String, options: List<T>, selected: T, label: (T) -> String, fill: Boolean = false, desc: (T) -> String = label,
+    rowIcon: ImageVector, name: String, options: List<T>, selected: T, label: (T) -> String, fill: Boolean = false,
     icon: ((T) -> ImageVector)? = null, onPick: (T) -> Unit
 ) = FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
     val cs = MaterialTheme.colorScheme
@@ -562,7 +546,7 @@ private fun <T> ChoiceRow(
                 val on = v == selected
                 Box(
                     (if (fill) Modifier.weight(1f) else Modifier).focusOutline().clip(SHAPE).selectable(on, role = Role.RadioButton) { onPick(v) }
-                        .semantics { contentDescription = "$name: ${desc(v)}" }.defaultMinSize(if (fill) 0.dp else 48.dp, 48.dp)
+                        .semantics { contentDescription = "$name: ${label(v)}" }.defaultMinSize(if (fill) 0.dp else 48.dp, 48.dp)
                         .look(if (on) cs.primaryContainer else Color.Transparent).padding(horizontal = if (fill) 0.dp else 10.dp),
                     Alignment.Center
                 ) {
@@ -578,16 +562,16 @@ private fun <T> ChoiceRow(
 /** A small number that a finger drags. */
 @Composable
 private fun SliderRow(
-    icon: ImageVector, name: String, text: String, value: Float, range: ClosedFloatingPointRange<Float>, onDone: (() -> Unit)? = null, onChange: (Float) -> Unit
+    icon: ImageVector, name: String, text: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit
 ) = MenuRow(icon, name, nameWidth = 76.dp) {
-    Slider(value, onChange, Modifier.weight(1f).focusOutline().semantics { contentDescription = "$name $text" }, valueRange = range, onValueChangeFinished = onDone)
+    LowSlider(value, onChange, range, Modifier.weight(1f).focusOutline().semantics { contentDescription = "$name $text" })
     Text(text, Modifier.widthIn(min = 40.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End, maxLines = 1)
 }
 
 /** Something to read only, lower than a [MenuRow]. */
 @Composable
 private fun InfoLine(name: String, value: String) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = 8.dp).semantics(mergeDescendants = true) {},
+    Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = 8.dp, vertical = 4.dp).semantics(mergeDescendants = true) {},
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically
 ) {
     Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -603,9 +587,12 @@ private fun Modifier.focusOutline(): Modifier {
 }
 
 @Composable
-private fun HeadButton(icon: ImageVector, desc: String, color: Color, content: Color, modifier: Modifier = Modifier, onClick: () -> Unit) =
+private fun HeadButton(icon: ImageVector, desc: String, color: Color, content: Color, modifier: Modifier = Modifier, text: String? = null, onClick: () -> Unit) =
     Surface(onClick, modifier.focusOutline().semantics { contentDescription = desc }, shape = SHAPE, color = color, contentColor = content) {
-        Box(Modifier.size(48.dp), Alignment.Center) { Icon(icon, contentDescription = null) }
+        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null)
+            if (text != null) Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
     }
 
 @Composable

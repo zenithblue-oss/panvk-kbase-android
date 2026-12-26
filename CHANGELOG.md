@@ -41,7 +41,8 @@
   The top bar is frosted glass: the page scrolls below it.
   The settings have tabs for drivers, components, controller, graphics, Wine, logs and general, a search over all of them, and new tabs
   About and License.
-- **FPS limit:** it can be changed while the game runs, and it also works for OpenGL games.
+- **FPS limit:** it can be changed while the game runs, and it also works for OpenGL games. It is one slider up to 120 FPS,
+  with marks at 30 and 60, in the menu and on the page of the game.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,
   your setting stays. Switch them on in Settings > Graphics, or for one game on its page under Graphics. Performance reports work without them.
 - **GPU shown to games:** Direct3D and OpenGL games are now told that the graphics card is an NVIDIA GeForce GT 1030 with 2 GB, so that they
