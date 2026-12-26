@@ -530,7 +530,7 @@ fun LauncherApp(
                     isWineRunning = ContainerManager.isRunning()
                     isContainerSetup = ContainerManager.isSetup(context)
                 }
-                UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show() } }
+                UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, Lang.s(R.string.gpu_bifrost), android.widget.Toast.LENGTH_LONG).show() } }
                 // Game returned (exit, crash or driver failure): what the exit page does now.
                 val app = context.applicationContext
                 val collect = { SessionLogs.collect(app, sc, exePath, startMs, launcherLog.toString(), launched, endMs) }
@@ -778,8 +778,8 @@ fun LauncherApp(
                     "FAIL exception: ${t}"
                 }
                 val bifrost = if (result.startsWith("FAIL")) withContext(Dispatchers.IO) { UploadLogs.bifrostFromLogcat() } else null
-                probeResult = if (bifrost != null) "$bifrost\n\n$result" else result
-                addLog("Probe (${driver.name}):\n$probeResult")
+                probeResult = if (bifrost != null) "${Lang.s(R.string.gpu_bifrost)}\n\n$result" else result
+                addLog("Probe (${driver.name}):\n${if (bifrost != null) "$bifrost\n\n$result" else result}")
                 Log.i("PanVKLauncher", result)
             } finally {
                 isProbing = false
