@@ -2,6 +2,7 @@
 package dev.zenithblue.panvklauncher
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +66,15 @@ class DownloadTask {
 }
 
 /** A failure that already has a text for the user. */
-open class UserMessage(val text: String) : IOException(text)
+open class UserMessage private constructor(english: String, private val shown: () -> String) : IOException(english) {
+    /** In the language of the app at the time of reading. [message] stays English, for the logs. */
+    val text: String get() = shown()
+
+    constructor(@StringRes id: Int, vararg args: Any?) : this(Lang.en(id, *args), { Lang.s(id, *args) })
+
+    /** A finished sentence that has no id yet. */
+    constructor(text: String) : this(text, { text })
+}
 
 fun downloadError(t: Throwable): String = when {
     t is UserMessage -> t.text
