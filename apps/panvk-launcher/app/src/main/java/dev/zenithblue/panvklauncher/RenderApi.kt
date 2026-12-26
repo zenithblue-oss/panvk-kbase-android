@@ -34,6 +34,10 @@ object RenderApi {
 
     fun norm(s: String) = if (options.any { it.first == s }) s else AUTO
     fun label(s: String) = options.firstOrNull { it.first == s }?.second ?: s
+    /** Without the explanation of [label]. */
+    fun name(s: String) = when (s) {
+        AUTO -> "Auto"; DXVK -> "DXVK"; VKD3D -> "VKD3D"; WINED3D -> "WineD3D-Zink"; OPENGL -> "OpenGL"; VULKAN -> "Vulkan"; CNC -> "cnc-ddraw"; else -> s
+    }
 
     /** What the exe talks to (from its imports) plus an optional engine hint. [api] is one of the ids below. */
     data class Detected(val api: String?, val engine: String?) {
@@ -57,7 +61,7 @@ object RenderApi {
             else -> "unknown (loaded at run time)"
         }
         /** What AUTO does with this game and why. */
-        val auto: String get() = "Auto: " + (if (api == null) "DXVK and Vulkan" else label(suggested).substringBefore(" (")) + ", " +
+        val auto: String get() = "Auto: " + (if (api == null) "DXVK and Vulkan" else name(suggested)) + ", " +
             (engine?.let { "$it game" } ?: apiLabel?.let { "the game uses $it" } ?: "the game does not say what it uses")
     }
 

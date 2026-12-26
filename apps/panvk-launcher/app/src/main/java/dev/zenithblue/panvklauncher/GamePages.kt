@@ -98,10 +98,9 @@ enum class GamePage(val title: String, val icon: ImageVector) {
 private fun LaunchItem.text() = "$name $version"
 
 internal fun graphicsLine(g: Shortcut, detected: RenderApi.Detected?, defaultResolution: String): String {
-    fun short(api: String) = RenderApi.label(api).substringBefore(" (")
-    val api = if (g.renderApi != RenderApi.AUTO) short(g.renderApi)
+    val api = if (g.renderApi != RenderApi.AUTO) RenderApi.name(g.renderApi)
     else if (detected?.api == null) "Auto"
-    else "Auto, ${short(detected.suggested)} (${detected.engine?.let { "$it game" } ?: detected.apiLabel})"
+    else "Auto, ${RenderApi.name(detected.suggested)} (${detected.engine?.let { "$it game" } ?: detected.apiLabel})"
     return listOfNotNull(
         api, g.resolution.ifEmpty { defaultResolution }, "limit ${g.fpsLimit} FPS".takeIf { g.fpsLimit > 0 }, "own driver".takeIf { g.driver.isNotEmpty() },
         ShownGpu.line(g.gpu, g.gpuMemory)
@@ -268,7 +267,7 @@ fun GamePages(
                             if (driver != null) InfoRow("PanVK driver", driver.label, driver.buildId.ifEmpty { withoutBuildDate(driver.driverVersion) })
                             else InfoRow("PanVK driver", driverId.ifEmpty { DriverManager.getSelectedDriverId(ctx) }, "not installed", subIsError = true)
                             InfoRow(info.dxvk.label, info.dxvk.name, info.dxvk.version + if (info.dxvkEnabled) " · on" else " · off", subIsError = info.dxvk.missing)
-                            InfoRow("Detected API", detected?.text ?: "scanning…", detected?.suggested?.takeIf { it != RenderApi.AUTO }?.let { "suggests " + RenderApi.label(it).substringBefore(" (") } ?: "")
+                            InfoRow("Detected API", detected?.text ?: "scanning…", detected?.suggested?.takeIf { it != RenderApi.AUTO }?.let { "suggests " + RenderApi.name(it) } ?: "")
                             if (g.lastApi.isNotEmpty()) InfoRow("Last run used", g.lastApi)
                         }
                     }
