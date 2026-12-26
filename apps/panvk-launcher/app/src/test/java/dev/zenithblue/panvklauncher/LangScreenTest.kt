@@ -9,7 +9,11 @@ import android.graphics.Canvas
 import android.os.Build
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
 import android.text.format.DateUtils
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.winlator.xserver.Drawable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -37,9 +42,20 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.time.Duration
+
+/** The menu over a game asks the class for the present path. The class loads libwinlator.so, which is not on the PC. */
+@Implements(Drawable::class)
+class NoNativeCode {
+    companion object {
+        @JvmStatic @Implementation fun __staticInitializer__() {}
+    }
+}
 
 /** [Lang] with real Android resources, and pictures of pages. The languages come from Android's own texts, so this does not depend on our translations. */
 @RunWith(RobolectricTestRunner::class)
@@ -105,11 +121,26 @@ class LangScreenTest {
         assertEquals(Lang.s(text), "${two()}")
         assertEquals("the log stays English", "Video problem", two().english)
         Lang.set("ar")
-        assertEquals("isolated", "\u2068${Lang.s(text)}\u2069", "${two()}")
+        assertEquals("needs no marks", Lang.s(text), "${two()}")
         assertTrue("\u2068v2 (a)\u2069" in Lang.s(R.string.component_not_installed, "v2 (a)"))
         assertEquals("v2 (a) (not installed)", Lang.en(R.string.component_not_installed, "v2 (a)"))
         for (t in listOf("ar", "hi", "de")) { Lang.set(t); assertEquals(t, if (t == "de") "1,5" else "1.5", Lang.number("%.1f", 1.5).replace('\u066b', '.')) }
         assertEquals("Latin digits", "26", java.text.SimpleDateFormat("dd", Lang.dates).format(java.util.Date(1798282800000)))
+    }
+
+    /** As Android draws it, from the left to the right. */
+    private fun drawn(text: String): String {
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, TextPaint().apply { textSize = 20f }, 2000).setTextDirection(TextDirectionHeuristics.RTL).build()
+        // By the second letter: the first one can stand at the edge of a run, which has two places.
+        return Regex("[^ \u2068\u2069]{2,}").findAll(text).sortedBy { layout.getPrimaryHorizontal(it.range.first + 1) }.joinToString(" ") { it.value }
+    }
+
+    @Test fun wordsKeepTheirOrderInArabic() {
+        Lang.set("ar")
+        val (before, minutes) = listOf("\u0642\u0628\u0644", "\u062f\u0642\u0627\u0626\u0642")
+        assertEquals("$minutes 55 $before Played", drawn("Played " + Lang.line(listOf("$before 55 $minutes"))))
+        assertEquals("$minutes Touch: Auto xx $before", drawn("$before ${Lang.line(listOf("Touch: " + Lang.line(listOf("Auto xx"))))} $minutes"))
+        assertEquals("5.7 GiB $before", drawn("$before ${Lang.line(listOf("5.7 GiB"))}"))
     }
 
     @Test fun timeSinceARun() {
@@ -182,8 +213,11 @@ class LangScreenTest {
         assertNull("not after the game", shadowOf(app).nextStartedService)
     }
 
-    /** Look at them after a change of a page: build/outputs/pictures. A dialog is a window of its own and is not in the picture. */
-    @Config(qualifiers = "w400dp-h800dp-xhdpi")
+    /**
+     * Look at them after a change of a page: build/outputs/pictures. A dialog is a window of its own: only it is in the picture with [dialog].
+     * [tapAt]: opens what is there first, dp from the upper edge; in a dialog it is a tap on the column at the start.
+     */
+    @Config(qualifiers = "w400dp-h800dp-xhdpi", shadows = [NoNativeCode::class], instrumentedPackages = ["com.winlator.xserver"])
     @Test fun pictures() {
         shadowOf(manager).setNotificationsEnabled(false)
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 30) // the glass of GlassPage needs a GPU
@@ -198,6 +232,21 @@ class LangScreenTest {
             }
             picture("controls-$tag-$mode", mode) { Column { OverlaySettings(); } }
             picture("fps-$tag-$mode", mode) { Column(Modifier.padding(16.dp)) { FpsLimitField(60) {}; Text("${size(6_120_000_000)}"); Text("${duration(7520)}") } }
+            val game = Shortcut("game-1", "Moon Garden", "/data/none/moon.exe", args = "-windowed", env = mapOf("A" to "1", "B" to "2"), fpsLimit = 60, lastPlayed = System.currentTimeMillis() - 5 * 60_000)
+            ShortcutStore.save(app, game)
+            picture("games-$tag-$mode", mode) { GamesScreen(emptyList(), "1280x720", false, null, {}, {}, {}) }
+            val page: @Composable () -> Unit = { GamePages(game, emptyList(), "1280x720", false, null, null, {}, {}, {}, {}, {}, {}) }
+            picture("game-$tag-$mode", mode, content = page)
+            picture("game-graphics-$tag-$mode", mode, tapAt = 505, content = page)
+            GameSession.set(game, game.exe)
+            for (tab in 0..4) picture("menu$tab-$tag-$mode", mode, dialog = true, tapAt = 93 + 48 * tab) {
+                GameMenu(false, {}, {}, {}, {}, {}, false, {}, {}, {})
+            }
+            picture("stop-$tag-$mode", mode, dialog = true) { StopGameDialog(game.name, {}, {}, glass = true) }
+            val session = SessionFlow.begin(game.name, game)
+            SessionFlow.result(session, RunResult("Crashed", "The run broke off without an exit code.", bad = true)) { app.filesDir } // the page before it has an endless animation: the test would hang
+            picture("ended-$tag-$mode", mode) { SessionPages() }
+            SessionFlow.clear(session)
             picture("languages-$tag-$mode", mode) {
                 Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
                     NotificationNotice()
@@ -207,9 +256,15 @@ class LangScreenTest {
         }
     }
 
-    private fun picture(name: String, mode: String, content: @Composable () -> Unit) {
+    private fun picture(name: String, mode: String, dialog: Boolean = false, tapAt: Int? = null, content: @Composable () -> Unit) {
         val a = show { PanvkTheme(mode, false) { Surface(Modifier.fillMaxSize()) { content() } } }
-        val v = a.get().window.decorView
+        val v = (if (dialog) ShadowDialog.getLatestDialog().window!! else a.get().window).decorView
+        if (tapAt != null) {
+            val density = app.resources.displayMetrics.density
+            val x = if (!dialog) v.width / 2f else if (Lang.rtl) v.width - 40 * density else 40 * density
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) MotionEvent.obtain(0, 50, action, x, tapAt * density, 0).let { v.dispatchTouchEvent(it); it.recycle() }
+            idle()
+        }
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         v.draw(Canvas(b))
         assertTrue("$name is not empty", IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }.toSet().size > 10)
