@@ -108,7 +108,7 @@ object SteamClient {
                 if (!ContainerManager.isRunning()) {
                     task.progress = LOADING to null
                     installing = true
-                    val why = try { ContainerManager.install(ctx, "", "", {}) { prefix, run -> install(prefix, setup(ctx), run) } } finally { installing = false }
+                    val why = try { ContainerManager.install(ctx, "", QUIET, {}) { prefix, run -> install(prefix, setup(ctx), run) { ContainerManager.endPrograms(ctx) } } } finally { installing = false }
                     if (why == null) break
                     if (why != ContainerManager.BUSY) throw UserMessage(why)
                 }
@@ -119,13 +119,26 @@ object SteamClient {
         }
     }
 
-    /** Why it failed, or null. [run]: see [ContainerManager.install]. */
-    internal fun install(prefix: File, setup: File, run: (List<String>) -> Int): String? {
+    /** No console and no menu entries: without a screen, a part of the installer waits for its console and never ends. */
+    private const val QUIET = ";conhost.exe=d;winemenubuilder.exe=d"
+
+    /** Why it failed, or null. [run]: see [ContainerManager.install]. [end] ends what [run] waits for. */
+    internal fun install(prefix: File, setup: File, run: (List<String>) -> Int, end: () -> Unit): String? {
         if (installed(listOf(prefix)) == null) run(listOf(setup.path, "/S"))
         val exe = installed(listOf(prefix)) ?: return "Valve's installer did not finish. Try again."
+        val log = File(exe.parentFile, "logs/bootstrap_log.txt")
+        val old = log.length()
+        // Steam shows an error in a window that nobody sees, and may go on to its own interface after the update.
+        val watch = Thread({
+            try { do Thread.sleep(1000) while (!log.isFile || !updateOver(log.readText().drop(old.toInt()))); end() } catch (_: InterruptedException) {} catch (_: IOException) {}
+        }, "steam-update").apply { isDaemon = true; start() }
         run(listOf(exe.path, "-exitsteam"))
+        watch.interrupt()
         return if (complete(exe.parentFile!!)) null else "Steam could not load all of its files. Check your internet connection and try again."
     }
+
+    /** From Valve's log of the update: it has failed, or the new version has started and checked its files. */
+    internal fun updateOver(log: String) = "] Error: " in log || "Verification complete" in log.substringAfter("Update complete", "")
 
     fun cancel(ctx: Context) = if (installing) { Thread({ ContainerManager.stop(ctx.applicationContext) }, "stop-installer").start() } else task.cancel()
 

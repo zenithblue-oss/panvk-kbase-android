@@ -1828,6 +1828,9 @@ object ContainerManager {
         }
     }
 
+    /** Ends the programs of the running step of [install]. The step then returns, and the installation goes on. */
+    fun endPrograms(ctx: Context) { wineserver(ctx, "-k", 10) }
+
     /** Run "wineserver <flag>" for the container prefix; timeoutS 0 waits without limit. False: not started or timed out. */
     private fun wineserver(ctx: Context, flag: String, timeoutS: Long): Boolean {
         val wineDir = getContainerConfig(ctx)?.first
