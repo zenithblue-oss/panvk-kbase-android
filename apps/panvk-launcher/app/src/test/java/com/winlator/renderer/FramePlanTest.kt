@@ -92,6 +92,7 @@ class FramePlanTest {
         val r = Run(90, 2, 200 * ms) { 33_333_333L }.go(12)
         assertTrue("only real ones", r.after(3).all { it.second % 1.0 == 0.0 })
         assertEquals(30.0, r.fps(3), 0.5)
+        assertTrue(r.plan.total(), Regex("[1-9]\\d* generated, 0 shown, [1-9]\\d* dropped").matches(r.plan.total()))
         assertEquals("after the warm-up and two windows", 9.0, r.slowAt / 1e9, 0.5) // from 1 s on
     }
 

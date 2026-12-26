@@ -37,6 +37,7 @@ public final class FramePlan {
 
     private long windowStart, cost;
     private int real, made, late, badWindows;
+    private int allMade, allShown;
 
     /** Steps from one real frame to the next, 1: nothing between them. The display shows no more than its refresh rate. */
     static int steps(int wanted, long period, long refresh) {
@@ -93,6 +94,7 @@ public final class FramePlan {
 
     public void addGenerated(int slot, long sequence, int step, int steps) {
         made++;
+        allMade++;
         queue.add(new Picture(false, slot, sequence, dueAt(step, steps)));
     }
 
@@ -123,6 +125,7 @@ public final class FramePlan {
                 continue;
             }
             show = p;
+            if (!p.real) allShown++;
             // One picture for each refresh. Only what is more than a whole one behind is left out.
             if (p.due > now - refresh * 3 / 2) break;
         }
@@ -168,6 +171,11 @@ public final class FramePlan {
             cost = 0;
         }
         return badWindows >= 2;
+    }
+
+    /** Of the whole time. A shown one may still give way to a newer picture before the screen takes it. */
+    String total() {
+        return allMade + " generated, " + allShown + " shown, " + (allMade - allShown) + " dropped";
     }
 
     private String report;

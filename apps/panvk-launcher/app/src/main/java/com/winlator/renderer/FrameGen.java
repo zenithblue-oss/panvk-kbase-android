@@ -1,5 +1,6 @@
 package com.winlator.renderer;
 
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Process;
@@ -105,6 +106,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
             return;
         }
         final long g = create(window.width, window.height, steps);
+        final String device = note();
         if (g == 0) {
             stop(FAILED);
             return;
@@ -123,7 +125,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
             return;
         }
         choreographer = Choreographer.getInstance();
-        XLog.log("frame generation " + steps + "x for a window of " + window.width + "x" + window.height);
+        XLog.log("frame generation " + steps + "x for a window of " + window.width + "x" + window.height + " on " + Build.MODEL + ": " + device);
         ready = true;
     }
 
@@ -273,7 +275,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
     // ---- end ----
 
     private void stop(String why) {
-        XLog.log("frame generation off: " + why);
+        XLog.log("frame generation off: " + why + (why == FAILED ? ", " + note() : ""));
         stopped = why;
         end();
     }
@@ -315,6 +317,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
                 fences[i] = null;
             }
         }
+        XLog.log("frame generation ends: " + plan.total());
         destroy(g);
         window.replaceAhbs(0);
         renderer.xServerView.queueEvent(() -> {
@@ -324,6 +327,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
     }
 
     private static native String check();
+    private static native String note();
     private static native long create(int width, int height, int factor);
     private static native boolean importWindow(long gen, long[] buffers);
     private static native long output(long gen, int slot);

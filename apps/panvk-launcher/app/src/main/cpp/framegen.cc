@@ -9,6 +9,7 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -17,7 +18,9 @@
 #include "hud/hud_layer.h"
 #include "zerofg/zerofg.h"
 
-#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "PanPlayFG", __VA_ARGS__)
+// The last message also goes to PanPlay's session log. Only the thread of frame generation writes and reads it.
+static char note[512];
+#define LOG(...) do { snprintf(note, sizeof(note), __VA_ARGS__); __android_log_write(ANDROID_LOG_INFO, "PanPlayFG", note); } while (0)
 #define VK(call) do { const VkResult r_ = (call); if (r_ != VK_SUCCESS) { LOG("%s: %d", #call, int(r_)); return false; } } while (0)
 
 // Left out of the copy of ZeroFG: its engine Zero and its HUD layer, which its zerofg.cc names.
@@ -61,7 +64,8 @@ struct Gen {
   VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &f13};
   VkPhysicalDeviceSubgroupSizeControlProperties sizes{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES};
   VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES, &sizes};
-  VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &subgroup};
+  VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES, &subgroup};
+  VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
   uint64_t output_usage = 0;
   std::vector<Picture> window;
   std::vector<Slot> slots;
@@ -122,7 +126,7 @@ struct Gen {
     dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qi;
     dci.enabledExtensionCount = priority_ext ? 3 : 2; dci.ppEnabledExtensionNames = ext;
     VkResult r = vkCreateDevice(physical, &dci, nullptr, &device);
-    LOG("%s, Vulkan %u.%u.%u, GPU priority HIGH: %s", props.properties.deviceName, VK_API_VERSION_MAJOR(props.properties.apiVersion), VK_API_VERSION_MINOR(props.properties.apiVersion),
+    LOG("%s, driver %s %s, Vulkan %u.%u.%u, GPU priority HIGH: %s", props.properties.deviceName, driver.driverName, driver.driverInfo, VK_API_VERSION_MAJOR(props.properties.apiVersion), VK_API_VERSION_MINOR(props.properties.apiVersion),
         VK_API_VERSION_PATCH(props.properties.apiVersion), !priority_ext ? "no extension" : r == VK_SUCCESS ? "granted" : r == VK_ERROR_NOT_PERMITTED_KHR ? "refused" : "failed");
     if (r != VK_SUCCESS && priority_ext) {
       qi.pNext = nullptr; dci.enabledExtensionCount = 2;
@@ -277,6 +281,8 @@ JNI(jstring, check)(JNIEnv* env, jclass) {
   const char* why = std::make_unique<Gen>()->Open();
   return why ? env->NewStringUTF(why) : nullptr;
 }
+
+JNI(jstring, note)(JNIEnv* env, jclass) { return env->NewStringUTF(note); }
 
 // Takes up to a second, for the shaders. 0: failed.
 JNI(jlong, create)(JNIEnv*, jclass, jint w, jint h, jint factor) {
