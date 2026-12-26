@@ -57,15 +57,11 @@ data class Download(
     }
 }
 
-/** [step] is a word for the user. [loaded]: bytes of this run, for the [speed] in bytes per second. */
-data class LoadProgress(val key: String, val step: String, val done: Long, val total: Long, val loaded: Long = 0, val speed: Long = 0) {
-    val part get() = if (step == LOADING && total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
+enum class LoadStage(val text: String) { PREPARING("Preparing"), CHECKING("Checking files"), LOADING("Downloading") }
 
-    companion object {
-        const val LOADING = "Downloading"
-        const val PREPARING = "Preparing"
-        const val CHECKING = "Checking files"
-    }
+/** [loaded]: bytes of this run, for the [speed] in bytes per second. */
+data class LoadProgress(val key: String, val step: LoadStage, val done: Long, val total: Long, val loaded: Long = 0, val speed: Long = 0) {
+    val part get() = if (step == LoadStage.LOADING && total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
 }
 
 /** Ends a download without a failure: the user can continue it, or it does so itself ([Download.auto]). [why]: see [Download.why]. */
@@ -206,7 +202,7 @@ class DownloadQueue(
         if (job != null) return
         val d = all.firstOrNull { it.state == LoadState.WAITING && it.key !in stopping } ?: return
         change(d.key) { copy(state = LoadState.RUNNING, reason = "") }
-        now = LoadProgress(d.key, LoadProgress.PREPARING, d.done, d.total)
+        now = LoadProgress(d.key, LoadStage.PREPARING, d.done, d.total)
         progress = now
         jobKey = d.key
         job = scope.launch {
@@ -251,7 +247,7 @@ class DownloadQueue(
 internal fun loadText(d: Download, p: LoadProgress?): String {
     val percent = if (d.total > 0) ", ${d.done * 100 / d.total} %" else ""
     return when (d.state) {
-        LoadState.RUNNING -> p?.takeIf { it.key == d.key }.let { r -> r?.part?.let { "${r.step}, ${(it * 100).toInt()} %" } ?: "${r?.step ?: LoadProgress.PREPARING}…" }
+        LoadState.RUNNING -> p?.takeIf { it.key == d.key }.let { r -> r?.part?.let { "${r.step.text}, ${(it * 100).toInt()} %" } ?: "${(r?.step ?: LoadStage.PREPARING).text}…" }
         LoadState.WAITING -> "Waiting$percent"
         LoadState.PAUSED -> "Paused$percent"
         LoadState.FAILED -> "Failed$percent"

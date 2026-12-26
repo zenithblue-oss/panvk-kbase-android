@@ -322,7 +322,7 @@ object StoreInstall {
         }
         val total = files.files.sumOf { it.size }
         val check = d.check || renewed
-        if (check) q.report(LoadProgress(d.key, LoadProgress.CHECKING, 0, total))
+        if (check) q.report(LoadProgress(d.key, LoadStage.CHECKING, 0, total))
         val bad = if (check) verify(root, files).mapTo(HashSet()) { it.path } else emptySet()
         if (repair && bad.isEmpty()) return
 
@@ -338,7 +338,7 @@ object StoreInstall {
         save(root, game.with(installed = repair, content.dependencies))
         var done = total - left
         var loaded = 0L
-        q.report(LoadProgress(d.key, LoadProgress.LOADING, done, total))
+        q.report(LoadProgress(d.key, LoadStage.LOADING, done, total))
         val parts = store.parts(ctx, game)
         write(root, files, {
             gate()
@@ -348,7 +348,7 @@ object StoreInstall {
             synchronized(files) {
                 done += n
                 if (n > 0) loaded += n
-                q.report(LoadProgress(d.key, LoadProgress.LOADING, done.coerceIn(0, total), total, loaded))
+                q.report(LoadProgress(d.key, LoadStage.LOADING, done.coerceIn(0, total), total, loaded))
             }
         }, ahead = store.ahead, bad = bad)
         save(root, game.with(installed = true, content.dependencies))
