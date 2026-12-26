@@ -55,7 +55,7 @@ debuggable. Waits for container setup; refuses (logs) if Wine is already running
 
 ## Host script `tools/launch-shortcut.py`
 
-Serial: `-s SERIAL` or `$ADB_SERIAL` (default `192.168.1.34:40501`). Uses `run-as`, so debug APK.
+Serial: `-s SERIAL` or `$ADB_SERIAL` (one of them must be given). Uses `run-as`, so debug APK.
 
 ```
 tools/launch-shortcut.py --list
