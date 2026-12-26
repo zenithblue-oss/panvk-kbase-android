@@ -39,7 +39,7 @@
   run hung.
 - `tests/panprobe/verify_zip.py` checks a result zip against the app's own test list and the SHA-256 values in its manifest, and
   can check for one driver (`--driver`).
-- **Support:** the Driver page has a link to ko-fi.com/zentithblue at its end.
+- **Support:** the Driver page has a link to ko-fi.com/zenithblue at its end.
 
 ### Known issues of PanPlay 1.4.0
 

@@ -1705,7 +1705,7 @@ class MainActivity : ComponentActivity() {
 
             OutlinedCard(
                 onClick = {
-                    val url = "https://ko-fi.com/zentithblue" // spelled like this
+                    val url = "https://ko-fi.com/zenithblue"
                     if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isFailure)
                         Toast.makeText(context, url, Toast.LENGTH_LONG).show()
                 },
@@ -1713,7 +1713,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 Column(Modifier.padding(12.dp)) {
                     Text("Support PanProbe", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                    Text("ko-fi.com/zentithblue", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("ko-fi.com/zenithblue", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
