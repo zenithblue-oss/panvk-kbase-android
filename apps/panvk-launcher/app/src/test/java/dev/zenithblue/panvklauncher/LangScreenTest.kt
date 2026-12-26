@@ -192,6 +192,21 @@ class LangScreenTest {
         assertEquals(english, report())
     }
 
+    /** Texts of several paragraphs: the log and what the game loop writes stay English. */
+    @Test fun problemsOfTheWindowsFiles() {
+        Lang.set("en")
+        val problem = ContainerRescue.protonMissing("10.0-custom", "11.0-2")
+        val english = problem.text
+        assertEquals(english, problem.message)
+        assertEquals(4, english.split("\n\n").size)
+        val both = UserMessage(listOf("wineboot: exit 5", ContainerRescue.noSpace(ContainerRescue.SPACE)))
+        assertTrue("PanPlay needs 1.2 GB of" in both.text)
+        anotherLanguage()
+        assertEquals(english, ContainerRescue.protonMissing("10.0-custom", "11.0-2").message)
+        assertTrue(problem.text.split("\n\n").all { it.startsWith("\u27e6") })
+        assertTrue(both.text, both.text.startsWith("wineboot: exit 5\n\n\u27e6") && "PanPlay needs 1.2 GB of" in both.message!!)
+    }
+
     @Test fun reasonsOfAFailedUpload() {
         Lang.set("en")
         assertEquals("Timed out", friendlyUploadError(java.net.SocketTimeoutException("x")))
@@ -313,6 +328,7 @@ class LangScreenTest {
             picture("config-$tag-$mode", mode, dialog = true) { ControllerEditorScreen(ControllerConfig.WASD.with(name = "Moon Garden"), false, Lang.s(R.string.library_saved), {}, {}) }
             picture("mangohud-$tag-$mode", mode, dialog = true) { MangoHudPage("game-1", "Moon Garden") {} }
             picturesOfTheLogs(tag, mode)
+            picturesOfTheWindowsFiles(tag, mode)
             picture("languages-$tag-$mode", mode) {
                 Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
                     NotificationNotice()
@@ -369,6 +385,37 @@ class LangScreenTest {
         upload.showErrorDialog = true
         upload.pathAState = UploadPathState("catbox / gofile", step = UploadStep.FAILED, error = UserMessage(R.string.upload_both_failed, Words(R.string.upload_error_timeout), "HTTP 502").text)
         picture("upload-failed-$tag-$mode", mode, dialog = true) { CloudUploadFlow(upload) }
+    }
+
+    /** The page of the requirements, and the questions about damaged and old Windows files. */
+    private fun picturesOfTheWindowsFiles(tag: String, mode: String) {
+        val c = File(app.filesDir, "container")
+        fun put(path: String, text: String = "x") = File(c, path).apply { parentFile!!.mkdirs(); writeText(text) }
+        ContentManager.deleteTree(c)
+        put(ContainerCheck.DONE)
+        put("container.json", """{"use_Proton":"${ContentManager.PANPLAY}"}""")
+        put("old-1/.wine/drive_c/users/xuser/Documents/save.dat")
+        put(".wine/drive_c/ProgramData/Game/save.dat")
+        ContainerCheck.of(c).let { ContainerProblem.report(it.message, it) }
+        picture("windows-damaged-$tag-$mode", mode, dialog = true) { ContainerProblemDialog { _, _ -> } }
+        ContainerProblem.report(ContainerRescue.protonMissing("10.0-custom", "11.0-2"), instead = Fix.RENEW)
+        picture("windows-proton-$tag-$mode", mode, dialog = true) { ContainerProblemDialog { _, _ -> } }
+        ContainerProblem.solved()
+        for (dll in listOf("ntdll", "kernel32", "kernelbase")) put(".wine/drive_c/windows/system32/$dll.dll")
+        put(".wine/system.reg", ContainerCheck.REGISTRY_HEADER)
+        OldContainerNote.add(app, ContainerRescue.Note("old-1", taken = true, own = true))
+        picture("windows-new-$tag-$mode", mode, dialog = true) { OldContainerDialog(true) }
+        OldContainerNote.clear(app)
+        picture("windows-old-$tag-$mode", mode) { Column(Modifier.padding(16.dp)) { OldContainerList(true) } }
+        RequirementsView.show(emptyMap(), "directx")
+        val a = show { PanvkTheme(mode, false) { Surface(Modifier.fillMaxSize()) { RequirementsScreen() } } }
+        val v = a.get().window.decorView
+        repeat(10) { Thread.sleep(25); idle() } // it reads the files
+        draw("requirements-$tag-$mode", v)
+        tap(v, if (Lang.rtl) v.width / app.resources.displayMetrics.density - 75 else 75f, 468f)
+        repeat(10) { Thread.sleep(25); idle() }
+        draw("requirements-ask-$tag-$mode", ShadowDialog.getLatestDialog().window!!.decorView)
+        a.pause().stop().destroy()
     }
 
     /** The editor of a touch layout is an activity of its own. Not a test of its own: only in the first one of a process Compose sees a change, and a dialog its direction. */
