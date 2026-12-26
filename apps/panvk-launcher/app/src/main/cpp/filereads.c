@@ -29,15 +29,13 @@ static pthread_rwlock_t lock = PTHREAD_RWLOCK_INITIALIZER;
 static atomic_int nblocks;
 static atomic_ulong mapped, copied;
 
-static int enabled(void)
+/* Not on the first call: libc maps memory before it knows the environment. */
+static int on;
+__attribute__((constructor)) static void init(void)
 {
-   static atomic_int state; /* 0: not known, 1: off, 2: on */
-   int s = atomic_load(&state);
-   if (!s) {
-      const char *e = getenv("PANPLAY_FILE_READS");
-      atomic_store(&state, s = e && *e == '1' ? 2 : 1);
-   }
-   return s == 2;
+   const char *e = getenv("PANPLAY_FILE_READS");
+   on = e && *e == '1';
+   LOG("loaded, on %d", on);
 }
 
 /* Memory that is given back or replaced is no longer a block: something else can come to its address. */
@@ -68,7 +66,7 @@ static void remember(uintptr_t a, uintptr_t b)
 
 EXPORT void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 {
-   const int anon = MAP_PRIVATE | MAP_ANONYMOUS, on = enabled();
+   const int anon = MAP_PRIVATE | MAP_ANONYMOUS;
    /* Wine commits parts of a block with fixed anonymous mappings: it stays a block then. */
    if (on && (flags & MAP_FIXED) && ((flags & anon) != anon || len >= BLOCK))
       forget((uintptr_t)addr, (uintptr_t)addr + len);
@@ -90,16 +88,15 @@ EXPORT void *mmap64(void *addr, size_t len, int prot, int flags, int fd, off64_t
 
 EXPORT int munmap(void *addr, size_t len)
 {
-   if (enabled())
+   if (on)
       forget((uintptr_t)addr, (uintptr_t)addr + len);
    return (int)syscall(__NR_munmap, addr, len);
 }
 
 static atomic_ulong inside, outside, bytes_in, bad_buf, bad_off, bad_mode, small, hist[24];
-__attribute__((constructor)) static void hello(void) { LOG("loaded in %d, on %d", getpid(), enabled()); }
 static void stats(const char *how, int fd, void *buf, ssize_t n, off64_t off)
 {
-   if (n <= 0 || !enabled()) return;
+   if (n <= 0 || !on) return;
    const uintptr_t a = (uintptr_t)buf; int in = 0;
    pthread_rwlock_rdlock(&lock);
    for (int i = 0; i < NBLOCKS; i++) if (blocks[i].end && a >= blocks[i].start && a < blocks[i].end) in = 1;
@@ -154,7 +151,7 @@ EXPORT ssize_t pread(int fd, void *buf, size_t count, off_t off)
 EXPORT ssize_t read(int fd, void *buf, size_t count)
 {
    const ssize_t n = syscall(__NR_read, fd, buf, count);
-   if (n >= 512 && enabled()) stats("read", fd, buf, n, lseek64(fd, 0, SEEK_CUR) - n);
+   if (n >= 512 && on) stats("read", fd, buf, n, lseek64(fd, 0, SEEK_CUR) - n);
    if (n >= (ssize_t)MIN_READ && atomic_load(&nblocks)) {
       const int saved = errno;
       const off64_t end = lseek64(fd, 0, SEEK_CUR); /* -1 for a pipe or socket */
