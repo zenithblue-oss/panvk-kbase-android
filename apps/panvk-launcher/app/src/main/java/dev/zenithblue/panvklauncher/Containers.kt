@@ -1122,8 +1122,10 @@ object ContainerManager {
         val xfixes = File(imagefs, "usr/lib/libXfixes.so.3")
         if (extra?.containsKey("DISPLAY") == true && xfixes.exists())
             envMap["LD_PRELOAD"] = listOfNotNull(envMap["LD_PRELOAD"], xfixes.path).joinToString(":")
-        if (envMap[FILE_READS] == "1")
+        if (envMap[FILE_READS] == "1") {
+            PerfRecorder.fileReads()?.let { envMap["PANPLAY_FILE_READS_COUNT"] = it.path }
             envMap["LD_PRELOAD"] = listOfNotNull(envMap["LD_PRELOAD"], File(ctx.applicationInfo.nativeLibraryDir, "libfilereads.so").path).joinToString(":")
+        }
         envMap.remove(EXTRA_DLL_OVERRIDES)?.let { envMap["WINEDLLOVERRIDES"] = envMap["WINEDLLOVERRIDES"] + it }
         // MangoHud Vulkan layer (graphical runs): global or per-game settings from the MangoHud page.
         // Off by default; benchmark runs stay overlay-free.
@@ -1583,7 +1585,7 @@ object ContainerManager {
         val args = o.args.let { a ->
             if (a.any { it.startsWith("--rendering-driver") }) a else a + RenderApi.godotArgs(api, det)
         }
-        launchOpts.set(o.copy(env = fo4Env + o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
+        launchOpts.set(o.copy(env = fo4Env + o.env + fileReadsEnv(o.env, gameExe(ctx, o, exeFile)) + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
         lastUsedApi = ""
         val t0 = System.currentTimeMillis()
         try {
@@ -1602,8 +1604,7 @@ object ContainerManager {
     /** [o] with the variables for "GPU shown to games", see [ShownGpu.env]. [exe]: what starts; for a game that starts through Steam its own program counts. */
     private fun withShownGpu(ctx: Context, o: LaunchOptions, exe: File?, gl: Boolean, capMb: Int?, more: List<String>, onLine: (String) -> Unit): LaunchOptions {
         val choice = ShownGpu.choice(ctx, o)
-        val game = if (exe != null && o.gameId.isNotEmpty() && SteamClient.isSteam(exe.path))
-            ShortcutStore.find(ctx, o.gameId)?.let { File(ShortcutStore.resolveExe(ctx, it.exe, it.components)) } ?: exe else exe
+        val game = exe?.let { gameExe(ctx, o, it) }
         val conf = ShownGpu.conf(game?.parentFile, o.env["DXVK_CONFIG_FILE"].orEmpty(), File(prefixDir(ctx), ".wine/dosdevices"))
         val add = ShownGpu.env(choice, o.env, conf, game?.let { ShownGpu.exes(it) } ?: emptyList(), gl, capMb, more)
         if (choice.card != null || choice.gb != null) onLine("GPU shown to the game: ${choice.text}")
@@ -1614,12 +1615,25 @@ object ContainerManager {
         return o.copy(env = o.env + (add - "DXVK_CONFIG") + ("DXVK_CONFIG_FILE" to toWinPath(ctx, file.path)))
     }
 
+    /** The game's own program, also if Steam ([exe]) starts it. */
+    private fun gameExe(ctx: Context, o: LaunchOptions, exe: File): File =
+        if (o.gameId.isNotEmpty() && SteamClient.isSteam(exe.path)) ShortcutStore.find(ctx, o.gameId)?.let { File(ShortcutStore.resolveExe(ctx, it.exe, it.components)) } ?: exe else exe
+
     internal const val FILE_READS = "PANPLAY_FILE_READS"
+
+    /** Whether the data files that a game keeps in memory are mapped, see filereads.c: what [env] of the game says, else only for Fallout 4. */
+    internal fun fileReads(env: Map<String, String>, exe: File) = (env[FILE_READS] ?: if (exe.name.lowercase() in FO4_EXES) "1" else "0") == "1"
+
+    /** With the folder of the whole game, which is above "Binaries/Win64", "bin/x64" and the like. */
+    internal fun fileReadsEnv(env: Map<String, String>, exe: File): Map<String, String> = if (!fileReads(env, exe)) emptyMap() else mapOf(
+        FILE_READS to "1",
+        "PANPLAY_FILE_READS_DIR" to generateSequence(exe.parentFile) { it.parentFile }.first { !Regex("bin(aries|32|64)?|x64|x86|win_?(x?64|32)").matches(it.name.lowercase()) }.path
+    )
+
     internal val FO4_EXES = setOf("fallout4.exe", "fallout4launcher.exe")
 
-    /** Variables for Fallout 4; those of the game's page win. The data files that it keeps in memory are mapped, see filereads.c. On Mali v11, BC textures below 64 KiB get their PC size too. */
+    /** Variables for Fallout 4; those of the game's page win. On Mali v11, BC textures below 64 KiB get their PC size too. */
     internal fun fo4Env(gpu: String, memLog: String?): Map<String, String> = buildMap {
-        put(FILE_READS, "1")
         if (Regex("G[67]15\\b").containsMatchIn(gpu)) put("PANVK_BC_RAW_MIN", "0")
         if (memLog != null) put("PANVK_MEM_LOG", memLog)
     }
