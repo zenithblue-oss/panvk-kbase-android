@@ -136,7 +136,7 @@ private fun OpenLogs(v: SessionView) {
 }
 
 private fun title(v: SessionView) = when (v.phase) {
-    SessionPhase.CLOSING -> "Closing ${v.name}"
+    SessionPhase.CLOSING -> Lang.s(R.string.end_title, v.name)
     else -> v.name
 }
 
@@ -208,7 +208,7 @@ internal fun artDim(px: IntArray): Float {
 @Composable
 private fun Picture(g: Shortcut, art: SessionArt?, sought: Boolean, modifier: Modifier) = Box(modifier, contentAlignment = Alignment.Center) {
     if (art != null) Image(
-        art.cover, contentDescription = "Cover of ${g.name}",
+        art.cover, contentDescription = Lang.s(R.string.games_cover, g.name),
         modifier = Modifier.heightIn(max = 240.dp).aspectRatio(art.cover.width.toFloat() / art.cover.height).clip(MaterialTheme.shapes.large)
     )
     else if (sought) GameIcon(g, size = 96)
@@ -232,9 +232,9 @@ private fun ColumnScope.State(v: SessionView) {
             if (!v.result?.needs.isNullOrEmpty()) Button(onClick = {
                 SessionFlow.clear(v.id)
                 RequirementsView.show(v.game?.components, v.result?.needs, ctx)
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Game requirements") }
-            if (v.collect != null) Button(onClick = { showLogs(ctx.applicationContext, v) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Show logs") }
-            OutlinedButton(onClick = { SessionFlow.clear(v.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.settings_requirements_title)) }
+            if (v.collect != null) Button(onClick = { showLogs(ctx.applicationContext, v) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.end_show_logs)) }
+            OutlinedButton(onClick = { SessionFlow.clear(v.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.common_close)) }
         }
         return
     }
@@ -248,16 +248,16 @@ private fun ColumnScope.State(v: SessionView) {
     if (v.phase == SessionPhase.LOADING) {
         var late by remember(v.id) { mutableStateOf(false) }
         LaunchedEffect(v.id) { delay(LATE_MS - (System.nanoTime() - v.since) / 1_000_000); late = true }
-        if (late) Text("The first start of a game can take longer.", style = type.bodyMedium, color = dim, textAlign = TextAlign.Center)
+        if (late) Text(Lang.s(R.string.load_late), style = type.bodyMedium, color = dim, textAlign = TextAlign.Center)
         OutlinedButton(onClick = {
             SessionFlow.closing(byUser = true)
             if (v.started) Thread({ ContainerManager.exitSession(ctx.applicationContext) }, "exit-session").start()
-        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.common_cancel)) }
     } else {
         var late by remember(v.id) { mutableStateOf(false) }
         LaunchedEffect(v.id) { delay(LATE_MS); late = true; delay(LATE_MS); SessionFlow.giveUp(v.id) }
         // Leaves the page only. The session goes on ending, and its logs are saved.
-        if (late) OutlinedButton(onClick = { SessionFlow.giveUp(v.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+        if (late) OutlinedButton(onClick = { SessionFlow.giveUp(v.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.common_close)) }
     }
 }
 
@@ -268,7 +268,7 @@ private fun showLogs(app: Context, v: SessionView) {
     Thread({
         try { SessionFlow.openLogs(v.id, collect().name, GameSession.count.value) } catch (e: Exception) {
             v.result?.let { SessionFlow.result(v.id, it, null) }
-            app.mainExecutor.execute { Toast.makeText(app, "The logs could not be saved: ${e.message}", Toast.LENGTH_LONG).show() }
+            app.mainExecutor.execute { Toast.makeText(app, Lang.s(R.string.end_logs_failed, (e as? UserMessage)?.text ?: e.message), Toast.LENGTH_LONG).show() }
         }
     }, "session-logs").start()
 }
