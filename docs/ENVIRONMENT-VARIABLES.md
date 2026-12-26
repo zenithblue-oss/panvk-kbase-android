@@ -127,11 +127,11 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | Parameter | Default | Values / Purpose |
 |---|---|---|
 | `PANVK_BC_MODE` | `lowmem` | `lowmem` (ETC2/EAC transcode, v10+) or `exact` |
-| `PANVK_BC_AFRC` | `16` / `24` / `32` | AFRC bitrate target for BC8 / BC12 / other formats (`0` = exact decode) |
-| `PANVK_BC_ALIAS` | v10 to v14: `keep`; v6 to v9: `exact` | Mesa 27, default per arch since `0069`, before it `exact`: BC images with `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures). `exact`: original blocks and a decoded picture. `keep`: original blocks and the ETC2/EAC/ASTC copy, also for BC6H; BC7 stays as with `exact` on every arch (`0071`). `small`: BC1 to BC5 from `PANVK_BC_RAW_MIN` on keep only the copy, so a readback is not bit exact; BC6H as with `keep`, BC7 as with `exact`; with `PANVK_BC_RAW=store` or `plane` it means `exact` |
-| `PANVK_BC_BC6H` | v11: `astc` for unsigned images from `PANVK_BC_RAW_MIN` on, not with `PANVK_BC_RAW=plane`; others: `exact` | `astc`: unsigned BC6H as ASTC HDR, 8 bits per texel, lossy. `astc_sf`: signed too, negative values become 0. `exact`: never. Mesa 27: also on v6, v7 and v9, and the default of v11 since `0069` |
+| `PANVK_BC_AFRC` | `16` / `24` / `32` | AFRC bitrate target for BC8 / BC12 / other formats (`0` = no AFRC). Exact BC7 on GPUs with AFRC needs `0` and `PANVK_BC_MODE=exact`: with `0` alone, BC7 is stored as ASTC, which is lossy too |
+| `PANVK_BC_ALIAS` | v7, v9 and v11 to v14: `keep`; v6 and v10: `exact` | Mesa 27, default per arch since `0069`, before it `exact`: BC images with `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures). `exact`: original blocks and a decoded picture. `keep`: original blocks and the ETC2/EAC/ASTC copy, also for BC6H; BC7 stays as with `exact` on every arch (`0071`). `small`: BC1 to BC5 from `PANVK_BC_RAW_MIN` on keep only the copy, so a readback is not bit exact; BC6H as with `keep`, BC7 as with `exact`; with `PANVK_BC_RAW=store` or `plane` it means `exact` |
+| `PANVK_BC_BC6H` | v11 to v14: `astc` for unsigned images from `PANVK_BC_RAW_MIN` on, not with `PANVK_BC_RAW=plane`; others: `exact` | `astc`: unsigned BC6H as ASTC HDR, 8 bits per texel, lossy. `astc_sf`: signed too, negative values become 0. `exact`: never. Mesa 27: also on v6, v7 and v9, and the default of v11 to v14 since `0069`. On v6 `astc` also needs `PANVK_BC_BC6H_DECODE=block` |
 | `PANVK_BC_BC6H_2P` | `1` | Mesa 27: two partitions in the encoder of `PANVK_BC_BC6H=astc`, `0` allows one only |
-| `PANVK_BC_BC6H_DECODE` | `block` | `block` or `fragment`. Mesa 27, v6, v7 and v9: `fragment` brings back the old path with 72 bits per texel, also against `PANVK_BC_BC6H`. `PANVK_DEBUG=bc_wide` implies it |
+| `PANVK_BC_BC6H_DECODE` | v6: `fragment`; others: `block` | `block` or `fragment`. Mesa 27, v6, v7 and v9: `block` makes unsigned BC6H up to 1.57 % less exact, `fragment` is the older, exact path with 72 bits per texel, also against `PANVK_BC_BC6H`. v10 and later round unsigned BC6H in the same way with both. `PANVK_DEBUG=bc_wide` implies it |
 | `PANVK_BC_BC7_DECODE` | `fast` | `fast` or `granite` |
 | `PANVK_BC_DECODE_TEXEL` | `1` | Per-texel BC decode toggle |
 | `PANVK_BC_LM_BATCH` | `4096` | Lowmem BC batch size |
@@ -165,8 +165,9 @@ Mesa 27 has defaults per arch. A value that is set always wins over them, in bot
 | Set | Effect |
 |---|---|
 | `PANVK_BC_ALIAS=exact` | Placed BC textures (Direct3D 12) with the exact picture, more memory. Also when vkd3d-proton reports "Heap too small for the texture". `keep`: the small copy |
-| `PANVK_BC_BC6H=exact` | BC6H never as ASTC HDR: unsigned images with 32 in place of 8 bits per texel, better picture and faster uploads. `astc`: unsigned BC6H always as ASTC HDR |
-| `PANVK_BC_BC6H_DECODE=fragment` | The older decode of BC6H, on v6, v7 and v9 with 72 bits per texel. On v11 also set `PANVK_BC_BC6H=exact`, or unsigned BC6H from 64 KiB on stays ASTC. `block`: the compute decode |
+| `PANVK_BC_BC6H=exact` | BC6H never as ASTC HDR: unsigned images with 32 in place of 8 bits per texel, better picture and faster uploads. `astc`: unsigned BC6H always as ASTC HDR; on v6 also set `PANVK_BC_BC6H_DECODE=block` |
+| `PANVK_BC_BC6H_DECODE=fragment` | The older decode of BC6H, on v6 (the default there), v7 and v9 exact, with 72 bits per texel; `block` is up to 1.57 % off for unsigned BC6H. On v11 to v14 also set `PANVK_BC_BC6H=exact`, or unsigned BC6H from 64 KiB on stays ASTC. `block`: the compute decode |
+| `PANVK_BC_AFRC=0` and `PANVK_BC_MODE=exact` | v10 and later with AFRC: exact BC7, more memory for all BC textures |
 | `PANVK_WLS_BUDGET_MB=0` | v10 and later: no added waits between dispatches, more memory. 1 to 4096: the limit in MiB |
 | `PANVK_WLS_CACHE_MB=0` | v10 and later: no idle workgroup memory kept for the device. 1 to 4096: the limit in MiB |
 

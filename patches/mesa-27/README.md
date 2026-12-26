@@ -181,7 +181,7 @@ ID; `sources.lock` still pins the 26.3 series.
 - `0056-…`: v6, v7 and v9 store BC6H like v10 and later: 32 bits per texel for
   unsigned (no longer exact there), 64 for signed, in place of 72, with the original
   blocks in a file from 64 KiB on. `PANVK_BC_BC6H_DECODE=fragment` brings the old path
-  back. On all architectures such blocks stay in memory when less than 512 MiB of
+  back, and `0069` makes that the default on v6. On all architectures such blocks stay in memory when less than 512 MiB of
   storage is free (`PANVK_BC_RAW_RESERVE`). Not run on a device yet.
 - `0057-…`: a new encoder for `PANVK_BC_BC6H=astc`, which stores unsigned BC6H with 8
   bits per texel. It can use two partitions: 46.57 dB on average over ten HDR pictures
@@ -195,12 +195,12 @@ ID; `sources.lock` still pins the 26.3 series.
   on a PC with Arm's decoder, not run on a device yet.
 - `0058-…`: a table with one line per architecture says where unsigned BC6H is stored
   as ASTC HDR by default, 8 in place of 32 bits per texel, lossy. Every line is off
-  there; `0069` switches v11 on. `PANVK_BC_BC6H=astc` switches it on for a test, `exact` keeps it
+  there; `0069` switches v11 to v14 on. `PANVK_BC_BC6H=astc` switches it on for a test, `exact` keeps it
   off for one game. Placed images can use it with `PANVK_BC_ALIAS=keep`, 16 in place of
   40 bits per texel. Signed data in a typeless BC6H texture is decoded as unsigned,
   before and after. Not run on a device yet.
 - `0059-…`: new option `PANVK_BC_ALIAS=keep`, off by default here, `0069` switches it on
-  for v10 to v14: BC images with
+  for v7, v9 and v11 to v14: BC images with
   `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures) keep their original blocks
   and get the ETC2/EAC/ASTC copy in place of the larger decoded picture. BC7 is not
   changed on v6 to v10. A copy of an image whose blocks were written through another
@@ -220,7 +220,8 @@ ID; `sources.lock` still pins the 26.3 series.
   data. The fault is shown on a Mali-G57 (v9) with `git-0fd4d9ddda`: 21 of 30 cases of
   `jmsync_exec` are wrong, none with `PANVK_OVERLAP=0`. By the code v6 and v7 have it too.
   26.3.1 has the same fault on v9. `PANVK_OVERLAP_WAIT=0` brings the old behaviour back, for
-  comparison only. Tested GPU: none yet for the repair.
+  comparison only. Tested with `git-34a57998b5` on v7 (Mali-G52) and v9 (Mali-G57): 33 of 33
+  cases pass. Not run on v6.
 - `0064-…`: v10 and later: one cache of the device holds idle blocks of workgroup
   memory above 64 KiB, at most `PANVK_WLS_CACHE_MB` (default 32, 0 keeps nothing).
   Before, every command pool kept its own, 792 MiB in the menu of Ghostwire: Tokyo
@@ -239,20 +240,29 @@ ID; `sources.lock` still pins the 26.3 series.
   other sign, as vkd3d-proton creates all of them. Calculated: BC4 8 bits per texel in place
   of 12 (v10 and later) or 36 (v6 to v9), BC5 16 in place of 24 or 40. A view of the other
   sign stays wrong as before. No change by default here, but `0069` switches `keep` on for
-  v10 to v14. No change with `small`, for images without the
-  alias flag and with `PANVK_BC_SIGN_VIEWS=1`. Not run on a device yet.
-- `0069-…`: the defaults per arch in one table, values of the second candidate. v11 stores unsigned BC6H from 64
-  KiB on as ASTC HDR: 8 in place of 32 bits per texel, 46.07 dB, and an upload of 2048x2048
-  with 12 levels takes 14.43 ms of GPU time in place of 2.63. The first upload can wait up to
-  about 0.6 s once, while the encoder compiles. Planned, not final: `PANVK_BC_ALIAS=keep` on
-  v10 to v14. A value that the user sets always wins, `exact` too, see "Ways back" in
-  `docs/ENVIRONMENT-VARIABLES.md`. The ASTC default is for unsigned BC6H only, and not with
-  `PANVK_BC_RAW=plane`. With `keep` the first upload of each kind can wait once for the
-  compile of its encoder. Measured on v11 with `git-006626ac4a` and the options set
-  by hand; this patch has not run on a device yet.
+  v7, v9 and v11 to v14. No change with `small`, for images without the
+  alias flag and with `PANVK_BC_SIGN_VIEWS=1`. Tested with `git-34a57998b5` on v7 and v11 to v14.
+- `0069-…`: the defaults per arch in one table, the final values of 27.0.0:
+
+  | arch | `PANVK_BC_ALIAS` | `PANVK_BC_BC6H` | `PANVK_BC_BC6H_DECODE` |
+  |---|---|---|---|
+  | v6 | `exact` | `exact` | `fragment` |
+  | v7, v9 | `keep` | `exact` | `block` |
+  | v10 | `exact` | `exact` | `block` |
+  | v11 to v14 | `keep` | `astc` | `block` |
+
+  v6 and v10 have not run the smaller forms, so they stay off there. With `astc`, unsigned BC6H
+  from 64 KiB on is ASTC HDR: 8 in place of 32 bits per texel, 46.07 dB, and on v11 an upload of
+  2048x2048 with 12 levels takes 14.43 ms of GPU time in place of 2.63. The first upload can wait up
+  to about 0.6 s once, while the encoder compiles. With `keep` the first upload of each kind can
+  wait once in the same way. The ASTC default is for unsigned BC6H only, and not with
+  `PANVK_BC_RAW=plane`. A value that the user sets always wins, `exact` too, see "Ways back" in
+  `docs/ENVIRONMENT-VARIABLES.md`. On v6 `PANVK_BC_BC6H=astc` also needs
+  `PANVK_BC_BC6H_DECODE=block`. Tested on v7, v9 and v11 to v14 with `git-34a57998b5` and these
+  values set through the variables.
 - `0070-…`: BC6H unsigned with `exact` on v10 to v14 could show infinite texels in the
   fragment decode; the brightest values are now limited to the largest finite ones. Found
-  on v11 (G615, `bc_alias`), Tested GPU: none yet.
+  on v11 (G615, `bc_alias`). Tested with `git-34a57998b5` on v11 to v14, not on v10.
 - `0071-…`: `PANVK_BC_ALIAS=keep` and `small` leave BC7 exact on every arch. Before, a placed
   BC7 texture became ASTC on v11 and later without AFRC (or with `PANVK_BC_AFRC=0`), where
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
@@ -287,8 +297,10 @@ export MESA_GIT_SHA1_OVERRIDE=$(git -C /path/to/this/repository log -1 --format=
 
 ## State per arch
 
-The second candidate for 27.0.0 is `Mesa 27.0.0-devel (git-34a57998b5)`, sha256 `8288e2e8`, with all patches listed above. It is
-built and has not run on a device yet.
+The driver for 27.0.0 is `Mesa 27.0.0-devel (git-521d5e60aa)`, sha256 `96529f74`, with all patches listed above. It has not run
+on a device yet. Against the second candidate, `git-34a57998b5` (sha256 `8288e2e8`), only the default table of `0069` and the name
+differ in the machine code. That candidate ran on v7, v9 and v11 to v14, not on v6 and v10; the results are in
+`worklogs/g615-dxvk/baseline-27.0.0.md`.
 
 The first candidate was `Mesa 27.0.0-devel (git-006626ac4a)`, sha256 `605891db`, without `0063`, `0066` and `0068` to `0071`. The
 values in the entries of `0059` and `0069` were measured with it on v11. Everything below is about older drivers.
@@ -364,7 +376,7 @@ run them too.
   sign of the image. DXVK creates typeless textures so that this can happen; no game is
   known to do it. `PANVK_BC_SIGN_VIEWS=1` (`0066`) is meant to repair it, except for
   sparse and 3D images; it has not run on a device yet.
-- With `PANVK_BC_ALIAS=keep`, the planned default of v10 to v14 (`0069`): after a write
+- With `PANVK_BC_ALIAS=keep`, the default of v7, v9 and v11 to v14 (`0069`): after a write
   through a UINT image on the same memory, a copy of a placed BC1 to BC5 texture shows the old
   picture, with the new blocks. Seen on v11 with `git-006626ac4a`. `PANVK_BC_ALIAS=exact`
   avoids it.
