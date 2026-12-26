@@ -117,6 +117,9 @@ class LangScreenTest {
         assertEquals("Video problem", Lang.both(text))
     }
 
+    /** Android's question for the first volume of an empty list. Robolectric has no volumes at the start. */
+    @Test fun storageAccessWithoutAVolume() = assertEquals(false, StorageAccess.granted(app))
+
     @Test fun searchOfTheSettingsKnowsEnglish() {
         Lang.set("ar")
         for ((typed, id) in listOf("on-screen controls" to "overlay", "vibration" to "overlay", "dxvk hud" to "hud", "directx 12" to COMPONENT + "VKD3D"))

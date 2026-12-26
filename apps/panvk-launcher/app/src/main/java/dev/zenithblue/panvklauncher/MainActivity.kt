@@ -136,7 +136,9 @@ object StorageAccess {
     )
 
     fun granted(ctx: Context): Boolean =
-        if (Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
+        if (Build.VERSION.SDK_INT >= 30) try {
+            android.os.Environment.isExternalStorageManager()
+        } catch (_: IndexOutOfBoundsException) { false } // Android has no storage volume for us at this moment and does not expect it
         else legacyPerms.all { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
 
     /** API 30+: open All files access settings; below: [legacy] runs the runtime-permission request. */
