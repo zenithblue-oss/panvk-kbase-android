@@ -105,7 +105,8 @@ object ComponentChoice {
         ShortcutStore.list(ctx) + BuiltinTests.list(ctx)
     )
 
-    data class Problem(val type: String, val perGame: Boolean, val text: String)
+    /** [english]: [text] for the results of the game loop. */
+    data class Problem(val type: String, val perGame: Boolean, val text: String, val english: String = text)
 
     fun problem(p: Pick): Problem? {
         if (p.want.isEmpty() || p.content != null) return null

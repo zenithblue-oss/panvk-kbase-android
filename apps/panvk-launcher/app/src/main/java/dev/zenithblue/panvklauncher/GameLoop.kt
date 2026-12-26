@@ -340,7 +340,7 @@ object GameLoop {
         if (pdrv.id != drv.id) r.put("driver", JSONObject().put("id", pdrv.id).put("libPath", pdrv.libPath).put("sha256", sha256(File(pdrv.libPath)) ?: JSONObject.NULL))
         val opts = base.copy(env = base.env + env, driverId = pdrv.id)
         val problems = ComponentChoice.problems(ctx, opts, exePath)
-        if (problems.isNotEmpty()) return r.put("status", "fail").put("reason", problems.joinToString(" ") { it.text })
+        if (problems.isNotEmpty()) return r.put("status", "fail").put("reason", problems.joinToString(" ") { it.english })
         // Here, not in the time of the pass: the first start with another Proton creates its Windows files.
         ContainerManager.makeReady(ctx, sc.components) { line -> Log.i(TAG, "setup: $line") }?.let { return r.put("status", "fail").put("reason", it) }
 
