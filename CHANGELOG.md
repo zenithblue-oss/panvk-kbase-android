@@ -6,6 +6,11 @@
 - **Fallout 4 on Mali-G615 and G715:** small compressed textures take as much memory as on a PC. The page of the game has a choice for it.
 - **Fallout 4:** up to 800 MB of its data files that it keeps in memory are mapped from the files and do not fill the swap. The page of the game has a choice for it.
 - **Memory:** the cover pictures of store games, up to 64 MB, leave the memory when a game starts.
+- **Valve's Steam program:** Proton no longer looks for a Steam outside the Windows files, which could end Steam soon after its start. When Steam closes by itself, PanPlay says so.
+- **Steam games without Steam's window (only in test versions):** a game that needs Steam starts with Valve's own files and no window. Valve does not support this way.
+  PanPlay asks once before it gives your sign-in to Valve's files on the device. Cloud saves need Steam's normal window. The page of the game has a choice for it.
+- **Settings of a game that starts through Steam:** those that PanPlay knows for a game, such as Fallout 4, now also apply then.
+- **Sign out of Steam:** also deletes the sign-ins that Steam itself has kept in the Windows files. They are no longer in Android's backup.
 
 ## PanPlay 1.4.0 and PanProbe 1.4.0
 
