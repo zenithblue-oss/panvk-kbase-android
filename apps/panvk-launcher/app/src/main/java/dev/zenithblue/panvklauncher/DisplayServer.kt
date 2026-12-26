@@ -79,15 +79,18 @@ object DisplayServer {
         else -> present(ctx) == PRESENT_EGL
     }
 
-    fun describe(ctx: Context): String {
+    fun describe(ctx: Context) = "Display: ${status(ctx)}"
+
+    /** Without a word in front of it. */
+    fun status(ctx: Context): String {
         if (mode(ctx) == Mode.BUILTIN) {
             val state = if (BuiltinXServer.isRunning()) "running" else "idle"
-            return "Display: built-in X server ${effectiveResolution(ctx)} ($state)"
+            return "built-in X server ${effectiveResolution(ctx)} ($state)"
         }
-        if (!isInstalled(ctx)) return "Display: Termux:X11 not installed"
+        if (!isInstalled(ctx)) return "Termux:X11 not installed"
         val live = findLive(ctx)
-        return if (live != null) "Display: ${live.first} @ ${live.second}"
-        else "Display: Termux:X11 installed, no X socket"
+        return if (live != null) "${live.first} @ ${live.second}"
+        else "Termux:X11 installed, no X socket"
     }
 
     fun openBuiltin(ctx: Context): String? {
