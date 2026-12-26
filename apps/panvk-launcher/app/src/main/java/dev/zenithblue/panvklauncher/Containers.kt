@@ -1570,6 +1570,9 @@ object ContainerManager {
         // disabled. Only then: without services.exe there is no winedevice/winebus, so no XInput pad (Steam builds
         // without Galaxy64 run fine with services). Appended to the defaults (keeps nsiproxy.sys=d).
         if (fo4) ensureFo4Registry(ctx, exeFile, onLine)
+        // Only test versions: a few lines each 10 s, in a folder that adb can read.
+        val memLog = if (fo4 && "-test" in getAppVersion(ctx)) ctx.getExternalFilesDir(null)?.let { "${it.path}/mem-%p.txt" } else null
+        val fo4Env = if (fo4) fo4Env(com.winlator.renderer.FrameGen.gpu(), memLog) else emptyMap()
         val galaxy = fo4 && exeFile.parentFile?.list()?.any { it.equals("Galaxy64.dll", true) } == true
         val extraOvr = (ddraw ?: "") + hlsl + (if (galaxy) ";services.exe=d" else "") + RenderApi.overrides(api)
         // Appended in env(), after syncComponents: reading defaultDllOverrides here on a fresh install (dxvk_enabled
@@ -1578,7 +1581,7 @@ object ContainerManager {
         val args = o.args.let { a ->
             if (a.any { it.startsWith("--rendering-driver") }) a else a + RenderApi.godotArgs(api, det)
         }
-        launchOpts.set(o.copy(env = o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
+        launchOpts.set(o.copy(env = fo4Env + o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
         lastUsedApi = ""
         val t0 = System.currentTimeMillis()
         try {
@@ -1609,7 +1612,14 @@ object ContainerManager {
         return o.copy(env = o.env + (add - "DXVK_CONFIG") + ("DXVK_CONFIG_FILE" to toWinPath(ctx, file.path)))
     }
 
-    private val FO4_EXES = setOf("fallout4.exe", "fallout4launcher.exe")
+    internal val FO4_EXES = setOf("fallout4.exe", "fallout4launcher.exe")
+
+    /** Variables of the driver for Fallout 4; those of the game's page win. On Mali v11, BC textures below 64 KiB get their PC size too. */
+    internal fun fo4Env(gpu: String, memLog: String?): Map<String, String> = buildMap {
+        if (Regex("G[67]15\\b").containsMatchIn(gpu)) put("PANVK_BC_RAW_MIN", "0")
+        if (memLog != null) put("PANVK_MEM_LOG", memLog)
+    }
+
     private const val FO4_KEY = """HKLM\SOFTWARE\Wow6432Node\Bethesda Softworks\Fallout4"""
 
     /** Android path -> Windows path through the prefix drive links (c: prefix, d: Download, e: shared storage, else z:). */

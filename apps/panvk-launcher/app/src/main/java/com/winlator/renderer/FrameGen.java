@@ -70,6 +70,13 @@ public final class FrameGen implements Choreographer.FrameCallback {
     }
 
     private static String phone;
+    private static String gpu = "";
+
+    /** Like "Mali-G615 MC6", empty if not known. Not on the main thread, see missing(). */
+    public static synchronized String gpu() {
+        missing();
+        return gpu;
+    }
 
     /** Why the GPU driver of this phone cannot do it, null: it can. Not on the main thread, the first call loads the driver. */
     public static synchronized String missing() {
@@ -77,8 +84,9 @@ public final class FrameGen implements Choreographer.FrameCallback {
             try {
                 System.loadLibrary("framegen");
                 phone = check();
+                if (phone == null) gpu = note();
                 // shortcut: only Mali GPUs with 6 or more cores, a measured choice when other GPUs matter
-                final Matcher cores = Pattern.compile("MC(\\d+)").matcher(note());
+                final Matcher cores = Pattern.compile("MC(\\d+)").matcher(gpu);
                 if (phone == null && cores.find() && Integer.parseInt(cores.group(1)) >= 6) suits = 2;
             }
             catch (UnsatisfiedLinkError e) {

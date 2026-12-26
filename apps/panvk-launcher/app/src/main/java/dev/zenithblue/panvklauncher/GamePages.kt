@@ -436,7 +436,7 @@ private fun InUse(rows: @Composable ColumnScope.() -> Unit) = Card(colors = Card
     }
 }
 
-/** Feature level and overlays. The first two are variables of the game: "" removes one, and any other value can be typed on the page Compatibility. */
+/** Feature level, overlays and the textures of Fallout 4. All but MangoHud are variables of the game: "" removes one, and any other value can be typed on the page Compatibility. */
 @Composable
 private fun Overlays(g: Shortcut, onEnv: (String, String) -> Unit) {
     val ctx = LocalContext.current
@@ -449,6 +449,11 @@ private fun Overlays(g: Shortcut, onEnv: (String, String) -> Unit) {
         listOf("" to "Default (Settings: ${if (DxvkHud.enabled(ctx)) DxvkHud.params(ctx) else "off"})", "0" to "Off", "full" to "full",
             "fps" to "fps", "fps,frametimes" to "fps,frametimes", "devinfo,fps,frametimes,gpuload,memory" to "devinfo,fps,frametimes,gpuload,memory"),
         g.env["DXVK_HUD"] ?: "", { onEnv("DXVK_HUD", it) }
+    )
+    val fo4 = remember(g.exe) { File(ShortcutStore.resolveExe(ctx, g.exe, g.components)).name.lowercase() in ContainerManager.FO4_EXES }
+    if (fo4) DropdownField(
+        "Small textures (Mali-G615, G715)", listOf("" to "PC size, less memory (default)", "65536" to "With exact copies, more memory"),
+        g.env["PANVK_BC_RAW_MIN"] ?: "", { onEnv("PANVK_BC_RAW_MIN", it) }
     )
     var mango by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { mango = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("MangoHud for this game…") }
