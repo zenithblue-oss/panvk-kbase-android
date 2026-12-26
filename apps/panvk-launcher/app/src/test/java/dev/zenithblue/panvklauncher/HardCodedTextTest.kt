@@ -59,7 +59,7 @@ class HardCodedTextTest {
     @Test fun leavesCodeAlone() {
         for (code in listOf(
             "// Text(\"Hello there\")", "/* \"Hello there\" */", "'\"'", "Log.w(\"PanPlay\", \"it failed again\", t)", "addLog(\"Install of \$x failed\")",
-            "if (a == \"Some text\") b", "when (a) { \"Some text\" -> 1 }", "a.startsWith(\"HTTP error\")", "Regex(\"License: (.+?)\")",
+            "if (a == \"Some text\") b", "f(a)?.startsWith(\"bytes of \$x\")", "when (a) { \"Some text\" -> 1 }", "a.startsWith(\"HTTP error\")", "Regex(\"License: (.+?)\")",
             "throw IOException(\"Could not move it\")", "require(a) { \"bad repo \$a\" }", "p.getString(\"use_\$type\", \"\")", "File(dir, \"profile.json\")",
             "json.put(\"name\", \"Mesa of us\")", "@Suppress(\"Some thing\")", "val a = \"Mesa-Zink\"", "Text(\"DXVK\")", "Text(\"\${a.name} \$b 12%\")", "val k = \"fpsLimit\"",
             "Text(\"\\n\\n\")", "SettingsEntry(id, words = \"gpu graphics card\" + when (x) { 1 -> \"two words\" })"
@@ -69,15 +69,15 @@ class HardCodedTextTest {
     private companion object {
         /** Files whose texts are still in the code. Each batch of the move takes its files out. Nothing comes in. */
         val NOT_YET_MOVED = setOf(
-            "BindlessTest.kt", "BuiltinXServer.kt", "CloudUpload.kt", "CloudUploadUi.kt", "ComponentChoice.kt", "ComponentInstall.kt", "ComponentSources.kt",
-            "ComponentVersionsScreen.kt", "ComponentsScreen.kt", "ContainerCheck.kt", "ContainerDocumentsProvider.kt", "ContainerProblem.kt",
-            "ContainerRescue.kt", "Containers.kt", "Contents.kt", "ControllerConfig.kt", "ControllerEditor.kt", "ControllerSlots.kt", "ControlsScreen.kt",
-            "DisplayServer.kt", "DownloadQueue.kt", "Downloads.kt", "DownloadsPage.kt", "DriverUpdate.kt", "Drivers.kt", "DriversScreen.kt", "EpicApi.kt",
+            "BindlessTest.kt", "BuiltinXServer.kt", "CloudUpload.kt", "CloudUploadUi.kt", 
+            "ContainerCheck.kt", "ContainerDocumentsProvider.kt", "ContainerProblem.kt",
+            "ContainerRescue.kt", "Containers.kt", "ControllerConfig.kt", "ControllerEditor.kt", "ControllerSlots.kt", "ControlsScreen.kt",
+            "DisplayServer.kt", "DownloadQueue.kt", "DownloadsPage.kt", "EpicApi.kt",
             "EpicManifest.kt", "EpicPage.kt", "EpicStart.kt", "FrameGen.java", "GameAudio.kt", "GameLoop.kt", "GameMenu.kt",
             "GamePages.kt", "GameService.kt", "GamesScreen.kt", "GogApi.kt", "LaunchInfo.kt", "MainActivity.kt",
             "MangoHud.kt", "OldContainers.kt", "PerfReportActivity.kt", "PlayersCard.kt", "ProtonPrefix.kt", "RenderApi.kt", "Requirements.kt",
-            "RequirementsScreen.kt", "SessionFlow.kt", "SessionLogs.kt", "SessionLogsActivity.kt", "SessionScreens.kt", "SessionSummary.kt", "SettingsPages.kt",
-            "SettingsScreen.kt", "Shortcuts.kt", "ShownGpu.kt", "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamLink.kt",
+            "RequirementsScreen.kt", "SessionFlow.kt", "SessionLogs.kt", "SessionLogsActivity.kt", "SessionScreens.kt", "SessionSummary.kt", 
+            "Shortcuts.kt", "ShownGpu.kt", "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamLink.kt",
             "SteamSignInActivity.kt", "SteamStart.kt", "StoreApi.kt", "StoreDownloadService.kt", "StoreInstall.kt", "StorePage.kt", "StoreSignInActivity.kt",
             "StoresScreen.kt", "TouchControls.kt", "TouchLayout.kt", "TouchLayoutEditor.kt", "TouchLayouts.kt", 
             "UploadLogs.kt", "WhatsNew.kt", "XServerActivity.kt"
@@ -157,7 +157,7 @@ private fun forPeople(text: String, open: List<Open>, before: String, after: Str
     return if (unit) true else if (plain.any(Char::isWhitespace)) PLAIN_WORD.containsMatchIn(plain) else ONE_WORD.matches(plain)
 }
 
-private val CALL = Regex("""(?:(\bfun\s+(?:<[^>]*>\s*)?)|(?<![\w.]))((?:[\w@]+\??\.)*@?\w+)$""")
+private val CALL = Regex("""(?:(\bfun\s+(?:<[^>]*>\s*)?)|(?<!\w))((?:[\w@]+\??\.)*@?\w+)$""")
 private val CHAR = Regex("""'(\\u[0-9a-fA-F]{4}|\\.|[^'\\])'""")
 private val NAME = Regex("""(\w+)(?:\s*:\s*[\w<>?, ]+)?\s*[+]?$""")
 private val TEMPLATE = Regex("""\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}|\$\w+""")
