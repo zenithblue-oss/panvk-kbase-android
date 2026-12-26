@@ -491,6 +491,7 @@ object PeInfo {
  * game loop and the saved choices use, and [label] of the names in the session logs: do not change them.
  */
 class BuiltinTest(
+    /** [label] is the name of the shortcut: in session folders, reports and for finding it. The same in every language. */
     val api: String, val dx: Int, val label: String, val exe: String, val arg: String,
     /** One sentence for the folder. */
     val about: String,

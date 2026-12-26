@@ -25,6 +25,16 @@ class BuiltinTestsTest {
 
     private val bindless = Shortcut(id = "builtin-bindless-x86_64", name = "b", exe = "/b.exe", arch = "x86_64")
 
+    /** The labels of 1.4.0 are in session logs and find a shortcut: never another language, never a new wording. */
+    @Test fun labelsAreUnchanged() = assertEquals(
+        listOf(
+            "Cube · D3D8", "D3D8 · 3D scene", "Cube · D3D9", "D3D9 · 3D scene", "Cube · D3D10", "D3D10 · 3D scene", "Cube · D3D11", "D3D11 · 3D scene",
+            "D3D11 · Feature levels", "D3D12 · SquidRoom", "D3D12 · Gears", "D3D12 · Feature levels", "D3D12 · Reserved resources (12_0)",
+            "D3D12 · Tiled tests (12_0)", "D3D12 · 3D island, tiled (12_0)", "D3D12 · Bindless Sponza (12_0)", "D3D12 · ROV tests (12_1)",
+            "D3D12 · Conservative raster tests (12_1)", "D3D12 · 3D glass and voxels (12_1)", "D3D12 · 3D Ultimate test (12_2)"
+        ), BuiltinTests.TESTS.map { it.label }
+    )
+
     /** Ids and names of 1.4.0: the game loop, the saved choices and the session logs use them. */
     @Test fun idsNamesAndArgumentsAreUnchanged() {
         val all = shortcuts()
