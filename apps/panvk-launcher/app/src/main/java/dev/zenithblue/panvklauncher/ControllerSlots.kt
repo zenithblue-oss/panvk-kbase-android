@@ -20,10 +20,12 @@ import org.json.JSONObject
 
 const val PLAYERS = 4
 
-/** A controller. [key]: its descriptor, the same after it was unplugged. [id]: of the connected device. */
-class Pad(val key: String, val name: String, val id: Int = -1)
+/** A controller. [key]: its descriptor, the same after it was unplugged. [id]: of the connected device. The key of [TOUCH] decides its name, also in a saved list. */
+class Pad(val key: String, private val given: String, val id: Int = -1) {
+    val name get() = if (key == "touch") "Touch controls" else given
+}
 
-val TOUCH = Pad("touch", "Touch controls")
+val TOUCH = Pad("touch", "")
 
 /**
  * Which controller is which player; slot 0 is player 1. A controller stays in its slot while a game runs, also when it is

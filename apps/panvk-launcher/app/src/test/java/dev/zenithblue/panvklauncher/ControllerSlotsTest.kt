@@ -83,6 +83,15 @@ class ControllerSlotsTest {
         SlotTable().load(JSONObject("{}"))
     }
 
+    /** As PanPlay 1.4.0 wrote it. */
+    @Test fun savedOrderOfTheReleasedVersion() {
+        val s = SlotTable().apply { load(JSONObject("""{"off":[3],"fixed":[{"key":"b","name":"Pad B"},{"key":"touch","name":"Touch controls"},null,null]}""")) }
+        assertSame(TOUCH, s.fixed[1]); assertEquals("Touch controls", s.fixed[1]?.name); assertEquals("Pad B", s.fixed[0]?.name)
+        assertEquals("an older version reads the same", "touch Touch controls", s.toJson().getJSONArray("fixed").getJSONObject(1).let { "${it["key"]} ${it["name"]}" })
+        s.load(JSONObject("""{"off":[],"fixed":[{"key":"touch","name":"a word of another language"},null,null,null]}"""))
+        assertSame(TOUCH, s.fixed[0])
+    }
+
     @Test fun touchControls() {
         val t = table(a, b)
         assertEquals(0, t.touchSlot()); assertEquals(2, t.players())
