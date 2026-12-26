@@ -14,7 +14,7 @@ import java.text.Normalizer
 import javax.xml.parsers.DocumentBuilderFactory
 
 /** Languages without texts. Nothing comes in, and it must be empty before a release. */
-private val NOT_YET_TRANSLATED = Lang.ALL.map { it.tag } - "en"
+private val NOT_YET_TRANSLATED = Lang.ALL.map { it.tag } - listOf("en", "zh-CN")
 
 /** Each language has every text of res/values, and nothing in it breaks the display. The rules are in [problems]. The same ones are in the import script. */
 @RunWith(Parameterized::class)
