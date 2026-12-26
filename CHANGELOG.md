@@ -14,7 +14,7 @@
   The in-game menu is a panel beside the game, and game rumble can vibrate the phone.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,
   your setting stays. Switch them on in Settings > Graphics, or for one game in its menu under Edit. Performance reports work without them.
-- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-c2bb995fb9), was 26.3.0-devel. Its changes are in the part "Driver" below.
+- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-521d5e60aa), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - **Tests:** a 3D scene each for Direct3D 8, 9, 10 and 11 that checks 36 to 50 features (ARM64EC only), more D3D12 tests for 12_0, 12_1 and 12_2, and the Bindless Sponza test as a download.
 - **Test folders:** the built-in tests are grouped by DirectX version, with one folder per test. A folder shows all variants of the test
   (x86, x64, ARM64EC) and the last result of each.
@@ -28,7 +28,7 @@
 
 ### PanProbe 1.4.0 (versionCode 22)
 
-- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-c2bb995fb9), was 26.3.0-devel. Its changes are in the part "Driver" below.
+- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-521d5e60aa), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - 49 tests (1.3.2 had 41): new are `upstream_port`, `dx12_fl12_phase0`, `s0_gpu_sparse_gate`, `dx12_fl12_sparse_shadow`,
   `fl12_0_exec`, `fl12_1_exec`, `sparse_alias` and `wait_latency`. A full game loop leaves out `wait_latency`.
 - **Quick run:** all tests with short budgets. The results are marked as quick.
@@ -44,7 +44,22 @@
 
 - **Second stream output stream:** the check `SECOND_SO_STREAM` of the Direct3D 11 test scene fails. The cause is not proven.
 
-### Driver: Mesa PanVK 27.0.0-devel (git-c2bb995fb9)
+### Driver: Mesa PanVK 27.0.0-devel (git-521d5e60aa)
+
+The [complete changelog of the driver](https://github.com/zenithblue-oss/panvk-kbase-android/blob/main/docs/releases/v27.0.0-driver-changelog.md) lists every patch.
+
+Changed since git-c2bb995fb9:
+
+- **Less memory for Direct3D 12 textures:** on Mali v7, v9 and v11 to v14, compressed (BC) textures that a game places in memory itself
+  now take a smaller, slightly lossy form too. On a Mali-G615, a BC1 texture of 2048x2048 with mips takes 5.3 instead of 10.7 MB, and BC5
+  10.7 instead of 16.6 MB. Mali v6 and v10 keep the larger, more exact form, because the smaller one has not run there.
+- **Less memory for BC6H (HDR) textures** without a sign: a quarter on Mali v11 to v14, for textures from 64 KiB on, and less than half on v7
+  and v9. Both forms are slightly lossy.
+- **Mali v7 and v9:** a draw that reads what the draw before has written now waits for it. Without this, 24 of 33 test cases gave wrong
+  pictures. v6 has the change too, but it has not run there.
+- **Compute on Mali v6, v7 and v9:** indirect dispatches with shared memory run as many groups at once as direct ones. On a Mali-G57 our
+  test is 4.6 times as fast. Not run on v6, and not compared on v7.
+- **Compute on Mali v10 and later:** the shared memory of finished dispatches is used again. The saving is not measured.
 
 Fixed since git-0fd4d9ddda:
 
@@ -82,6 +97,17 @@ Fixed in git-b3879d113f:
 - **Mali v9:** the same Direct3D 10 test scene lost the device with the driver before.
 - **Mali v7:** Direct3D 12 feature level 12_1 now draws correctly on Mali v7 (tested on a G52): programs that use rasterizer ordered
   views gave wrong pictures with the earlier 27.0.0 test driver.
+
+Tests of git-521d5e60aa: it has the same code as git-34a57998b5, apart from the default settings for each GPU generation and the version. The
+wide tests ran with git-34a57998b5, and the new defaults were tested there through their variables, on Mali v7, v9 and v11 to v14.
+
+- **Mali v7 (Mali-G52), v12 (Mali-G720), v13 (Mali-G925) and v14 (Mali-G1-Ultra):** with git-34a57998b5, PanProbe passes 49 of 49, the direct
+  12_0 tests 50 of 50 and the direct 12_1 tests 46 of 46. PanPlay's tests show only known failures; on v7 a few of them did not run.
+- **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** with git-34a57998b5, the draw order tests pass 33 of 33, and the 12_0 scene, SquidRoom and the
+  BC texture tests pass. git-521d5e60aa itself ran only the draw order tests (33 of 33) and tests of placed BC textures (no failure).
+- **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** only the BC texture tests ran with git-34a57998b5. PanProbe and PanPlay's tests ran with
+  earlier builds.
+- **Mali v6 and v10:** neither of the two builds has run there.
 
 Tests of git-c2bb995fb9:
 
@@ -131,7 +157,7 @@ Other changes since driver 26.3.1:
 - `VK_KHR_maintenance10` is offered only on Mali v10 and later: with it, DXVK 3.2.1 drew small black blocks in a D3D9 game on a
   Mali-G57 (v9).
 
-### Known issues of driver git-c2bb995fb9
+### Known issues of driver git-521d5e60aa
 
 - **GPU hang without free memory:** on Mali v11 to v13 with a kbase uAPI below 1.34, a game can still hang the GPU when the phone has no
   memory left at all. `PANVK_KBASE_TILER_IR=0` in the environment of the game avoids it, but heavy geometry gets slower.
@@ -139,13 +165,19 @@ Other changes since driver 26.3.1:
   format (ASTC 4x4). They need only about a quarter of the memory (calculated), but the upload takes longer: on a Mali-G57 about 134 ms
   of GPU time for a 2048x2048 texture with mips, instead of 13 ms with 26.3.1. D3D11 and D3D12 games may therefore load longer or stutter
   when new textures appear; we have not measured this in a game. A faster encoder is planned for a later driver.
+  BC6H textures load slower too on v11 to v14.
+- **Compressed textures are not as exact as on a PC:** BC6H without a sign is up to 1.57 % off, except on v6, and more in single small blocks on
+  v11 to v14. Direct3D 12 textures that a game places in memory itself are slightly lossy on v7, v9 and v11 to v14. If textures look wrong,
+  try `PANVK_BC_ALIAS=exact`, and on v11 to v14 also `PANVK_BC_BC6H=exact`, in the environment of the game. Both need more memory.
+- **Mali v7 and v9:** a program that submits one compute command buffer twice at the same time loses the device. DXVK and vkd3d-proton
+  never do that.
 - **Feature level 12_1 on Mali v6 (G71, G72):** The same repair is in the driver, but it is not yet tested on a v6 device.
 - **Mali v6 and v7:** Programs that use rasterizer ordered views run somewhat slower with the repair.
-- **Stutter on Mali v12 and v13:** the 12_0 test scene stutters: the slowest frames fall to about 23 to 26 fps at an average of 168 to
-  186. This is not new in this driver.
-- **Mali v7 (Mali-G52):** heavy tests are still slow: the Direct3D 12 cube runs at 1.7 fps and 12_0 at 2.3 fps, and the Direct3D 10
-  scene runs below 1 fps in its first second.
-- **Mali v6:** this driver has not run on a device yet. **Mali v10:** PanPlay and its tests have not run there with this driver.
+- **Stutter on Mali v12 and v13:** the 12_0 test scene stutters: the slowest frames fall to about 25 fps at an average of 185 to 191. This is
+  not new in this driver.
+- **Mali v7 (Mali-G52):** heavy tests are still slow: SquidRoom (Direct3D 12) runs at 3.3 fps, the 12_0 scene at 1.9, the 12_1 scene at 7.3 and
+  the Direct3D 10 scene at 8.5 fps.
+- **Mali v6 and v10:** this driver has not run on a device yet.
 
 ## Unreleased (115)
 
