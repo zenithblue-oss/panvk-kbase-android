@@ -54,7 +54,7 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
 
 ## Tested
 
-PanPlay's built-in tests ran with test builds of 1.4.0 on Mali v7 (G52), v12 (G720), v13 (G925) and v14 (G1-Ultra) with driver `git-34a57998b5`, and on v9 (G57) and v11 (G615) with earlier builds. They show only known failures. On v7 a few tests did not run. This release has `git-521d5e60aa`, the same code apart from the default settings for each GPU generation.
+PanPlay's built-in tests ran with test builds of 1.4.0 on Mali v7 (G52), v12 (G720), v13 (G925) and v14 (G1-Ultra) with driver `git-34a57998b5`, and on v9 (G57) and v11 (G615) with earlier builds. They show only known failures. On v7 a few tests did not run. This release has `git-521d5e60aa`, the same code apart from the default settings for each GPU generation. A short check with it on v9 (G57) showed no new failure.
 
 ## Known issues
 
