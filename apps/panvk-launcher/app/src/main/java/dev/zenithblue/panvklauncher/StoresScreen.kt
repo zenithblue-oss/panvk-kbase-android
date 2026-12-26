@@ -3,6 +3,8 @@ package dev.zenithblue.panvklauncher
 
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.annotation.PluralsRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -49,9 +51,10 @@ internal fun countKey(store: String) = "stores_games_$store"
  * known. [client]: games of the store's own program, null if that is not installed.
  */
 internal fun storeState(signedIn: Boolean?, games: Int, client: Int?): String {
-    fun count(n: Int) = if (n < 0) "" else ", $n ${if (n == 1) "game" else "games"}"
-    return if (signedIn == true) "Signed in" + count(games) else if (client != null) "Steam installed" + count(client)
-    else if (signedIn == null) "Steam not installed" else "Not signed in"
+    fun count(n: Int, @StringRes text: Int, @PluralsRes withGames: Int) = if (n < 0) Lang.s(text) else Lang.q(withGames, n, n)
+    return if (signedIn == true) count(games, R.string.stores_signed_in, R.plurals.stores_signed_in_games)
+    else if (client != null) count(client, R.string.stores_steam_installed, R.plurals.stores_steam_installed_games)
+    else Lang.s(if (signedIn == null) R.string.stores_steam_not_installed else R.string.stores_not_signed_in)
 }
 
 /**
@@ -84,7 +87,7 @@ fun StoresPage(busy: Boolean, onLaunch: (Shortcut) -> Unit, onDismiss: () -> Uni
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StoreScaffold(
-    brand: StoreBrand?, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, title: String = brand?.title ?: "Stores",
+    brand: StoreBrand?, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, title: String = brand?.title ?: Lang.s(R.string.games_stores),
     below: @Composable () -> Unit = {}, content: @Composable BoxScope.() -> Unit
 ) = GlassPage(
     bar = {
@@ -95,7 +98,7 @@ fun StoreScaffold(
                     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(14.sp, MaterialTheme.typography.titleLarge.fontSize))
                 }
             },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = Lang.s(R.string.common_back)) } },
             actions = { if (!DownloadsView.open) DownloadsIcon(); actions() },
             colors = glassBarColors()
         )
@@ -126,7 +129,7 @@ private fun StoreList(onBack: () -> Unit, onOpen: (StoreBrand) -> Unit) {
 private fun StoreCard(brand: StoreBrand, state: String, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Card(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClickLabel = "Open ${brand.title}", onClick = onOpen),
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClickLabel = Lang.s(R.string.games_open_spoken, brand.title), onClick = onOpen),
         colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow), shape = MaterialTheme.shapes.large
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -152,11 +155,10 @@ fun UninstallDialog(g: StoreGame, onShortcutOnly: (() -> Unit)?, onClose: () -> 
     val used by produceState<Long?>(null, g) { value = withContext(Dispatchers.IO) { StoreInstall.used(ctx, g) } }
     AlertDialog(
         onDismissRequest = { if (!working) onClose() },
-        title = { Text("Uninstall ${g.title}?") },
+        title = { Text(Lang.s(R.string.stores_uninstall_title, g.title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("This deletes the game and frees ${used?.let { mib(it) } ?: "…"}. Saved games inside the game folder are deleted too. " +
-                    "Shortcuts that you made yourself stay.")
+                Text(Lang.s(R.string.stores_uninstall_about, used?.let { size(it, mib = true) } ?: "…"))
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
@@ -171,9 +173,9 @@ fun UninstallDialog(g: StoreGame, onShortcutOnly: (() -> Unit)?, onClose: () -> 
                         working = false
                         if (error == null) onClose()
                     }
-                }) { Text(if (working) "Uninstalling…" else "Uninstall", textAlign = TextAlign.Center) }
-                if (onShortcutOnly != null) OutlinedButton(onClick = onShortcutOnly, enabled = !working, modifier = size) { Text("Remove from Games only", textAlign = TextAlign.Center) }
-                TextButton(onClick = onClose, enabled = !working, modifier = size) { Text("Cancel") }
+                }) { Text(Lang.s(if (working) R.string.stores_uninstalling else R.string.stores_uninstall), textAlign = TextAlign.Center) }
+                if (onShortcutOnly != null) OutlinedButton(onClick = onShortcutOnly, enabled = !working, modifier = size) { Text(Lang.s(R.string.stores_shortcut_only), textAlign = TextAlign.Center) }
+                TextButton(onClick = onClose, enabled = !working, modifier = size) { Text(Lang.s(R.string.common_cancel)) }
             }
         }
     )
@@ -190,7 +192,7 @@ fun QuestionDialog(title: String, text: String, yes: String, onYes: () -> Unit, 
             val size = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             Button(onClick = { onClose(); onYes() }, modifier = size) { Text(yes, textAlign = TextAlign.Center) }
             if (onSkip != null) OutlinedButton(onClick = { onClose(); onSkip() }, modifier = size) { Text(skip, textAlign = TextAlign.Center) }
-            TextButton(onClick = onClose, modifier = size) { Text("Cancel") }
+            TextButton(onClick = onClose, modifier = size) { Text(Lang.s(R.string.common_cancel)) }
         }
     }
 )

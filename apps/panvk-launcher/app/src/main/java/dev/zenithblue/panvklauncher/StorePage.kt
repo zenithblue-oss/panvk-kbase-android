@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.items
@@ -37,7 +38,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-enum class GameFilter(val label: String) { ALL("All"), INSTALLED("Installed"), NOT_INSTALLED("Not installed") }
+enum class GameFilter(@param:StringRes val label: Int) { ALL(R.string.stores_filter_all), INSTALLED(R.string.stores_filter_installed), NOT_INSTALLED(R.string.stores_filter_not_installed) }
 
 /** One game on the page of a store: owned by the account, installed by PanPlay ([local]) or by the store's own program ([client]). */
 class StoreEntry(val owned: StoreTitle?, val local: StoreGame?, val client: SteamGame? = null) {
@@ -45,6 +46,8 @@ class StoreEntry(val owned: StoreTitle?, val local: StoreGame?, val client: Stea
     val title get() = local?.title ?: client?.name ?: owned!!.title
     val installed get() = local?.installed ?: client?.ready ?: false
     val here get() = local != null || client != null
+    /** How much the store's own program has loaded, 0 to 1. Null: everything, nothing or not known. */
+    val part get() = if (local == null && !installed) client?.progress else null
     /** In bytes, 0: only the details know it. */
     val size get() = client?.size ?: owned?.size ?: 0
 }
@@ -64,9 +67,9 @@ internal fun storeEntries(
 /** Why the list or the size of a game is not there. Not [StoreInstall.errorText], which speaks of a download that can go on. */
 internal fun listError(t: Throwable, store: String): String = when (t) {
     is UserMessage -> t.text
-    is HttpFail -> "$store did not answer as expected. Try again later. (${t.message})"
-    is IOException -> "No connection to $store. Check your internet connection and try again."
-    else -> "The games of $store could not be read. (${t.javaClass.simpleName})"
+    is HttpFail -> Lang.s(R.string.stores_not_answered, store, t.message)
+    is IOException -> Lang.s(R.string.stores_no_connection, store)
+    else -> Lang.s(R.string.stores_not_read, store, t.javaClass.simpleName)
 }
 
 /** The lists of this run of the app, so that a way back to a page does not load again. */
@@ -165,7 +168,7 @@ fun StorePage(
     }
     fun playClient(g: SteamGame) {
         if (StoreDemo.on) return
-        if (!prefs.getBoolean(SteamClient.ACCEPTED, false)) return refuse("Open ${brand.title} once: it is in the menu of this page, under \"Advanced\". It shows what you should know first.")
+        if (!prefs.getBoolean(SteamClient.ACCEPTED, false)) return refuse(Lang.s(R.string.stores_open_once, brand.title, Words(R.string.stores_advanced)))
         scope.launch { withContext(Dispatchers.IO) { SteamGames.entry(ctx, g) }?.let(onLaunch) }
     }
 
@@ -182,11 +185,11 @@ fun StorePage(
         if (signedIn == true || clientGames != null) {
             var menu by remember { mutableStateOf(false) }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = Lang.s(R.string.stores_more_spoken)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Load again") }, onClick = { menu = false; reload++ }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp))
-                    if (advanced != null) DropdownMenuItem(text = { Text("Advanced") }, onClick = { menu = false; showAdvanced = true }, modifier = Modifier.heightIn(min = 48.dp))
-                    if (signedIn == true) DropdownMenuItem(text = { Text("Sign out") }, onClick = { menu = false; askSignOut = true }, modifier = Modifier.heightIn(min = 48.dp))
+                    DropdownMenuItem(text = { Text(Lang.s(R.string.stores_load_again)) }, onClick = { menu = false; reload++ }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp))
+                    if (advanced != null) DropdownMenuItem(text = { Text(Lang.s(R.string.stores_advanced)) }, onClick = { menu = false; showAdvanced = true }, modifier = Modifier.heightIn(min = 48.dp))
+                    if (signedIn == true) DropdownMenuItem(text = { Text(Lang.s(R.string.stores_sign_out)) }, onClick = { menu = false; askSignOut = true }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
         }
@@ -197,10 +200,10 @@ fun StorePage(
         GameGrid(state = grid) {
             if (header != null) wide("header") { header() }
             if (signedIn == false && store != null && local != null && client != null) wide("sign-in") {
-                val button = @Composable { Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign in") } }
+                val button = @Composable { Button(onClick = { signIn.launch(Intent(ctx, store.signInPage)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.stores_sign_in)) } }
                 // With games on the device, those are what the page is for.
-                if (any) StoreRow(brand, "Not signed in", "Sign in to see all games that you own.") { button() }
-                else EmptyState(ImageVector.vectorResource(brand.icon), "Sign in to ${brand.title}", "See the games that you own and install them on this device.") { button() }
+                if (any) StoreRow(brand, Lang.s(R.string.stores_not_signed_in), Lang.s(R.string.stores_sign_in_all)) { button() }
+                else EmptyState(ImageVector.vectorResource(brand.icon), Lang.s(R.string.stores_sign_in_to, brand.title), Lang.s(R.string.stores_sign_in_why)) { button() }
             }
             if (any || first) {
                 wide("search") {
@@ -208,7 +211,7 @@ fun StorePage(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f, fill = false).widthIn(min = 320.dp)) { SearchRow(search, { search = it }, enabled = any) }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, enabled = any, label = { Text(f.label) }, modifier = Modifier.heightIn(min = 48.dp)) }
+                            GameFilter.entries.forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, enabled = any, label = { Text(Lang.s(f.label)) }, modifier = Modifier.heightIn(min = 48.dp)) }
                         }
                     }
                 }
@@ -222,20 +225,20 @@ fun StorePage(
                 any -> wide("nothing") { NothingFound(search) { search = ""; filter = GameFilter.ALL } }
                 signedIn == false || local == null || client == null -> {}
                 store == null -> wide("empty") {
-                    EmptyState(Icons.Rounded.SportsEsports, "No ${brand.title} games yet", "A game that you install inside ${brand.title} shows here with its own Play button.")
+                    EmptyState(Icons.Rounded.SportsEsports, Lang.s(R.string.stores_no_games_yet, brand.title), Lang.s(R.string.stores_no_games_yet_about, brand.title, Words(R.string.common_play)))
                 }
                 signedIn == null -> {}
                 error != null -> wide("offline") {
-                    EmptyState(Icons.Rounded.CloudOff, "Your games are not loaded", error.orEmpty()) { Button(onClick = { reload++ }) { Text("Try again") } }
+                    EmptyState(Icons.Rounded.CloudOff, Lang.s(R.string.stores_not_loaded), error.orEmpty()) { Button(onClick = { reload++ }) { Text(Lang.s(R.string.common_try_again)) } }
                 }
-                else -> wide("empty") { EmptyState(Icons.Rounded.SportsEsports, "No Windows games", "This account has no games for Windows. Tap “Load again” in the menu after you get a game on ${brand.title}'s website.") }
+                else -> wide("empty") { EmptyState(Icons.Rounded.SportsEsports, Lang.s(R.string.stores_no_windows_games), Lang.s(R.string.stores_no_windows_games_about, Words(R.string.stores_load_again), brand.title)) }
             }
         }
         // Over the grid, so that nothing moves when the list is there.
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = LocalBarHeight.current))
             Surface(Modifier.align(Alignment.BottomCenter).padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite }, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.inverseSurface) {
-                Text("Loading your ${brand.title} library…", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
+                Text(Lang.s(R.string.stores_loading, brand.title), Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -249,27 +252,26 @@ fun StorePage(
     removing?.let { UninstallDialog(it, onShortcutOnly = null) { removing = null; changed++ } }
     if (showAdvanced && advanced != null) AlertDialog(
         onDismissRequest = { showAdvanced = false },
-        title = { Text("Advanced") },
+        title = { Text(Lang.s(R.string.stores_advanced)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("${brand.title}'s own window and its start modes. Your games do not need them.")
+                Text(Lang.s(R.string.stores_advanced_about, brand.title))
                 advanced()
             }
         },
-        confirmButton = { TextButton(onClick = { showAdvanced = false }) { Text("Close") } }
+        confirmButton = { TextButton(onClick = { showAdvanced = false }) { Text(Lang.s(R.string.common_close)) } }
     )
     if (askSteam) QuestionDialog(
-        SteamHost.TITLE, SteamHost.QUESTION, "Allow and continue", { SteamHost.answer(ctx, true) }, "Not now", { SteamHost.answer(ctx, false) }
+        SteamHost.TITLE, SteamHost.QUESTION, Lang.s(R.string.steam_host_allow), { SteamHost.answer(ctx, true) }, Lang.s(R.string.common_not_now), { SteamHost.answer(ctx, false) }
     ) { askSteam = false }
     if (askSignOut) AlertDialog(
         onDismissRequest = { askSignOut = false },
-        title = { Text("Sign out of ${brand.title}?") },
+        title = { Text(Lang.s(R.string.stores_sign_out_title, brand.title)) },
         text = {
-            Text("Installed games stay. Downloads pause, and you can continue them after you sign in again." +
-                if (brand == StoreBrand.STEAM) "\n\nPanPlay also deletes the sign-ins that Steam itself has kept on this device. Saves stay." else "")
+            Text(listOfNotNull(Lang.s(R.string.stores_sign_out_about), if (brand == StoreBrand.STEAM) Lang.s(R.string.stores_sign_out_steam) else null).joinToString("\n\n"))
         },
-        confirmButton = { TextButton(onClick = { askSignOut = false; signOut() }) { Text("Sign out") } },
-        dismissButton = { TextButton(onClick = { askSignOut = false }) { Text("Cancel") } }
+        confirmButton = { TextButton(onClick = { askSignOut = false; signOut() }) { Text(Lang.s(R.string.stores_sign_out)) } },
+        dismissButton = { TextButton(onClick = { askSignOut = false }) { Text(Lang.s(R.string.common_cancel)) } }
     )
 }
 
@@ -299,14 +301,14 @@ internal fun StoreRow(brand: StoreBrand, title: String, state: String, bar: Bool
 @Composable
 private fun PauseButton(d: Download, modifier: Modifier) {
     val queue = StoreInstall.queue(LocalContext.current)
-    OutlinedButton(onClick = { queue.pause(d.key) }, modifier = modifier) { Text("Pause") }
+    OutlinedButton(onClick = { queue.pause(d.key) }, modifier = modifier) { Text(Lang.s(R.string.downloads_pause)) }
 }
 
 internal fun stateOf(e: StoreEntry) = when {
-    e.installed -> "Installed"
-    e.here -> "Not finished" + if (e.local == null) e.client?.progress?.let { ", ${(it * 100).toInt()} %" }.orEmpty() else ""
-    e.owned?.blocked == true -> "Not available here"
-    else -> "Not installed"
+    e.installed -> Lang.s(R.string.common_installed)
+    e.here -> e.part?.let { Lang.s(R.string.stores_unfinished_part, (it * 100).toInt()) } ?: Lang.s(R.string.stores_unfinished)
+    e.owned?.blocked == true -> Lang.s(R.string.stores_not_here)
+    else -> Lang.s(R.string.common_not_installed)
 }
 
 internal enum class TileAction { PAUSE, CONTINUE, PLAY, PLAY_CLIENT, WHY, INSTALL }
@@ -322,7 +324,7 @@ internal fun actionOf(e: StoreEntry, d: Download?) = when {
 }
 
 /** Large games in GiB: "71 526 MiB" says little. */
-internal fun sizeText(bytes: Long) = if (bytes < 1L shl 30) mib(bytes) else "%.1f GiB".format(bytes / (1L shl 30).toDouble())
+internal fun sizeText(bytes: Long) = size(bytes).toString()
 
 @Composable
 private fun StoreTile(
@@ -335,7 +337,7 @@ private fun StoreTile(
     val progress = if (d?.state == LoadState.RUNNING) queue.progress else null // only this card draws again every second
     val wide = (if (gamesAsList()) Modifier else Modifier.fillMaxWidth()).heightIn(min = 48.dp)
     GameTile(
-        e.title, listOf(d?.let { loadText(it, progress) } ?: stateOf(e).let { if (e.size > 0 && '%' !in it) "$it, ${sizeText(e.size)}" else it }), onOpen, "Details of ${e.title}",
+        e.title, listOf(d?.let { loadText(it, progress) } ?: stateOf(e).let { if (e.size > 0 && e.part == null) Lang.line(listOf(it, sizeText(e.size)), ", ") else it }), onOpen, Lang.s(R.string.stores_details_spoken, e.title),
         cover = {
             Cover(e.title, brand.id, e.id, e.owned?.image.orEmpty())
             if (d?.state == LoadState.RUNNING) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -347,11 +349,11 @@ private fun StoreTile(
         when (actionOf(e, d)) {
             TileAction.PAUSE -> PauseButton(d!!, wide)
             TileAction.CONTINUE -> Button(onClick = { if (d != null) queue.resume(d.key) else onContinue() }, modifier = wide) { Text(goOnText(d)) }
-            TileAction.PLAY -> Button(onClick = { onPlay(e.local!!) }, enabled = !wineBusy, modifier = wide) { Text("Play") }
-            TileAction.PLAY_CLIENT -> Button(onClick = { onPlayClient(e.client!!) }, enabled = !wineBusy, modifier = wide) { Text(if (e.client!!.ready) "Play" else "Continue") }
+            TileAction.PLAY -> Button(onClick = { onPlay(e.local!!) }, enabled = !wineBusy, modifier = wide) { Text(Lang.s(R.string.common_play)) }
+            TileAction.PLAY_CLIENT -> Button(onClick = { onPlayClient(e.client!!) }, enabled = !wineBusy, modifier = wide) { Text(Lang.s(if (e.client!!.ready) R.string.common_play else R.string.common_continue)) }
             // The sheet has the size and the free space, and asks there.
-            TileAction.WHY -> OutlinedButton(onClick = onOpen, modifier = wide) { Text("Why?") }
-            TileAction.INSTALL -> FilledTonalButton(onClick = onOpen, modifier = wide) { Text("Install") }
+            TileAction.WHY -> OutlinedButton(onClick = onOpen, modifier = wide) { Text(Lang.s(R.string.stores_why)) }
+            TileAction.INSTALL -> FilledTonalButton(onClick = onOpen, modifier = wide) { Text(Lang.s(R.string.req_install)) }
         }
     }
 }
@@ -374,53 +376,52 @@ private fun StoreSheet(
         val free = remember(queue.revision) { sizeText(ctx.filesDir.usableSpace) }
         load?.reason?.ifEmpty { null }?.let { if (load.state == LoadState.FAILED) ErrorBanner(it) else Text(it) }
         load?.info?.ifEmpty { null }?.let { Text(it, color = dim) }
-        if (note.isNotEmpty()) Text(note, color = dim)
+        if (note.isNotEmpty()) Text(StoreNotes.text(note), color = dim)
         if (queue.all.isEmpty()) NotificationNotice()
         when {
             load?.active == true -> {
                 val p = if (load.state == LoadState.RUNNING) queue.progress else null
-                BusyCard(listOf(loadText(load, p), loadFacts(load, p)).filter { it.isNotEmpty() }.joinToString(", "), p?.part ?: if (load.total > 0) load.done.toFloat() / load.total else 0f)
+                BusyCard(Lang.line(listOf(loadText(load, p), loadFacts(load, p)).filter { it.isNotEmpty() }, ", "), p?.part ?: if (load.total > 0) load.done.toFloat() / load.total else 0f)
                 PauseButton(load, Modifier.fillMaxWidth().heightIn(min = 48.dp))
                 ShowDownload(onClose)
             }
             local != null -> {
                 val used by produceState<Long?>(null, local) { value = withContext(Dispatchers.IO) { StoreInstall.used(ctx, local) } }
-                Facts("On this device" to (used?.let(::sizeText) ?: "…"), "Free space" to free)
+                Facts(Lang.s(R.string.game_stat_size) to (used?.let(::sizeText) ?: "…"), Lang.s(R.string.stores_free) to free)
                 if (local.installed) {
-                    if (local.dependencies.isNotEmpty()) Text("This game may need: ${local.dependencies.joinToString()}. PanPlay does not install them with the game.", color = dim)
-                    if (local.dependencies.isNotEmpty()) TextButton(onClick = { onClose(); RequirementsView.show() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Game requirements") }
-                    if (!onTab) Text("This game is not on the Games tab.", color = dim)
-                    BigButton("Play", !wineBusy) { onPlay(local) }
+                    if (local.dependencies.isNotEmpty()) Text(Lang.s(R.string.stores_may_need, StoreNotes.needs(local.dependencies)), color = dim)
+                    if (local.dependencies.isNotEmpty()) TextButton(onClick = { onClose(); RequirementsView.show() }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.stores_requirements)) }
+                    if (!onTab) Text(Lang.s(R.string.stores_not_on_tab), color = dim)
+                    BigButton(Lang.s(R.string.common_play), !wineBusy) { onPlay(local) }
                     if (load != null) { // its files are checked
                         OutlinedButton(onClick = { queue.resume(load.key) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(goOnText(load)) }
                         ShowDownload(onClose)
                     }
                 } else {
-                    Text("The loaded files are kept.", color = dim)
+                    Text(Lang.s(R.string.stores_kept), color = dim)
                     WifiSwitch()
                     BigButton(goOnText(load), true) { if (load != null) queue.resume(load.key) else onInstall() }
                     if (load != null) ShowDownload(onClose)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (local.installed && !onTab) OutlinedButton(onClick = { onAddToTab(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add to Games") }
-                    if (local.installed) OutlinedButton(onClick = { StoreInstall.check(ctx, local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Check files") }
-                    OutlinedButton(onClick = { onRemove(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (local.installed) "Uninstall" else "Delete") }
+                    if (local.installed && !onTab) OutlinedButton(onClick = { onAddToTab(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.stores_add)) }
+                    if (local.installed) OutlinedButton(onClick = { StoreInstall.check(ctx, local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.stores_check)) }
+                    OutlinedButton(onClick = { onRemove(local) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(if (local.installed) R.string.stores_uninstall else R.string.common_delete)) }
                 }
             }
             load != null -> {
-                Facts("Loaded" to loadFacts(load, null).ifEmpty { "…" }, "Free space" to free)
+                Facts(Lang.s(R.string.stores_loaded) to loadFacts(load, null).ifEmpty { "…" }, Lang.s(R.string.stores_free) to free)
                 WifiSwitch()
                 BigButton(goOnText(load), true) { queue.resume(load.key) }
                 ShowDownload(onClose)
             }
             client != null -> {
-                Facts("On this device" to sizeText(client.size), "Free space" to free)
+                Facts(Lang.s(R.string.game_stat_size) to sizeText(client.size), Lang.s(R.string.stores_free) to free)
                 Text(
-                    "${brand.title} itself updates, checks and uninstalls this game: open ${brand.title} and its library. " +
-                        if (client.ready) "Play also puts the game on the Games tab, where it can have its own settings." else "Continue opens ${brand.title}, which loads the rest.",
+                    if (client.ready) Lang.s(R.string.stores_client_ready, brand.title, Words(R.string.common_play)) else Lang.s(R.string.stores_client_unfinished, brand.title, Words(R.string.common_continue)),
                     color = dim
                 )
-                BigButton(if (client.ready) "Play" else "Continue", !wineBusy) { onPlayClient(client) }
+                BigButton(Lang.s(if (client.ready) R.string.common_play else R.string.common_continue), !wineBusy) { onPlayClient(client) }
             }
             owned != null && store != null && !owned.blocked -> {
                 // Reads the file list first, so that the question has the size.
@@ -431,10 +432,10 @@ private fun StoreSheet(
                 }
                 val s = size
                 if (s?.isFailure == true) ErrorBanner(listError(s.exceptionOrNull()!!, brand.title))
-                else Facts("Size" to (s?.let { sizeText(it.getOrThrow()) } ?: "Reading the file list…"), "Free space" to free)
+                else Facts(Lang.s(R.string.stores_size) to (s?.let { sizeText(it.getOrThrow()) } ?: Lang.s(R.string.stores_size_reading)), Lang.s(R.string.stores_free) to free)
                 WifiSwitch()
-                Text("Removing PanPlay also removes this game.", style = MaterialTheme.typography.bodySmall, color = dim)
-                BigButton("Install", s?.isSuccess == true) { onInstall(); onClose() }
+                Text(Lang.s(R.string.stores_removed_too), style = MaterialTheme.typography.bodySmall, color = dim)
+                BigButton(Lang.s(R.string.req_install), s?.isSuccess == true) { onInstall(); onClose() }
             }
         }
     }
@@ -442,7 +443,7 @@ private fun StoreSheet(
 
 @Composable
 private fun ShowDownload(onClose: () -> Unit) =
-    OutlinedButton(onClick = { onClose(); DownloadsView.open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Show download") }
+    OutlinedButton(onClick = { onClose(); DownloadsView.open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(Lang.s(R.string.stores_show_download)) }
 
 /** Short values side by side. */
 @Composable
@@ -468,7 +469,7 @@ fun WifiSwitch() {
         }.heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Load games only on Wi-Fi", Modifier.weight(1f))
+        Text(Lang.s(R.string.downloads_wifi_only), Modifier.weight(1f))
         Switch(checked = on, onCheckedChange = null)
     }
 }
