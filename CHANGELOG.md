@@ -4,7 +4,7 @@
 
 - **Performance overlay:** shows how much swap the phone uses, beside the RAM of the game. The row stays between the touch controls. The performance report shows the highest value.
 - **Fallout 4 on Mali-G615 and G715:** small compressed textures take as much memory as on a PC. The page of the game has a choice for it.
-- **Fallout 4:** its cache of archives, up to 512 MB, is mapped from the files of the game and does not fill the swap. The page of the game has a choice for it.
+- **Fallout 4:** up to 800 MB of its data files that it keeps in memory are mapped from the files and do not fill the swap. The page of the game has a choice for it.
 - **Memory:** the cover pictures of store games, up to 64 MB, leave the memory when a game starts.
 
 ## PanPlay 1.4.0 and PanProbe 1.4.0

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /*
- * filereads: LD_PRELOAD shim for Wine processes. Fallout 4 keeps a cache of its archives, 512 MB that it fills with reads of
- * 64 KB. As anonymous memory it fills the swap of a phone, and Android ends the app. After a read into such a block, this shim
- * puts a private mapping of the same part of the file there: same bytes, but the kernel can drop them and read them again.
+ * filereads: LD_PRELOAD shim for Wine processes. Fallout 4 fills two blocks of 320 and 512 MB with parts of its data
+ * files, in reads of 64 KB. As anonymous memory they fill the swap of a phone, and Android ends the game. After a read into such
+ * a block, this shim puts a private mapping of the same part of the file there: same bytes, but the kernel can drop them and
+ * read them again.
  *
  * Env: PANPLAY_FILE_READS=1 (else inert).
  */
@@ -18,7 +19,8 @@
 #include <unistd.h>
 
 #define EXPORT __attribute__((visibility("default")))
-#define BLOCK (512ul << 20) /* only the game's own large blocks, never memory of the graphics driver */
+#define BLOCK (256ul << 20) /* only the game's own large blocks, never memory of the graphics driver */
+#define BLOCK_MAX (516ul << 20)
 #define LOW (64ul << 30)    /* FEX reserves 512 MB for each thread too, but at the top */
 #define MIN_READ (64ul << 10)
 #define NBLOCKS 8
@@ -64,7 +66,7 @@ EXPORT void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off
    if (on && (flags & MAP_FIXED) && ((flags & anon) != anon || len >= BLOCK))
       forget((uintptr_t)addr, (uintptr_t)addr + len);
    void *p = (void *)syscall(__NR_mmap, addr, len, prot, flags, fd, off);
-   if (on && p != MAP_FAILED && (uintptr_t)p < LOW && len >= BLOCK && len <= BLOCK + (4ul << 20) && (flags & anon) == anon)
+   if (on && p != MAP_FAILED && (uintptr_t)p < LOW && len >= BLOCK && len <= BLOCK_MAX && (flags & anon) == anon)
       remember((uintptr_t)p, (uintptr_t)p + len);
    return p;
 }
@@ -97,7 +99,7 @@ static void map_read(int fd, void *buf, size_t n, off64_t off)
       if ((fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY &&
           (void *)syscall(__NR_mmap, buf, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, off) != MAP_FAILED &&
           !atomic_flag_test_and_set(&said))
-         __android_log_print(ANDROID_LOG_INFO, "PanPlayMem", "archive cache mapped from files, first at %p", buf);
+         __android_log_print(ANDROID_LOG_INFO, "PanPlayMem", "data mapped from files, first at %p", buf);
       errno = saved;
       return;
    }

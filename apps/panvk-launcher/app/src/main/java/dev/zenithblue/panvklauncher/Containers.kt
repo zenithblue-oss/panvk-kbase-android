@@ -1617,7 +1617,7 @@ object ContainerManager {
     internal const val FILE_READS = "PANPLAY_FILE_READS"
     internal val FO4_EXES = setOf("fallout4.exe", "fallout4launcher.exe")
 
-    /** Variables for Fallout 4; those of the game's page win. Its archive cache is mapped from the files, see filereads.c. On Mali v11, BC textures below 64 KiB get their PC size too. */
+    /** Variables for Fallout 4; those of the game's page win. The data files that it keeps in memory are mapped, see filereads.c. On Mali v11, BC textures below 64 KiB get their PC size too. */
     internal fun fo4Env(gpu: String, memLog: String?): Map<String, String> = buildMap {
         put(FILE_READS, "1")
         if (Regex("G[67]15\\b").containsMatchIn(gpu)) put("PANVK_BC_RAW_MIN", "0")

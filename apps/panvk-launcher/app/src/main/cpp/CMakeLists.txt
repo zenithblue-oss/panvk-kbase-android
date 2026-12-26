@@ -48,7 +48,7 @@ target_compile_options(padshim PRIVATE -O2 -fvisibility=hidden)
 target_link_options(padshim PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--as-needed")
 target_link_libraries(padshim PRIVATE log dl)
 
-# LD_PRELOAD shim: the archive cache of Fallout 4 as mappings of its files instead of in the swap.
+# LD_PRELOAD shim: data files that Fallout 4 keeps in memory, as mappings instead of in the swap.
 add_library(filereads SHARED
     filereads.c
 )
