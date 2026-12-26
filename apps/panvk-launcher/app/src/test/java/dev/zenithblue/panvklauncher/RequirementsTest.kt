@@ -107,13 +107,25 @@ class RequirementsTest {
     }
 
     @Test fun netIsOnlyOnWhileMonoIsThere() {
-        file("mono/mono-2.0/bin/libmono-2.0-x86.dll", "mono")
+        wines("mono/mono-2.0/bin/libmono-2.0-x86.dll") // Mono is of the Wine project and has its mark
         File(prefix, ".wine/panplay-requirements.json").writeText("""{"mono":{"state":"installed"}}""")
         assertEquals("", Requirements.overrides(prefix)) // half of it
-        file("mono/mono-2.0/bin/libmono-2.0-x86_64.dll", "mono")
+        wines("mono/mono-2.0/bin/libmono-2.0-x86_64.dll")
         assertEquals(";mscoree=b", Requirements.overrides(prefix))
         Requirements.setOn(prefix, mono, false)
         assertEquals("", Requirements.overrides(prefix)) // mscoree=d of every start stays
+    }
+
+    /** Also when Mono was there before and its installer finds nothing to do. */
+    @Test fun installsMonoWithTheMarkOfWine() {
+        newPrefix()
+        val msi = File(prefix, "mono.msi").apply { writeText("msi") }
+        assertNotNull(Requirements.install(prefix, mono, listOf(msi)) { 0 })
+        assertEquals(Requirements.State.NONE, Requirements.state(prefix, mono))
+        for (n in listOf("x86", "x86_64")) wines("mono/mono-2.0/bin/libmono-2.0-$n.dll")
+        assertNull(Requirements.install(prefix, mono, listOf(msi)) { 0 })
+        assertEquals(Requirements.State.INSTALLED, Requirements.state(prefix, mono))
+        assertEquals(";mscoree=b", Requirements.overrides(prefix))
     }
 
     @Test fun unpacksAZipAndNeedsNoOverride() {

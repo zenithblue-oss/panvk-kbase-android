@@ -156,7 +156,8 @@ object Requirements {
     private fun drive(prefix: File) = File(prefix, ".wine/drive_c")
     private fun read(prefix: File) = ContainerManager.readJson(File(prefix, FILE))
     private fun save(prefix: File, json: JSONObject) = ContainerManager.replaceText(File(prefix, FILE), json.toString(2))
-    private fun proven(prefix: File, r: Requirement) = r.proof.all { p -> find(drive(prefix), p).any { it.isFile && !isWines(it) } }
+    /** Wine Mono has Wine's mark too, so the mark counts only where Proton has a version of its own. */
+    private fun proven(prefix: File, r: Requirement) = r.proof.all { p -> find(drive(prefix), p).any { it.isFile && !(r.hasOwn && isWines(it)) } }
 
     /** What is in the Windows files in [prefix]. Never "installed" without the files. */
     fun state(prefix: File, r: Requirement): State = when (read(prefix).optJSONObject(r.id)?.optString("state")) {
