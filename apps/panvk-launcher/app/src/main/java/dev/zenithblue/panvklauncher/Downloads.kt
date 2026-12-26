@@ -72,6 +72,12 @@ open class UserMessage private constructor(english: String, private val shown: (
 
     /** A finished sentence that has no id yet. */
     constructor(text: String) : this(text, { text })
+
+    /** Several paragraphs. Each of the [parts] is [Words], another [UserMessage], or a text that is the same in every language. */
+    constructor(parts: List<Any>) : this(
+        parts.joinToString("\n\n") { if (it is Words) it.english else if (it is UserMessage) it.message!! else "$it" },
+        { parts.joinToString("\n\n") { if (it is Words) it.text else if (it is UserMessage) it.text else "$it" } }
+    )
 }
 
 /** The server was not reached, or it stopped in the middle. Messages of exceptions are English in every language. */
