@@ -14,8 +14,8 @@ More about the [release notes](panprobe-1.4.0.md): the new things in detail, the
 ## Tested
 
 - With driver `git-34a57998b5`, 49 of 49 tests pass on Mali v7 (G52), v12 (G720), v13 (G925) and v14 (G1-Ultra).
-- This release has `git-521d5e60aa`, the same code apart from the default settings for each GPU generation. PanProbe itself has not run with it yet.
-- With earlier 27.0.0 builds, 49 of 49 pass on v9 (G57), v10 (G710) and v11 (G615).
+- This release has `git-521d5e60aa`, the same code apart from the default settings for each GPU generation. With it, 49 of 49 pass on v9 (G57).
+- With earlier 27.0.0 builds, 49 of 49 pass on v10 (G710) and v11 (G615).
 - Mali v6 and v10 are not tested with this version.
 
 ## Known issues
