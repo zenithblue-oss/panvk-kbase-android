@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 /** Release notes shown once per versionCode. Update these lists each release. What the driver fixes goes in [driver], not in [fixed]. */
 object WhatsNew {
     val added = listOf(
+        "Performance overlay: also shows how much swap the phone uses",
+        "Fallout 4 on Mali-G615 and G715: small textures need less memory",
         "GOG, Steam and Epic: a page for each store. Sign in, see your Windows games, download them and start them from the Games page",
         "Downloads from the stores in a queue that you can pause and continue. An interrupted download goes on where it stopped",
         "Valve's own Steam program can be installed too, for the games that need it",

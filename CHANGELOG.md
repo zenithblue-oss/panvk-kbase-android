@@ -1,5 +1,11 @@
 # Changelog
 
+## PanPlay 1.4.1 (not released yet)
+
+- **Performance overlay:** shows how much swap the phone uses and has, beside the RAM of the game. The performance report shows the highest value.
+- **Fallout 4 on Mali-G615 and G715:** small compressed textures take as much memory as on a PC. The page of the game has a choice for it.
+- **Memory:** the cover pictures of store games, up to 64 MB, leave the memory when a game starts.
+
 ## PanPlay 1.4.0 and PanProbe 1.4.0
 
 ### PanPlay 1.4.0 (versionCode 46)
