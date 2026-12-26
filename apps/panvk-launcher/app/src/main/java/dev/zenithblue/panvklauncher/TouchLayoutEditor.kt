@@ -144,7 +144,7 @@ private object TouchTargets {
         val type = Lang.s(ControlTypes[c.type]!!.title)
         val sends = VECTORS.firstOrNull { it.second == c.bind }?.let { Lang.s(it.first) } ?: Lang.line(c.bind.map(::describe), " + ")
         val name = if (sends.isEmpty()) Lang.s(R.string.touch_sends_nothing, type) else Lang.s(R.string.common_label_value, type, sends)
-        return if (c.label.isEmpty()) name else Lang.line(listOf(name, c.label), ", ")
+        return if (c.label.isEmpty()) name else Lang.line(listOf(name, c.label), Lang.s(R.string.common_comma))
     }
 
     /** What a stick or d-pad can send at once. The value of the dropdown is the place in this list. */

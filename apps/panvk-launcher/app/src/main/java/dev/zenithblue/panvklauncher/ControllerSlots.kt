@@ -271,6 +271,6 @@ object ControllerSlots {
             else -> null // the same model by USB and by Bluetooth: Android does not tell which one this is
         }
         val battery = if (Build.VERSION.SDK_INT >= 31) d.batteryState.takeIf { it.isPresent && it.capacity >= 0 }?.let { Lang.s(R.string.unit_percent, (it.capacity * 100).toInt()) } else null
-        return Lang.line(listOfNotNull(link, battery), ", ")
+        return Lang.line(listOfNotNull(link, battery), Lang.s(R.string.common_comma))
     }
 }

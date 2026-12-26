@@ -289,7 +289,7 @@ class SessionLogsActivity : ComponentActivity() {
         val warnings = found.size - errors
         return Lang.line(listOfNotNull(
             if (errors > 0) Lang.q(R.plurals.sessions_errors, errors, errors) else null, if (warnings > 0) Lang.q(R.plurals.sessions_warnings, warnings, warnings) else null
-        ), ", ")
+        ), Lang.s(R.string.common_comma))
     }
 
     @Composable

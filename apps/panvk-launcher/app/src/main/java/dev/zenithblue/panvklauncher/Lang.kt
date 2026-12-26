@@ -135,7 +135,7 @@ object Lang {
     private fun Shown.arg(a: Any?): Any? = when (a) {
         is Words -> text(a)
         is UserMessage -> isolate(if (this === english) a.message!! else a.text) // the reason, after a colon
-        is List<*> -> a.joinToString { "${arg(it)}" }
+        is List<*> -> a.joinToString(text(R.string.common_comma, null, emptyArray())) { "${arg(it)}" }
         is String -> isolate(a) // a name or a version
         else -> a
     }

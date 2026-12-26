@@ -337,7 +337,7 @@ private fun StoreTile(
     val progress = if (d?.state == LoadState.RUNNING) queue.progress else null // only this card draws again every second
     val wide = (if (gamesAsList()) Modifier else Modifier.fillMaxWidth()).heightIn(min = 48.dp)
     GameTile(
-        e.title, listOf(d?.let { loadText(it, progress) } ?: stateOf(e).let { if (e.size > 0 && e.part == null) Lang.line(listOf(it, sizeText(e.size)), ", ") else it }), onOpen, Lang.s(R.string.stores_details_spoken, e.title),
+        e.title, listOf(d?.let { loadText(it, progress) } ?: stateOf(e).let { if (e.size > 0 && e.part == null) Lang.line(listOf(it, sizeText(e.size)), Lang.s(R.string.common_comma)) else it }), onOpen, Lang.s(R.string.stores_details_spoken, e.title),
         cover = {
             Cover(e.title, brand.id, e.id, e.owned?.image.orEmpty())
             if (d?.state == LoadState.RUNNING) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -381,7 +381,7 @@ private fun StoreSheet(
         when {
             load?.active == true -> {
                 val p = if (load.state == LoadState.RUNNING) queue.progress else null
-                BusyCard(Lang.line(listOf(loadText(load, p), loadFacts(load, p)).filter { it.isNotEmpty() }, ", "), p?.part ?: if (load.total > 0) load.done.toFloat() / load.total else 0f)
+                BusyCard(Lang.line(listOf(loadText(load, p), loadFacts(load, p)).filter { it.isNotEmpty() }, Lang.s(R.string.common_comma)), p?.part ?: if (load.total > 0) load.done.toFloat() / load.total else 0f)
                 PauseButton(load, Modifier.fillMaxWidth().heightIn(min = 48.dp))
                 ShowDownload(onClose)
             }

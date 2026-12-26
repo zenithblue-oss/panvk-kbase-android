@@ -81,7 +81,7 @@ class GameService : Service() {
             val back = open(ctx, 0, display ?: ctx.packageManager.getLaunchIntentForPackage(DisplayServer.PACKAGE) ?: app)
             val stop = open(ctx, 1, display?.let { Intent(it).putExtra(XServerActivity.STOP, true) } ?: app)
             return Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_notification).setLargeIcon(picture(ctx, game))
-                .setContentTitle(GameSession.name).setContentText(lines.joinToString(", "))
+                .setContentTitle(GameSession.name).setContentText(lines.joinToString(Lang.s(R.string.common_comma)))
                 .setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n")))
                 .setSubText(if (game != null && BuiltinTests.isBuiltin(game)) Lang.s(R.string.game_is_test) else null)
                 .setWhen(since).setShowWhen(true).setUsesChronometer(true).setOngoing(true)
