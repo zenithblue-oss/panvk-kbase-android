@@ -70,7 +70,7 @@ object SteamStart {
         val own = ShortcutStore.preferInner(File(exe)).path
         if (host != null) {
             say("Starting the game with Steam, without its window")
-            return host.path to opts.copy(args = hostArgs(entry.exe, root.name, own) + opts.args, env = entry.env + opts.env, game = own)
+            return host.path to opts.copy(args = hostArgs(entry.exe, root.name, own) + opts.args, env = withoutOverlay(entry.env + opts.env), game = own)
         }
         say("Starting the game through Steam")
         return entry.exe to opts.copy(args = ShortcutStore.splitArgs(entry.args) + listOf("-applaunch", root.name) + opts.args, env = entry.env + opts.env, game = own)
@@ -82,6 +82,12 @@ object SteamStart {
         host && allowed == true -> if (token || kept) null else SteamNeeded.Need.SIGN_IN
         else -> if (kept) null else SteamNeeded.Need.START
     }
+
+    /**
+     * Wine does not load the library of Steam's overlay into the game. The overlay has no window here, and its library can hold the game
+     * for minutes: it looks for free memory beside every function that it changes, 1.5 s each, and that depends on where Wine puts the DLLs.
+     */
+    internal fun withoutOverlay(env: Map<String, String>) = env + (ContainerManager.EXTRA_DLL_OVERRIDES to env[ContainerManager.EXTRA_DLL_OVERRIDES].orEmpty() + ";gameoverlayrenderer64,gameoverlayrenderer=d")
 
     /** For runtimes/steamhost: Steam's folder, the number of the game, its program. Nothing about the account. [steam]: steam.exe on C:. */
     internal fun hostArgs(steam: String, id: String, exe: String) = listOf(steam.substringBeforeLast('\\'), id, "Z:" + exe.replace('/', '\\'))

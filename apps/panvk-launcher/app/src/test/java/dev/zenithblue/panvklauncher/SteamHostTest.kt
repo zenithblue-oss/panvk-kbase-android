@@ -65,6 +65,12 @@ class SteamHostTest {
         SteamStart.hostArgs("C:\\Program Files (x86)\\Steam\\steam.exe", "3405340", "/data/games/steam/3405340/A b.exe")
     )
 
+    @Test fun noOverlayInTheGame() {
+        val key = ContainerManager.EXTRA_DLL_OVERRIDES
+        assertEquals(mapOf(key to ";gameoverlayrenderer64,gameoverlayrenderer=d"), SteamStart.withoutOverlay(emptyMap()))
+        assertEquals("the user's own stay", mapOf("A" to "1", key to ";x=n;gameoverlayrenderer64,gameoverlayrenderer=d"), SteamStart.withoutOverlay(mapOf("A" to "1", key to ";x=n")))
+    }
+
     @Test fun readsTheState() {
         assertEquals(SteamHost.State.STARTING to "", SteamHost.state("STEAMHOST: starting"))
         assertEquals(SteamHost.State.FAILED to "check-4", SteamHost.state("STEAMHOST: failed check-4\r"))
