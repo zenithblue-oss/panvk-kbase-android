@@ -4,13 +4,14 @@ package dev.zenithblue.panvklauncher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.util.Locale
 
 class LangTest {
     private fun match(vararg phone: String) = Lang.match(phone.map(Locale::forLanguageTag))
 
-    @After fun reset() { englishTexts() }
+    @Before @After fun reset() { englishTexts() }
 
     @Test fun languageOfThePhone() {
         for (t in listOf("zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW", "zh-Hant-HK", "zh-Hant-CN")) assertEquals(t, "zh-TW", match(t))
