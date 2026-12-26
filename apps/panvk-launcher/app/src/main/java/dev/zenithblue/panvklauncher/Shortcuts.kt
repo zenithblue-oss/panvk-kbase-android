@@ -573,12 +573,44 @@ object BuiltinTests {
     fun finished(checks: String?): String? = Regex("(\\d+) failed").find(checks ?: "")?.groupValues?.get(1)
         ?.let { "Finished, $it ${if (it == "1") "check" else "checks"} failed" }
 
+    private val CHECKS = Regex("\\d+ passed(?:, \\d+ (?:failed|known|not offered))*")
+    private val CHECK = Regex("(\\d+) (passed|failed|known|not offered)")
+    /** [checks] for the user. They are stored in English, like the exit reason. */
+    fun checksText(checks: String): String =
+        if (checks.startsWith("Failed: ")) "Failed: ${checks.removePrefix("Failed: ")}"
+        else if (!CHECKS.matches(checks)) checks
+        else CHECK.findAll(checks).joinToString { c ->
+            val n = c.groupValues[1]
+            when (c.groupValues[2]) { "passed" -> "$n passed"; "failed" -> "$n failed"; "known" -> "$n known"; else -> "$n not offered" }
+        }
+
+    private const val LOST = " + driver failure: VK_ERROR_DEVICE_LOST seen in logs"
+    private val FINISHED = Regex("Finished, (\\d+) checks? failed")
+    private val KILLED = Regex("Crash: Wine killed by (.+) \\(exit (\\d+)\\)")
+    private val ABNORMAL = Regex("Abnormal exit \\(code (-?\\d+)\\)")
+    /** "reason" of a session.json for the user. One that is not known here is shown as it is. */
+    fun reasonText(reason: String): String {
+        val r = reason.removeSuffix(LOST)
+        fun of(form: Regex) = form.matchEntire(r)?.groupValues
+        return when (r) {
+            "No Wine run recorded" -> "No Wine run recorded"
+            "Launch failed before Wine started" -> "Launch failed before Wine started"
+            "User exit (overlay EXIT or Stop)" -> "User exit (overlay EXIT or Stop)"
+            "Game exited normally (exit 0)" -> "Game exited normally (exit 0)"
+            "Run aborted (no exit code)" -> "Run aborted (no exit code)"
+            else -> of(FINISHED)?.let { (_, n) -> "Finished, $n ${if (n == "1") "check" else "checks"} failed" }
+                ?: of(KILLED)?.let { (_, signal, code) -> "Crash: Wine killed by $signal (exit $code)" }
+                ?: of(ABNORMAL)?.let { (_, code) -> "Abnormal exit (code $code)" }
+                ?: if (r.startsWith("Crash: ")) "Crash: ${r.removePrefix("Crash: ")}" else r
+        } + if (r != reason) " + driver failure: VK_ERROR_DEVICE_LOST seen in logs" else ""
+    }
+
     /** The result of a stored session. The exit reason stays unless the checks explain it: these tests exit with 1 when a check failed. */
     fun result(session: JSONObject): String {
         val checks = session.optString("checks"); val reason = session.optString("reason")
         val exit = if (session.isNull("exit")) -1 else session.optInt("exit", -1)
         val explained = !session.optBoolean("deviceLost") && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true))
-        return if (checks.isEmpty()) reason else if (explained) checks else "$checks. $reason"
+        return if (checks.isEmpty()) reasonText(reason) else if (explained) checksText(checks) else "${checksText(checks)}. ${reasonText(reason)}"
     }
 
     fun isBuiltin(s: Shortcut) = s.id.startsWith("builtin-")

@@ -133,7 +133,7 @@ object SessionLogs {
         save("mesa-panvk.txt", mesa)
         val tomb = Regex("Tombstone written to:?\\s*(\\S+)|(/data/tombstones/\\S+)").find(logcat)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
 
-        // Exit reason.
+        // Exit reason. Stored in English in every language; [plainResult] and [BuiltinTests.reasonText] read it again.
         val exit = run?.exit ?: Int.MIN_VALUE
         val deviceLost = run?.deviceLost == true || lostGpu(wineLog + logcat)
         val wineCrash = run?.crash(endMs).orEmpty()

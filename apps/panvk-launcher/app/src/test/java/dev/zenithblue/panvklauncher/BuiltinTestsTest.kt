@@ -127,4 +127,18 @@ class BuiltinTestsTest {
         assertEquals("45 passed. R", result(null, "45 passed"))
         assertEquals("45 passed. R", result(0, "45 passed", lost = true))
     }
+
+    /** "checks" and "reason" of a session.json, as PanPlay 1.4.0 wrote them. In English nothing changes. */
+    @Test fun storedResults() {
+        for (c in listOf("45 passed", "43 passed, 1 failed, 2 known, 3 not offered", "Failed: hang during=GEOMETRY SHADER", "36 of 36 passed", ""))
+            assertEquals(c, BuiltinTests.checksText(c))
+        val lost = " + driver failure: VK_ERROR_DEVICE_LOST seen in logs"
+        for (r in listOf("No Wine run recorded", "Launch failed before Wine started", "User exit (overlay EXIT or Stop)", "Finished, 1 check failed", "Finished, 12 checks failed",
+            "Crash: Unhandled page fault on read access to 0000000000000010", "Game exited normally (exit 0)", "Crash: Wine killed by SIGSEGV (exit 139)",
+            "Run aborted (no exit code)", "Abnormal exit (code 53)", "Launch failed: no driver")) for (end in listOf("", lost)) assertEquals(r + end, BuiltinTests.reasonText(r + end))
+        val old = JSONObject("""{"exit":1,"reason":"Finished, 1 check failed","checks":"43 passed, 1 failed"}""")
+        assertEquals("43 passed, 1 failed", BuiltinTests.result(old))
+        assertEquals(RunResult("Test finished", "43 passed, 1 failed", ok = true), plainResult(old))
+        assertTrue(plainResult(JSONObject("""{"exit":null,"reason":"No Wine run recorded"}""")).bad)
+    }
 }

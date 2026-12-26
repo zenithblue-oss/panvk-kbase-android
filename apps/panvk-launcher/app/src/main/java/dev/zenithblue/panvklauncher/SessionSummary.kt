@@ -52,7 +52,7 @@ internal fun plainResult(
     deviceLost -> RunResult("Crashed", "The game ended unexpectedly. The graphics driver lost the GPU (VK_ERROR_DEVICE_LOST).", bad = true)
     stopped -> RunResult("Stopped by you")
     exit == null -> RunResult("Crashed", "The run broke off without an exit code.", bad = true)
-    checks.isNotEmpty() && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true)) -> RunResult("Test finished", checks, ok = true)
+    checks.isNotEmpty() && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true)) -> RunResult("Test finished", BuiltinTests.checksText(checks), ok = true)
     crash.isNotEmpty() -> RunResult("Crashed", "The game ended unexpectedly. $crash", bad = true)
     exit == 0 -> RunResult("Ended normally", ok = true)
     exit > 128 -> RunResult("Crashed", when (exit - 128) {
