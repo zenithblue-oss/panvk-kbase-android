@@ -113,7 +113,7 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 - v11 to v13 with a kbase uAPI below 1.34: a game that nearly fills the memory can hang the GPU (seen in Fallout 4). Driver git-521d5e60aa makes this much less likely, but it can still happen when the phone has no memory left at all. `PANVK_KBASE_TILER_IR=0` in the environment of the game avoids it, but heavy geometry gets slower.
 - D3D11 1 % low fps on v11 is below RC4 (an X server stall at high fps).
 - Direct3D 12 feature levels 12_0 and 12_1 need driver 27.0.0; 26.3.1 does not offer them. State with git-521d5e60aa:
-  - v7, v9 and v11 to v14: our 3D test scenes for 12_0 and 12_1 pass. On v7, v12, v13 and v14, and for 12_0 on v9, they ran with git-34a57998b5, which has the same code apart from default settings; the others ran with earlier builds. On v7 (Mali-G52) they are very slow, about 2 and 7 fps.
+  - v7, v9 and v11 to v14: our 3D test scenes for 12_0 and 12_1 pass. On v9 they ran with this driver, on v7, v12, v13 and v14 with git-34a57998b5, which has the same code apart from default settings, and on v11 with an earlier build. On v7 (Mali-G52) they are very slow, about 2 and 7 fps.
   - v10: the direct Vulkan tests for 12_1 pass on a Pixel 7 (87 pass, 0 fail) with the earlier build git-0fd4d9ddda. This driver has not run there yet.
   - v6: not run with this driver yet. Earlier 27.0.0 builds passed the direct Vulkan tests there, but rasterizer ordered views (12_1) were wrong through vkd3d-proton. The repair is not tested on v6.
   - 12_2 is not supported by Mali GPUs.

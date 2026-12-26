@@ -169,8 +169,9 @@ wide tests ran with git-34a57998b5, and the new defaults were tested there throu
 
 - **Mali v7 (Mali-G52), v12 (Mali-G720), v13 (Mali-G925) and v14 (Mali-G1-Ultra):** with git-34a57998b5, PanProbe passes 49 of 49, the direct
   12_0 tests 50 of 50 and the direct 12_1 tests 46 of 46. PanPlay's tests show only known failures; on v7 a few of them did not run.
-- **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** with git-34a57998b5, the draw order tests pass 33 of 33, and the 12_0 scene, SquidRoom and the
-  BC texture tests pass. git-521d5e60aa itself ran only the draw order tests (33 of 33) and tests of placed BC textures (no failure).
+- **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** a short check with git-521d5e60aa itself. The draw order tests pass 33 of 33, the direct 12_0
+  tests 50 of 50 and the direct 12_1 tests 46 of 46. The tests of placed BC textures, the 12_0 and 12_1 scenes and SquidRoom pass. The
+  Direct3D 11 scene fails only `SECOND_SO_STREAM`, as before. PanProbe has not run with this build.
 - **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** only the BC texture tests ran with git-34a57998b5. PanProbe and PanPlay's tests ran with
   earlier builds.
 - **Mali v6 and v10:** neither of the two builds has run there.
