@@ -55,6 +55,7 @@ internal object MemDump {
                         }
                     }
                 } catch (e: Exception) { w.println("$e") }
+                w.println("## shims: " + all.filter { "shim" in it.head || "filereads" in it.head }.joinToString { it.head.takeLast(24) })
                 w.println("## largest: size rss swap")
                 for (m in all.sortedByDescending { it.use() }.take(150)) w.println("${m.n("Size:")} ${m.n("Rss:")} ${m.n("Swap:")} ${m.head}")
             }
