@@ -21,6 +21,25 @@ class StoreTitle(
     val offline: Boolean = true, val ownership: Boolean = false, val image: String = "", val size: Long = 0
 )
 
+/**
+ * [StoreTitle.note]s are English in the files of installed games and in the list of Steam, for every version of PanPlay. [text] is for
+ * the page. A changed sentence: keep the old one readable here too.
+ */
+internal object StoreNotes {
+    const val NOT_FOR_WINDOWS = "Steam has no Windows version of this game that PanPlay can install."
+    const val ANTI_CHEAT = "This game uses an anti-cheat program. It may not start in PanPlay, and online play could get you banned."
+    private val OTHER = Regex("This game is installed by another program \\((.*)\\), so PanPlay cannot install it\\.")
+    fun otherProgram(name: String) = "This game is installed by another program ($name), so PanPlay cannot install it."
+
+    fun text(stored: String): String = when (stored) {
+        NOT_FOR_WINDOWS -> "Steam has no Windows version of this game that PanPlay can install."
+        ANTI_CHEAT -> "This game uses an anti-cheat program. It may not start in PanPlay, and online play could get you banned."
+        EpicApi.NEEDS_SIGN_IN -> "Epic signs this game in at every start: stay signed in and connected to the internet. " +
+            "PanPlay does not have Epic's launcher, its overlay or anti-cheat programs. A game that needs one of them may not start."
+        else -> OTHER.matchEntire(stored)?.let { "This game is installed by another program (${it.groupValues[1]}), so PanPlay cannot install it." } ?: stored
+    }
+}
+
 /** [list]: the store's own file list, if it must stay in the game folder because the store does not keep old ones. */
 class StoreContent(val files: StoreFiles, val dependencies: List<String>, val list: ByteArray? = null)
 

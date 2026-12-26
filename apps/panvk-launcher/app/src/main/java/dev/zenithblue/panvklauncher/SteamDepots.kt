@@ -173,8 +173,8 @@ internal object SteamDepots {
         return StoreTitle(
             "$id", name, blocked = !possible,
             note = when {
-                !possible -> "Steam has no Windows version of this game that PanPlay can install."
-                guarded -> "This game uses an anti-cheat program. It may not start in PanPlay, and online play could get you banned."
+                !possible -> StoreNotes.NOT_FOR_WINDOWS
+                guarded -> StoreNotes.ANTI_CHEAT
                 else -> ""
             },
             image = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$id/$image", size = depots.sumOf { it.size }

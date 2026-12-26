@@ -249,7 +249,7 @@ object EpicApi : StoreApi {
             StoreTitle(
                 a.app, i.optString("title").ifEmpty { a.app }, "${a.namespace}/${a.item}", blocked = other.isNotEmpty(), offline = offline, ownership = ownership,
                 note = when {
-                    other.isNotEmpty() -> "This game is installed by another program ($other), so PanPlay cannot install it."
+                    other.isNotEmpty() -> StoreNotes.otherProgram(other)
                     !offline || ownership -> NEEDS_SIGN_IN
                     else -> ""
                 },
