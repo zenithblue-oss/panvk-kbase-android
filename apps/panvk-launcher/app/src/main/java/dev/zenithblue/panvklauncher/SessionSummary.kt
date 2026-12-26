@@ -8,8 +8,9 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.Locale
 
-/** How a run ended, in plain words. [bad]: a crash, or a start that failed. [needs]: id of the [Requirement] that would help. */
-data class RunResult(val title: String, val detail: String = "", val bad: Boolean = false, val needs: String = "")
+/** How a run ended, in plain words. [bad]: a crash, or a start that failed. [ok]: it did what it should. [needs]: id of the
+ * [Requirement] that would help. */
+data class RunResult(val title: String, val detail: String = "", val bad: Boolean = false, val needs: String = "", val ok: Boolean = false)
 
 private val LOST = Regex("(?i)device[_ ]lost")
 /** Whether a log says that the driver lost the GPU. */
@@ -51,9 +52,9 @@ internal fun plainResult(
     deviceLost -> RunResult("Crashed", "The game ended unexpectedly. The graphics driver lost the GPU (VK_ERROR_DEVICE_LOST).", bad = true)
     stopped -> RunResult("Stopped by you")
     exit == null -> RunResult("Crashed", "The run broke off without an exit code.", bad = true)
-    checks.isNotEmpty() && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true)) -> RunResult("Test finished", checks)
+    checks.isNotEmpty() && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true)) -> RunResult("Test finished", checks, ok = true)
     crash.isNotEmpty() -> RunResult("Crashed", "The game ended unexpectedly. $crash", bad = true)
-    exit == 0 -> RunResult("Ended normally")
+    exit == 0 -> RunResult("Ended normally", ok = true)
     exit > 128 -> RunResult("Crashed", when (exit - 128) {
         4 -> "The program ran an instruction that this device does not have (SIGILL)."
         6 -> "The program stopped itself after an error (SIGABRT)."

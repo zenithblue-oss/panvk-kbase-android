@@ -49,7 +49,7 @@ private class SavedSession(val dir: File, val json: JSONObject, val perf: JSONOb
     val game: String = json.optString("game").ifEmpty { dir.name }
     val result = plainResult(json)
     val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(json.optLong("time")))
-    val tone = when (result.title) { "Ended normally", "Test finished" -> Tone.Ok; else -> if (result.bad) Tone.Error else Tone.Neutral }
+    val tone = if (result.ok) Tone.Ok else if (result.bad) Tone.Error else Tone.Neutral
 }
 
 private enum class LogTab(val title: String) { OVERVIEW("Overview"), PROBLEMS("Problems"), FILES("Files"), DETAILS("Details") }
