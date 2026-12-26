@@ -25,7 +25,8 @@ Only panvk_bc_bc6_fs_spv.h changes of the compiled shaders, made with glslangVal
 16.7.0 and the line in bc/gen_spv.sh. The other three variants of the shader compile to
 the same words as before.
 
-Tested GPU: none yet. On the PC, all 31744 possible results went through a model of the
+Tested GPU: Mali-G615 (v11), Mali-G720 (v12), Mali-G925 (v13) and Mali-G1-Ultra (v14), with
+git-34a57998b5: bc_alias with PANVK_BC_ALIAS=exact, 0 fails. v10: not run. On the PC, all 31744 possible results went through a model of the
 write (round to nearest even): 8 (red, green) and 16 (blue) were infinite before, none
 after, and all results equal those of the block decoder.
 

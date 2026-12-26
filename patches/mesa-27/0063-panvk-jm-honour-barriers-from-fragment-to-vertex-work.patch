@@ -33,9 +33,9 @@ PANVK_OVERLAP=0 turns the overlap off as before. PANVK_OVERLAP_WAIT=0 brings
 the old behaviour back, for comparison only. v6, v7 and v9; CSF does not have
 this path.
 
-Tested GPU: none with this patch. Without it, Mali-G57 MC2 (v9) shows old data
-in 21 of 30 cases of jmsync_exec, and in none with PANVK_OVERLAP=0. v6 and v7
-use the same code path.
+Tested GPU: Mali-G52 (v7) and Mali-G57 MC2 (v9), with git-34a57998b5: all 33 cases of
+jmsync_exec pass, 24 of them show old data with PANVK_OVERLAP_WAIT=0. v6 uses the same code
+path and has not run it.
 
 Generated-by: LLM
 ---

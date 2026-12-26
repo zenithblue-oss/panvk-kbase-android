@@ -1,16 +1,17 @@
 Subject: [PATCH] panvk: defaults per arch that were proven on devices
 
-Values of the second candidate. Only PANVK_BC_BC6H on v11 is final, the others wait for the
-last tests on devices.
+The final values of 27.0.0. A smaller or faster form is on only where it has run on a GPU of
+that arch. v6 and v10 have not run it, so their placed textures stay exact, and v6 keeps the
+older decode of BC6H.
 
 One table, panvk_bc_default() in panvk_image.c, with one line per arch, says what an unset
 option means. It takes the place of panvk_bc6h_astc_default[] (0058):
 
   arch         PANVK_BC_ALIAS   PANVK_BC_BC6H   PANVK_BC_BC6H_DECODE
-  v6, v7, v9   exact            exact           block
-  v10          keep             exact           block
-  v11          keep             astc            block
-  v12 to v14   keep             exact           block
+  v6           exact            exact           fragment
+  v7, v9       keep             exact           block
+  v10          exact            exact           block
+  v11 to v14   keep             astc            block
 
 An option that the user sets always wins, in both directions, so a game with trouble can go
 back:
@@ -24,23 +25,23 @@ back:
 "exact" is told apart from "not set". An unknown value of the three PANVK_BC options now
 means the default of the arch, and the log names it. An empty value counts as not set.
 PANVK_BC_ALIAS=small with PANVK_BC_RAW=store or plane still means exact, also where the
-default is keep. PANVK_DEBUG=bc_wide still implies fragment. On v11 PANVK_BC_BC6H_DECODE has
-no effect on unsigned BC6H from 64 KiB on, because ASTC comes first: set PANVK_BC_BC6H=exact
-too.
+default is keep. PANVK_DEBUG=bc_wide still implies fragment. On v11 to v14
+PANVK_BC_BC6H_DECODE has no effect on unsigned BC6H from 64 KiB on, because ASTC comes first:
+set PANVK_BC_BC6H=exact too. On v6 the fragment decode comes before ASTC: PANVK_BC_BC6H=astc
+needs PANVK_BC_BC6H_DECODE=block there.
 
 Every reader gets the same answer: vkCreateImage(), the size query, the reasons in the
 memory log and the exception of 0044 for vkd3d-proton all ask panvk_bc_alias_mode(). The
 first three do so through panvk_image_init(). The answer depends on the arch and the
 options only.
 
-PANVK_BC_ALIAS=keep, see 0059 and 0068 for the memory and the losses. The proof is v11; v10
-and v12 to v14 take the same path in the code and have not run it. Uploads into placed
+PANVK_BC_ALIAS=keep, see 0059 and 0068 for the memory and the losses. Uploads into placed
 images now use the compute encoders, and the first upload of each kind can wait once for
 its compile. A BC texture that is placed in a heap with D3D12_HEAP_FLAG_SHARED fails in
 vkd3d-proton with "Heap too small for the texture", see 0059; no known game does that.
 PANVK_BC_ALIAS=exact avoids it.
 
-PANVK_BC_BC6H on v11, unsigned BC6H from 64 KiB of blocks on is stored as ASTC HDR with two
+PANVK_BC_BC6H on v11 to v14, unsigned BC6H from 64 KiB of blocks on is stored as ASTC HDR with two
 partitions, 8 in place of 32 bits per texel, lossy (0057). Measured on v11, 2048x2048 with 12
 levels: 46.07 dB, and an upload takes 14.43 ms of GPU time in place of 2.63. The encoder
 takes 588 ms to compile. That starts in the background when the first such image is created.
@@ -49,9 +50,9 @@ starts take the encoder from the disk cache, until the driver changes.
 PANVK_BC_BC6H=exact turns it off. Signed BC6H stays exact, and with PANVK_BC_RAW=plane
 unsigned BC6H too.
 
-Tested GPU: v11 for the BC6H line, with git-006626ac4a and the options set by hand, not with
-this patch. For the others see the text.
-Compiled as a syntax check for v6, v7 and v9 to v14.
+Tested GPU: Mali-G52 (v7), Mali-G57 (v9), Mali-G615 (v11), Mali-G720 (v12), Mali-G925 (v13)
+and Mali-G1-Ultra (v14), with git-34a57998b5 and these values set through the variables. v6 and
+v10: none.
 
 Generated-by: LLM
 ---
@@ -76,14 +77,14 @@ diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image
 +{
 +   static const struct panvk_bc_default defaults[] = {
 +      /* alias_keep, bc6h_astc, bc6h_block */
-+      [6] = {false, false, true},
-+      [7] = {false, false, true},
-+      [9] = {false, false, true},
-+      [10] = {true, false, true},
++      [6] = {false, false, false},
++      [7] = {true, false, true},
++      [9] = {true, false, true},
++      [10] = {false, false, true},
 +      [11] = {true, true, true},
-+      [12] = {true, false, true},
-+      [13] = {true, false, true},
-+      [14] = {true, false, true},
++      [12] = {true, true, true},
++      [13] = {true, true, true},
++      [14] = {true, true, true},
 +   };
 +   const unsigned arch = pan_arch(phys_dev->kmod.dev->props.gpu_id);
 +
