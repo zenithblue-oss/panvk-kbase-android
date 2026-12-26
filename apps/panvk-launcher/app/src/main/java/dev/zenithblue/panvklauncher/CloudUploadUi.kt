@@ -160,10 +160,9 @@ fun CloudUploadFlow(state: CloudUploadState) {
                 return@launch
             }
             val endpoint = state.endpoint
-            val bInitialStatus = if (endpoint.isEmpty()) "Skipped (not configured)" else "Uploading"
-            val bInitialError = if (endpoint.isEmpty()) "Skipped (not configured)" else null
-            state.pathAState = UploadPathState(name = "catbox / gofile", status = "Uploading", totalBytes = zip.length())
-            state.pathBState = UploadPathState(name = "PanVK storage", status = bInitialStatus, error = bInitialError, totalBytes = if (endpoint.isNotEmpty()) zip.length() else 0L)
+            val bInitialStep = if (endpoint.isEmpty()) UploadStep.SKIPPED else UploadStep.UPLOADING
+            state.pathAState = UploadPathState(name = "catbox / gofile", totalBytes = zip.length())
+            state.pathBState = UploadPathState(name = "PanVK storage", step = bInitialStep, totalBytes = if (endpoint.isNotEmpty()) zip.length() else 0L)
 
             val appVersion = getAppVersion(context)
 
@@ -203,8 +202,8 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                     state.pathAState = state.pathAState.copy(
                                         url = resA.url,
                                         directUrl = null,
-                                        status = "Done (not verified, gofile)",
-                                        verifyStatus = "– not verified",
+                                        step = UploadStep.DONE,
+                                        check = UploadCheck.NOT_VERIFIED,
                                         bytesSent = zip.length(),
                                         totalBytes = zip.length()
                                     )
@@ -214,7 +213,7 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                     state.pathAState = state.pathAState.copy(
                                         url = resA.url,
                                         directUrl = resA.directUrl,
-                                        status = "Verifying",
+                                        step = UploadStep.VERIFYING,
                                         bytesSent = zip.length(),
                                         totalBytes = zip.length()
                                     )
@@ -226,11 +225,7 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                     return@async
                                 }
                                 if (state.uploadGeneration.get() == gen) {
-                                    if (vA == "Verified ✓") {
-                                        state.pathAState = state.pathAState.copy(status = "Done ✓ verified", verifyStatus = "✓")
-                                    } else {
-                                        state.pathAState = state.pathAState.copy(status = "Failed: $vA", verifyStatus = "✗")
-                                    }
+                                    state.pathAState = state.pathAState.verified(vA)
                                 }
                             }
                         } catch (e: CancellationException) {
@@ -243,14 +238,14 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                 return@async
                             }
                             val msg = friendlyUploadError(e)
-                            state.pathAState = state.pathAState.copy(status = "Failed: $msg", error = msg)
+                            state.pathAState = state.pathAState.copy(step = UploadStep.FAILED, error = msg)
                         }
                     }
 
                     val jobB = async(Dispatchers.IO) {
                         if (state.uploadGeneration.get() != gen) return@async
                         if (endpoint.isEmpty()) {
-                            state.pathBState = state.pathBState.copy(status = "Skipped (not configured)", error = "Skipped (not configured)")
+                            state.pathBState = state.pathBState.copy(step = UploadStep.SKIPPED)
                             return@async
                         }
                         var cancelLoggedB = false
@@ -292,7 +287,7 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                 state.pathBState = state.pathBState.copy(
                                     url = resB.url,
                                     directUrl = resB.directUrl,
-                                    status = "Verifying",
+                                    step = UploadStep.VERIFYING,
                                     bytesSent = zip.length(),
                                     totalBytes = zip.length()
                                 )
@@ -304,26 +299,18 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                 return@async
                             }
                             if (state.uploadGeneration.get() == gen) {
-                                if (vB == "Verified ✓") {
-                                    state.pathBState = state.pathBState.copy(status = "Done ✓ verified", verifyStatus = "✓")
-                                } else {
-                                    state.pathBState = state.pathBState.copy(status = "Failed: $vB", verifyStatus = "✗")
-                                }
+                                state.pathBState = state.pathBState.verified(vB)
                             }
                         } catch (e: CancellationException) {
                             logCancelB()
                             throw e
                         } catch (_: ProjectStorageTooBigException) {
                             if (!flag.get() && state.uploadGeneration.get() == gen) {
-                                state.pathBState = state.pathBState.copy(status = "Too big for project storage", error = null)
+                                state.pathBState = state.pathBState.copy(step = UploadStep.TOO_BIG, error = null)
                             }
                         } catch (_: R2StorageNotConfiguredException) {
                             if (!flag.get() && state.uploadGeneration.get() == gen) {
-                                state.pathBState = state.pathBState.copy(
-                                    status = "Skipped (not configured)",
-                                    error = "Skipped (not configured)",
-                                    totalBytes = 0L
-                                )
+                                state.pathBState = state.pathBState.copy(step = UploadStep.SKIPPED, totalBytes = 0L)
                             }
                         } catch (e: Exception) {
                             if (state.uploadGeneration.get() != gen) return@async
@@ -332,7 +319,7 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                 return@async
                             }
                             val msg = friendlyUploadError(e)
-                            state.pathBState = state.pathBState.copy(status = "Failed: $msg", error = msg)
+                            state.pathBState = state.pathBState.copy(step = UploadStep.FAILED, error = msg)
                         }
                     }
 
@@ -383,8 +370,8 @@ fun CloudUploadFlow(state: CloudUploadState) {
                 state.isBusy = false
                 if (flag.get()) return@launch
                 val msg = friendlyUploadError(e)
-                if (state.pathAState.url == null) state.pathAState = state.pathAState.copy(status = "Failed: $msg", error = msg)
-                if (state.pathBState.url == null) state.pathBState = state.pathBState.copy(status = "Failed: $msg", error = msg)
+                if (state.pathAState.url == null) state.pathAState = state.pathAState.copy(step = UploadStep.FAILED, error = msg)
+                if (state.pathBState.url == null) state.pathBState = state.pathBState.copy(step = UploadStep.FAILED, error = msg)
                 state.showErrorDialog = true
             }
         }
@@ -449,8 +436,8 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                     state.isBusy = false
                                     state.isPreparingZip = false
                                     val msg = friendlyUploadError(e)
-                                    state.pathAState = state.pathAState.copy(status = "Failed: $msg", error = msg)
-                                    state.pathBState = state.pathBState.copy(status = "Failed: $msg", error = msg)
+                                    state.pathAState = state.pathAState.copy(step = UploadStep.FAILED, error = msg)
+                                    state.pathBState = state.pathBState.copy(step = UploadStep.FAILED, error = msg)
                                     state.showErrorDialog = true
                                     return@launch
                                 }
@@ -506,7 +493,7 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                 Text(path.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
                                 val progress = if (path.totalBytes > 0) {
                                     (path.bytesSent.toFloat() / path.totalBytes.toFloat()).coerceIn(0f, 1f)
-                                } else if (path.status.startsWith("Done") || path.status == "Verifying") {
+                                } else if (path.step == UploadStep.DONE || path.step == UploadStep.VERIFYING) {
                                     1f
                                 } else {
                                     0f
@@ -515,7 +502,7 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                     progress = { progress },
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                val progressText = if (path.status == "Uploading") {
+                                val progressText = if (path.step == UploadStep.UPLOADING) {
                                     val percent = (progress * 100).toInt()
                                     val sentMb = path.bytesSent / (1024.0 * 1024.0)
                                     val totalMb = path.totalBytes / (1024.0 * 1024.0)
@@ -600,8 +587,7 @@ fun CloudUploadFlow(state: CloudUploadState) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    for (p in listOf(state.pathAState, state.pathBState)) {
-                        val isPathA = p.name == state.pathAState.name
+                    for ((isPathA, p) in listOf(true to state.pathAState, false to state.pathBState)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(p.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
                             if (p.url != null) {
@@ -616,15 +602,16 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    val (statusText, statusTone) = when (p.verifyStatus) {
-                                        "✓" -> Pair("✓", Tone.Ok)
-                                        "– not verified" -> Pair("– not verified", Tone.Neutral)
-                                        "✗" -> Pair("✗", Tone.Error)
-                                        else -> Pair(p.verifyStatus ?: "", Tone.Neutral)
+                                    val (statusText, statusTone) = when (p.check) {
+                                        UploadCheck.OK -> Pair("✓", Tone.Ok)
+                                        UploadCheck.NOT_VERIFIED -> Pair("– not verified", Tone.Neutral)
+                                        UploadCheck.FAILED -> Pair("✗", Tone.Error)
+                                        UploadCheck.VERIFYING -> Pair("Verifying...", Tone.Neutral)
+                                        null -> Pair("", Tone.Neutral)
                                     }
                                     StatusPill(text = statusText, tone = statusTone)
 
-                                    if (p.verifyStatus == "✗" && p.directUrl != null) {
+                                    if (p.check == UploadCheck.FAILED && p.directUrl != null) {
                                         val isRetrying = if (isPathA) state.isRetryingA else state.isRetryingB
                                         OutlinedButton(
                                             enabled = !isRetrying,
@@ -637,19 +624,15 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                                     if (isPathA) state.isRetryingA = true else state.isRetryingB = true
                                                     val currentP = if (isPathA) state.pathAState else state.pathBState
                                                     if (isPathA) {
-                                                        state.pathAState = state.pathAState.copy(status = "Verifying", verifyStatus = "Verifying...")
+                                                        state.pathAState = state.pathAState.copy(step = UploadStep.VERIFYING, check = UploadCheck.VERIFYING)
                                                     } else {
-                                                        state.pathBState = state.pathBState.copy(status = "Verifying", verifyStatus = "Verifying...")
+                                                        state.pathBState = state.pathBState.copy(step = UploadStep.VERIFYING, check = UploadCheck.VERIFYING)
                                                     }
-                                                    val newStatus = withContext(Dispatchers.IO) {
+                                                    val wrong = withContext(Dispatchers.IO) {
                                                         verifyUpload(currentP.directUrl, hex, appVersion, retryCancelFlag)
                                                     }
                                                     if (state.uploadGeneration.get() != retryGen) return@launch
-                                                    val isOk = newStatus == "Verified ✓"
-                                                    val updated = currentP.copy(
-                                                        status = if (isOk) "Done ✓ verified" else "Failed: $newStatus",
-                                                        verifyStatus = if (isOk) "✓" else "✗"
-                                                    )
+                                                    val updated = currentP.verified(wrong)
                                                     if (isPathA) state.pathAState = updated else state.pathBState = updated
                                                     if (isPathA) state.isRetryingA = false else state.isRetryingB = false
                                                 }
@@ -666,7 +649,7 @@ fun CloudUploadFlow(state: CloudUploadState) {
                                     Text(
                                         text = p.error ?: p.status,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (p.status == "Too big for project storage")
+                                        color = if (p.step == UploadStep.TOO_BIG)
                                             MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
                                     )
                                 }

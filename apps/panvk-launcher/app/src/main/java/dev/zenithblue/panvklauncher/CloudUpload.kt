@@ -107,16 +107,36 @@ fun getAppVersionCode(ctx: Context): Long {
 
 data class UploadResult(val url: String, val host: String, val directUrl: String?)
 
+enum class UploadStep { UPLOADING, VERIFYING, DONE, SKIPPED, TOO_BIG, FAILED }
+
+/** Whether the file on the server is the same as the one on the device. */
+enum class UploadCheck { VERIFYING, OK, FAILED, NOT_VERIFIED }
+
+/** [error]: why the upload failed, [verifyError]: why the check of the uploaded file did. Both are for the user, the code asks [step] and [check]. */
 data class UploadPathState(
     val name: String,
     val bytesSent: Long = 0L,
     val totalBytes: Long = 0L,
-    val status: String = "Uploading",
+    val step: UploadStep = UploadStep.UPLOADING,
     val url: String? = null,
     val directUrl: String? = null,
-    val verifyStatus: String? = null,
-    val error: String? = null
-)
+    val check: UploadCheck? = null,
+    val error: String? = null,
+    val verifyError: String? = null
+) {
+    val status: String get() = when (step) {
+        UploadStep.UPLOADING -> "Uploading"
+        UploadStep.VERIFYING -> "Verifying"
+        UploadStep.DONE -> if (check == UploadCheck.OK) "Done ✓ verified" else "Done (not verified, gofile)"
+        UploadStep.SKIPPED -> "Skipped (not configured)"
+        UploadStep.TOO_BIG -> "Too big for project storage"
+        UploadStep.FAILED -> "Failed: ${error ?: verifyError}"
+    }
+
+    /** After [verifyUpload] with the answer [wrong]. */
+    fun verified(wrong: String?) =
+        if (wrong == null) copy(step = UploadStep.DONE, check = UploadCheck.OK) else copy(step = UploadStep.FAILED, check = UploadCheck.FAILED, verifyError = wrong)
+}
 
 class R2StorageNotConfiguredException : IOException("Skipped (not configured)")
 class ProjectStorageTooBigException : IOException("Too big for project storage")
@@ -146,8 +166,8 @@ fun buildUploadRecord(
         put("sha256", zipSha256)
         put("size", zip.length())
         put("version_code", if (app != null && !app.isNull("versionCode")) app.getLong("versionCode") else getAppVersionCode(ctx))
-        put("verified_a", pathA.verifyStatus == "✓")
-        put("verified_b", pathB.verifyStatus == "✓")
+        put("verified_a", pathA.check == UploadCheck.OK)
+        put("verified_b", pathB.check == UploadCheck.OK)
         val exit = manifest.opt("exitCode")
         if (exit is Int || exit is Long) put("exit_code", exit)
     }
@@ -598,12 +618,13 @@ fun uploadToCloud(
     throw IOException("Upload failed. Catbox: $catboxError; Gofile: $gofileError")
 }
 
+/** Null: the uploaded file is the same as the one on the device. Else what is wrong, for the user. */
 fun verifyUpload(
     directUrl: String?,
     expectedSha256: String,
     version: String,
     cancelled: AtomicBoolean = AtomicBoolean(false)
-): String {
+): String? {
     if (directUrl == null) return "Not verified (gofile has no direct link)"
     if (cancelled.get()) throw CancellationException("Upload cancelled")
     return try {
@@ -631,7 +652,7 @@ fun verifyUpload(
             if (cancelled.get()) throw CancellationException("Upload cancelled")
             val downloadSha = md.digest().joinToString("") { "%02x".format(it) }
             if (downloadSha.equals(expectedSha256, ignoreCase = true)) {
-                "Verified ✓"
+                null
             } else {
                 "Verify FAILED: hash mismatch"
             }
