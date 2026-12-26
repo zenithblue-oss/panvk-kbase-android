@@ -55,6 +55,12 @@ class LangTest {
         assertEquals("0.5", Lang.number("%.1f", 0.5))
     }
 
+    @Test fun wordsAsArguments() {
+        val e = UserMessage(R.string.component_own_failed, listOf(Words(R.string.component_driver), "DXVK"))
+        assertEquals("PanPlay's build could not be installed: PanVK driver, DXVK. Your choice was not changed.", e.message)
+        assertEquals("Not enough free space: 980 MiB needed while installing, 1 MiB free.", Lang.s(R.string.common_no_space_to_install, size(980L shl 20), size(1L shl 20)))
+    }
+
     @Test fun messageForTheUser() {
         val e = UserMessage(R.string.notice_notifications_blocked)
         assertTrue(e.text.startsWith("Notifications of PanPlay are blocked."))

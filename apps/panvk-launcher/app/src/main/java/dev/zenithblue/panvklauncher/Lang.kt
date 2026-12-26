@@ -17,7 +17,7 @@ import java.util.Locale
 class Language(val tag: String, val name: String)
 
 /**
- * A text as an argument of another one: a size, or the name of a component. Each sentence reads it in its own language, so that the
+ * A text as an argument of another one: a size, or the name of a component, also in a list. Each sentence reads it in its own language, so that the
  * English version of a [UserMessage] stays English.
  */
 class Words(@param:StringRes val id: Int, vararg val args: Any?) {
@@ -99,7 +99,8 @@ object Lang {
     }
 
     /** Isolated in a language from right to left: else "5.7 GiB" shows as "GiB 5.7". */
-    private fun Shown.text(words: Words) = text(words.id, null, words.args).let { if (rtl) "\u2068$it\u2069" else it }
+    private fun Shown.text(words: Words) = isolate(text(words.id, null, words.args))
+    private fun Shown.isolate(s: String) = if (rtl) "\u2068$s\u2069" else s
 
     private fun Shown.text(id: Int, count: Int?, args: Array<out Any?>): String {
         val text = when {
@@ -107,7 +108,14 @@ object Lang {
             count == null -> res.getString(id)
             else -> res.getQuantityString(id, count)
         }
-        return if (args.isEmpty()) text else String.format(format, text, *Array(args.size) { i -> args[i].let { if (it is Words) text(it) else it } })
+        return if (args.isEmpty()) text else String.format(format, text, *Array(args.size) { arg(args[it]) })
+    }
+
+    private fun Shown.arg(a: Any?): Any? = when (a) {
+        is Words -> text(a)
+        is List<*> -> a.joinToString { "${arg(it)}" }
+        is String -> isolate(a) // a name or a version
+        else -> a
     }
 
     private fun prefs() = app.getSharedPreferences("launcher", Context.MODE_PRIVATE)
