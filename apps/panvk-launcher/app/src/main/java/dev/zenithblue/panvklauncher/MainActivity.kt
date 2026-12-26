@@ -202,6 +202,7 @@ fun LauncherApp(
     var updateText by remember { mutableStateOf<String?>(null) }
     var noProton by remember { mutableStateOf(false) }
     var question by remember { mutableStateOf<StartQuestion?>(null) }
+    var afterSteam by remember { mutableStateOf<(() -> Unit)?>(null) } // the start that waits for the files of Valve's client
     var isContainerSetup by remember { mutableStateOf(ContainerManager.isSetup(context)) }
     var recentExes by remember { mutableStateOf(ContainerManager.recentExes(context)) }
 
@@ -425,6 +426,7 @@ fun LauncherApp(
             android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
         }
         isWineRunning = true
+        question = null // of an earlier start
         val name = sc?.name ?: File(exePath).nameWithoutExtension
         runningName = name
         val session = SessionFlow.begin(name, sc)
@@ -471,7 +473,7 @@ fun LauncherApp(
                     // The program ends by itself when Steam does not answer. This is for a Wine that hangs before it runs.
                     val watch = if (steam != null) scope.launch(Dispatchers.IO) {
                         SessionFlow.view.first { it?.load == LoadStep.STEAM }
-                        delay(120_000)
+                        delay(210_000) // more than both limits of the program together
                         if (hostState?.first.let { it == null || it < SteamHost.State.READY }) { hostHangs = true; ContainerManager.stop(context) }
                     } else null
                     try { ContainerManager.runExe(context, steam?.first ?: exePath, { line ->
@@ -497,26 +499,19 @@ fun LauncherApp(
             } catch (e: SteamNeeded) {
                 refused = true
                 mainHandler.post {
-                    val install = e.need == SteamNeeded.Need.INSTALL
-                    question = if (e.need == SteamNeeded.Need.ANSWER) StartQuestion("Start games without Steam's window?", e.message.orEmpty(), "Allow and continue",
-                        onYes = { SteamHost.answer(context, true); if (wineIdle()) startWineExe(exePath, sc) },
-                        skip = "Not now", onSkip = { SteamHost.answer(context, false); if (wineIdle()) startWineExe(exePath, sc) })
-                    else if (e.need == SteamNeeded.Need.SIGN_IN) StartQuestion("This game needs Steam", e.message.orEmpty(), "Sign in",
-                        onYes = { context.startActivity(Intent(context, SteamApi.signInPage)) })
-                    else StartQuestion("This game needs Steam", e.message.orEmpty(), if (install) "Install Steam" else "Start Steam",
-                        onYes = {
-                            scope.launch {
-                                val entry = if (install) null else withContext(Dispatchers.IO) { SteamClient.entry(context) }
-                                if (install) {
-                                    android.widget.Toast.makeText(context, "Downloading Valve's installer…", android.widget.Toast.LENGTH_LONG).show()
-                                    SteamClient.download(context)
-                                    snapshotFlow { SteamClient.task.progress }.first { it == null }
-                                }
-                                val exe = entry?.exe ?: SteamClient.setup(context).takeIf { install && it.isFile }?.path
-                                if (exe != null) { if (wineIdle()) startWineExe(exe, entry) }
-                                else android.widget.Toast.makeText(context, SteamClient.task.error ?: "Steam did not start.", android.widget.Toast.LENGTH_LONG).show()
-                            }
+                    val again = { if (wineIdle()) startWineExe(exePath, sc) }
+                    question = when (e.need) {
+                        SteamNeeded.Need.ANSWER -> StartQuestion(SteamHost.TITLE, SteamHost.QUESTION, "Allow and continue",
+                            onYes = { SteamHost.answer(context, true); again() }, skip = "Not now", onSkip = { SteamHost.answer(context, false); again() })
+                        SteamNeeded.Need.SIGN_IN -> StartQuestion("This game needs Steam", e.message.orEmpty(), "Sign in",
+                            onYes = { context.startActivity(Intent(context, SteamApi.signInPage)) })
+                        SteamNeeded.Need.ONLINE -> StartQuestion("No internet connection", e.message.orEmpty(), "Try again", onYes = again)
+                        SteamNeeded.Need.INSTALL -> StartQuestion("This game needs Steam", e.message.orEmpty(), "Continue",
+                            onYes = { SteamClient.load(context); afterSteam = again })
+                        SteamNeeded.Need.START -> StartQuestion("This game needs Steam", e.message.orEmpty(), "Start Steam", onYes = {
+                            scope.launch { withContext(Dispatchers.IO) { SteamClient.entry(context) }?.let { if (wineIdle()) startWineExe(it.exe, it) } }
                         }, onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
+                    }
                 }
             } catch (t: Throwable) {
                 launcherLog.append("Run error: ${t.message}\n")
@@ -527,7 +522,6 @@ fun LauncherApp(
                 PerfRecorder.finish(context)
                 DisplayServer.launchOverride = null
                 GameSession.starts.decrementAndGet() // after what the next start sets again
-                if (exePath == SteamClient.setup(context).path) SteamClient.entry(context)
                 // The time, and the render API the run really used (DXVK/vkd3d logs, GL loads), shown on the page of the game.
                 if (sc != null && launched && !refused && !BuiltinTests.isBuiltin(sc)) ShortcutStore.find(context, sc.id)?.let {
                     ShortcutStore.save(context, it.copy(lastApi = ContainerManager.lastUsedApi.ifEmpty { it.lastApi }, playSec = it.playSec + (endMs - startMs) / 1000))
@@ -1032,22 +1026,28 @@ fun LauncherApp(
     }
 
     question?.let { q ->
+        QuestionDialog(q.title, q.text, q.yes, q.onYes, q.skip, q.onSkip) { question = null }
+    }
+
+    afterSteam?.let { start ->
+        val task = SteamClient.task
+        LaunchedEffect(task.progress == null) {
+            if (task.progress != null) return@LaunchedEffect
+            afterSteam = null
+            val there = withContext(Dispatchers.IO) { SteamClient.installed(context)?.parentFile?.let { SteamClient.complete(it) } == true }
+            if (there) start()
+            else task.error?.let { why -> task.error = null; question = StartQuestion("Steam's files are missing", why, "Try again", onYes = { SteamClient.load(context); afterSteam = start }) }
+        }
         AlertDialog(
-            onDismissRequest = { question = null },
-            title = { Text(q.title) },
-            text = { Text(q.text, Modifier.verticalScroll(rememberScrollState())) },
-            confirmButton = {
-                TextButton(onClick = {
-                    question = null
-                    q.onYes()
-                }) { Text(q.yes) }
-            },
-            dismissButton = {
-                Row {
-                    q.onSkip?.let { skip -> TextButton(onClick = { question = null; skip() }) { Text(q.skip) } }
-                    TextButton(onClick = { question = null }) { Text("Cancel") }
+            onDismissRequest = {},
+            title = { Text("Getting Steam ready") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(task.progress?.first.orEmpty() + "\nThe game starts after that.")
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-            }
+            },
+            confirmButton = { TextButton(onClick = { afterSteam = null; SteamClient.cancel(context) }) { Text("Cancel") } }
         )
     }
 
@@ -1151,7 +1151,6 @@ fun LauncherApp(
                 busy = wineBusy,
                 runningName = running,
                 onStop = { stopWine() },
-                onRunExe = { runExeWithPermission(it) },
                 onLaunch = { runShortcut(it) },
                 onSettings = { SettingsView.open = true }
             )

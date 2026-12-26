@@ -36,6 +36,26 @@ class SteamClientTest {
         assertNull("uninstalled", SteamClient.installed(dirs))
     }
 
+    @Test fun loadsAllFilesOfTheClientOnce() {
+        val prefix = tmp.newFolder("container")
+        val steam = File(prefix, ".wine/drive_c/Program Files (x86)/Steam")
+        val setup = File("/cache/SteamSetup.exe")
+        val ran = ArrayList<List<String>>()
+        fun run(online: Boolean) = SteamClient.install(prefix, setup) { args ->
+            ran += args
+            if (args[0] == setup.path) { steam.mkdirs(); File(steam, "Steam.exe").writeText("x") }
+            else if (online) for (f in listOf("steamclient64.dll", "package/steam_client_win32.installed")) File(steam, f).run { parentFile!!.mkdirs(); writeText("x") }
+            0
+        }
+        assertTrue("not all files" , "internet" in run(online = false)!!)
+        assertFalse(SteamClient.complete(steam))
+        assertNull(run(online = true))
+        assertTrue(SteamClient.complete(steam))
+        val start = listOf(File(steam, "Steam.exe").path, "-exitsteam")
+        assertEquals("the installer runs only once", listOf(listOf(setup.path, "/S"), start, start), ran)
+        assertTrue(SteamClient.install(tmp.newFolder("empty"), setup) { 1 } != null)
+    }
+
     @Test fun startArgumentsPerMode() {
         val exe = "C:\\Program Files (x86)\\Steam\\steam.exe"
         fun args(m: SteamMode) = ShortcutStore.splitArgs(m.on(SteamClient.entry(null, exe)).args)

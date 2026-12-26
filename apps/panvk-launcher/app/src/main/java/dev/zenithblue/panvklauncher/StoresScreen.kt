@@ -56,10 +56,10 @@ internal fun storeState(signedIn: Boolean?, games: Int, client: Int?): String {
 
 /**
  * Full-screen page: the stores, and the page of the one that the user has opened. [busy]: Wine runs, so nothing can start.
- * [onRunExe] runs the Steam installer, [onLaunch] starts an entry of the Games tab.
+ * [onLaunch] starts an entry of the Games tab.
  */
 @Composable
-fun StoresPage(busy: Boolean, onRunExe: (String) -> Unit, onLaunch: (Shortcut) -> Unit, onDismiss: () -> Unit) {
+fun StoresPage(busy: Boolean, onLaunch: (Shortcut) -> Unit, onDismiss: () -> Unit) {
     var open by rememberSaveable { mutableStateOf<StoreBrand?>(null) }
     val pages = rememberSaveableStateHolder() // the page below the downloads keeps its search and its filter
     var onlyDownloads by remember { mutableStateOf(DownloadsView.open) } // opened from the games: Back goes there and not to the stores
@@ -73,7 +73,7 @@ fun StoresPage(busy: Boolean, onRunExe: (String) -> Unit, onLaunch: (Shortcut) -
         else pages.SaveableStateProvider(brand?.id ?: "") {
             when (brand) {
                 null -> StoreList(back) { open = it }
-                StoreBrand.STEAM -> StorePage(brand, busy, onLaunch, back, clientGames = SteamGames::list) { SteamSection(busy, onRunExe, onLaunch) }
+                StoreBrand.STEAM -> StorePage(brand, busy, onLaunch, back, clientGames = SteamGames::list, header = if (SteamClient.task.run { progress != null || error != null }) ({ SteamLoading() }) else null) { SteamSection(busy, onLaunch) }
                 else -> StorePage(brand, busy, onLaunch, back)
             }
         }
@@ -178,3 +178,19 @@ fun UninstallDialog(g: StoreGame, onShortcutOnly: (() -> Unit)?, onClose: () -> 
         }
     )
 }
+
+/** A question before a start, or why one failed. The buttons are one below the other: long texts do not fit side by side on a phone. */
+@Composable
+fun QuestionDialog(title: String, text: String, yes: String, onYes: () -> Unit, skip: String, onSkip: (() -> Unit)?, onClose: () -> Unit) = AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text(title) },
+    text = { Text(text, Modifier.verticalScroll(rememberScrollState())) },
+    confirmButton = {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val size = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            Button(onClick = { onClose(); onYes() }, modifier = size) { Text(yes, textAlign = TextAlign.Center) }
+            if (onSkip != null) OutlinedButton(onClick = { onClose(); onSkip() }, modifier = size) { Text(skip, textAlign = TextAlign.Center) }
+            TextButton(onClick = onClose, modifier = size) { Text("Cancel") }
+        }
+    }
+)

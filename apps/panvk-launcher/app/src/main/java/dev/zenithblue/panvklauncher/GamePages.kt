@@ -466,12 +466,12 @@ private fun Overlays(g: Shortcut, onEnv: (String, String) -> Unit) {
         "Small textures (Mali-G615, G715)", listOf("" to "PC size, less memory (default)", "65536" to "With exact copies, more memory"),
         g.env["PANVK_BC_RAW_MIN"] ?: "", { onEnv("PANVK_BC_RAW_MIN", it) }
     )
-    if (g.store == SteamApi.STORE && !SteamGames.throughSteam(g) && SteamHost.offered(getAppVersion(ctx))) {
+    if (g.store == SteamApi.STORE && !SteamGames.throughSteam(g)) {
         DropdownField(
-            "Steam", listOf("" to "Small, without a window (test)", SteamHost.WINDOW to "Steam's normal window"),
+            "Steam", listOf("" to "Without Steam's window (default)", SteamHost.WINDOW to "Steam's normal window"),
             g.env[SteamHost.WAY] ?: "", { onEnv(SteamHost.WAY, it) }
         )
-        Note("The small way uses Valve's own files, but Valve does not support it. It does not synchronize cloud saves.")
+        Note("Without its window, Steam starts faster and uses less memory. Valve does not support this way, and it does not synchronize cloud saves.")
     }
     var mango by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { mango = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("MangoHud for this game…") }

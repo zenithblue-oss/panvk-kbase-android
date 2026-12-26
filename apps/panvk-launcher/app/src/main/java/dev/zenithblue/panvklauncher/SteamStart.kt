@@ -9,8 +9,8 @@ import java.nio.file.Files
 
 /** The game needs Valve's client, and the user has to do something first. */
 class SteamNeeded(message: String, val need: Need) : IOException(message) {
-    /** [INSTALL] Valve's program, [START] it once, [ANSWER] the question about the sign-in, or [SIGN_IN] on PanPlay's page. */
-    enum class Need { INSTALL, START, ANSWER, SIGN_IN }
+    /** [INSTALL] Valve's program, [START] it once, [ANSWER] the question about the sign-in, [SIGN_IN] on PanPlay's page, or go [ONLINE]. */
+    enum class Need { INSTALL, START, ANSWER, SIGN_IN, ONLINE }
 }
 
 /**
@@ -35,7 +35,9 @@ object SteamStart {
     fun needsSteam(ctx: Context, exe: String): Boolean = root(ctx, exe)?.let { needsSteam(it, File(exe)) } == true
 
     /** Steam's library is in the game, or [exe] has the section ".bind" of Steam's own protection. */
-    internal fun needsSteam(root: File, exe: File) = ".bind" in PeInfo.sections(exe.path) || root.walkTopDown().any { it.name.lowercase() in LIBRARY && it.isFile }
+    internal fun needsSteam(root: File, exe: File) = ".bind" in PeInfo.sections(exe.path) || root.walkTopDown().any { isLibrary(it.name) && it.isFile }
+
+    fun isLibrary(path: String) = path.substringAfterLast('/').lowercase() in LIBRARY
 
     /**
      * What to start instead of [exe], and with which options: those of the game in [opts], after the ones that the user has set for Steam.
@@ -50,9 +52,10 @@ object SteamStart {
         if (!needsSteam(root, File(exe))) return null
         val client = SteamClient.installed(ctx)?.parentFile
         val entry = SteamClient.entry(ctx, save = false)
-        if (client == null || entry == null) throw SteamNeeded("This game needs Valve's Steam program, and it is not installed in PanPlay.", SteamNeeded.Need.INSTALL)
+        if (client == null || entry == null || !SteamClient.complete(client))
+            throw SteamNeeded("This game needs Steam. PanPlay loads Valve's own files for it, about 250 MB, and then starts the game.", SteamNeeded.Need.INSTALL)
         val allowed = SteamHost.allowed(ctx)
-        val host = if (allowed != false && SteamHost.wanted(getAppVersion(ctx), opts.env)) SteamHost.program(ctx) else null
+        val host = if (allowed != false && SteamHost.wanted(opts.env)) SteamHost.program(ctx) else null
         need(host != null, allowed, StoreTokens.load(ctx, SteamApi.STORE) != null, signedIn(client))?.let {
             throw SteamNeeded(when (it) {
                 SteamNeeded.Need.ANSWER -> SteamHost.QUESTION
@@ -60,8 +63,7 @@ object SteamStart {
                 else -> "This game needs Valve's Steam program. Start Steam and sign in there once, then start the game again."
             }, it)
         }
-        if (host != null && !child(client, "steamclient64.dll").isFile) throw SteamNeeded(
-            "Steam has not loaded all of its files yet. Start Steam once and wait until its window appears, then start the game again.", SteamNeeded.Need.START)
+        if (host != null && !StoreInstall.online(ctx)) throw SteamNeeded("Steam needs the internet to start this game. Check your connection.", SteamNeeded.Need.ONLINE)
         val game = StoreInstall.read(root)
         val files = SteamApi.saved(root)
         if (game != null && files != null) handOver(client, root, game, files, StoreTokens.load(ctx, SteamApi.STORE)?.userId.orEmpty())
@@ -86,7 +88,7 @@ object SteamStart {
 
     /** Null, or why Steam's window has ended after [sec] seconds without a stop by the user. */
     internal fun closed(sec: Long): String? = if (sec >= 60) null
-        else "Steam closed by itself after $sec s. If you did not close it, start it again. If that does not help, choose another start mode in the menu of Steam on the Steam page."
+        else "Steam closed by itself after $sec s. If you did not close it, start it again. If that does not help, choose another start mode on the Steam page, under \"Advanced\"."
 
     /** Valve's client writes the number of each account that stays signed in to this file. Nothing of it goes to a log. */
     internal fun signedIn(client: File): Boolean = child(child(client, "config"), "loginusers.vdf").let { it.isFile && it.length() < MAX && ACCOUNT.containsMatchIn(it.readText()) }

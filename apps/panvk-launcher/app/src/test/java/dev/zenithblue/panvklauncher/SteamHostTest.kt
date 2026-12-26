@@ -84,10 +84,9 @@ class SteamHostTest {
         assertTrue("44 s" in SteamStart.closed(44)!!)
     }
 
-    @Test fun onlyInTestVersionsAndNotAgainstTheUser() {
-        assertTrue(SteamHost.wanted("1.4.1-test2", emptyMap()))
-        assertFalse(SteamHost.wanted("1.4.1-test2", mapOf(SteamHost.WAY to SteamHost.WINDOW)))
-        assertFalse(SteamHost.wanted("1.4.1", emptyMap()))
+    @Test fun onlyTheUserChoosesTheWindow() {
+        assertTrue(SteamHost.wanted(emptyMap()))
+        assertFalse(SteamHost.wanted(mapOf(SteamHost.WAY to SteamHost.WINDOW)))
     }
 
     @Test fun asksBeforeTheTokenIsUsed() {

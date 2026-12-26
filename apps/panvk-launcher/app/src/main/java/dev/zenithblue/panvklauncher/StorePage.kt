@@ -74,12 +74,12 @@ private val ownedGames = mutableStateMapOf<String, List<StoreTitle>>()
 
 /**
  * The page of a store: sign in, install, continue, play, check and uninstall games. [clientGames]: what the store's own program has
- * installed, and [header] the row of that program.
+ * installed, [header] a row above the games, and [advanced] what the menu has for that program.
  */
 @Composable
 fun StorePage(
     brand: StoreBrand, wineBusy: Boolean, onLaunch: (Shortcut) -> Unit, onBack: () -> Unit,
-    clientGames: ((Context) -> List<SteamGame>)? = null, header: (@Composable () -> Unit)? = null
+    clientGames: ((Context) -> List<SteamGame>)? = null, header: (@Composable () -> Unit)? = null, advanced: (@Composable () -> Unit)? = null
 ) {
     val store = remember { brand.api }
     val ctx = LocalContext.current
@@ -97,6 +97,8 @@ fun StorePage(
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<StoreGame?>(null) }
     var askSignOut by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
+    var askSteam by remember { mutableStateOf(false) }
     val owned = ownedGames[brand.id]
 
     // Installed and paused games come from the device: they are there without a network and without a sign-in.
@@ -109,7 +111,11 @@ fun StorePage(
     val onTab by produceState(emptySet<String>(), queue.revision, changed) {
         value = withContext(Dispatchers.IO) { ShortcutStore.list(ctx).filter { it.store == brand.id }.map { it.storeId }.toSet() }
     }
-    suspend fun checkSignIn() { signedIn = withContext(Dispatchers.IO) { signedIn(ctx, brand.id) } }
+    suspend fun checkSignIn() {
+        signedIn = withContext(Dispatchers.IO) { signedIn(ctx, brand.id) }
+        // Directly after the sign-in, and only until it is answered.
+        if (signedIn == true && brand == StoreBrand.STEAM && !StoreDemo.on && SteamHost.allowed(ctx) == null) askSteam = true
+    }
     LaunchedEffect(reload) {
         error = null
         if (store == null) return@LaunchedEffect
@@ -159,7 +165,7 @@ fun StorePage(
     }
     fun playClient(g: SteamGame) {
         if (StoreDemo.on) return
-        if (!prefs.getBoolean(SteamClient.ACCEPTED, false)) return refuse("Start ${brand.title} once with the button on this page. It shows what you should know first.")
+        if (!prefs.getBoolean(SteamClient.ACCEPTED, false)) return refuse("Open ${brand.title} once: it is in the menu of this page, under \"Advanced\". It shows what you should know first.")
         scope.launch { withContext(Dispatchers.IO) { SteamGames.entry(ctx, g) }?.let(onLaunch) }
     }
 
@@ -179,6 +185,7 @@ fun StorePage(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Load again") }, onClick = { menu = false; reload++ }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp))
+                    if (advanced != null) DropdownMenuItem(text = { Text("Advanced") }, onClick = { menu = false; showAdvanced = true }, modifier = Modifier.heightIn(min = 48.dp))
                     if (signedIn == true) DropdownMenuItem(text = { Text("Sign out") }, onClick = { menu = false; askSignOut = true }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
@@ -240,6 +247,20 @@ fun StorePage(
         onAddToTab = { g -> scope.launch { refuse(withContext(Dispatchers.IO) { StoreInstall.addShortcut(ctx, g) }); changed++ } }
     )
     removing?.let { UninstallDialog(it, onShortcutOnly = null) { removing = null; changed++ } }
+    if (showAdvanced && advanced != null) AlertDialog(
+        onDismissRequest = { showAdvanced = false },
+        title = { Text("Advanced") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("${brand.title}'s own window and its start modes. Your games do not need them.")
+                advanced()
+            }
+        },
+        confirmButton = { TextButton(onClick = { showAdvanced = false }) { Text("Close") } }
+    )
+    if (askSteam) QuestionDialog(
+        SteamHost.TITLE, SteamHost.QUESTION, "Allow and continue", { SteamHost.answer(ctx, true) }, "Not now", { SteamHost.answer(ctx, false) }
+    ) { askSteam = false }
     if (askSignOut) AlertDialog(
         onDismissRequest = { askSignOut = false },
         title = { Text("Sign out of ${brand.title}?") },

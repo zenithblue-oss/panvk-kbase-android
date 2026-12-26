@@ -30,7 +30,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +38,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -79,28 +80,69 @@ object SteamClient {
     fun isValve(url: URL) = url.protocol == "https" &&
         listOf("steamstatic.com", "steampowered.com").any { url.host.equals(it, true) || url.host.endsWith(".$it", true) }
 
-    fun setup(ctx: Context) = File(ctx.cacheDir, "steam/SteamSetup.exe")
+    internal fun setup(ctx: Context) = File(ctx.cacheDir, "steam/SteamSetup.exe")
 
-    /** Loads the installer to [setup]. Without an error and without a cancel the file is there when [task] ends. */
-    fun download(ctx: Context) {
-        val text = "Downloading Steam…"
+    /** All of Valve's files are there. Its installer brings only a small steam.exe, which loads the rest and writes this list at the end. */
+    internal fun complete(client: File) = SteamStart.child(client, "steamclient64.dll").isFile &&
+        SteamStart.child(client, "package").listFiles().orEmpty().any { it.name.startsWith("steam_client_") && it.name.endsWith(".installed") }
+
+    private const val LOADING = "Loading Steam's files from Valve…"
+    /** Its files are about 450 MB, and the packed ones that it keeps 250 MB. For a moment there are more. */
+    private const val NEED = 1500L shl 20
+    /** Valve's installer runs, or the first start of Steam that loads its files. */
+    @Volatile private var installing = false
+
+    /**
+     * Loads what is missing of Valve's client into the Windows files for all games, and shows no window: Valve's installer with its option
+     * for that, then one start of Steam that ends after the update. When [task] ends without an error, everything is there.
+     */
+    fun load(context: Context) {
+        val ctx = context.applicationContext
+        if (StoreDemo.on) return StoreDemo.client(task)
+        if (installed(ctx)?.parentFile?.let { complete(it) } == true) return
+        task.start(LOADING) {
+            if (ctx.filesDir.usableSpace < NEED) throw UserMessage("Not enough free space for Steam's files: ${mib(NEED)} needed, ${mib(ctx.filesDir.usableSpace)} free.")
+            if (installed(ctx) == null) download(ctx)
+            while (true) {
+                ensureActive()
+                if (!ContainerManager.isRunning()) {
+                    task.progress = LOADING to null
+                    installing = true
+                    val why = try { ContainerManager.install(ctx, "", "", {}) { prefix, run -> install(prefix, setup(ctx), run) } } finally { installing = false }
+                    if (why == null) break
+                    if (why != ContainerManager.BUSY) throw UserMessage(why)
+                }
+                task.progress = "Steam's files wait until the running game has ended…" to null
+                delay(2000)
+            }
+            setup(ctx).delete()
+        }
+    }
+
+    /** Why it failed, or null. [run]: see [ContainerManager.install]. */
+    internal fun install(prefix: File, setup: File, run: (List<String>) -> Int): String? {
+        if (installed(listOf(prefix)) == null) run(listOf(setup.path, "/S"))
+        val exe = installed(listOf(prefix)) ?: return "Valve's installer did not finish. Try again."
+        run(listOf(exe.path, "-exitsteam"))
+        return if (complete(exe.parentFile!!)) null else "Steam could not load all of its files. Check your internet connection and try again."
+    }
+
+    fun cancel(ctx: Context) = if (installing) { Thread({ ContainerManager.stop(ctx.applicationContext) }, "stop-installer").start() } else task.cancel()
+
+    private suspend fun download(ctx: Context) {
         val exe = setup(ctx)
         exe.delete()
-        task.start(text) {
-            val part = File(exe.path + ".part")
-            var total = 0L
-            try {
-                HttpLoad.load(URL(INSTALLER), part, null, onSize = { total = it },
-                    onProgress = { task.progress = text to if (total > 0) it.toFloat() / total else null })
-                if (PeInfo.arch(part.path) == null) {
-                    part.delete()
-                    throw UserMessage("The downloaded file is not a Windows program, so it was deleted. Try again later.")
-                }
-                if (!part.renameTo(exe)) throw UserMessage("Could not save the Steam installer.")
-            } catch (e: CancellationException) { throw e }
-            catch (e: UserMessage) { throw e }
-            catch (e: IOException) { throw UserMessage("The connection to Valve failed. Check your internet connection and try again. (${e.message})") }
-        }
+        val part = File(exe.path + ".part")
+        try {
+            HttpLoad.load(URL(INSTALLER), part, null)
+            if (PeInfo.arch(part.path) == null) {
+                part.delete()
+                throw UserMessage("The downloaded file is not a Windows program, so it was deleted. Try again later.")
+            }
+            if (!part.renameTo(exe)) throw UserMessage("Could not save the Steam installer.")
+        } catch (e: CancellationException) { throw e }
+        catch (e: UserMessage) { throw e }
+        catch (e: IOException) { throw UserMessage("The connection to Valve failed. Check your internet connection and try again. (${e.message})") }
     }
 
     /** steam.exe in the first of [prefixes] that has it. Android tells "Steam.exe" from "steam.exe", Windows does not. */
@@ -150,11 +192,27 @@ internal fun steamState(installed: Boolean?, progress: Pair<String, Float?>?) = 
     else -> if (installed) "Installed" else "Not installed"
 }
 
-private const val LOADS = "PanPlay downloads Valve's installer (about 2 MiB) and opens it. Steam then loads the rest itself, also over mobile data."
+private const val LOADS = "PanPlay loads Valve's installer (about 2 MiB) and runs it without a window. Steam then loads the rest itself (about 250 MB), also over mobile data."
 
-/** Steam on its store page, in one row. [onRun] runs the installer, [onStart] starts the entry of the Games tab. */
+/** The files of Valve's client while they load, or why they did not. Nothing at other times. */
 @Composable
-fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> Unit) {
+fun SteamLoading() {
+    val ctx = LocalContext.current
+    val task = SteamClient.task
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        task.error?.let { ErrorBanner(it, onDismiss = { task.error = null }) }
+        if (task.error != null) Button(onClick = { SteamClient.load(ctx) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Try again") }
+        task.progress?.let { p ->
+            StoreRow(StoreBrand.STEAM, "Steam", steamState(null, p), bar = true, progress = p.second) {
+                OutlinedButton(onClick = { SteamClient.cancel(ctx) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            }
+        }
+    }
+}
+
+/** Valve's program itself, in one row: its normal window and how that starts. Games do not need this. [onStart] starts its entry of the Games tab. */
+@Composable
+fun SteamSection(busy: Boolean, onStart: (Shortcut) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val task = SteamClient.task
@@ -163,27 +221,21 @@ fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> 
     var asking by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
-    var wanted by rememberSaveable { mutableStateOf(false) } // not in the task: nothing starts when the user has left the page
-    val found by produceState<Boolean?>(null, busy) { value = withContext(Dispatchers.IO) { SteamClient.installed(ctx) != null } }
+    val found by produceState<Boolean?>(null, busy, task.revision) { value = withContext(Dispatchers.IO) { SteamClient.installed(ctx) != null } }
     val installed = if (StoreDemo.on) StoreDemo.client else found
     var entry by remember { mutableStateOf<Shortcut?>(null) }
     LaunchedEffect(installed) {
         entry = if (installed != true) null else if (StoreDemo.on) SteamClient.entry(null, "C:\\made-up\\steam.exe") else withContext(Dispatchers.IO) { SteamClient.entry(ctx, save = false) }
     }
-    LaunchedEffect(task.revision) {
-        val setup = SteamClient.setup(ctx)
-        if (wanted && setup.isFile) { wanted = false; onRun(setup.path) }
-    }
     fun go() {
-        if (StoreDemo.on) StoreDemo.client(task)
-        else if (installed == true) entry?.let { scope.launch { withContext(Dispatchers.IO) { SteamClient.save(ctx, it) }; onStart(it) } }
-        else { wanted = true; SteamClient.download(ctx) }
+        if (installed == true && !StoreDemo.on) entry?.let { scope.launch { withContext(Dispatchers.IO) { SteamClient.save(ctx, it) }; onStart(it) } }
+        else SteamClient.load(ctx)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         task.error?.let { ErrorBanner(it, onDismiss = { task.error = null }) }
         StoreRow(StoreBrand.STEAM, "Steam", steamState(installed, progress), bar = progress != null, progress = progress?.second) {
-            if (progress != null) OutlinedButton(onClick = { task.cancel() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            if (progress != null) OutlinedButton(onClick = { SteamClient.cancel(ctx) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
             else Button(
                 onClick = { if (prefs.getBoolean(SteamClient.ACCEPTED, false)) go() else asking = true },
                 enabled = !busy && installed != null && (installed == false || entry != null), modifier = Modifier.heightIn(min = 48.dp)
@@ -205,7 +257,7 @@ fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> 
                         if (mode == null) ModeItem("Your own arguments", e.args, selected = true, enabled = false) {}
                         HorizontalDivider()
                     }
-                    if (!StoreDemo.on && SteamHost.offered(getAppVersion(ctx)) && SteamHost.allowed(ctx) != null) DropdownMenuItem(
+                    if (!StoreDemo.on && SteamHost.allowed(ctx) != null) DropdownMenuItem(
                         text = { Text(if (SteamHost.allowed(ctx) == true) "Stop giving Steam the sign-in" else "Ask again about starts without the window") },
                         onClick = { menu = false; scope.launch(Dispatchers.IO) { SteamHost.revoke(ctx, StoreTokens.load(ctx, SteamApi.STORE)?.userId.orEmpty()) } },
                         enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)

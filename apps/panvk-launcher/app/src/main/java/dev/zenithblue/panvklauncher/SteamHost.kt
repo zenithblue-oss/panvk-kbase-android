@@ -18,13 +18,14 @@ object SteamHost {
     /** Preferences "launcher": what the user has answered to [QUESTION]. Absent: not asked yet. */
     const val ALLOWED = "steam_token_allowed"
 
-    const val QUESTION = "This game needs Steam. PanPlay can start it without Steam's window, which is faster and uses less memory.\n\n" +
+    const val TITLE = "Start games without Steam's window?"
+    const val QUESTION = "Many Steam games need Steam to run. PanPlay can start them without Steam's window, which is faster and uses less memory.\n\n" +
         "For that, PanPlay gives the sign-in key of your Steam account to Valve's own Steam files on this device. It goes nowhere else. " +
         "Steam then keeps its own copy in PanPlay's private storage. That copy is only weakly encrypted.\n\n" +
         "Valve does not support this way and could limit your account. A Steam update can break it. " +
         "Online games with anti-cheat may refuse to run and could ban you. PanPlay is not made or approved by Valve.\n\n" +
         "Cloud saves are not synchronized in such a start. Steam's normal window does that.\n\n" +
-        "To undo it, sign out on the Steam page, or choose \"Stop giving Steam the sign-in\" in its menu. Both also delete Steam's copy."
+        "To undo it, sign out on the Steam page, or choose \"Stop giving Steam the sign-in\" there under \"Advanced\". Both also delete Steam's copy."
 
     enum class State(val word: String) {
         STARTING("starting"), SIGNING_IN("signing-in"), READY("ready"), ENDED("ended"), SIGN_IN("sign-in"), OFFLINE("offline"), FAILED("failed")
@@ -56,10 +57,8 @@ object SteamHost {
         }
     }
 
-    // shortcut: only in test versions. Remove the check when the start has passed on devices and the user wants it in a public one.
-    fun offered(version: String) = "-test" in version
-
-    fun wanted(version: String, env: Map<String, String>) = offered(version) && env[WAY] != WINDOW
+    /** The default. Only the choice on the page of the game changes it. */
+    fun wanted(env: Map<String, String>) = env[WAY] != WINDOW
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("launcher", Context.MODE_PRIVATE)
     /** Null: not asked yet. */
