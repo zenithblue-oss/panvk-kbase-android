@@ -47,6 +47,14 @@ class LangTest {
         assertEquals("no format without arguments", "100%", Lang.s(0))
     }
 
+    @Test fun sizesAndTimes() {
+        assertEquals(listOf("0 MiB", "300 MiB", "1.5 GiB"), listOf(1L, 300L shl 20, 3L shl 29).map { size(it).toString() })
+        assertEquals("1536 MiB", mib(3L shl 29))
+        assertEquals(listOf("< 1 min", "1 min", "59 min", "2 h 5 min"), listOf(59L, 60, 3599, 7520).map { duration(it).toString() })
+        assertEquals(listOf("59 s", "1 min 0 s", "2 h 5 min"), listOf(59L, 60, 7520).map { duration(it, seconds = true).toString() })
+        assertEquals("0.5", Lang.number("%.1f", 0.5))
+    }
+
     @Test fun messageForTheUser() {
         val e = UserMessage(R.string.notice_notifications_blocked)
         assertTrue(e.text.startsWith("Notifications of PanPlay are blocked."))

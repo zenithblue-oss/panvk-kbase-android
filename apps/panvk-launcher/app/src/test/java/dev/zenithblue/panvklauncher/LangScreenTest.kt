@@ -92,6 +92,17 @@ class LangScreenTest {
         for (t in listOf("ar", "hi")) { Lang.set(t); assertTrue(t, "11" in Lang.q(attempts, 11, 11)) }
     }
 
+    @Test fun wordsInsideOfAText() {
+        val two = { android.R.string.VideoView_error_title.let { Words(it) } }
+        Lang.set("de")
+        assertEquals(Lang.s(text), "${two()}")
+        assertEquals("the log stays English", "Video problem", two().english)
+        Lang.set("ar")
+        assertEquals("isolated", "\u2068${Lang.s(text)}\u2069", "${two()}")
+        for (t in listOf("ar", "hi", "de")) { Lang.set(t); assertEquals(t, if (t == "de") "1,5" else "1.5", Lang.number("%.1f", 1.5).replace('\u066b', '.')) }
+        assertEquals("Latin digits", "26", java.text.SimpleDateFormat("dd", Lang.dates).format(java.util.Date(1798282800000)))
+    }
+
     @Test fun followsThePhone() {
         for ((phone, tag) in listOf("zh-rHK" to "zh-TW", "b+zh+Hant" to "zh-TW", "zh-rSG" to "zh-CN", "in-rID" to "in", "pt-rPT" to "pt-BR", "nl" to "en")) {
             phone(phone)

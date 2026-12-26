@@ -47,6 +47,8 @@ import kotlin.concurrent.thread
 
 /** Whole downloads with a made-up store, whose parts come from a small HTTP server. It does not know Range requests: a part is one file. */
 class DownloadQueueTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
     private val ctx: Context by lazy { object : ContextWrapper(null) { override fun getFilesDir() = tmp.root } }
 

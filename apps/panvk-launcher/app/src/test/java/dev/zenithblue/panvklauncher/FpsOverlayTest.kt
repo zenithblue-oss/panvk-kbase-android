@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FpsOverlayTest {
+    init { englishTexts() }
+
     private val area = Box(16f, 4f, 984f, 440f)
     private fun place(c: OverlaySpot, vararg controls: Box) = overlayPlace(c, 90f, 16f, area, controls.toList())
 

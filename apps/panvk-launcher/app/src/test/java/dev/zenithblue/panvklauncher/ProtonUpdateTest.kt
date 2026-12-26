@@ -16,6 +16,8 @@ import java.nio.file.Files
 import java.util.Comparator
 
 class ProtonUpdateTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val panplay = ContentManager.PANPLAY

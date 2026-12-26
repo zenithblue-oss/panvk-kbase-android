@@ -75,11 +75,7 @@ internal fun plainResult(s: JSONObject): RunResult {
     )
 }
 
-internal fun durationText(sec: Long) = when {
-    sec < 60 -> "$sec s"
-    sec < 3600 -> "${sec / 60} min ${sec % 60} s"
-    else -> "${sec / 3600} h ${sec % 3600 / 60} min"
-}
+internal fun durationText(sec: Long) = duration(sec, seconds = true).toString()
 
 /** (label, value) of what is known about a session. [perf]: see [PerfRecorder.summary]. */
 internal fun sessionFacts(s: JSONObject, perf: JSONObject): List<Pair<String, String>> {

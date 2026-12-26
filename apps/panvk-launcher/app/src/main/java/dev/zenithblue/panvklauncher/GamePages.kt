@@ -115,11 +115,7 @@ internal fun compatibilityLine(g: Shortcut, wine: LaunchItem, mode: String) = li
 
 internal fun audioLine(g: Shortcut, audio: LaunchItem) = if (g.audio.isEmpty()) "Default (${audio.name})" else audio.name
 
-internal fun playTimeText(sec: Long) = when {
-    sec < 60 -> "< 1 min"
-    sec < 3600 -> "${sec / 60} min"
-    else -> "${sec / 3600} h ${sec % 3600 / 60} min"
-}
+internal fun playTimeText(sec: Long) = duration(sec).toString()
 
 /** (label, value) of what is known. [report]: see [PerfRecorder.summary]. [bytes]: size on the device. */
 internal fun gameStats(played: String, playSec: Long, report: JSONObject?, bytes: Long?): List<Pair<String, String>> {

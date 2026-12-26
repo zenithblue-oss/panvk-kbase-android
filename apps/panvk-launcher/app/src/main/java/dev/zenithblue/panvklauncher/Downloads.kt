@@ -32,8 +32,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 
-fun mib(bytes: Long) = "${(bytes + (1 shl 19)) shr 20} MiB"
-
 /** One background download or deletion with progress, error text and Cancel. Outlives the screen that started it. */
 class DownloadTask {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)

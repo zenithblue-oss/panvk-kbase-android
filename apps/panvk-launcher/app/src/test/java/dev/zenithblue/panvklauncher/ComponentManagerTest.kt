@@ -22,6 +22,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class ComponentManagerTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val own = ContentManager.catalogVersion("DXVK")!!

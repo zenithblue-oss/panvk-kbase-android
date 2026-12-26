@@ -12,6 +12,8 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class SessionSummaryTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private fun file(name: String, text: String) = File(tmp.root, name).apply { writeText(text) }

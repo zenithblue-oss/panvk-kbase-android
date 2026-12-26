@@ -17,6 +17,15 @@ import java.util.Locale
 class Language(val tag: String, val name: String)
 
 /**
+ * A text as an argument of another one: a size, or the name of a component. Each sentence reads it in its own language, so that the
+ * English version of a [UserMessage] stays English.
+ */
+class Words(@param:StringRes val id: Int, vararg val args: Any?) {
+    val english get() = Lang.en(id, *args)
+    override fun toString() = Lang.s(this)
+}
+
+/**
  * The texts of the app in the language of the app, from any thread and without a Context. Also in composables, in place of stringResource:
  * a dialog takes its context from the activity again and would show the language of the phone.
  */
@@ -34,6 +43,7 @@ object Lang {
     private class Shown(val choice: String, val tag: String, val res: Resources?) {
         /** For numbers in a text: always the digits 0 to 9, the decimal separator of the language. */
         val format: Locale = Locale.forLanguageTag("$tag-u-nu-latn")
+        val rtl get() = tag == "ar" // the only one in [ALL]
     }
 
     private val none = Shown("", "en", null)
@@ -48,7 +58,7 @@ object Lang {
     /** One of [ALL], or empty: the language of the phone. */
     val choice get() = shown.choice
     val tag get() = shown.tag
-    val rtl get() = tag == "ar" // the only one in [ALL]
+    val rtl get() = shown.rtl
 
     /** From [ContainerDocumentsProvider], which Android makes before every activity and service. */
     fun init(ctx: Context) {
@@ -70,6 +80,7 @@ object Lang {
     }
 
     fun s(@StringRes id: Int, vararg args: Any?) = shown.text(id, null, args)
+    fun s(words: Words) = shown.text(words)
 
     /** [count] chooses the form. It is not an argument by itself: q(id, n, n). */
     fun q(@PluralsRes id: Int, count: Int, vararg args: Any?) = shown.text(id, count, args)
@@ -79,13 +90,24 @@ object Lang {
     /** In English, for logs and reports. */
     fun en(@StringRes id: Int, vararg args: Any?) = english.text(id, null, args)
 
+    /** A number for a text that takes it as %s. [format]: as of String.format, "%.1f". */
+    fun number(format: String, value: Double): String = String.format(shown.format, format, value)
+
+    /** For dates and times: with the region of the phone, if the phone has the language of the app. */
+    val dates: Locale get() = shown.format.let { own ->
+        Locale.Builder().setLocale(Locale.getDefault().takeIf { it.language == own.language } ?: own).setUnicodeLocaleKeyword("nu", "latn").build()
+    }
+
+    /** Isolated in a language from right to left: else "5.7 GiB" shows as "GiB 5.7". */
+    private fun Shown.text(words: Words) = text(words.id, null, words.args).let { if (rtl) "\u2068$it\u2069" else it }
+
     private fun Shown.text(id: Int, count: Int?, args: Array<out Any?>): String {
         val text = when {
             res == null -> raw?.invoke(id, count) ?: return ""
             count == null -> res.getString(id)
             else -> res.getQuantityString(id, count)
         }
-        return if (args.isEmpty()) text else String.format(format, text, *args)
+        return if (args.isEmpty()) text else String.format(format, text, *Array(args.size) { i -> args[i].let { if (it is Words) text(it) else it } })
     }
 
     private fun prefs() = app.getSharedPreferences("launcher", Context.MODE_PRIVATE)

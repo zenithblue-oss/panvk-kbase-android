@@ -271,8 +271,4 @@ internal fun loadLines(d: Download, p: LoadProgress?, waiting: Int): List<String
     loadText(d, p), loadFacts(d, p), when (waiting) { 0 -> ""; 1 -> "1 more game waits"; else -> "$waiting more games wait" }
 ).filter { it.isNotEmpty() }
 
-internal fun timeText(seconds: Long): String = when {
-    seconds < 60 -> "less than a minute"
-    seconds < 3600 -> "${seconds / 60} min"
-    else -> "${seconds / 3600} h ${seconds / 60 % 60} min"
-}
+internal fun timeText(seconds: Long): String = if (seconds < 60) "less than a minute" else duration(seconds).toString()

@@ -12,6 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GamePagesTest {
+    init { englishTexts() }
+
     private val g = Shortcut(id = "g1", name = "Game", exe = "/sdcard/game.exe")
     private val renpy = RenderApi.Detected("opengl", "Ren'Py")
 

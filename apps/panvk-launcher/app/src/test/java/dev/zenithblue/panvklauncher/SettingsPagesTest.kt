@@ -9,6 +9,8 @@ import org.junit.Test
 import java.io.File
 
 class SettingsPagesTest {
+    init { englishTexts() }
+
     private fun ids(search: String) = searchSettings(search).map { it.id }
 
     @Test fun everyTabHasItsPages() {

@@ -15,6 +15,8 @@ import java.nio.file.Files
 
 /** Made-up games and files. No network, nothing from an account. */
 class StorePagesTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     // ---- covers ------------------------------------------------------------------------------------------------
