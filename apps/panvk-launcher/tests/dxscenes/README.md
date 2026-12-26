@@ -42,7 +42,7 @@ The last line is `PASS` or `FAIL`. With `FAIL`, `reason=` names the features, or
 | `PASS` | every value was right | no |
 | `FAIL` | at least one value was wrong | yes |
 | `NOT_OFFERED` | optional, and the driver does not offer it. Never counted as a pass | no |
-| `DEVIATION` | breaks the rules on purpose, only on a Mali GPU: PanVK stores BC textures in another compressed form to save memory. Up to a measured limit for each format; above it `FAIL` | no |
+| `DEVIATION` | breaks the rules on purpose, only on a Mali GPU: PanVK stores BC textures in another form to save memory. Up to a measured limit for each format; above it `FAIL` | no |
 | `KNOWN_LIMIT` | a known limit of the hardware or driver, only on a Mali GPU | no |
 
 A known fault of DXVK stays a `FAIL`. The text of the check then names the cause. A driver fault can look the same.
@@ -161,7 +161,7 @@ tried yet.
 
 `DXSCENES="d3d11scene"` builds only that program. `DXSCENE_SKIP_SHADERS=1` takes the checked-in `*_shaders.h`; after a change in a `.hlsl`
 file build once without it. `dxpatch.py` adds what vkd3d-compiler 1.19 cannot write for shader models 4 and 5. The shaders of `d3d8scene`
-are written as tokens in the C file.
+are written as tokens in the C file. `bc6h_selftest.c` checks the limits for BC6H in `scene.h` without a GPU; its first lines say how.
 
 ## What a pass does not prove
 

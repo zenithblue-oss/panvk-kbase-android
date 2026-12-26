@@ -972,10 +972,9 @@ static int c_bc6h_bc7(void)
             }
         }
         const float *g = load_all(srv(texture_with(s ? DXGI_FORMAT_BC6H_SF16 : DXGI_FORMAT_BC6H_UF16, 8, 4, SR, b[0], 32), NULL), 8, 4);
-        for (int i = 0; i < 128; i++) {
-            float x = w[i % 32 / 16][i / 32 * 4 + i / 4 % 4][i % 4];
-            ABOUT(s ? "BC6H signed" : "BC6H", g[i], x, fabsf(x) * 0.001f);
-        }
+        float x[128];
+        for (int i = 0; i < 128; i++) x[i] = w[i % 32 / 16][i / 32 * 4 + i / 4 % 4][i % 4];
+        bc6h_values(s ? "BC6H signed" : "BC6H", g, x, 128, s);
     }
     return bc_result(); /* BC7 mode 6 */
 }

@@ -100,13 +100,16 @@ static int close8(UINT a, UINT b, int tol)
     if (!close8(g_, w_, tol)) return bad("%s: got %08x, want %08x", what, g_, w_); } while (0)
 
 /* ---- compressed textures: every texel of every format, and the largest difference of each format in the result ----
- * PanVK stores them in another compressed form on a Mali GPU to save memory (BC1 as ETC2, BC7 with loss, BC4 and BC5 with 8 bits).
+ * PanVK stores them in another compressed form on a Mali GPU to save memory (BC1 as ETC2, BC7 with loss, BC4 and BC5 with 8 bits,
+ * unsigned BC6H as B10G11R11).
  * That breaks the D3D11 rules (functional specification 19.5.2), but on purpose: DEVIATION. Each format has a limit for it, and
  * anything above is a FAIL, as every difference is on another GPU. The limits are not derived but measured: the largest difference
- * on a Mali-G57 and a Mali-G615 plus 3 steps of 255 (BC1 to BC3: 67, in a block with four strong colours; BC4 and BC5: 13; BC7: 9). */
+ * on a Mali-G57 and a Mali-G615 plus 3 steps of 255 (BC1 to BC3: 67, in a block with four strong colours; BC4 and BC5: 13; BC7: 9).
+ * Only BC_6H is derived: half a step of the 5 bit mantissa of B10G11R11 is up to 1.57 % of the value. */
 #define BC_COLOR 70
 #define BC_ALPHA 16
 #define BC_7 12
+#define BC_6H 1.6 /* percent */
 static struct { char list[150], first[90]; double now, worst; int n, out, over; } bc;
 static void bc_start(void) { memset(&bc, 0, sizeof(bc)); }
 /* layer -1: a texture without levels and layers */
@@ -127,6 +130,29 @@ static void bc_end(const char *name, int limit) /* of one format */
     snprintf(bc.list + at, sizeof(bc.list) - at, "%s%s %.3g", bc.n++ ? ", " : "", name, bc.now * 255);
     if (bc.worst * 255 > limit) bc.over = 1;
     bc.now = bc.worst = 0;
+}
+/* The error in percent of the value. Below 2^-14 the steps of B10G11R11 stay the same size, so there it is percent of 2^-14; 0 has to be exact. */
+static inline double bc6h_error(double got, double want, int is_signed)
+{
+    double d = fabs(got - want), of = is_signed ? fabs(want) : fmax(fabs(want), 0x1p-14);
+    return d == 0 ? 0 : want == 0 || isnan(d) ? HUGE_VAL : 100 * d / of;
+}
+/* All n values of BC6H. Signed BC6H has no DEVIATION: PanVK stores it without loss. */
+static inline void bc6h_values(const char *name, const float *got, const float *want, int n, int is_signed)
+{
+    size_t at = strlen(bc.list);
+    double worst = 0;
+    int k = 0, over;
+    for (int i = 0; i < n; i++) {
+        double e = bc6h_error(got[i], want[i], is_signed);
+        if (e > worst) { worst = e; k = i; }
+    }
+    at += (size_t)snprintf(bc.list + at, sizeof(bc.list) - at, "%s%s %.3g %%", bc.n++ ? ", " : "", name, worst);
+    if (worst <= 0.1) return;
+    snprintf(bc.list + at, sizeof(bc.list) - at, " (got %g, want %g)", got[k], want[k]);
+    over = worst > (is_signed ? 0.1 : BC_6H);
+    if (!bc.out++ || (over && !bc.over)) snprintf(bc.first, sizeof(bc.first), "%s: got %g, want %g", name, got[k], want[k]);
+    bc.over |= over;
 }
 static int bc_result(void)
 {
