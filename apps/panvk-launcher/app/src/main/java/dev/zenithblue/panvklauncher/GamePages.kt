@@ -268,7 +268,7 @@ fun GamePages(
                             else InfoRow("PanVK driver", driverId.ifEmpty { DriverManager.getSelectedDriverId(ctx) }, "not installed", subIsError = true)
                             InfoRow(info.dxvk.label, info.dxvk.name, info.dxvk.version + if (info.dxvkEnabled) " · on" else " · off", subIsError = info.dxvk.missing)
                             InfoRow("Detected API", detected?.text ?: "scanning…", detected?.suggested?.takeIf { it != RenderApi.AUTO }?.let { "suggests " + RenderApi.name(it) } ?: "")
-                            if (g.lastApi.isNotEmpty()) InfoRow("Last run used", g.lastApi)
+                            if (g.lastApi.isNotEmpty()) InfoRow("Last run used", RenderApi.usedText(g.lastApi))
                         }
                     }
                 }

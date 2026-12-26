@@ -173,6 +173,11 @@ object RenderApi {
         else -> null
     }
 
+    /** Stored in shortcuts and session.json: never change it. */
+    private const val GL_FAILED = "OpenGL failed (no GL driver)"
+    /** What [used] has stored, for the user. All of it are names, except the failure. */
+    fun usedText(stored: String) = stored.split(" + ").joinToString(" + ") { if (it == GL_FAILED) "OpenGL failed (no GL driver)" else it }
+
     /**
      * The API a finished run actually used, from what it left behind: DXVK per-DLL logs (d3d8/9/10core/11 are written when
      * the device is created), vkd3d.log, the run log's +loaddll lines (opengl32 / wined3d, only traced when the GL stack was on)
@@ -189,7 +194,7 @@ object RenderApi {
             val wd = Regex("(?i)loaddll:.*wined3d\\.dll").containsMatchIn(runLog)
             val err = Regex("(?i):err:wgl:.*(OpenGL support is disabled|Failed to load)").containsMatchIn(runLog)
             if (gl && !err) parts += if (wd) "WineD3D (OpenGL via Zink)" else "OpenGL (Zink)"
-            else if (err) parts += "OpenGL failed (no GL driver)"
+            else if (err) parts += GL_FAILED
         }
         if (cncSwapped) parts += "cnc-ddraw"
         return parts.joinToString(" + ")

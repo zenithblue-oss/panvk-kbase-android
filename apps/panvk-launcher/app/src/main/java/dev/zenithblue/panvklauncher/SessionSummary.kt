@@ -92,7 +92,7 @@ internal fun sessionFacts(s: JSONObject, perf: JSONObject): List<Pair<String, St
     return listOf(
         "Duration" to durationText(s.optLong("durationSec")),
         "Average FPS" to fps("avgFps"), "1% low FPS" to fps("low1Fps"),
-        "Graphics API" to s.optString("api"),
+        "Graphics API" to RenderApi.usedText(s.optString("api")),
         "Driver" to driver?.let { listOf(it.optString("name"), it.optString("version")).filter { t -> t.isNotEmpty() }.distinct().joinToString(" ") },
         "DXVK" to version("DXVK", "dxvk"), "vkd3d-proton" to version("VKD3D"), "Mesa (OpenGL)" to version(RenderApi.MESA_TYPE),
         "Proton" to version("Proton", "wine"), "FEX" to version("FEXCore"), "Box64" to version("Box64"),
