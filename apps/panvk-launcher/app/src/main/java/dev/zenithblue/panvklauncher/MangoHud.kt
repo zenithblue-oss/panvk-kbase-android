@@ -56,9 +56,12 @@ object MangoHudSettings {
     private fun k(k: String, l: String, hint: String) = Opt(k, l, 'k', "", hint)
     private fun c(k: String, l: String, def: String, vararg ch: String) = Opt(k, l, 'c', def, "", ch.toList())
 
+    /** The code asks [id], the user sees [title]. */
+    class Group(val id: String, val title: String, val opts: List<Opt>)
+
     // Defaults follow MangoHud's own, except position: top-right, so it does not cover the DXVK HUD (top-left).
-    val GROUPS: List<Pair<String, List<Opt>>> = listOf(
-        "Layout and position" to listOf(
+    val GROUPS: List<Group> = listOf(
+        Group("layout", "Layout and position", listOf(
             c("position", "Position", "top-right", "top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center", "bottom-right"),
             n("offset_x", "Offset X", "0"), n("offset_y", "Offset Y", "0"),
             n("width", "Width (0 = auto)", "0"), n("height", "Height", "140"),
@@ -68,8 +71,8 @@ object MangoHudSettings {
             b("full", "Show everything (full)", true), b("fps_only", "FPS only"), b("legacy_layout", "Legacy layout", true),
             b("hud_no_margin", "No margin"), b("hud_compact", "Compact"), b("horizontal", "Horizontal"),
             b("horizontal_stretch", "Horizontal stretch", true), b("no_display", "Start hidden (no_display)")
-        ),
-        "FPS" to listOf(
+        )),
+        Group("fps", "FPS", listOf(
             b("fps", "FPS", true), b("frame_count", "Frame count"), b("show_fps_limit", "Show FPS limit"),
             n("fps_sampling_period", "Sampling period (ms)", "500"),
             b("fps_color_change", "Colour by FPS"), t("fps_value", "FPS thresholds", "30,60"), t("fps_color", "FPS colours", "B22222,FDFD09,39F900"),
@@ -77,32 +80,32 @@ object MangoHudSettings {
             t("fps_limit", "FPS limit (0 = off, list allowed)", "0"), c("fps_limit_method", "FPS limit method", "", "", "late", "early"),
             c("vsync", "Vulkan vsync (-1 default, 0 adaptive, 1 off, 2 mailbox, 3 on)", "", "", "-1", "0", "1", "2", "3"),
             c("vulkan_present_mode", "Vulkan present mode", "", "", "immediate", "mailbox", "fifo", "fifo_relaxed")
-        ),
-        "Frame time graph" to listOf(
+        )),
+        Group("frametime", "Frame time graph", listOf(
             b("frametime", "Frame time value", true), b("frame_timing", "Frame time graph", true), b("frame_timing_detailed", "Detailed frame timing"),
             b("dynamic_frame_timing", "Dynamic graph range"), b("histogram", "Histogram instead of line graph"),
             t("graphs", "Extra graphs", "gpu_load,cpu_load,ram,vram"), b("throttling_status", "Throttling status"),
             b("throttling_status_graph", "Throttling in graph")
-        ),
-        "GPU" to listOf(
+        )),
+        Group("gpu", "GPU", listOf(
             b("gpu_stats", "GPU load", true), b("gpu_name", "GPU name"), b("vulkan_driver", "Vulkan driver"), b("gpu_temp", "GPU temperature"),
             b("gpu_junction_temp", "Junction temperature"), b("gpu_mem_temp", "VRAM temperature"), b("gpu_core_clock", "Core clock"),
             b("gpu_mem_clock", "Memory clock"), b("gpu_power", "Power"), b("gpu_power_limit", "Power limit"), b("gpu_fan", "Fan"),
             b("gpu_voltage", "Voltage"), b("gpu_efficiency", "Efficiency"), b("vram", "VRAM"), b("proc_vram", "Process VRAM"),
             t("gpu_text", "GPU label"), b("gpu_load_change", "Colour by load"), t("gpu_load_value", "Load thresholds", "60,90"),
             t("gpu_load_color", "Load colours", "39F900,FDFD09,B22222"), t("gpu_list", "GPU list", "0,1"), t("pci_dev", "PCI device", "0000:03:00.0")
-        ),
-        "CPU" to listOf(
+        )),
+        Group("cpu", "CPU", listOf(
             b("cpu_stats", "CPU load", true), b("cpu_temp", "CPU temperature"), b("cpu_power", "CPU power"), b("cpu_mhz", "CPU MHz"),
             b("cpu_efficiency", "Efficiency"), b("core_load", "Per-core load"), b("core_load_change", "Colour per-core load"),
             b("core_bars", "Per-core bars"), b("core_type", "Core type"), t("cpu_text", "CPU label"), b("cpu_load_change", "Colour by load"),
             t("cpu_load_value", "Load thresholds", "60,90"), t("cpu_load_color", "Load colours", "39F900,FDFD09,B22222")
-        ),
-        "Memory and I/O" to listOf(
+        )),
+        Group("memory", "Memory and I/O", listOf(
             b("ram", "RAM"), b("swap", "Swap"), b("procmem", "Process memory"), b("procmem_shared", "Process shared memory"),
             b("procmem_virt", "Process virtual memory"), b("io_read", "Disk read"), b("io_write", "Disk write")
-        ),
-        "Info" to listOf(
+        )),
+        Group("info", "Info", listOf(
             b("time", "Clock"), b("time_no_label", "Clock without label"), t("time_format", "Clock format", "%T"), b("version", "MangoHud version"),
             b("engine_version", "Engine version (DXVK/vkd3d)"), b("engine_short_names", "Short engine names"), b("wine", "Wine version"),
             b("exec_name", "Executable name"), b("arch", "Architecture"), b("present_mode", "Present mode"), b("resolution", "Resolution"),
@@ -110,56 +113,56 @@ object MangoHudSettings {
             b("fsr", "FSR"), b("hide_fsr_sharpness", "Hide FSR sharpness"), b("vkbasalt", "vkBasalt"), b("gamemode", "GameMode"),
             b("fex_stats", "FEX stats"), b("debug", "Debug info"), b("temp_fahrenheit", "Fahrenheit"), b("flip_efficiency", "Flip efficiency (J/frame)"),
             t("custom_text_center", "Centered text"), t("custom_text", "Custom text"), t("exec", "Command output")
-        ),
-        "Battery, network, media" to listOf(
+        )),
+        Group("battery", "Battery, network, media", listOf(
             b("battery", "Battery"), b("battery_icon", "Battery icon"), b("battery_watt", "Battery watts"), b("battery_time", "Battery time"),
             t("device_battery", "Device battery", "gamepad,mouse"), b("device_battery_icon", "Device battery icon"),
             t("network", "Network interfaces", "wlan0"), b("media_player", "Media player"), t("media_player_name", "Media player name"),
             t("media_player_format", "Media player format", "title,artist,album")
-        ),
-        "Font" to listOf(
+        )),
+        Group("font", "Font", listOf(
             n("font_size", "Font size", "24"), n("font_scale", "Font scale", "1.0"), n("font_size_text", "Text font size", "24"),
             n("font_scale_media_player", "Media player font scale", "0.55"), b("no_small_font", "No small font"),
             t("font_file", "Font file (device path)"), t("font_file_text", "Text font file"), t("font_glyph_ranges", "Glyph ranges", "korean,chinese,japanese,cyrillic"),
             b("text_outline", "Text outline", true), k("text_outline_color", "Outline colour", "000000"), n("text_outline_thickness", "Outline thickness", "1.5")
-        ),
-        "Colours" to listOf(
+        )),
+        Group("colours", "Colours", listOf(
             n("background_alpha", "Background alpha", "0.5"), n("alpha", "HUD alpha", "1.0"),
             k("background_color", "Background", "020202"), k("text_color", "Text", "FFFFFF"), k("gpu_color", "GPU", "2E9762"),
             k("cpu_color", "CPU", "2E97CB"), k("vram_color", "VRAM", "AD64C1"), k("ram_color", "RAM", "C26693"), k("engine_color", "Engine", "EB5B5B"),
             k("io_color", "I/O", "A491D3"), k("frametime_color", "Frame time", "00FF00"), k("wine_color", "Wine", "EB5B5B"),
             k("battery_color", "Battery", "FF9078"), k("network_color", "Network", "E07B85"), k("media_player_color", "Media player", "FFFFFF"),
             k("horizontal_separator_color", "Horizontal separator", "AD64C1")
-        ),
-        "Texture filtering (Vulkan)" to listOf(
+        )),
+        Group("filtering", "Texture filtering (Vulkan)", listOf(
             n("picmip", "Mip LOD bias (-16..16)", "0"), n("af", "Anisotropic filtering (0-16)", "0"),
             b("bicubic", "Bicubic"), b("trilinear", "Trilinear"), b("retro", "Retro (nearest)")
-        ),
-        "Keybinds (USB keyboard)" to listOf(
+        )),
+        Group("keys", "Keybinds (USB keyboard)", listOf(
             t("toggle_hud", "Toggle HUD", "Shift_R+F12"), t("toggle_hud_position", "Toggle position", "Shift_R+F11"),
             t("toggle_preset", "Next preset", "Shift_R+F10"), t("toggle_fps_limit", "Toggle FPS limit", "Shift_L+F1"),
             t("toggle_logging", "Toggle logging", "Shift_L+F2"), t("reload_cfg", "Reload config", "Shift_L+F4"),
             t("reset_fps_metrics", "Reset FPS metrics", "Shift_R+F9"), t("upload_log", "Upload log", "Shift_L+F3")
-        ),
-        "Logging and FCAT" to listOf(
+        )),
+        Group("logging", "Logging and FCAT", listOf(
             n("autostart_log", "Start logging after (s)"), n("log_duration", "Log duration (s)"), n("log_interval", "Log interval (ms)", "0"),
             t("output_folder", "Log folder (device path)"), b("log_versioning", "Log versioning"), n("permit_upload", "Permit upload (0/1)", "0"),
             b("fcat", "FCAT overlay"), n("fcat_overlay_width", "FCAT width", "24"), n("fcat_screen_edge", "FCAT screen edge", "0"),
             t("blacklist", "Process blacklist", "pamac-manager,lutris")
-        )
+        ))
     )
-    private val ALL = GROUPS.flatMap { it.second }
+    private val ALL = GROUPS.flatMap { it.opts }
 
     /** What does more than show something: it changes the game, or writes files. */
-    private val ACTS = GROUPS.filter { it.first in setOf("Texture filtering (Vulkan)", "Logging and FCAT") }.flatMap { it.second }.map { it.key } +
+    private val ACTS = GROUPS.filter { it.id in setOf("filtering", "logging") }.flatMap { it.opts }.map { it.key } +
         listOf("fps_limit", "fps_limit_method", "vsync", "vulkan_present_mode")
 
     /** Off means loaded but hidden, so that the game menu can show it. This costs no FPS (0.3 % measured with 224 FPS on a Mali-G57). */
     fun atStart(cfg: Cfg) = if (cfg.enabled) cfg else cfg.copy(values = cfg.values - ACTS.toSet() + ("no_display" to "1"))
 
     /** What draws a line of its own. MangoHud's fps_only makes the box as narrow as the number but still draws all of them into it. */
-    private val LINES = GROUPS.filter { it.first in setOf("FPS", "Frame time graph", "GPU", "CPU", "Memory and I/O", "Info", "Battery, network, media") }
-        .flatMap { it.second }.filter { it.kind == 'b' }.map { it.key } - "fps_color_change" +
+    private val LINES = GROUPS.filter { it.id in setOf("fps", "frametime", "gpu", "cpu", "memory", "info", "battery") }
+        .flatMap { it.opts }.filter { it.kind == 'b' }.map { it.key } - "fps_color_change" +
         listOf("full", "preset", "fps_metrics", "graphs", "network", "custom_text_center", "custom_text", "exec")
 
     // Options with no data source inside an Android app (tested on Mali-G615 kbase, Android 14): shown greyed out.
@@ -374,11 +377,11 @@ fun MangoHudPage(gameId: String?, gameName: String?, onDismiss: () -> Unit) {
                         OutlinedButton(onClick = { update(MangoHudSettings.Cfg(cfg.enabled)) }, enabled = own, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset options to defaults") }
                     }
                 }
-                MangoHudSettings.GROUPS.forEach { (title, opts) ->
-                    item(key = title) { SectionTitle(title) }
-                    item(key = "$title-card") {
+                MangoHudSettings.GROUPS.forEach { g ->
+                    item(key = g.id) { SectionTitle(g.title) }
+                    item(key = "${g.id}-card") {
                         MhCard {
-                            opts.forEach { o -> MhOption(o, cfg.get(o), own) { v -> update(cfg.copy(values = cfg.values + (o.key to v))) } }
+                            g.opts.forEach { o -> MhOption(o, cfg.get(o), own) { v -> update(cfg.copy(values = cfg.values + (o.key to v))) } }
                         }
                     }
                 }
