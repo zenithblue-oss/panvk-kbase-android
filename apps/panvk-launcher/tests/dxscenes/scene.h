@@ -110,7 +110,7 @@ static int close8(UINT a, UINT b, int tol)
 #define BC_COLOR 70
 #define BC_ALPHA 16
 /* BC7 is judged by the mean error of its worst 4 x 4 block, in steps of 255, as AFRC (Mali v10 and later) is far off in single values.
- * Soft: close end points and indices that run smoothly, as in pictures. PROVISIONAL limit. Hard: far end points and jumping indices, which AFRC
+ * Soft: close end points and indices that run smoothly, as in pictures. Hard: far end points and jumping indices, which AFRC
  * stores badly (13 on Mali v13), so this limit finds swapped blocks, whole wrong end points and most wrong indices (32 and more). It lets one
  * wrong top bit of an end point through (16), which the soft blocks find. Both let a wrong middle bit through (2). bc6h_selftest.c has the
  * numbers. */
