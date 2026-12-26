@@ -178,6 +178,7 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
                 val fps = PerfMath.frames(FramePacer.frameTimes(System.nanoTime() - 1_000_000_000L))?.avgFps
                 val fg = shownFps()
                 val swap = swapKb(meminfo())
+                MemDump.tick(context)
                 post { if (reader === own) show(fps, overlayValues(fps, tenths, load.cores / cores * 100, gpu, load.rssKb, fg, swap)) }
                 Thread.sleep(1000)
             }
