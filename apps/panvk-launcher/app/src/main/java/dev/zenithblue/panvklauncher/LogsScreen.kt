@@ -39,8 +39,8 @@ fun LogsScreen(logs: List<String>) {
         Box(Modifier.fillMaxSize().padding(top = LocalBarHeight.current), contentAlignment = Alignment.Center) {
             EmptyState(
                 icon = Icons.Rounded.Receipt,
-                title = "No log entries yet",
-                body = "Setup, downloads and game runs write their output here."
+                title = Lang.s(R.string.log_none_title),
+                body = Lang.s(R.string.log_none_text)
             )
         }
         return
@@ -81,7 +81,7 @@ fun LogActions(logs: List<String>, onClear: () -> Unit) {
         IconButton(onClick = {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("PanPlay log", Redact.text(logs.joinToString("\n"), StoreTokens.secrets(ctx))))
-        }, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy log") }
-        IconButton(onClick = onClear, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear log") }
+        }, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.ContentCopy, contentDescription = Lang.s(R.string.log_copy)) }
+        IconButton(onClick = onClear, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.DeleteSweep, contentDescription = Lang.s(R.string.log_clear)) }
     }
 }
