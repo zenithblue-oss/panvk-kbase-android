@@ -143,6 +143,7 @@ class LangScreenTest {
         fun rows() = compose.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true).filter { it.config.getOrNull(SemanticsProperties.Role) == Role.RadioButton }
         fun chosen() = rows().filter { it.config[SemanticsProperties.Selected] }.map { n -> n.config[SemanticsProperties.Text].joinToString(" | ") }
         assertEquals("the phone, and each language", 1 + Lang.ALL.size, rows().size)
+        draw("languages-whole", a.get().window.decorView)
         assertEquals(listOf("Phone's language (English)"), chosen())
         rows().single { it.config[SemanticsProperties.Text].first().text == "Deutsch" }.config[SemanticsActions.OnClick].action!!()
         idle()
