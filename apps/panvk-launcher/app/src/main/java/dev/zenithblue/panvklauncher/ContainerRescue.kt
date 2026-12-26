@@ -1,5 +1,7 @@
 package dev.zenithblue.panvklauncher
 
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -18,6 +20,16 @@ import java.nio.file.StandardCopyOption
  * No Android imports: unit-tested on the JVM.
  */
 object ContainerRescue {
+    /** What is told about an old container: the folder [name] with what stayed behind. [taken]: the saves came along. [own]: it still has files of the user. */
+    data class Note(val name: String, val taken: Boolean, val own: Boolean) {
+        val text get() = text(name, taken, own)
+        /** Stored on the device: never change the names. */
+        fun toJson(): JSONObject = JSONObject().put("name", name).put("taken", taken).put("own", own)
+    }
+
+    /** One stored note for the user. Up to PanPlay 1.4.0 it is a finished sentence and no JSON. */
+    internal fun noteText(saved: String) = try { JSONObject(saved).run { Note(getString("name"), getBoolean("taken"), getBoolean("own")).text } } catch (_: JSONException) { saved }
+
     private const val ASIDE = "container.old-"
     private const val OLD = "old-"
     private const val NEW_USERS = "users.new-"
@@ -131,8 +143,11 @@ object ContainerRescue {
     /** Undoes [putAside], also the one of a run that was killed. Fails when there is none, or files/container is there again and not empty. */
     fun putBack(filesDir: File) = rename(folders(filesDir, ASIDE).last(), container(filesDir))
 
-    /** Steps 2 and 3, once files/container is ready. [note] gets the text for the user before the last rename of each old container. */
-    fun finish(filesDir: File, note: (String) -> Unit) {
+    /** [finishNotes] with the finished sentences. */
+    fun finish(filesDir: File, note: (String) -> Unit) = finishNotes(filesDir) { note(it.text) }
+
+    /** Steps 2 and 3, once files/container is ready. [note] gets what the user has to know before the last rename of each old container. */
+    fun finishNotes(filesDir: File, note: (Note) -> Unit) {
         val c = container(filesDir)
         val all = folders(filesDir, ASIDE)
         val saved = all.firstOrNull { ContainerCheck.hasUserFile(users(it)) } ?: all.firstOrNull { users(it).isDirectory }
@@ -148,7 +163,7 @@ object ContainerRescue {
             old.listFiles().orEmpty().filter { it.name.startsWith(ProtonPrefix.USERS_FROM) }
                 .forEach { f -> rename(f, File(c, f.name).takeUnless { exists(it) } ?: unused(c, f.name + "-")) }
             val to = unused(c, OLD)
-            note(text(to.name, folders(drive, NEW_USERS).isNotEmpty(), hasOwnUserFiles(old)))
+            note(Note(to.name, folders(drive, NEW_USERS).isNotEmpty(), hasOwnUserFiles(old)))
             rename(old, to)
         }
     }

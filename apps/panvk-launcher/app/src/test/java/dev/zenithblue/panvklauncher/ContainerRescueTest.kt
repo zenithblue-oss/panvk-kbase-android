@@ -438,4 +438,15 @@ class ContainerRescueTest {
         assertTrue(log("0024:err:environ:init_peb boot event wait timed out", "exit=0").late)
         assertTrue(log("err:setupapi:install_fake_dll failed to write to a.dll", "exit=0").writeError)
     }
+
+    /** The preference "note" as PanPlay 1.4.0 wrote it: one or more finished sentences. */
+    @Test fun storedNotes() {
+        val old = "PanPlay has made new Windows files. Your saves and settings in Documents and AppData came along.\n\nThe folder \"old-1\" of the Wine container holds what stayed behind."
+        assertEquals("unchanged", old, OldContainerNote.shown(old))
+        val note = ContainerRescue.Note("old-2", taken = false, own = true)
+        val both = OldContainerNote.joined(old, note)
+        assertEquals("$old\n\n${note.text}", OldContainerNote.shown(both))
+        assertEquals("after a kill the same comes again", both, OldContainerNote.joined(both, note))
+        assertEquals(note.text, OldContainerNote.shown("""["{\"name\":\"old-2\",\"taken\":false,\"own\":true}"]"""))
+    }
 }

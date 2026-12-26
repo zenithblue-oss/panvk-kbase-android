@@ -27,17 +27,26 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
 import java.io.File
 
 /** What [ContainerRescue] has to tell the user. Saved, so that it is still shown when the app is killed before. */
 object OldContainerNote {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("old_container", Context.MODE_PRIVATE)
-    fun get(ctx: Context): String? = prefs(ctx).getString("note", null)
+    fun get(ctx: Context): String? = prefs(ctx).getString("note", null)?.let(::shown)
     /** Keeps what was not shown yet: there can be more than one old container, and after a kill the same text comes again. */
     fun add(ctx: Context, text: String) {
-        val before = get(ctx)
+        val before = prefs(ctx).getString("note", null)
         if (before == null || text !in before) prefs(ctx).edit().putString("note", listOfNotNull(before, text).joinToString("\n\n")).commit()
     }
+    fun add(ctx: Context, note: ContainerRescue.Note) { prefs(ctx).edit().putString("note", joined(prefs(ctx).getString("note", null), note)).commit() }
+
+    /** A list of notes, or the sentences of PanPlay 1.4.0 and older. */
+    private fun all(saved: String): List<String> = try { JSONArray(saved).let { a -> List(a.length()) { a.getString(it) } } } catch (_: JSONException) { listOf(saved) }
+    internal fun joined(saved: String?, note: ContainerRescue.Note): String =
+        JSONArray(((saved?.let(::all) ?: emptyList()) + note.toJson().toString()).distinct()).toString()
+    internal fun shown(saved: String) = all(saved).joinToString("\n\n", transform = ContainerRescue::noteText)
     fun clear(ctx: Context) { prefs(ctx).edit().remove("note").commit() }
 }
 
