@@ -169,7 +169,7 @@ fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
             item { SectionTitle("Templates (read-only)") }
             items(templates, key = { it.ref }) { e ->
                 LibraryCard(e.config.name, e.config.summary(), if (e.config.exe.isEmpty()) null else "Auto for ${e.config.exe.joinToString(", ")}", true,
-                    openLabel = "View",
+                    openLabel = "View", readOnly = true,
                     onOpen = { editing = e },
                     onDuplicate = { editing = clone(e) },
                     onExport = { export(e.config.name, e.config.toJson()) },
@@ -217,6 +217,7 @@ private fun LibraryCard(
     note: String?,
     template: Boolean,
     openLabel: String,
+    readOnly: Boolean = false,
     onOpen: () -> Unit,
     onDuplicate: () -> Unit,
     onExport: () -> Unit,
@@ -245,7 +246,7 @@ private fun LibraryCard(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "Options for $name") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(openLabel) }, leadingIcon = { Icon(if (openLabel == "View") Icons.Rounded.Visibility else Icons.Rounded.Edit, null) }, onClick = { menu = false; onOpen() })
+                    DropdownMenuItem(text = { Text(openLabel) }, leadingIcon = { Icon(if (readOnly) Icons.Rounded.Visibility else Icons.Rounded.Edit, null) }, onClick = { menu = false; onOpen() })
                     DropdownMenuItem(text = { Text(if (template) "Clone" else "Duplicate") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = { menu = false; onDuplicate() })
                     DropdownMenuItem(text = { Text("Export JSON") }, leadingIcon = { Icon(Icons.Rounded.FileDownload, null) }, onClick = { menu = false; onExport() })
                     if (onDefault != null) DropdownMenuItem(text = { Text("Use for all games") }, leadingIcon = { Icon(Icons.Rounded.Check, null) }, onClick = { menu = false; onDefault() })

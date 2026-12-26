@@ -75,7 +75,7 @@ internal fun FpsSlider(value: Int, onValue: (Int) -> Unit, modifier: Modifier = 
                 if (e.type == KeyEventType.KeyDown) moving = fpsPlace(fpsStep(now(), if (e.nativeKeyEvent.repeatCount > 0) 5 * way else way))
                 else if (moving != null) { onValue(now()); moving = null }
                 true
-            }.semantics { contentDescription = "FPS limit"; stateDescription = if (text == "Off") text else "$text FPS" },
+            }.semantics { contentDescription = "FPS limit"; stateDescription = if (now() == 0) text else "$text FPS" },
             onDone = { if (moving != null) { onValue(fpsSnap(now())); moving = null } }
         )
         FpsMarks(Modifier.padding(top = 34.dp))

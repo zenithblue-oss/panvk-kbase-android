@@ -358,7 +358,7 @@ private fun ControlsPage(
             size = it; OverlayPrefs.setSize(ctx, it)
             if (TouchLayouts.padRef(ctx) != pad) reload() else onControlsChanged() // the automatic pad depends on the size
         }
-        ChoiceRow(Icons.Rounded.Fingerprint, "Haptics", listOf("off", "light", "strong"), haptics, { it.replaceFirstChar(Char::uppercase) }) {
+        ChoiceRow(Icons.Rounded.Fingerprint, "Haptics", OverlayPrefs.hapticLevels.map { it.first }, haptics, { OverlayPrefs.hapticLevels.toMap()[it] ?: it }) {
             haptics = it; OverlayPrefs.setHaptics(ctx, it); onControlsChanged()
         }
         MenuSwitch(Icons.Rounded.Vibration, "Game vibration", rumble) { rumble = it; OverlayPrefs.setGameRumble(ctx, it) }

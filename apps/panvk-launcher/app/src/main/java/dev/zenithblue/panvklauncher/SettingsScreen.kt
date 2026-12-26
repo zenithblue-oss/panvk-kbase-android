@@ -212,7 +212,7 @@ fun OverlaySettings() = Group {
     }
     Text("Haptic feedback", style = MaterialTheme.typography.bodyLarge)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        val opts = listOf("off" to "Off", "light" to "Light", "strong" to "Strong")
+        val opts = OverlayPrefs.hapticLevels
         opts.forEachIndexed { i, (v, label) ->
             SegmentedButton(
                 selected = haptics == v,

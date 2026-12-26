@@ -32,6 +32,8 @@ object OverlayPrefs {
     fun setSize(c: Context, v: Float) = p(c).edit().putFloat("overlay_size", v.coerceIn(SIZE_MIN, SIZE_MAX)).apply()
     /** off | light | strong */
     fun haptics(c: Context) = p(c).getString("overlay_haptics", "light") ?: "light"
+    /** The stored values with their texts. */
+    val hapticLevels get() = listOf("off" to "Off", "light" to "Light", "strong" to "Strong")
     fun setHaptics(c: Context, v: String) = p(c).edit().putString("overlay_haptics", v).apply()
     /** Vibration the game asks for (XInput rumble). */
     fun gameRumble(c: Context) = p(c).getBoolean("game_rumble", true)
