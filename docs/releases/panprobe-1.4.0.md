@@ -1,10 +1,8 @@
-> **DRAFT NOTE:** the driver name is still from git-fd636af89c and gets replaced after the final build.
-
 # PanProbe 1.4.0
 
 Vulkan test app for the Mesa PanVK driver on Mali GPUs. It loads the bundled driver, the system driver or an imported `.so`, shows what the driver reports, and runs **49** tests on the device.
 
-Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0), `git-fd636af89c`. Its changes, tested GPUs and known issues are in the driver release.
+Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0), `git-521d5e60aa`. Its changes, tested GPUs and known issues are in the driver release.
 
 <table>
 <tr>
@@ -31,6 +29,7 @@ Lenovo TB336FU, Mali-G57 (v9), test builds of 1.4.0 with earlier driver builds.
 ## Tested
 
 - With driver `git-34a57998b5`, 49 of 49 tests pass on Mali v7 (G52), v12 (G720), v13 (G925) and v14 (G1-Ultra).
+- This release has `git-521d5e60aa`, the same code apart from the default settings for each GPU generation.
 - With earlier 27.0.0 builds, 49 of 49 pass on v9 (G57), v10 (G710) and v11 (G615).
 - Mali v6 and v10 are not tested with this version.
 

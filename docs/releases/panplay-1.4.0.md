@@ -1,10 +1,8 @@
-> **DRAFT NOTE:** the driver name is still from git-fd636af89c and gets replaced after the final build.
-
 # PanPlay 1.4.0
 
 Windows games on Android through Wine, DXVK and vkd3d-proton, on the Mesa PanVK driver for Mali GPUs.
 
-Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0), `git-fd636af89c`. Its changes, tested GPUs and known issues are in the driver release.
+Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0), `git-521d5e60aa`. Its changes, tested GPUs and known issues are in the driver release.
 
 <table>
 <tr>
@@ -33,6 +31,7 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
   - **Sign-in:** for Steam with a QR code in the Steam app, or with name and password; for Epic and GOG on the store's own page. PanPlay does not keep your password.
   - **Steam client:** Valve's own Windows program can be installed too. Games that need Steam's functions or protection start through it.
 - **Frame generation (experimental):** PanPlay can show extra frames between the real ones, 2x, 3x or 4x, so that motion looks smoother. Switch it in the in-game menu while you play. It is off by default and saved for each game.
+  - Choose Fast, Balanced or High quality, also while you play.
   - The overlay shows both numbers: the real FPS and the shown FPS.
   - It uses ZeroFG 1.3.0 (Apache-2.0) on the phone's own Vulkan driver, which must support Vulkan 1.3. It does not depend on PanVK.
   - It was tried on Mali-G57 with the built-in 3D scenes, and on a POCO X6 Pro (Mali-G615). See the known issues for its limits.
@@ -55,11 +54,11 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
 
 ## Tested
 
-PanPlay's built-in tests ran with test builds of 1.4.0 on Mali v7 (G52), v12 (G720), v13 (G925) and v14 (G1-Ultra) with driver `git-34a57998b5`, and on v9 (G57) and v11 (G615) with earlier builds. They show only known failures. On v7 a few tests did not run.
+PanPlay's built-in tests ran with test builds of 1.4.0 on Mali v7 (G52), v12 (G720), v13 (G925) and v14 (G1-Ultra) with driver `git-34a57998b5`, and on v9 (G57) and v11 (G615) with earlier builds. They show only known failures. On v7 a few tests did not run. This release has `git-521d5e60aa`, the same code apart from the default settings for each GPU generation.
 
 ## Known issues
 
-- **Frame generation:** moving objects can show ghosting and blurred edges. It adds a little delay to the controls, and it turns itself off when a game is too heavy. Weak GPUs such as Mali-G57 are too slow for it in games that already fill the GPU.
+- **Frame generation:** moving objects can show ghosting and blurred edges. A better quality lowers this, but does not remove it. When the game gets too slow, PanPlay goes to a lower quality by itself, and then turns frame generation off. It also adds a little delay to the controls. Weak GPUs such as Mali-G57 are too slow for it in games that already fill the GPU.
 - **Stores:** PanPlay is not made or approved by Valve, Epic or GOG. Their terms do not allow every program to do this, and they could block the sign-in or limit your account. You use it at your own risk, and PanPlay cannot help you with that.
 - Some Epic games need your approval on a page of Epic. PanPlay asks in a small panel before it opens that page in your browser.
 - GOG games in an older format cannot be installed yet. Games with anti-cheat may not start, and online play could get you banned.
