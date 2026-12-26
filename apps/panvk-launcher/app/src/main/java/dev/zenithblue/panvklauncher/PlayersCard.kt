@@ -30,10 +30,9 @@ fun PlayersCard() {
     var editing by remember { mutableStateOf<Int?>(null) }
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     SettingsCard {
-        Text("Players", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(Lang.s(R.string.settings_players_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(
-            "Each player is an Xbox controller of its own in the game. Controllers take the next free player in the order they connect. " +
-                "Touch controls are player 1; with two or more controllers they join as the next free player when you use them.",
+            Lang.s(R.string.players_about),
             style = MaterialTheme.typography.bodySmall, color = dim
         )
         BoxWithConstraints {
@@ -48,13 +47,12 @@ fun PlayersCard() {
             }
         }
         val waiting = ControllerSlots.waiting()
-        if (waiting.isNotEmpty()) Text("Connected, but no player: ${waiting.joinToString { it.name }}. Tap a player to use one.", style = MaterialTheme.typography.bodySmall, color = dim)
+        if (waiting.isNotEmpty()) Text(Lang.s(R.string.players_waiting, waiting.map { it.name }), style = MaterialTheme.typography.bodySmall, color = dim)
         Text(
-            "A controller that disconnects during a game gets its player back when it returns; until then the game sees it without input. " +
-                "Where the controller config of a game sends keys or the mouse, all players share them.",
+            Lang.s(R.string.players_more),
             style = MaterialTheme.typography.bodySmall, color = dim
         )
-        if (ControllerSlots.custom) OutlinedButton({ ControllerSlots.reset() }, Modifier.heightIn(min = 48.dp)) { Text("Reset order") }
+        if (ControllerSlots.custom) OutlinedButton({ ControllerSlots.reset() }, Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.players_reset)) }
     }
     editing?.let { SlotDialog(it) { editing = null } }
 }
@@ -79,15 +77,15 @@ private fun SlotTile(s: Int, modifier: Modifier, onClick: () -> Unit) {
     Surface(onClick, modifier, shape = MaterialTheme.shapes.medium, color = cs.surfaceContainerHighest) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Player ${s + 1}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                Text(Lang.s(R.string.common_player, s + 1), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.primary)
                 if (id != null) Box(Modifier.size(12.dp).background(light, CircleShape))
             }
             Text(
-                slot.owner?.name ?: "Empty: connect a controller", style = MaterialTheme.typography.bodyMedium,
+                slot.owner?.name ?: Lang.s(R.string.players_empty_connect), style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (slot.connected) FontWeight.SemiBold else null, color = if (slot.connected) cs.onSurface else cs.onSurfaceVariant,
                 maxLines = 3, overflow = TextOverflow.Ellipsis
             )
-            val state = if (slot.owner != null && !slot.connected) "Not connected" else about
+            val state = if (slot.owner != null && !slot.connected) Lang.s(R.string.players_not_connected) else about
             if (state.isNotEmpty()) Text(state, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         }
     }
@@ -96,11 +94,11 @@ private fun SlotTile(s: Int, modifier: Modifier, onClick: () -> Unit) {
 @Composable
 private fun SlotDialog(s: Int, onClose: () -> Unit) {
     val ctx = LocalContext.current
-    val configs = remember { listOf("" to "As set for the game") + ControllerLibrary.all(ctx).map { it.ref to it.config.name } }
+    val configs = remember(Lang.tag) { listOf("" to Lang.s(R.string.players_config_game)) + ControllerLibrary.all(ctx).map { it.ref to it.config.name } }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Player ${s + 1}") },
-        confirmButton = { TextButton(onClose) { Text("Done") } },
+        title = { Text(Lang.s(R.string.common_player, s + 1)) },
+        confirmButton = { TextButton(onClose) { Text(Lang.s(R.string.common_done)) } },
         text = {
             val slot = ControllerSlots.slot(s)
             val live = ControllerSlots.liveId(s)
@@ -108,24 +106,24 @@ private fun SlotDialog(s: Int, onClose: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val pads = ControllerSlots.connected().sortedBy { it.id }
                 fun value(p: Pad) = if (p === TOUCH) p.key else "${p.id}"
-                val now = if (live != null) "$live" else if (slot.owner === TOUCH) TOUCH.key else slot.owner?.let { "${it.name} (not connected)" } ?: "Empty"
-                DropdownField("Controller", (pads + TOUCH).map { p -> value(p) to p.name }, now, { v -> (pads + TOUCH).firstOrNull { value(it) == v }?.let { ControllerSlots.put(s, it) } }, Modifier.fillMaxWidth())
-                DropdownField("Swap with", (0 until PLAYERS).filter { it != s }.map { o -> "$o" to "Player ${o + 1}: ${ControllerSlots.slot(o).owner?.name ?: "empty"}" }, "Choose a player",
+                val now = if (live != null) "$live" else if (slot.owner === TOUCH) TOUCH.key else slot.owner?.let { Lang.s(R.string.menu_not_connected, it.name) } ?: Lang.s(R.string.players_empty)
+                DropdownField(Lang.s(R.string.players_controller), (pads + TOUCH).map { p -> value(p) to p.name }, now, { v -> (pads + TOUCH).firstOrNull { value(it) == v }?.let { ControllerSlots.put(s, it) } }, Modifier.fillMaxWidth())
+                DropdownField(Lang.s(R.string.players_swap), (0 until PLAYERS).filter { it != s }.map { o -> "$o" to (ControllerSlots.slot(o).owner?.let { Lang.s(R.string.players_entry, o + 1, it.name) } ?: Lang.s(R.string.players_entry_empty, o + 1)) }, Lang.s(R.string.players_swap_choose),
                     { ControllerSlots.swap(s, it.toInt()); onClose() }, Modifier.fillMaxWidth())
-                DropdownField("Controller config", configs, if (configs.any { it.first == slot.config }) slot.config else "", { ControllerSlots.setConfig(s, it) }, Modifier.fillMaxWidth())
+                DropdownField(Lang.s(R.string.game_config), configs, if (configs.any { it.first == slot.config }) slot.config else "", { ControllerSlots.setConfig(s, it) }, Modifier.fillMaxWidth())
                 if (BuiltinXServer.xServer != null && ControllerInput.padNeeded && !GamepadBridge.padLoaded)
-                    Text("Restart the running game to apply this config.", style = MaterialTheme.typography.bodySmall, color = dim)
+                    Text(Lang.s(R.string.players_restart), style = MaterialTheme.typography.bodySmall, color = dim)
                 val motor = ControllerSlots.vibrator(s, always = true)
                 SwitchRow(
-                    "Vibration",
-                    if (motor == null) "Nothing here that Android can make vibrate." else if (!OverlayPrefs.gameRumble(ctx)) "Off for all players: switch on Game vibration in On-screen controls."
-                    else if (live != null) "The controller vibrates with the game." else "The phone vibrates with the game.",
+                    Lang.s(R.string.players_vibration),
+                    if (motor == null) Lang.s(R.string.players_vibration_none) else if (!OverlayPrefs.gameRumble(ctx)) Lang.s(R.string.players_vibration_off, Words(R.string.controls_rumble), Words(R.string.settings_overlay_title))
+                    else Lang.s(if (live != null) R.string.players_vibration_controller else R.string.players_vibration_phone),
                     slot.vibration, { ControllerSlots.setVibration(s, it) }
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ motor?.vibrate(VibrationEffect.createOneShot(500, 255)) }, Modifier.heightIn(min = 48.dp), enabled = motor != null) { Text("Test vibration") }
+                    OutlinedButton({ motor?.vibrate(VibrationEffect.createOneShot(500, 255)) }, Modifier.heightIn(min = 48.dp), enabled = motor != null) { Text(Lang.s(R.string.players_vibration_test)) }
                     // Touch controls without a slot of their own are player 1 by themselves: nothing to clear.
-                    if (slot.owner != null && (slot.owner !== TOUCH || ControllerSlots.touchFixed)) TextButton({ ControllerSlots.clear(s); onClose() }, Modifier.heightIn(min = 48.dp)) { Text("Clear") }
+                    if (slot.owner != null && (slot.owner !== TOUCH || ControllerSlots.touchFixed)) TextButton({ ControllerSlots.clear(s); onClose() }, Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.players_clear)) }
                 }
             }
         }

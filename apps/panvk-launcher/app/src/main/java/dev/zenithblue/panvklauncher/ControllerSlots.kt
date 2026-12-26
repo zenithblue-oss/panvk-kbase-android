@@ -20,12 +20,12 @@ import org.json.JSONObject
 
 const val PLAYERS = 4
 
-/** A controller. [key]: its descriptor, the same after it was unplugged. [id]: of the connected device. The key of [TOUCH] decides its name, also in a saved list. */
-class Pad(val key: String, private val given: String, val id: Int = -1) {
-    val name get() = if (key == "touch") "Touch controls" else given
+/** A controller. [key]: its descriptor, the same after it was unplugged. [id]: of the connected device. The key of [TOUCH] decides its [name], also in a saved list; [stored] stays English. */
+class Pad(val key: String, val stored: String, val id: Int = -1) {
+    val name get() = if (key == "touch") Lang.s(R.string.menu_touch) else stored
 }
 
-val TOUCH = Pad("touch", "")
+val TOUCH = Pad("touch", "Touch controls")
 
 /**
  * Which controller is which player; slot 0 is player 1. A controller stays in its slot while a game runs, also when it is
@@ -116,7 +116,7 @@ class SlotTable {
     }
 
     fun toJson(): JSONObject = JSONObject().put("off", JSONArray(off.toList()))
-        .put("fixed", JSONArray(fixed.map { p -> p?.let { JSONObject().put("key", it.key).put("name", it.name) } ?: JSONObject.NULL }))
+        .put("fixed", JSONArray(fixed.map { p -> p?.let { JSONObject().put("key", it.key).put("name", it.stored) } ?: JSONObject.NULL }))
 
     fun load(j: JSONObject) {
         reset()
@@ -264,13 +264,13 @@ object ControllerSlots {
         val usb = app?.getSystemService(UsbManager::class.java)?.deviceList?.values.orEmpty().count { it.vendorId == d.vendorId && it.productId == d.productId }
         val same = InputDevice.getDeviceIds().count { i -> InputDevice.getDevice(i)?.let { isPad(it) && it.vendorId == d.vendorId && it.productId == d.productId } == true }
         val link = when {
-            Build.VERSION.SDK_INT >= 29 && !d.isExternal -> "Built in"
+            Build.VERSION.SDK_INT >= 29 && !d.isExternal -> Lang.s(R.string.players_built_in)
             d.vendorId == 0 -> null
             usb >= same -> "USB"
             usb == 0 -> "Bluetooth"
             else -> null // the same model by USB and by Bluetooth: Android does not tell which one this is
         }
-        val battery = if (Build.VERSION.SDK_INT >= 31) d.batteryState.takeIf { it.isPresent && it.capacity >= 0 }?.let { "${(it.capacity * 100).toInt()}%" } else null
-        return listOfNotNull(link, battery).joinToString(", ")
+        val battery = if (Build.VERSION.SDK_INT >= 31) d.batteryState.takeIf { it.isPresent && it.capacity >= 0 }?.let { Lang.s(R.string.unit_percent, (it.capacity * 100).toInt()) } else null
+        return Lang.line(listOfNotNull(link, battery), ", ")
     }
 }

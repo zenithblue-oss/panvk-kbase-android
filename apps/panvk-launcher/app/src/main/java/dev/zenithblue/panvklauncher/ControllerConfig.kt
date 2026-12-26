@@ -90,9 +90,9 @@ class ControllerConfig(
     /** "WASD" for single-letter key sticks, "MOUSE" for mouse look, else "". */
     fun stickCaption(left: Boolean): String {
         val s = (if (left) leftStick else rightStick).asDirs()
-        if (s.dirs.all { it.startsWith("mouse:") }) return "MOUSE"
-        val k = listOf(s.up, s.left, s.down, s.right).map { ControllerKeys.short(it) }
-        return if (k.all { it.length == 1 }) k.joinToString("") else ""
+        if (s.dirs.all { it.startsWith("mouse:") }) return Lang.s(R.string.mouse_short)
+        val k = listOf(s.up, s.left, s.down, s.right).map { ControllerKeys.letter(it) }
+        return if (null in k) "" else k.joinToString("")
     }
 
     companion object {
@@ -148,7 +148,7 @@ class ControllerConfig(
         fun fromJson(j: JSONObject, d: ControllerConfig = WASD): ControllerConfig {
             val exes = j.optJSONArray("exe")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
             val c = ControllerConfig(
-                j.optString("name", "custom"), j.optString("output", d.output),
+                j.optString("name").ifEmpty { Lang.s(R.string.config_unnamed) }, j.optString("output", d.output),
                 d.bindings + map(j.optJSONObject("bindings")),
                 stickFrom(j.optJSONObject("leftStick"), d.leftStick), stickFrom(j.optJSONObject("rightStick"), d.rightStick), exes
             )
@@ -164,8 +164,14 @@ class ControllerConfig(
             tmp.writeText(c.toJson().toString(2)); tmp.renameTo(f)
         }
 
-        private fun asset(ctx: Context, n: String): ControllerConfig? = try {
-            fromJson(JSONObject(ctx.assets.open("$ASSETS/$n").bufferedReader().use { it.readText() }))
+        /** Names of the presets by asset file. The others are names of games. A copy keeps the name it got. */
+        internal val NAMES = mapOf(
+            "default.json" to R.string.preset_gamepad, "wasd.json" to R.string.preset_wasd, "darksouls.json" to R.string.preset_dark_souls,
+            "fallout4.json" to R.string.preset_fallout4
+        )
+
+        internal fun asset(ctx: Context, n: String): ControllerConfig? = try {
+            fromJson(JSONObject(ctx.assets.open("$ASSETS/$n").bufferedReader().use { it.readText() })).let { c -> NAMES[n]?.let { c.with(name = Lang.s(it)) } ?: c }
         } catch (_: Exception) { null }
 
         /** Asset file name of the preset whose "exe" list has this exe's file name. */
@@ -220,9 +226,7 @@ object ControllerLibrary {
     private fun dir(ctx: Context) = File(ctx.filesDir, "controller-lib").apply { mkdirs() }
 
     fun templates(ctx: Context): List<Entry> = (ctx.assets.list(ControllerConfig.ASSETS) ?: emptyArray()).sorted().mapNotNull { n ->
-        try {
-            Entry("preset:$n", ControllerConfig.fromJson(JSONObject(ctx.assets.open("${ControllerConfig.ASSETS}/$n").bufferedReader().use { it.readText() })), true)
-        } catch (_: Exception) { null }
+        ControllerConfig.asset(ctx, n)?.let { Entry("preset:$n", it, true) }
     }
 
     fun user(ctx: Context): List<Entry> = (dir(ctx).listFiles { f -> f.extension == "json" } ?: emptyArray())
@@ -247,13 +251,7 @@ object ControllerLibrary {
         if (ref.startsWith("lib:")) File(dir(ctx), ref.removePrefix("lib:") + ".json").delete()
     }
 
-    /** Unique "name (copy)" style name. */
-    fun copyName(ctx: Context, base: String): String {
-        val names = all(ctx).map { it.config.name }.toSet()
-        var n = "$base copy"; var i = 2
-        while (n in names) n = "$base copy ${i++}"
-        return n
-    }
+    fun copyName(ctx: Context, base: String) = copyName(base, all(ctx).map { it.config.name }.toSet())
 
     /** Which config a game uses: a ref, "own" (its own full file) or "" (automatic: exe preset or default). */
     fun assignment(ctx: Context, shortcutId: String): String {
@@ -271,48 +269,57 @@ object ControllerLibrary {
     }
 }
 
+/** "Name copy", "Name copy 2": the first one that is not in [names]. It goes into a file, so it is put in without the marks that [Lang] adds in Arabic. */
+internal fun copyName(base: String, names: Set<String>): String {
+    var n = Lang.s(R.string.copy_name).replace("%1\$s", base); var i = 2
+    while (n in names) n = Lang.s(R.string.copy_name_number).replace("%2\$d", "${i++}").replace("%1\$s", base)
+    return n
+}
+
 /**
  * Every binding target: keyboard keys (X keysym names, case-insensitive, all injectable by the built-in X server, see
  * ControllerKeysTest), mouse buttons / movement, and virtual pad inputs. Drives the editor's Type / Key dropdowns.
  */
 object ControllerKeys {
-    private class K(val name: String, val code: XKeycode, val label: String, val short: String = label.uppercase())
+    /** [label] and [short] (on a button over the game): [Words], or a String that is printed on the key in every language. */
+    private class K(val name: String, val code: XKeycode, val label: Any, val short: Any = (label as String).uppercase())
+    private fun shown(t: Any) = if (t is Words) t.text else "$t"
 
     private fun kc(n: String) = XKeycode.valueOf("KEY_$n")
 
     /** Keyboard dropdown, grouped. */
-    private val KB: List<Pair<String, List<K>>> = listOf(
-        "Letters" to ('a'..'z').map { K("$it", kc("${it.uppercaseChar()}"), "${it.uppercaseChar()}") },
-        "Digits" to (0..9).map { K("$it", kc("$it"), "$it") },
-        "Function keys" to (1..24).map { K("F$it", kc("F$it"), "F$it") },
-        "Common" to listOf(
-            K("Escape", XKeycode.KEY_ESC, "Esc"), K("Tab", XKeycode.KEY_TAB, "Tab"), K("Caps_Lock", XKeycode.KEY_CAPS_LOCK, "Caps Lock", "CAPS"),
-            K("space", XKeycode.KEY_SPACE, "Space"), K("Return", XKeycode.KEY_ENTER, "Enter"), K("BackSpace", XKeycode.KEY_BKSP, "Backspace", "BKSP")
+    private val KB: List<Pair<Int, List<K>>> = listOf(
+        R.string.keys_letters to ('a'..'z').map { K("$it", kc("${it.uppercaseChar()}"), "${it.uppercaseChar()}") },
+        R.string.keys_digits to (0..9).map { K("$it", kc("$it"), "$it") },
+        R.string.keys_function to (1..24).map { K("F$it", kc("F$it"), "F$it") },
+        R.string.keys_common to listOf(
+            K("Escape", XKeycode.KEY_ESC, "Esc"), K("Tab", XKeycode.KEY_TAB, "Tab"), K("Caps_Lock", XKeycode.KEY_CAPS_LOCK, Words(R.string.key_caps_lock), "CAPS"),
+            K("space", XKeycode.KEY_SPACE, Words(R.string.key_space), Words(R.string.key_short_space)), K("Return", XKeycode.KEY_ENTER, Words(R.string.key_enter), Words(R.string.key_short_enter)), K("BackSpace", XKeycode.KEY_BKSP, Words(R.string.key_backspace), "BKSP")
         ),
-        "Modifiers" to listOf(
-            K("Shift_L", XKeycode.KEY_SHIFT_L, "Left Shift", "SHIFT"), K("Shift_R", XKeycode.KEY_SHIFT_R, "Right Shift", "SHIFT"),
-            K("Control_L", XKeycode.KEY_CTRL_L, "Left Ctrl", "CTRL"), K("Control_R", XKeycode.KEY_CTRL_R, "Right Ctrl", "CTRL"),
-            K("Alt_L", XKeycode.KEY_ALT_L, "Left Alt", "ALT"), K("Alt_R", XKeycode.KEY_ALT_R, "Right Alt", "ALT"),
-            K("Super_L", XKeycode.KEY_SUPER_L, "Left Win", "WIN"), K("Super_R", XKeycode.KEY_SUPER_R, "Right Win", "WIN"),
-            K("Menu", XKeycode.KEY_MENU, "Menu")
+        R.string.keys_modifiers to listOf(
+            K("Shift_L", XKeycode.KEY_SHIFT_L, Words(R.string.key_shift_left), "SHIFT"), K("Shift_R", XKeycode.KEY_SHIFT_R, Words(R.string.key_shift_right), "SHIFT"),
+            K("Control_L", XKeycode.KEY_CTRL_L, Words(R.string.key_ctrl_left), "CTRL"), K("Control_R", XKeycode.KEY_CTRL_R, Words(R.string.key_ctrl_right), "CTRL"),
+            K("Alt_L", XKeycode.KEY_ALT_L, Words(R.string.key_alt_left), "ALT"), K("Alt_R", XKeycode.KEY_ALT_R, Words(R.string.key_alt_right), "ALT"),
+            K("Super_L", XKeycode.KEY_SUPER_L, Words(R.string.key_win_left), "WIN"), K("Super_R", XKeycode.KEY_SUPER_R, Words(R.string.key_win_right), "WIN"),
+            K("Menu", XKeycode.KEY_MENU, Words(R.string.key_menu), Words(R.string.key_short_menu))
         ),
-        "Navigation" to listOf(
-            K("Insert", XKeycode.KEY_INSERT, "Insert", "INS"), K("Delete", XKeycode.KEY_DEL, "Delete", "DEL"),
-            K("Home", XKeycode.KEY_HOME, "Home"), K("End", XKeycode.KEY_END, "End"),
-            K("Prior", XKeycode.KEY_PRIOR, "Page Up", "PGUP"), K("Next", XKeycode.KEY_NEXT, "Page Down", "PGDN"),
-            K("Up", XKeycode.KEY_UP, "Arrow Up", "UP"), K("Down", XKeycode.KEY_DOWN, "Arrow Down", "DOWN"),
-            K("Left", XKeycode.KEY_LEFT, "Arrow Left", "LEFT"), K("Right", XKeycode.KEY_RIGHT, "Arrow Right", "RIGHT")
+        R.string.keys_navigation to listOf(
+            K("Insert", XKeycode.KEY_INSERT, Words(R.string.key_insert), "INS"), K("Delete", XKeycode.KEY_DEL, Words(R.string.key_delete), "DEL"),
+            K("Home", XKeycode.KEY_HOME, Words(R.string.key_home), Words(R.string.key_short_home)), K("End", XKeycode.KEY_END, Words(R.string.key_end), Words(R.string.key_short_end)),
+            K("Prior", XKeycode.KEY_PRIOR, Words(R.string.key_page_up), "PGUP"), K("Next", XKeycode.KEY_NEXT, Words(R.string.key_page_down), "PGDN"),
+            K("Up", XKeycode.KEY_UP, Words(R.string.key_up), Words(R.string.key_short_up)), K("Down", XKeycode.KEY_DOWN, Words(R.string.key_down), Words(R.string.key_short_down)),
+            K("Left", XKeycode.KEY_LEFT, Words(R.string.key_left), Words(R.string.key_short_left)), K("Right", XKeycode.KEY_RIGHT, Words(R.string.key_right), Words(R.string.key_short_right))
         ),
-        "System" to listOf(
-            K("Print", XKeycode.KEY_PRTSCN, "Print Screen", "PRT"), K("Scroll_Lock", XKeycode.KEY_SCROLL_LOCK, "Scroll Lock", "SCRL"),
-            K("Pause", XKeycode.KEY_PAUSE, "Pause"), K("Num_Lock", XKeycode.KEY_NUM_LOCK, "Num Lock", "NUM")
+        R.string.keys_system to listOf(
+            K("Print", XKeycode.KEY_PRTSCN, Words(R.string.key_print), "PRT"), K("Scroll_Lock", XKeycode.KEY_SCROLL_LOCK, Words(R.string.key_scroll_lock), "SCRL"),
+            K("Pause", XKeycode.KEY_PAUSE, Words(R.string.key_pause), Words(R.string.key_short_pause)), K("Num_Lock", XKeycode.KEY_NUM_LOCK, Words(R.string.key_num_lock), "NUM")
         ),
-        "Numpad" to (0..9).map { K("KP_$it", kc("KP_$it"), "Numpad $it", "N$it") } + listOf(
-            K("KP_Divide", XKeycode.KEY_KP_DIVIDE, "Numpad /", "N/"), K("KP_Multiply", XKeycode.KEY_KP_MULTIPLY, "Numpad *", "N*"),
-            K("KP_Subtract", XKeycode.KEY_KP_SUBTRACT, "Numpad -", "N-"), K("KP_Add", XKeycode.KEY_KP_ADD, "Numpad +", "N+"),
-            K("KP_Decimal", XKeycode.KEY_KP_DEL, "Numpad .", "N."), K("KP_Enter", XKeycode.KEY_KP_ENTER, "Numpad Enter", "NENT")
+        R.string.keys_numpad to (0..9).map { K("KP_$it", kc("KP_$it"), Words(R.string.key_numpad, "$it"), "N$it") } + listOf(
+            K("KP_Divide", XKeycode.KEY_KP_DIVIDE, Words(R.string.key_numpad, "/"), "N/"), K("KP_Multiply", XKeycode.KEY_KP_MULTIPLY, Words(R.string.key_numpad, "*"), "N*"),
+            K("KP_Subtract", XKeycode.KEY_KP_SUBTRACT, Words(R.string.key_numpad, "-"), "N-"), K("KP_Add", XKeycode.KEY_KP_ADD, Words(R.string.key_numpad, "+"), "N+"),
+            K("KP_Decimal", XKeycode.KEY_KP_DEL, Words(R.string.key_numpad, "."), "N."), K("KP_Enter", XKeycode.KEY_KP_ENTER, Words(R.string.key_numpad_enter), "NENT")
         ),
-        "Symbols" to listOf(
+        R.string.keys_symbols to listOf(
             K("grave", XKeycode.KEY_GRAVE, "`"), K("minus", XKeycode.KEY_MINUS, "-"), K("equal", XKeycode.KEY_EQUAL, "="),
             K("bracketleft", XKeycode.KEY_BRACKET_LEFT, "["), K("bracketright", XKeycode.KEY_BRACKET_RIGHT, "]"),
             K("backslash", XKeycode.KEY_BACKSLASH, "\\"), K("semicolon", XKeycode.KEY_SEMICOLON, ";"),
@@ -348,7 +355,9 @@ object ControllerKeys {
 
     fun isPad(b: String) = b == "gamepad" || b.startsWith("pad:")
 
-    val TYPES = listOf("none" to "None", "keyboard" to "Keyboard", "mouse" to "Mouse", "gamepad" to "Gamepad")
+    val TYPES get() = listOf(
+        "none" to Lang.s(R.string.type_none), "keyboard" to Lang.s(R.string.type_keyboard), "mouse" to Lang.s(R.string.type_mouse), "gamepad" to Lang.s(R.string.type_gamepad)
+    )
 
     fun type(b: String) = when {
         b == "none" || b.isEmpty() -> "none"
@@ -359,34 +368,38 @@ object ControllerKeys {
 
     /** Dropdown entries for a type, grouped (header, bindings). "gamepad" = same input. */
     fun options(type: String): List<Pair<String, List<String>>> = when (type) {
-        "keyboard" -> KB.map { g -> g.first to g.second.map { it.name } }
-        "mouse" -> listOf("Buttons and wheel" to MOUSE, "Movement" to MOUSE_AXES.keys.toList())
-        "gamepad" -> listOf("" to listOf("gamepad"), "Buttons" to PAD.filterNot(::stickId).map { "pad:$it" },
-            "Sticks" to PAD.filter(::stickId).map { "pad:$it" })
+        "keyboard" -> KB.map { g -> Lang.s(g.first) to g.second.map { it.name } }
+        "mouse" -> listOf(Lang.s(R.string.mouse_buttons) to MOUSE, Lang.s(R.string.mouse_movement) to MOUSE_AXES.keys.toList())
+        "gamepad" -> listOf("" to listOf("gamepad"), Lang.s(R.string.pad_buttons) to PAD.filterNot(::stickId).map { "pad:$it" },
+            Lang.s(R.string.pad_sticks) to PAD.filter(::stickId).map { "pad:$it" })
         else -> emptyList()
     }
 
     /** First choice when the type changes. */
     fun defaultFor(type: String) = when (type) { "keyboard" -> "space"; "mouse" -> "mouse:left"; "gamepad" -> "gamepad"; else -> "none" }
 
-    private fun padName(id: String) = when (id) {
-        "BACK" -> "Select / Back"; "START" -> "Start"; "GUIDE" -> "Guide"
-        "DPAD_UP" -> "D-pad up"; "DPAD_DOWN" -> "D-pad down"; "DPAD_LEFT" -> "D-pad left"; "DPAD_RIGHT" -> "D-pad right"
-        else -> if (stickId(id)) (if (id[0] == 'L') "Left" else "Right") + " stick " + id.substring(3).lowercase() else id
-    }
+    /** The others are printed on the pad. */
+    private val PAD_NAMES = mapOf(
+        "BACK" to R.string.pad_back, "START" to R.string.pad_start, "GUIDE" to R.string.pad_guide,
+        "DPAD_UP" to R.string.pad_dpad_up, "DPAD_DOWN" to R.string.pad_dpad_down, "DPAD_LEFT" to R.string.pad_dpad_left, "DPAD_RIGHT" to R.string.pad_dpad_right,
+        "LS_UP" to R.string.pad_ls_up, "LS_DOWN" to R.string.pad_ls_down, "LS_LEFT" to R.string.pad_ls_left, "LS_RIGHT" to R.string.pad_ls_right,
+        "RS_UP" to R.string.pad_rs_up, "RS_DOWN" to R.string.pad_rs_down, "RS_LEFT" to R.string.pad_rs_left, "RS_RIGHT" to R.string.pad_rs_right
+    )
+    fun padName(id: String) = PAD_NAMES[id]?.let { Lang.s(it) } ?: id
+
+    private val MOUSE_NAMES = mapOf(
+        "mouse:left" to R.string.mouse_left, "mouse:right" to R.string.mouse_right, "mouse:middle" to R.string.mouse_middle,
+        "mouse:back" to R.string.mouse_back, "mouse:forward" to R.string.mouse_forward,
+        "mouse:wheelup" to R.string.mouse_wheel_up, "mouse:wheeldown" to R.string.mouse_wheel_down, "mouse:wheelleft" to R.string.mouse_wheel_left, "mouse:wheelright" to R.string.mouse_wheel_right,
+        "mouse:x+" to R.string.mouse_move_right, "mouse:x-" to R.string.mouse_move_left, "mouse:y+" to R.string.mouse_move_down, "mouse:y-" to R.string.mouse_move_up
+    )
 
     /** Human name for a binding: "Left click", "Space", "Page Up", "W"; [same] names the "gamepad" input ("Same (A)"). */
     fun describe(b: String, same: String? = null): String = when {
-        b == "none" || b.isEmpty() -> "None"
-        b == "gamepad" -> if (same != null) "Same (${padName(same)})" else "Gamepad (same input)"
+        b == "none" || b.isEmpty() -> Lang.s(R.string.type_none)
+        b == "gamepad" -> if (same != null) Lang.s(R.string.pad_same_as, padName(same)) else Lang.s(R.string.pad_same)
         b.startsWith("pad:") -> padName(b.substring(4))
-        else -> when (b) {
-            "mouse:left" -> "Left click"; "mouse:right" -> "Right click"; "mouse:middle" -> "Middle click"
-            "mouse:back" -> "Back (X1)"; "mouse:forward" -> "Forward (X2)"
-            "mouse:wheelup" -> "Wheel up"; "mouse:wheeldown" -> "Wheel down"; "mouse:wheelleft" -> "Wheel left"; "mouse:wheelright" -> "Wheel right"
-            "mouse:x+" -> "Move right (X+)"; "mouse:x-" -> "Move left (X-)"; "mouse:y+" -> "Move down (Y+)"; "mouse:y-" -> "Move up (Y-)"
-            else -> k(b)?.label ?: b
-        }
+        else -> MOUSE_NAMES[b]?.let { Lang.s(it) } ?: k(b)?.let { shown(it.label) } ?: b
     }
 
     fun key(b: String): XKeycode? = k(b)?.code
@@ -417,10 +430,13 @@ object ControllerKeys {
             else -> if (stickId(id)) id.take(2) + when (id.substring(3)) { "UP" -> "↑"; "DOWN" -> "↓"; "LEFT" -> "←"; else -> "→" } else id
         }
         b.startsWith("mouse:") -> when (b.substring(6).lowercase()) {
-            "left" -> "LMB"; "right" -> "RMB"; "middle" -> "MMB"; "back" -> "MB4"; "forward" -> "MB5"
+            "left" -> Lang.s(R.string.mouse_short_left); "right" -> Lang.s(R.string.mouse_short_right); "middle" -> Lang.s(R.string.mouse_short_middle); "back" -> "MB4"; "forward" -> "MB5"
             "wheelup" -> "W↑"; "wheeldown" -> "W↓"; "wheelleft" -> "W←"; "wheelright" -> "W→"
             "x+" -> "M→"; "x-" -> "M←"; "y+" -> "M↓"; "y-" -> "M↑"; else -> "M"
         }
-        else -> k(b)?.short ?: b.uppercase()
+        else -> k(b)?.let { shown(it.short) } ?: b.uppercase()
     }
+
+    /** What is on the key, if it is one letter, digit or sign in every language. [short] can have one letter in some languages only. */
+    fun letter(b: String): String? = if (b.startsWith("mouse:") || k(b)?.short is Words) null else short(b).takeIf { it.length == 1 }
 }

@@ -34,13 +34,18 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.roundToInt
 
-/** Overlay controls in editor order, with the name shown in the editor. */
+/** Overlay controls in editor order. */
 internal val CONTROL_ROWS = listOf(
-    "A" to "A", "B" to "B", "X" to "X", "Y" to "Y",
-    "LB" to "LB", "RB" to "RB", "LT" to "LT", "RT" to "RT",
-    "BACK" to "Select / Back", "START" to "Start", "GUIDE" to "Guide / Home", "L3" to "L3 (left stick press)", "R3" to "R3 (right stick press)",
-    "DPAD_UP" to "D-pad up", "DPAD_DOWN" to "D-pad down", "DPAD_LEFT" to "D-pad left", "DPAD_RIGHT" to "D-pad right"
+    "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "BACK", "START", "GUIDE", "L3", "R3", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT"
 )
+
+/** The name of one of [CONTROL_ROWS] in the editors. */
+internal fun controlName(id: String) = when (id) {
+    "GUIDE" -> Lang.s(R.string.pad_guide_home)
+    "L3" -> Lang.s(R.string.pad_l3)
+    "R3" -> Lang.s(R.string.pad_r3)
+    else -> ControllerKeys.padName(id)
+}
 
 /**
  * Full-screen controller config editor (also shown over a running game): live overlay preview (tap a control to
@@ -65,7 +70,7 @@ fun ControllerEditorScreen(
     var right by remember { mutableStateOf(initial.rightStick.asDirs()) }
     var picking by remember { mutableStateOf<String?>(null) }
     var openStick by remember { mutableStateOf<String?>(null) }
-    val current = initial.with(bind.toMap(), left, right, output, name.trim().ifEmpty { "custom" })
+    val current = initial.with(bind.toMap(), left, right, output, name.trim().ifEmpty { Lang.s(R.string.config_unnamed) })
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -75,19 +80,19 @@ fun ControllerEditorScreen(
                     TopAppBar(
                         title = {
                             Column {
-                                Text(if (readOnly) "Controls (template)" else "Edit controls", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${current.name} · $subtitle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Text(Lang.s(if (readOnly) R.string.config_title_template else R.string.config_title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(Lang.line(listOf(current.name, subtitle), " · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         },
-                        navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close editor") } },
+                        navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = Lang.s(R.string.config_close)) } },
                         actions = {
                             if (readOnly) {
                                 if (onClone != null) FilledTonalButton(onClick = onClone, modifier = Modifier.padding(end = 8.dp)) {
-                                    Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Clone to edit")
+                                    Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(Lang.s(R.string.config_clone_to_edit))
                                 }
                             } else {
-                                Button(onClick = { onSave(current) }, modifier = Modifier.padding(end = 8.dp)) { Text("Save") }
+                                Button(onClick = { onSave(current) }, modifier = Modifier.padding(end = 8.dp)) { Text(Lang.s(R.string.common_save)) }
                             }
                         }
                     )
@@ -106,35 +111,34 @@ fun ControllerEditorScreen(
                             }
                         }
                         Text(
-                            if (readOnly) "Templates are read-only. Clone one to change it." else "Tap a control in the preview, or pick a type and key below.",
+                            Lang.s(if (readOnly) R.string.config_read_only else R.string.config_hint),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedTextField(
-                            name, { name = it }, label = { Text("Name") }, singleLine = true, readOnly = readOnly,
+                            name, { name = it }, label = { Text(Lang.s(R.string.games_name)) }, singleLine = true, readOnly = readOnly,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            "Applies to the on-screen pad and physical controllers. Gamepad = an input on the game's Xbox pad (XInput); " +
-                                "keys, mouse buttons, wheel and mouse movement work in games without controller support.",
+                            Lang.s(R.string.config_about),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !readOnly) { output = if (output == "both") "keyboard" else "both" },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Also send every input to the Xbox pad", Modifier.weight(1f))
+                            Text(Lang.s(R.string.config_also_pad), Modifier.weight(1f))
                             Switch(checked = output == "both", onCheckedChange = null, enabled = !readOnly)
                         }
-                        SectionTitle("Controller")
+                        SectionTitle(Lang.s(R.string.settings_tab_controller))
                         Text(
-                            "LT / RT: a key or mouse button presses past half travel; mouse movement and pad triggers / sticks follow how far it is pulled.",
+                            Lang.s(R.string.config_triggers_about),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        CONTROL_ROWS.forEach { (id, title) ->
-                            ButtonRow(id, title, bind[id] ?: "none", readOnly) { bind[id] = it }
+                        CONTROL_ROWS.forEach { id ->
+                            ButtonRow(id, controlName(id), bind[id] ?: "none", readOnly) { bind[id] = it }
                         }
-                        StickRow("Left stick", "LS", left, openStick == "LS", readOnly, { openStick = if (openStick == "LS") null else "LS" }) { left = it }
-                        StickRow("Right stick", "RS", right, openStick == "RS", readOnly, { openStick = if (openStick == "RS") null else "RS" }) { right = it }
+                        StickRow(Lang.s(R.string.pad_left_stick), "LS", left, openStick == "LS", readOnly, { openStick = if (openStick == "LS") null else "LS" }) { left = it }
+                        StickRow(Lang.s(R.string.pad_right_stick), "RS", right, openStick == "RS", readOnly, { openStick = if (openStick == "RS") null else "RS" }) { right = it }
                     }
                 }
             }
@@ -142,9 +146,9 @@ fun ControllerEditorScreen(
         picking?.let { id ->
             AlertDialog(
                 onDismissRequest = { picking = null },
-                title = { Text(CONTROL_ROWS.firstOrNull { it.first == id }?.second ?: id) },
+                title = { Text(controlName(id)) },
                 text = { TargetPicker(bind[id] ?: "none", id, false, id) { bind[id] = it } },
-                confirmButton = { TextButton(onClick = { picking = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") } }
+                confirmButton = { TextButton(onClick = { picking = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.common_done)) } }
             )
         }
     }
@@ -158,7 +162,7 @@ private fun OverlayPreview(cfg: ControllerConfig, onTap: (String) -> Unit) {
     Surface(
         color = androidx.compose.ui.graphics.Color(0xFF2B3140), shape = RoundedCornerShape(16.dp),
         // Capped width: in landscape a full-width preview would fill the whole screen height.
-        modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().aspectRatio(w / h.toFloat()).semantics { contentDescription = "Controller overlay preview" }
+        modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().aspectRatio(w / h.toFloat()).semantics { contentDescription = Lang.s(R.string.config_preview_spoken) }
     ) {
         AndroidView(
             factory = { c -> TouchOverlayView(c).apply { previewW = w; previewH = h; preview = cfg; onPreviewTap = onTap } },
@@ -203,16 +207,17 @@ internal fun TargetPicker(
     binding: String, readOnly: Boolean, desc: String, types: List<Pair<String, String>>, type: String,
     defaultFor: (String) -> String, options: (String) -> List<Pair<String, List<String>>>, describe: (String) -> String, stacked: Boolean = false, onChange: (String) -> Unit
 ) {
+    val typeName = types.first { it.first == type }.second
     val typeField: @Composable (Modifier) -> Unit = { m ->
-        Dropdown("Type", types.first { it.first == type }.second, readOnly, "$desc type", m) { close ->
+        Dropdown(Lang.s(R.string.config_type), typeName, readOnly, Lang.s(R.string.config_type_spoken, desc), m) { close ->
             types.forEach { (t, l) ->
                 MenuItem(l, t == type) { close(); if (t != type) onChange(defaultFor(t)) }
             }
         }
     }
     val keyField: @Composable (Modifier) -> Unit = { m ->
-        Dropdown(if (type == "keyboard") "Key" else if (type == "mouse") "Action" else "Input", describe(binding),
-            readOnly, "$desc ${type}", m) { close ->
+        Dropdown(Lang.s(if (type == "keyboard") R.string.config_key else if (type == "mouse") R.string.config_action else R.string.config_input), describe(binding),
+            readOnly, Lang.s(R.string.config_input_spoken, desc, typeName), m) { close ->
             options(type).forEach { (g, ks) ->
                 if (g.isNotEmpty()) Text(g, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
@@ -232,7 +237,7 @@ internal fun TargetPicker(
 @Composable
 private fun MenuItem(text: String, selected: Boolean, onClick: () -> Unit) = DropdownMenuItem(
     text = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = onClick,
-    trailingIcon = if (selected) { { Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary) } } else null,
+    trailingIcon = if (selected) { { Icon(Icons.Rounded.Check, contentDescription = Lang.s(R.string.config_selected), tint = MaterialTheme.colorScheme.primary) } } else null,
     modifier = Modifier.heightIn(min = 48.dp)
 )
 
@@ -251,20 +256,20 @@ private fun Dropdown(label: String, value: String, readOnly: Boolean, desc: Stri
                     if (ok && !readOnly && it.type == KeyEventType.KeyUp) open = true
                     ok && !readOnly
                 }
-                .semantics { contentDescription = "$desc: $value" }
+                .semantics { contentDescription = Lang.s(R.string.common_label_value, desc, value) }
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) { items { open = false } }
     }
 }
 
-/** "W / S / A / D", "Mouse look", "Gamepad", "Off". */
+/** "W / S / A / D", "Mouse look", "Gamepad (same stick)", "Off". */
 private fun stickSummary(s: StickConfig): String {
     val d = s.asDirs().dirs
     return when {
-        d.all { it == "none" } -> "Off"
-        d.all { it == "gamepad" } -> "Gamepad (same stick)"
-        d.all { it.startsWith("mouse:") } -> "Mouse look"
-        else -> d.joinToString(" / ") { ControllerKeys.short(it).ifEmpty { if (it == "gamepad") "PAD" else "—" } }
+        d.all { it == "none" } -> Lang.s(R.string.common_off)
+        d.all { it == "gamepad" } -> Lang.s(R.string.config_same_stick)
+        d.all { it.startsWith("mouse:") } -> Lang.s(R.string.config_mouse_look)
+        else -> Lang.line(d.map { ControllerKeys.short(it).ifEmpty { if (it == "gamepad") "PAD" else "—" } }, " / ")
     }
 }
 
@@ -277,7 +282,7 @@ private fun StickRow(title: String, prefix: String, s: StickConfig, expanded: Bo
     Column {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onToggle).padding(vertical = 4.dp)
-                .semantics { contentDescription = "$title: ${stickSummary(s)}. ${if (expanded) "Collapse" else "Expand"}" },
+                .semantics { contentDescription = Lang.s(if (expanded) R.string.config_stick_collapse else R.string.config_stick_expand, title, stickSummary(s)) },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Badge(prefix)
@@ -291,28 +296,29 @@ private fun StickRow(title: String, prefix: String, s: StickConfig, expanded: Bo
         Column(Modifier.padding(start = 54.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!readOnly) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
-                    "WASD" to listOf("w", "s", "a", "d"), "Arrows" to listOf("Up", "Down", "Left", "Right"),
-                    "Mouse look" to listOf("mouse:y-", "mouse:y+", "mouse:x-", "mouse:x+"),
-                    "Gamepad" to List(4) { "gamepad" }, "Off" to List(4) { "none" }
+                    "WASD" to listOf("w", "s", "a", "d"), Lang.s(R.string.config_arrows) to listOf("Up", "Down", "Left", "Right"),
+                    Lang.s(R.string.config_mouse_look) to listOf("mouse:y-", "mouse:y+", "mouse:x-", "mouse:x+"),
+                    Lang.s(R.string.type_gamepad) to List(4) { "gamepad" }, Lang.s(R.string.common_off) to List(4) { "none" }
                 ).forEach { (n, k) ->
                     AssistChip(onClick = { onChange(s.withDirs(k[0], k[1], k[2], k[3])) }, label = { Text(n) }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
-            listOf("Y− (up)" to "UP", "Y+ (down)" to "DOWN", "X− (left)" to "LEFT", "X+ (right)" to "RIGHT").forEachIndexed { i, (label, dir) ->
+            listOf(R.string.config_axis_up to "UP", R.string.config_axis_down to "DOWN", R.string.config_axis_left to "LEFT", R.string.config_axis_right to "RIGHT").forEachIndexed { i, (labelId, dir) ->
+                val label = Lang.s(labelId)
                 Text(label, style = MaterialTheme.typography.labelLarge)
-                TargetPicker(s.dirs[i], "${prefix}_$dir", readOnly, "$title $label") { t ->
+                TargetPicker(s.dirs[i], "${prefix}_$dir", readOnly, Lang.s(R.string.menu_slider_spoken, title, label)) { t ->
                     val d = s.dirs.toMutableList().also { it[i] = t }
                     onChange(s.withDirs(d[0], d[1], d[2], d[3]))
                 }
             }
             Text(
-                "Keys and mouse buttons press past the deadzone; mouse movement and pad sticks follow how far the stick is pushed.",
+                Lang.s(R.string.config_stick_about),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            StepperSlider("Sensitivity", s.sensitivity, 0.25f..4f, 0.05f, "%.2fx".format(s.sensitivity), readOnly) { onChange(tune(sens = it)) }
-            StepperSlider("Deadzone", s.deadzone, 0.02f..0.9f, 0.01f, "%.0f%%".format(s.deadzone * 100), readOnly) { onChange(tune(dz = it)) }
-            Toggle("Invert X", s.invertX, readOnly) { onChange(tune(invX = it)) }
-            Toggle("Invert Y", s.invertY, readOnly) { onChange(tune(invY = it)) }
+            StepperSlider(Lang.s(R.string.config_sensitivity), s.sensitivity, 0.25f..4f, 0.05f, Lang.number("%.2fx", s.sensitivity.toDouble()), readOnly) { onChange(tune(sens = it)) }
+            StepperSlider(Lang.s(R.string.config_deadzone), s.deadzone, 0.02f..0.9f, 0.01f, Lang.s(R.string.unit_percent, (s.deadzone * 100).roundToInt()), readOnly) { onChange(tune(dz = it)) }
+            Toggle(Lang.s(R.string.config_invert_x), s.invertX, readOnly) { onChange(tune(invX = it)) }
+            Toggle(Lang.s(R.string.config_invert_y), s.invertY, readOnly) { onChange(tune(invY = it)) }
         }
     }
 }
@@ -336,12 +342,12 @@ internal fun StepperSlider(
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            IconButton(onClick = { set(value - step) }, enabled = !readOnly && value > range.start) { Icon(Icons.Rounded.Remove, contentDescription = "Decrease $label") }
+            IconButton(onClick = { set(value - step) }, enabled = !readOnly && value > range.start) { Icon(Icons.Rounded.Remove, contentDescription = Lang.s(R.string.config_decrease, label)) }
             Text(shown, style = MaterialTheme.typography.labelLarge, modifier = Modifier.widthIn(min = 48.dp), maxLines = 1)
-            IconButton(onClick = { set(value + step) }, enabled = !readOnly && value < range.endInclusive) { Icon(Icons.Rounded.Add, contentDescription = "Increase $label") }
+            IconButton(onClick = { set(value + step) }, enabled = !readOnly && value < range.endInclusive) { Icon(Icons.Rounded.Add, contentDescription = Lang.s(R.string.config_increase, label)) }
         }
         Slider(value = value.coerceIn(range), onValueChange = ::set, valueRange = range, enabled = !readOnly, onValueChangeFinished = onDone,
-            modifier = Modifier.semantics { contentDescription = "$label $shown" })
+            modifier = Modifier.semantics { contentDescription = Lang.s(R.string.menu_slider_spoken, label, shown) })
     }
 }
 
@@ -350,20 +356,21 @@ fun ControllerConfig.summary(): String {
     fun st(s: StickConfig, left: Boolean): String {
         val d = s.asDirs().dirs
         return when {
-            d.all { it == "none" } -> "off"
-            d.all(ControllerKeys::isPad) -> "pad"
-            d.all { it.startsWith("mouse:") } -> "mouse look"
-            else -> stickCaption(left).ifEmpty { listOf(d[0], d[2], d[1], d[3]).joinToString("/") { ControllerKeys.short(it) } }
+            d.all { it == "none" } -> Lang.s(if (left) R.string.config_left_off else R.string.config_right_off)
+            d.all(ControllerKeys::isPad) -> Lang.s(if (left) R.string.config_left_pad else R.string.config_right_pad)
+            d.all { it.startsWith("mouse:") } -> Lang.s(if (left) R.string.config_left_mouse else R.string.config_right_mouse)
+            else -> Lang.s(if (left) R.string.config_left_keys else R.string.config_right_keys,
+                stickCaption(left).ifEmpty { listOf(d[0], d[2], d[1], d[3]).joinToString("/") { ControllerKeys.short(it) } })
         }
     }
     val pads = ControllerConfig.IDS.count { ControllerKeys.isPad(bindings[it] ?: "") }
     val out = when {
-        output == "both" -> "keys + pad"
-        pads == ControllerConfig.IDS.size -> "Xbox pad"
-        pads > 0 -> "pad + keys + mouse"
-        else -> "keys + mouse"
+        output == "both" -> R.string.config_out_both
+        pads == ControllerConfig.IDS.size -> R.string.config_out_pad
+        pads > 0 -> R.string.config_out_mixed
+        else -> R.string.config_out_keys
     }
-    return "Left: ${st(leftStick, true)} · Right: ${st(rightStick, false)} · $out"
+    return Lang.line(listOf(st(leftStick, true), st(rightStick, false), Lang.s(out)), " · ")
 }
 
 /**
@@ -381,7 +388,7 @@ fun GameControllerEditor(shortcutId: String, gameName: String, exePath: String, 
         ControllerEditorScreen(
             initial = cfg,
             readOnly = template,
-            subtitle = "For $gameName",
+            subtitle = Lang.s(R.string.common_for_game, gameName),
             onDismiss = onDismiss,
             onSave = { c ->
                 if (effective == "own") ControllerConfig.save(ctx, shortcutId, c) else ControllerLibrary.save(ctx, effective, c)

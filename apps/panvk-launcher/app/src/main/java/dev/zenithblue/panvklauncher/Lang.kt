@@ -100,8 +100,8 @@ object Lang {
         Locale.Builder().setLocale(Locale.getDefault().takeIf { it.language == own.language } ?: own).setUnicodeLocaleKeyword("nu", "latn").build()
     }
 
-    /** Several facts in one line, with dots between them. */
-    fun line(parts: List<String>) = parts.joinToString("  ·  ") { shown.isolate(it) }
+    /** Several facts in one line, with dots or [between] them. */
+    fun line(parts: List<String>, between: String = "  ·  ") = parts.joinToString(between) { shown.isolate(it) }
 
     /**
      * Isolated in a language from right to left: else "5.7 GiB" shows as "GiB 5.7". Android's StaticLayout mixes up the words of an isolated
