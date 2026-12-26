@@ -44,7 +44,7 @@ object FpsOverlayPrefs {
 
 /** The parts of the row in their order. [widest]: the place for the value, so that the row does not jump. */
 internal enum class OverlayPart(val label: String, val widest: String) {
-    FPS("FPS", "888"), FG("FG", "888"), CPU("CPU", "888%"), GPU("GPU", "888%"), RAM("RAM", "8.8 GB"), SWAP("SWAP", "8.8/8.8 GB"), BATTERY("BAT", "88 °C"), GRAPH("", "")
+    FPS("FPS", "888"), FG("FG", "888"), CPU("CPU", "888%"), GPU("GPU", "888%"), RAM("RAM", "8.8 GB"), SWAP("SWAP", "8.8 GB"), BATTERY("BAT", "88 °C"), GRAPH("", "")
 }
 
 private fun gb(kb: Long) = (kb / 1048576.0).let { String.format(Locale.US, if (it < 9.95) "%.1f" else "%.0f", it) }
@@ -61,7 +61,7 @@ internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?,
     OverlayPart.CPU to if (cpu.isNaN()) "–" else "${cpu.roundToInt().coerceAtMost(100)}%",
     gpu?.let { OverlayPart.GPU to it },
     OverlayPart.RAM to if (ramKb == 0L) "–" else "${gb(ramKb)} GB",
-    swap?.let { (used, total) -> OverlayPart.SWAP to "${gb(used)}/${gb(total)} GB" },
+    swap?.let { OverlayPart.SWAP to "${gb(it.first)} GB" },
     if (tenths > 0) OverlayPart.BATTERY to "${(tenths / 10f).roundToInt()} °C" else null,
     OverlayPart.GRAPH to ""
 ).toMap()
@@ -101,6 +101,18 @@ internal fun graphLines(fps: List<Float>, top: Int, w: Float, h: Float): FloatAr
     return (1 until fps.size).flatMap { listOf(x(it - 1), y(it - 1), x(it), y(it)) }.toFloatArray()
 }
 
+/** The widest free place for a row of height [h] at the edge of [spot]. */
+internal fun edgeRoom(spot: OverlaySpot, h: Float, area: Box, controls: List<Box>): Float {
+    val y = if (spot.bottom) area.b - h else area.t
+    var from = area.l
+    var room = 0f
+    for (c in controls.filter { it.t < y + h && it.b > y }.sortedBy { it.l }) {
+        room = maxOf(room, c.l - from)
+        from = maxOf(from, c.r)
+    }
+    return maxOf(room, area.r - from)
+}
+
 /**
  * Where a row of [w] x [h] goes in [area]: to its spot, or along the edge to the nearest place beside [controls], or past them
  * towards the middle.
@@ -135,7 +147,7 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
     private var shown = emptySet<OverlayPart>()
     private val seconds = ArrayDeque<Float>()
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
+        textSize = sp(11f)
         fontFeatureSettings = "tnum"
     }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF80D5C3.toInt(); strokeWidth = 1.5f * dp; strokeCap = Paint.Cap.ROUND }
@@ -150,12 +162,27 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
 
     private fun widthOf(p: OverlayPart) = if (p == OverlayPart.GRAPH) GRAPH * dp else ink.measureText(p.label) + 3 * dp + ink.measureText(p.widest)
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    private fun sp(size: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, resources.displayMetrics)
+    private fun rowWidth(row: Set<OverlayPart>) = 2 * side + row.sumOf { (widthOf(it) + gap).toDouble() }.toFloat() - gap
+    private var room = 0f // of the last place()
+
+    // The corners of phone screens are round: more space at the sides.
+    private fun area(w: Int, h: Int): Box {
         val cut = rootWindowInsets?.displayCutout
-        val max = MeasureSpec.getSize(widthMeasureSpec) - (cut?.safeInsetLeft ?: 0) - (cut?.safeInsetRight ?: 0) - 32 * dp - 2 * side // see place()
-        shown = fitting(values.keys, max, gap, ::widthOf)
-        val w = 2 * side + shown.sumOf { (widthOf(it) + gap).toDouble() } - gap
-        setMeasuredDimension(ceil(w).toInt(), ceil(ink.fontSpacing + 6 * dp).toInt())
+        return Box((cut?.safeInsetLeft ?: 0) + 16 * dp, 4 * dp, w - (cut?.safeInsetRight ?: 0) - 16 * dp, h - 4 * dp)
+    }
+    private fun boxes() = (6 * dp).let { m -> controls().map { Box(it.l - m, it.t, it.r + m, it.b) } }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val area = area(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+        ink.textSize = sp(11f)
+        val h = ceil(ink.fontSpacing + 6 * dp)
+        val free = edgeRoom(FpsOverlayPrefs.spot(context), h, area, boxes())
+        // Between the touch controls at the edge if that is possible, or else over the game with everything.
+        val slim = values.keys - OverlayPart.GRAPH
+        shown = listOf(11f to values.keys, 11f to slim, 10f to slim).firstOrNull { (size, row) -> ink.textSize = sp(size); ceil(rowWidth(row)) <= free }?.second
+            ?: run { ink.textSize = sp(11f); fitting(values.keys, area.r - area.l - 2 * side, gap, ::widthOf) }
+        setMeasuredDimension(ceil(rowWidth(shown)).toInt(), h.toInt())
     }
 
     private fun applyPrefs() {
@@ -220,11 +247,11 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
     private fun place() {
         val screen = parent as? View ?: return
         if (width == 0) return
-        val cut = rootWindowInsets?.displayCutout
-        // The corners of phone screens are round: more space at the sides.
-        val area = Box((cut?.safeInsetLeft ?: 0) + 16 * dp, 4 * dp, screen.width - (cut?.safeInsetRight ?: 0) - 16 * dp, screen.height - 4 * dp)
-        val gap = 6 * dp
-        val (px, py) = overlayPlace(FpsOverlayPrefs.spot(context), width.toFloat(), height.toFloat(), area, controls().map { Box(it.l - gap, it.t, it.r + gap, it.b) })
+        val area = area(screen.width, screen.height)
+        val spot = FpsOverlayPrefs.spot(context)
+        val now = edgeRoom(spot, height.toFloat(), area, boxes())
+        if (now != room) { room = now; post { requestLayout() } } // other touch controls
+        val (px, py) = overlayPlace(spot, width.toFloat(), height.toFloat(), area, boxes())
         x = px; y = py
     }
 

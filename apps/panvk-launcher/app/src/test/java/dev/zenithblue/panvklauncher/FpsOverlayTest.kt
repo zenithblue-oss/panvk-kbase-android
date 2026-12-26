@@ -26,8 +26,8 @@ class FpsOverlayTest {
         assertNull("no swap", swapKb("SwapTotal:             0 kB\nSwapFree:              0 kB\n"))
         assertNull("not readable", swapKb(""))
         assertNull(swapKb("SwapTotal:       3747680 kB\n"))
-        assertEquals("FPS 60  CPU 1%  RAM 2.9 GB  SWAP 2.9/3.6 GB  BAT 34 °C", row(overlayValues(60.0, 340, 1.0, null, 3_040_772, swap = swapKb(m))))
-        assertEquals("SWAP 10/12 GB", row(overlayValues(60.0, 0, 1.0, null, 0, swap = 10_485_760L to 12_582_912L)).substringAfter("–  "))
+        assertEquals("FPS 60  CPU 1%  RAM 2.9 GB  SWAP 2.9 GB  BAT 34 °C", row(overlayValues(60.0, 340, 1.0, null, 3_040_772, swap = swapKb(m))))
+        assertEquals("SWAP 10 GB", row(overlayValues(60.0, 0, 1.0, null, 0, swap = 10_485_760L to 12_582_912L)).substringAfter("–  "))
         val all = setOf(OverlayPart.FPS, OverlayPart.SWAP)
         assertEquals(setOf(OverlayPart.FPS), fitting(all, 60f, 10f) { 50f })
     }
@@ -90,6 +90,15 @@ class FpsOverlayTest {
         val lt = Box(7f, 8f, 69f, 46f); val lb = Box(75f, 8f, 137f, 46f); val rt = Box(931f, 8f, 993f, 46f)
         assertEquals(137f to 4f, place(OverlaySpot.TOP_LEFT, lb, lt, rt))
         assertEquals(841f to 4f, place(OverlaySpot.TOP_RIGHT, lb, lt, rt))
+    }
+
+    @Test fun roomAtTheEdge() {
+        val area = Box(16f, 4f, 984f, 496f)
+        val l3 = Box(200f, 470f, 300f, 500f); val r3 = Box(700f, 470f, 800f, 500f); val top = Box(400f, 0f, 600f, 40f)
+        assertEquals(968f, edgeRoom(OverlaySpot.BOTTOM, 16f, area, listOf(top)))
+        assertEquals(400f, edgeRoom(OverlaySpot.BOTTOM, 16f, area, listOf(r3, l3, top)))
+        assertEquals(384f, edgeRoom(OverlaySpot.TOP, 16f, area, listOf(r3, l3, top)))
+        assertEquals(0f, edgeRoom(OverlaySpot.TOP, 16f, area, listOf(Box(0f, 0f, 1000f, 60f))))
     }
 
     @Test fun goesPastTheControlsWhenItsEdgeIsFull() {
