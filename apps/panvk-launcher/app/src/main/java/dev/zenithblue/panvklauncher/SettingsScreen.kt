@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -31,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -46,8 +49,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -343,7 +349,7 @@ fun RecordingSettings() = Group {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppearanceSettings(themeMode: String, onThemeMode: (String) -> Unit, dynamicColor: Boolean, onDynamicColor: (Boolean) -> Unit) = Group {
+fun AppearanceSettings(themeMode: String, onThemeMode: (String) -> Unit, dynamicColor: Boolean, onDynamicColor: (Boolean) -> Unit) = SettingsCard {
     Text(Lang.s(R.string.appearance_theme), style = MaterialTheme.typography.bodyLarge)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         val opts = listOf("system" to Lang.s(R.string.appearance_system), "light" to Lang.s(R.string.appearance_light), "dark" to Lang.s(R.string.appearance_dark))
@@ -358,6 +364,34 @@ fun AppearanceSettings(themeMode: String, onThemeMode: (String) -> Unit, dynamic
     }
     if (Build.VERSION.SDK_INT >= 31) {
         SwitchRow(Lang.s(R.string.appearance_dynamic), Lang.s(R.string.appearance_dynamic_about), dynamicColor, onDynamicColor)
+    }
+}
+
+/** Each language in its own script, for a person who cannot read the present one. */
+@Composable
+fun LanguageSettings(onReport: () -> Unit) = Group {
+    val phone = Lang.ALL.first { it.tag == Lang.ofPhone }
+    Column(Modifier.selectableGroup()) {
+        LanguageRow(AnnotatedString(Lang.s(R.string.settings_language_phone, phone.name)), "", "")
+        for (l in Lang.ALL) // with its locale: for the shape of the characters in Chinese and Japanese, and the voice of TalkBack
+            LanguageRow(AnnotatedString(l.name, SpanStyle(localeList = LocaleList(l.tag))), l.nameIn(Lang.dates).takeIf { !it.equals(l.name, true) }.orEmpty(), l.tag)
+    }
+    Text(Lang.s(R.string.settings_language_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    OutlinedButton(onClick = onReport, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.settings_github_title)) }
+}
+
+@Composable
+private fun LanguageRow(name: AnnotatedString, second: String, choice: String) {
+    val selected = Lang.choice == choice
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(selected, role = Role.RadioButton) { Lang.set(choice) }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(end = 16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge)
+            if (second.isNotEmpty()) Text(second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

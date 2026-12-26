@@ -37,6 +37,7 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 
 enum class SettingsTab(@param:StringRes val text: Int) {
     DRIVERS(R.string.settings_tab_drivers), COMPONENTS(R.string.settings_tab_components), CONTROLLER(R.string.settings_tab_controller),
@@ -126,6 +127,9 @@ val SETTINGS: List<SettingsEntry> = listOf(
     SettingsEntry(SettingsTab.LOGS, "recording", R.string.settings_recording_title, Icons.Rounded.FiberManualRecord, R.string.settings_recording_about,
         words = "logging fps speed"),
 
+    // The names of the languages, and the word for it in each: somebody may be unable to read the present one.
+    SettingsEntry(SettingsTab.GENERAL, "language", R.string.settings_language_title, Icons.Rounded.Language, R.string.settings_language_about,
+        words = "translation locale 语言 語言 язык idioma لغة भाषा bahasa langue sprache 言語 언어 dil ngôn ngữ " + Lang.ALL.joinToString(" ") { "${it.name} ${it.nameIn(Locale.ENGLISH)}" }),
     SettingsEntry(SettingsTab.GENERAL, "appearance", R.string.settings_appearance_title, Icons.Rounded.Palette, R.string.settings_appearance_about,
         words = "dark light night mode material you wallpaper colour", direct = true),
 

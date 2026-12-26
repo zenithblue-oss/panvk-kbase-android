@@ -31,6 +31,7 @@ class SettingsPagesTest {
         assertTrue(COMPONENT + "VKD3D" in ids("directx 12"))
         for (s in listOf(".net", "msvcp140", "physx")) assertEquals(s, listOf("requirements"), ids(s))
         assertEquals(listOf("appearance"), ids("dark"))
+        for (s in listOf("language", "Sprache") + Lang.ALL.map { it.name } + listOf("german", "chinese", "arabic")) assertEquals(s, listOf("language"), ids(s))
         assertTrue("license" in ids("licence"))
         assertTrue("container" in ids("wine saves"))
         assertTrue("github" in ids("zenithblue"))

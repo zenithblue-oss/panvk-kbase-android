@@ -25,12 +25,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.winlator.xserver.Drawable
+import java.io.File
+import java.time.Duration
 import java.util.zip.ZipFile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -52,8 +62,6 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
-import java.io.File
-import java.time.Duration
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** The menu over a game asks the class for the present path. The class loads libwinlator.so, which is not on the PC. */
@@ -120,6 +128,24 @@ class LangScreenTest {
         Lang.set("ru")
         assertEquals("one, few and many", 3, listOf(1, 3, 5).map { n -> Lang.q(attempts, n, n).replace("$n", "") }.toSet().size)
         for (t in listOf("ar", "hi")) { Lang.set(t); assertTrue(t, "11" in Lang.q(attempts, 11, 11)) }
+    }
+
+    /** The list in Settings: a tap changes the language at once, and TalkBack reads which one is chosen. */
+    @Config(qualifiers = "w400dp-h1400dp-xhdpi")
+    @Test fun choiceOfTheLanguage() {
+        Lang.set("")
+        val a = show { PanvkTheme("dark", false) { LanguageSettings {} } }
+        val compose = (a.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as androidx.compose.ui.node.RootForTest
+        fun rows() = compose.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true).filter { it.config.getOrNull(SemanticsProperties.Role) == Role.RadioButton }
+        fun chosen() = rows().filter { it.config[SemanticsProperties.Selected] }.map { n -> n.config[SemanticsProperties.Text].joinToString(" | ") }
+        assertEquals("the phone, and each language", 1 + Lang.ALL.size, rows().size)
+        assertEquals(listOf("Phone's language (English)"), chosen())
+        rows().single { it.config[SemanticsProperties.Text].first().text == "Deutsch" }.config[SemanticsActions.OnClick].action!!()
+        idle()
+        assertEquals("de", Lang.tag)
+        assertEquals("its own name once only", listOf("Deutsch"), chosen())
+        assertTrue("the others in German", rows().any { n -> n.config[SemanticsProperties.Text].map { it.text } == listOf("Fran\u00e7ais", "Franz\u00f6sisch") })
+        a.pause().stop().destroy()
     }
 
     @Test fun wordsInsideOfAText() {
@@ -349,12 +375,16 @@ class LangScreenTest {
             picturesOfTheLogs(tag, mode)
             picturesOfTheWindowsFiles(tag, mode)
             picturesOfTheStores(tag, mode)
-            picture("languages-$tag-$mode", mode) {
-                Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
-                    NotificationNotice()
-                    for (l in Lang.ALL) Text("${l.name} 123")
-                }
+            SettingsView.show(SettingsTab.GENERAL)
+            picture("general-$tag-$mode", mode) { SettingsPages(false, { null }, mapOf(SettingsTab.GENERAL to { AppearanceSettings(mode, {}, true, {}) }), emptyMap(), {}) {} }
+            SettingsView.show(SettingsTab.GENERAL, "language")
+            for (scale in listOf(1f, 2f)) picture("languages-$tag-$mode-x${scale.toInt()}", mode) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) { SettingsPages(false, { null }, emptyMap(), emptyMap(), {}) { LanguageSettings {} } }
             }
+            SettingsView.close()
+            picture("notice-$tag-$mode", mode) { NotificationNotice() }
+            picture("news-$tag-$mode", mode) { PageList { whatsNew() } }
+            picture("news-dialog-$tag-$mode", mode, dialog = true) { WhatsNewDialog() }
         }
         picturesOfTheLayoutEditor()
     }

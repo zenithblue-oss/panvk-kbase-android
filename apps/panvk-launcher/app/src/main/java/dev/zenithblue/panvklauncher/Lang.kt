@@ -14,7 +14,11 @@ import androidx.compose.runtime.setValue
 import java.util.Locale
 
 /** [tag]: as in the name of its resource folder. [name]: in its own script, for the list in Settings. */
-class Language(val tag: String, val name: String)
+class Language(val tag: String, val name: String) {
+    /** Its name in the language of [locale]. */
+    fun nameIn(locale: Locale): String = Locale.forLanguageTag(when (tag) { "zh-CN" -> "zh-Hans"; "zh-TW" -> "zh-Hant"; else -> tag })
+        .getDisplayName(locale).replaceFirstChar { it.titlecase(locale) }
+}
 
 /**
  * A text as an argument of another one: a size, or the name of a component, also in a list. Each sentence reads it in its own language, so that the
@@ -60,6 +64,8 @@ object Lang {
     /** One of [ALL], or empty: the language of the phone. */
     val choice get() = shown.choice
     val tag get() = shown.tag
+    /** What an empty [choice] means. */
+    val ofPhone get() = match(phone())
     val rtl get() = shown.rtl
 
     /** From [ContainerDocumentsProvider], which Android makes before every activity and service. */

@@ -1114,6 +1114,7 @@ fun LauncherApp(
     /** What the card of a settings page says. Null: its description. */
     @Composable
     fun stateOf(id: String): String? = when (id) {
+        "language" -> Lang.ALL.first { it.tag == Lang.tag }.name.let { if (Lang.choice.isEmpty()) Lang.s(R.string.settings_language_phone, it) else it }
         "audio" -> GameAudio.drivers.first { it.first == GameAudio.defaultDriver(context) }.second
         "overlay" -> Lang.s(when (OverlayPrefs.haptics(context)) {
             "off" -> R.string.settings_state_overlay_off
@@ -1148,6 +1149,11 @@ fun LauncherApp(
         }
     }
 
+    fun openLink(url: String) {
+        if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.isFailure)
+            android.widget.Toast.makeText(context, url, android.widget.Toast.LENGTH_LONG).show()
+    }
+
     val pages = rememberSaveableStateHolder() // the games keep their scroll position
     val covered = SessionFlow.view.collectAsState().value?.let { it.phase != SessionPhase.PLAYING } == true
     Crossfade(SettingsView.open, if (covered) Modifier.clearAndSetSemantics {} else Modifier, label = "page") { settings ->
@@ -1168,16 +1174,14 @@ fun LauncherApp(
                 if (hasComponentsState(updateText ?: componentProgress?.invoke(), componentError?.invoke()))
                     put(SettingsTab.COMPONENTS) { ComponentsState(isComponentBusy, updateText ?: componentProgress?.invoke(), componentError?.invoke()) { componentError = null } }
                 put(SettingsTab.CONTROLLER) { PlayersCard() }
+                put(SettingsTab.GENERAL) { AppearanceSettings(themeMode, onThemeMode, dynamicColor, onDynamicColor) }
                 put(SettingsTab.ABOUT) { AboutCard() }
             },
             actions = mapOf(
                 "mangohud" to { mango = true },
                 "sessions" to { SessionLogsActivity.open(context) },
                 "performance" to { PerfReportActivity.open(context) }
-            ) + SETTINGS_LINKS.mapValues { (_, url) ->
-                { if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.isFailure)
-                    android.widget.Toast.makeText(context, url, android.widget.Toast.LENGTH_LONG).show() }
-            },
+            ) + SETTINGS_LINKS.mapValues { (_, url) -> { openLink(url) } },
             bar = { page ->
                 if (page == "log") {
                     IconButton(onClick = { SessionLogsActivity.open(context) }) { Icon(Icons.Rounded.History, contentDescription = Lang.s(R.string.menu_logs_spoken)) }
@@ -1272,7 +1276,7 @@ fun LauncherApp(
                 "recent" -> RecentExes(recentExes, wineReady) { path -> runExeWithPermission(path) }
                 "log" -> LogsScreen(logs)
                 "recording" -> RecordingSettings()
-                "appearance" -> AppearanceSettings(themeMode, onThemeMode, dynamicColor, onDynamicColor)
+                "language" -> LanguageSettings { openLink(SETTINGS_LINKS.getValue("github")) }
                 "new" -> PageList { whatsNew() }
                 else -> ComponentsScreen(
                     page = page,
