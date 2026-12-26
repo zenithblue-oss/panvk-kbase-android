@@ -13,6 +13,9 @@ import com.winlator.core.XLog;
 import com.winlator.xserver.Drawable;
 import com.winlator.xserver.FramePacer;
 
+import dev.zenithblue.panvklauncher.Lang;
+import dev.zenithblue.panvklauncher.R;
+
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -22,8 +25,9 @@ import java.util.regex.Pattern;
  * for it: a generated frame that is late is dropped, and a failure ends it for the session.
  */
 public final class FrameGen implements Choreographer.FrameCallback {
-    public static final String TOO_SLOW = "Too slow for this game";
-    private static final String FAILED = "Stopped after an error";
+    // Texts are resources, so that the menu shows them in its language.
+    public static final Integer TOO_SLOW = R.string.framegen_too_slow;
+    private static final Integer FAILED = R.string.framegen_failed;
     /** Both frames of a pair stay unchanged while the X server writes the next ones. */
     private static final int BUFFERS = 5;
 
@@ -33,7 +37,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
     public static volatile int quality;
     private static volatile int suits = 1; // see missing()
     /** Why it is off for the rest of the session, null while it is not. */
-    public static volatile String stopped;
+    public static volatile Integer stopped;
     /** The pictures that went to the screen while [factor] is on, real and generated. */
     public static final FrameLog shown = new FrameLog();
 
@@ -61,8 +65,8 @@ public final class FrameGen implements Choreographer.FrameCallback {
     static volatile boolean small; // the window on top is no game window
 
     /** Why there are no more pictures although it is on, or why it is off. Null: nothing to say. */
-    public static String hint() {
-        return stopped != null ? stopped : !on() ? null : small ? "Window too small" : idle ? "Screen limit reached" : null;
+    public static Integer hint() {
+        return stopped != null ? stopped : !on() ? null : small ? (Integer)R.string.framegen_small : idle ? (Integer)R.string.framegen_limit : null;
     }
 
     public static boolean on() {
@@ -79,7 +83,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
     }
 
     /** Why the GPU driver of this phone cannot do it, null: it can. Not on the main thread, the first call loads the driver. */
-    public static synchronized String missing() {
+    public static synchronized Integer missing() {
         if (phone == null) {
             try {
                 System.loadLibrary("framegen");
@@ -90,11 +94,11 @@ public final class FrameGen implements Choreographer.FrameCallback {
                 if (phone == null && cores.find() && Integer.parseInt(cores.group(1)) >= 6) suits = 2;
             }
             catch (UnsatisfiedLinkError e) {
-                phone = "Not supported by this GPU driver";
+                phone = e.toString();
             }
             if (phone == null) phone = "";
         }
-        return phone.isEmpty() ? null : phone;
+        return phone.isEmpty() ? null : (Integer)(phone.startsWith("Needs Vulkan") ? R.string.framegen_needs_vulkan : R.string.framegen_not_supported); // see check() in framegen.cc
     }
 
     final Drawable window;
@@ -141,7 +145,7 @@ public final class FrameGen implements Choreographer.FrameCallback {
     }
 
     private void open() {
-        final String why = missing();
+        final Integer why = missing();
         if (why != null) {
             stop(why);
             return;
@@ -332,8 +336,8 @@ public final class FrameGen implements Choreographer.FrameCallback {
 
     // ---- end ----
 
-    private void stop(String why) {
-        XLog.log("frame generation off: " + why + (why == FAILED ? ", " + note() : ""));
+    private void stop(Integer why) {
+        XLog.log("frame generation off: " + Lang.INSTANCE.en(why) + (why == FAILED ? ", " + note() : ""));
         stopped = why;
         ended = true;
         end();

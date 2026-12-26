@@ -54,7 +54,6 @@ object GameSession {
 /** Whether the logs page of an ended session may open: never over a game that was started since. [starts]: [GameSession.starts]. */
 internal fun logsMayOpen(starts: Int, running: Boolean) = starts == 0 && !running
 
-internal const val PAD_RESTART = "Restart the game to apply gamepad changes."
 /** libpadshim is LD_PRELOADed at launch only when the config or touch layout then used the Xbox pad. */
 internal fun padMissing() = ControllerInput.padNeeded && !GamepadBridge.padLoaded
 
@@ -275,7 +274,7 @@ class XServerActivity : ComponentActivity() {
         // The layout or the overlay settings may have been edited meanwhile.
         ControllerInput.layout = TouchLayouts.resolve(this, GameSession.shortcutId)
         overlay?.reload()
-        if (fromEditor && padMissing()) android.widget.Toast.makeText(this, PAD_RESTART, android.widget.Toast.LENGTH_LONG).show()
+        if (fromEditor && padMissing()) android.widget.Toast.makeText(this, Lang.s(R.string.menu_pad_restart), android.widget.Toast.LENGTH_LONG).show()
         fromEditor = false
     }
 
@@ -335,17 +334,17 @@ internal fun askToStop(name: String?, onStop: () -> Unit): () -> Unit {
 @Composable
 internal fun StopGameDialog(name: String, onDismiss: () -> Unit, onStop: () -> Unit, glass: Boolean = false) {
     val cs = MaterialTheme.colorScheme
-    val title = "Stop $name?"
-    val text = "Unsaved progress is lost."
-    if (glass) return GameQuestion(title, text, "Stop game", { onDismiss(); onStop() }, "Cancel", onDismiss, cs.errorContainer, cs.onErrorContainer)
+    val title = Lang.s(R.string.stop_title, name)
+    val text = Lang.s(R.string.stop_about)
+    if (glass) return GameQuestion(title, text, Lang.s(R.string.game_stop), { onDismiss(); onStop() }, Lang.s(R.string.common_cancel), onDismiss, cs.errorContainer, cs.onErrorContainer)
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Stop, contentDescription = null, tint = cs.error) },
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
-            TextButton(onClick = { onDismiss(); onStop() }, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text("Stop game") }
+            TextButton(onClick = { onDismiss(); onStop() }, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text(Lang.s(R.string.game_stop)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(Lang.s(R.string.common_cancel)) } }
     )
 }
