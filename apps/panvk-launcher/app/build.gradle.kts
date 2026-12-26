@@ -227,7 +227,10 @@ android {
     testOptions.unitTests {
         isIncludeAndroidResources = true
         // Else Robolectric gives its own TLS to all tests of the process, and that one waits for ever in SteamApiTest.
-        all { it.systemProperty("robolectric.conscryptMode", "OFF") }
+        all {
+            it.systemProperty("robolectric.conscryptMode", "OFF")
+            it.maxHeapSize = "1g" // the pictures of LangScreenTest fill the 512 MB that Gradle gives, and a later test of the process fails
+        }
     }
 
     packaging {
