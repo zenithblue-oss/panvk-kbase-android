@@ -80,10 +80,10 @@ object Lang {
         })
     }
 
-    /** The choice in Settings: a tag of [ALL], or empty for the language of the phone. */
-    fun set(choice: String) {
+    /** The choice in Settings: a tag of [ALL], or empty for the language of the phone. Without [save] only until the app ends. */
+    fun set(choice: String, save: Boolean = true) {
         if (english === none) return
-        prefs().edit().putString(PREF, choice).apply()
+        if (save) prefs().edit().putString(PREF, choice).apply()
         show(choice)
     }
 

@@ -372,19 +372,18 @@ fun AppearanceSettings(themeMode: String, onThemeMode: (String) -> Unit, dynamic
 fun LanguageSettings(onReport: () -> Unit) = Group {
     val phone = Lang.ALL.first { it.tag == Lang.ofPhone }
     Column(Modifier.selectableGroup()) {
-        LanguageRow(AnnotatedString(Lang.s(R.string.settings_language_phone, phone.name)), "", "")
+        LanguageRow(AnnotatedString(Lang.s(R.string.settings_language_phone, phone.name)), "", Lang.choice.isEmpty()) { Lang.set("") }
         for (l in Lang.ALL) // with its locale: for the shape of the characters in Chinese and Japanese, and the voice of TalkBack
-            LanguageRow(AnnotatedString(l.name, SpanStyle(localeList = LocaleList(l.tag))), l.nameIn(Lang.dates).takeIf { !it.equals(l.name, true) }.orEmpty(), l.tag)
+            LanguageRow(AnnotatedString(l.name, SpanStyle(localeList = LocaleList(l.tag))), l.nameIn(Lang.dates).takeIf { !it.equals(l.name, true) }.orEmpty(), Lang.choice == l.tag) { Lang.set(l.tag) }
     }
     Text(Lang.s(R.string.settings_language_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     OutlinedButton(onClick = onReport, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.settings_github_title)) }
 }
 
 @Composable
-private fun LanguageRow(name: AnnotatedString, second: String, choice: String) {
-    val selected = Lang.choice == choice
+internal fun LanguageRow(name: AnnotatedString, second: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(selected, role = Role.RadioButton) { Lang.set(choice) }.padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(selected, role = Role.RadioButton, onClick = onClick).then(modifier).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(end = 16.dp))

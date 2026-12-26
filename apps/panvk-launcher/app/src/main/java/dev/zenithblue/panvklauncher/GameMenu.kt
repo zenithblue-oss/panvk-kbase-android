@@ -59,6 +59,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
@@ -618,10 +619,10 @@ private fun InfoLine(name: String, value: String) = Row(
 
 /** Outline around what the pad or the keyboard is on. */
 @Composable
-private fun Modifier.focusOutline(): Modifier {
+internal fun Modifier.focusOutline(shape: Shape = SHAPE): Modifier {
     var on by remember { mutableStateOf(false) }
     val visible = on && LocalInputModeManager.current.inputMode == InputMode.Keyboard
-    return onFocusChanged { on = it.hasFocus }.border(2.dp, if (visible) MaterialTheme.colorScheme.primary else Color.Transparent, SHAPE)
+    return onFocusChanged { on = it.hasFocus }.border(2.dp, if (visible) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
 }
 
 @Composable

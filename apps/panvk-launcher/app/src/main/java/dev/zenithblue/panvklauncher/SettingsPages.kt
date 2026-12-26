@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
@@ -271,15 +272,19 @@ private fun SearchResults(onOpen: (SettingsEntry) -> Unit) {
     }
 }
 
+/** The launcher icon. Its picture has a wide border for the masks of Android, which is cut off here. */
+@Composable
+internal fun AppLogo(size: Dp) = Box(Modifier.size(size).clip(MaterialTheme.shapes.extraLarge).background(colorResource(R.color.ic_launcher_background)), contentAlignment = Alignment.Center) {
+    Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = Lang.s(R.string.about_logo), modifier = Modifier.requiredSize(size * 1.6875f))
+}
+
 /** Above the cards of the About tab. */
 @Composable
 fun AboutCard() {
     val ctx = LocalContext.current
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(96.dp).clip(MaterialTheme.shapes.extraLarge).background(colorResource(R.color.ic_launcher_background)), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = Lang.s(R.string.about_logo), modifier = Modifier.requiredSize(162.dp))
-            }
+            AppLogo(96.dp)
             Text("PanPlay", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineSmall)
             Text(Lang.s(R.string.about_version, getAppVersion(ctx), getAppVersionCode(ctx)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(Lang.s(R.string.about_maker), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge)
