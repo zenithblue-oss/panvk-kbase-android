@@ -409,18 +409,18 @@ class LangScreenTest {
             "battTempAvgC":38.1,"battTempMaxC":41.5,"powerAvgMw":5120,"cpuFreqAvgMhz":2100,"driver":"PanVK","driverVersion":"27.0.0","emulator":"FEX Compatibility","resolution":"1280x720","dxvk":"3.1.1-5"}""")
         File(perf, "20261226-213000_Moon-sys.csv").writeText("t_ms,procs,game_cpu_pct,game_rss_mb,batt_temp_c\n" + (1..60).joinToString("\n") { "${it * 1000},1,${it % 9 + it / 2},${1000 + it * 20},${36 + it / 12}" })
         val open = { i: Intent -> i.putExtra("dir", dir.name).putExtra("id", "20261226-213000_Moon") }
-        fun page(name: String, c: Class<out ComponentActivity>, i: Intent, tapAt: Pair<Float, Float>? = null) {
+        fun page(name: String, c: Class<out ComponentActivity>, i: Intent, tab: Int? = null) {
             val a = Robolectric.buildActivity(c, i).setup()
             repeat(20) { Thread.sleep(25); idle() } // it reads the files
             val v = a.get().window.decorView
-            tapAt?.let { (x, y) -> tap(v, if (Lang.rtl) v.width / app.resources.displayMetrics.density - x else x, y); repeat(10) { Thread.sleep(25); idle() } }
+            tab?.let { n -> nodes(a.get()).filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }[n].config[SemanticsActions.OnClick].action!!(); repeat(10) { Thread.sleep(25); idle() } } // their places change with the language
             draw("$name-$tag-$mode", v)
             a.pause().stop().destroy()
         }
         page("sessions", SessionLogsActivity::class.java, Intent(app, SessionLogsActivity::class.java))
         page("session", SessionLogsActivity::class.java, open(Intent(app, SessionLogsActivity::class.java)))
-        page("session-problems", SessionLogsActivity::class.java, open(Intent(app, SessionLogsActivity::class.java)), 150f to 88f)
-        page("session-details", SessionLogsActivity::class.java, open(Intent(app, SessionLogsActivity::class.java)), 278f to 88f)
+        page("session-problems", SessionLogsActivity::class.java, open(Intent(app, SessionLogsActivity::class.java)), 1)
+        page("session-details", SessionLogsActivity::class.java, open(Intent(app, SessionLogsActivity::class.java)), 3)
         page("performance", PerfReportActivity::class.java, open(Intent(app, PerfReportActivity::class.java)))
         picture("log-$tag-$mode", mode) { LogViewer(File(dir, "wine-run.log"), -1) {} }
         val upload = CloudUploadState().apply { startFlow(dir) }

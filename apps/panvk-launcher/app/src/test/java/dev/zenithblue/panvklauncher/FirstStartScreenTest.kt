@@ -49,6 +49,10 @@ import java.io.File
 import java.time.Duration
 import kotlin.coroutines.CoroutineContext
 
+/** What a page of Compose offers to TalkBack, and so to a test. */
+internal fun nodes(a: ComponentActivity): List<SemanticsNode> = generateSequence(listOf<View>(a.window.decorView)) { l -> l.flatMap { v -> (v as? ViewGroup)?.let { g -> List(g.childCount) { g.getChildAt(it) } }.orEmpty() }.ifEmpty { null } }
+    .flatten().filterIsInstance<RootForTest>().toList().flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true) }
+
 /** The pages of the first start, alone and in the app. Pictures of all of them: app/build/outputs/pictures/first-*.png */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], shadows = [NoNativeCode::class], qualifiers = "w400dp-h860dp-xhdpi")
@@ -97,8 +101,6 @@ class FirstStartScreenTest {
         block(a)
     }
 
-    private fun nodes(a: ComponentActivity): List<SemanticsNode> = generateSequence(listOf<View>(a.window.decorView)) { l -> l.flatMap { v -> (v as? ViewGroup)?.let { g -> List(g.childCount) { g.getChildAt(it) } }.orEmpty() }.ifEmpty { null } }
-        .flatten().filterIsInstance<RootForTest>().toList().flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true) }
     private fun SemanticsNode.words() = (config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).joinToString(" | ")
     private fun words(a: ComponentActivity) = nodes(a).joinToString("\n") { it.words() }
     private fun press(a: ComponentActivity, text: String) {
