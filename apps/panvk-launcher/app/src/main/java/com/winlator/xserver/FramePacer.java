@@ -1,5 +1,6 @@
 package com.winlator.xserver;
 
+import com.winlator.core.FrameLog;
 import com.winlator.xserver.extensions.MITSHMExtension;
 import com.winlator.xserver.extensions.PresentExtension;
 
@@ -18,10 +19,8 @@ public final class FramePacer {
     /** Frames per second, 0 = off. Any thread; counts from the next frame on. */
     public static volatile int limit;
 
-    private static final int LOG = 1024;
-    // When the last frames came. shortcut: all windows in one list, split it by window if a game presents into two at once.
-    private static final long[] log = new long[LOG];
-    private static volatile int logged;
+    // shortcut: all windows in one list, split it by window if a game presents into two at once.
+    private static final FrameLog log = new FrameLog();
 
     private static final class Clock {
         private boolean asked; // the geometry, since the last frame: the next picture is a new frame
@@ -53,9 +52,7 @@ public final class FramePacer {
         c.last = due;
         c.started = true;
         c.asked = false;
-        final int n = logged;
-        log[n & (LOG - 1)] = now;
-        logged = n + 1;
+        log.add(now);
         return 0;
     }
 
@@ -66,16 +63,11 @@ public final class FramePacer {
     /** A new session. */
     public static void start(int fps) {
         limit = fps;
-        logged = 0;
+        log.clear();
     }
 
     /** Microseconds between the frames since [from] (System.nanoTime), oldest first. Any thread. */
     public static long[] frameTimes(long from) {
-        final int end = logged;
-        int i = end;
-        while (i > 0 && end - i < LOG - 1 && log[(i - 1) & (LOG - 1)] - from >= 0) i--;
-        final long[] times = new long[Math.max(0, end - i - 1)];
-        for (int k = 0; k < times.length; k++) times[k] = (log[(i + k + 1) & (LOG - 1)] - log[(i + k) & (LOG - 1)]) / 1000;
-        return times;
+        return log.times(from);
     }
 }

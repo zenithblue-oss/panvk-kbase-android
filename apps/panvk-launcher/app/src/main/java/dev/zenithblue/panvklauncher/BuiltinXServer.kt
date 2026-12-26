@@ -183,8 +183,8 @@ object BuiltinXServer {
                 return
             }
             var nz = 0
-            val data = d.data
-            if (data != null) {
+            synchronized(d.renderLock) { // the buffers can be replaced, see Drawable.replaceAhbs
+                val data = d.data ?: return@synchronized
                 val n = data.capacity()
                 var i = 0
                 val step = maxOf(1, n / 4096)

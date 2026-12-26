@@ -71,6 +71,9 @@ public class Drawable extends XResource {
     private FrameFence[] ahbFences; // the last frame that samples the buffer
     private BufferTurn turn;
     private BufferTurn.Mode mode;
+    private int drawn; // the buffer of the last frame that sampled one
+    private boolean fullWrite; // the last write replaced every pixel
+    private int ahbSet; // counts replaceAhbs()
     private boolean drawing; // sampled by the frame that is being recorded: its fence does not exist yet
     private short ahbStride = 0;
 
@@ -87,6 +90,10 @@ public class Drawable extends XResource {
         return turn.shown();
     }
 
+    public int getAhbSet() {
+        return ahbSet;
+    }
+
     public boolean isAhbRebind() {
         return mode == BufferTurn.Mode.TWO_REBIND;
     }
@@ -97,15 +104,7 @@ public class Drawable extends XResource {
         BufferTurn.Mode m = ahbMode;
         long[] b = new long[m.buffers];
         ByteBuffer[] maps = new ByteBuffer[m.buffers];
-        int n = 0;
-        while (n < b.length) {
-            long buffer = ahbAllocate(width, height);
-            if (buffer == 0) break;
-            ByteBuffer map = ahbLock(buffer);
-            if (map == null || (n > 0 && ahbGetStride(buffer) != ahbGetStride(b[0]))) { ahbRelease(buffer); break; }
-            b[n] = buffer;
-            maps[n++] = map.order(ByteOrder.LITTLE_ENDIAN);
-        }
+        final int n = allocateAhbs(b, maps);
         if (n == 0) return;
         if (n < b.length) { // no memory for all of them: a write waits more often, with one buffer always
             m = n == 1 ? BufferTurn.Mode.FENCE : BufferTurn.Mode.TWO;
@@ -125,12 +124,66 @@ public class Drawable extends XResource {
         XLog.log("EGL window " + width + "x" + height + ": " + m + ", " + n + " buffer(s)");
     }
 
+    /** How many of [b] and [maps] there was memory for. */
+    private int allocateAhbs(long[] b, ByteBuffer[] maps) {
+        int n = 0;
+        while (n < b.length) {
+            long buffer = ahbAllocate(width, height);
+            if (buffer == 0) break;
+            ByteBuffer map = ahbLock(buffer);
+            if (map == null || (n > 0 && ahbGetStride(buffer) != ahbGetStride(b[0]))) { ahbRelease(buffer); break; }
+            b[n] = buffer;
+            maps[n++] = map.order(ByteOrder.LITTLE_ENDIAN);
+        }
+        return n;
+    }
+
+    /**
+     * Frame generation, which reads older frames too: [count] new buffers in place of the present ones, 0: as many as at the
+     * start. Null, and nothing changes: no memory, or the window is gone.
+     */
+    public long[] replaceAhbs(int count) {
+        synchronized (renderLock) {
+            if (ahbs == null) return null;
+            final long[] b = new long[count > 0 ? count : mode.buffers];
+            final ByteBuffer[] maps = new ByteBuffer[b.length];
+            final int n = allocateAhbs(b, maps);
+            if (n < b.length) {
+                for (int i = 0; i < n; i++) ahbRelease(b[i]);
+                return null;
+            }
+            final BufferTurn t = new BufferTurn(n);
+            t.begin(true);
+            final short stride = ahbGetStride(b[0]);
+            copyArea((short)0, (short)0, (short)0, (short)0, width, height, ahbStride, stride, data, maps[t.write()]);
+            freeAhbs();
+            ahbs = b;
+            ahbMaps = maps;
+            ahbFences = new FrameFence[n];
+            ahbStride = stride;
+            data = maps[t.write()];
+            turn = t;
+            drawn = 0;
+            ahbSet++;
+            texture.setNeedsUpdate(true);
+            return b;
+        }
+    }
+
+    private void freeAhbs() {
+        for (int i = 0; i < ahbs.length; i++) {
+            if (ahbFences[i] != null) ahbFences[i].release();
+            ahbRelease(ahbs[i]);
+        }
+    }
+
     /**
      * Under renderLock, before every change of the content: afterwards data is a buffer the GPU does not read. [full]: all
      * pixels get replaced. False when the content is gone. Call it before taking the renderLock of another drawable: it can
      * wait for the GL thread, which takes the renderLock of every window.
      */
     private boolean beginWrite(boolean full) {
+        fullWrite = full;
         if (ahbs == null || mode == BufferTurn.Mode.OLD) return data != null;
         if (ahbs.length == 1 && drawing) {
             final long end = System.nanoTime() + 100_000_000L;
@@ -176,8 +229,14 @@ public class Drawable extends XResource {
         return i;
     }
 
-    /** GL thread, under renderLock, after the draw call. True: this frame needs a fence, see endFrame(). */
-    public boolean markDrawn() {
+    /** Frame generation, X server thread, under renderLock: takeAhb() for a whole new frame. -1: only a part of it changed. */
+    public int takeFrame() {
+        return ahbs != null && fullWrite ? takeAhb() : -1;
+    }
+
+    /** GL thread, under renderLock, after the draw call. [buffer]: what it sampled, -1: the shown one. True: this frame needs a fence, see endFrame(). */
+    public boolean markDrawn(int buffer) {
+        if (ahbs != null) drawn = buffer < 0 ? turn.shown() : buffer;
         return drawing = ahbs != null && mode != BufferTurn.Mode.OLD;
     }
 
@@ -186,7 +245,7 @@ public class Drawable extends XResource {
         synchronized (renderLock) {
             drawing = false;
             if (ahbs != null) {
-                final int i = turn.shown();
+                final int i = drawn;
                 if (ahbFences[i] != null) ahbFences[i].release();
                 ahbFences[i] = fence != null ? fence.retain() : null;
             }
@@ -200,10 +259,7 @@ public class Drawable extends XResource {
             if (ahbs == null) return;
             ahbDrawables.remove(this);
             data = null;
-            for (int i = 0; i < ahbs.length; i++) {
-                if (ahbFences[i] != null) ahbFences[i].release();
-                ahbRelease(ahbs[i]);
-            }
+            freeAhbs();
             ahbs = null;
             ahbMaps = null;
             ahbFences = null;
