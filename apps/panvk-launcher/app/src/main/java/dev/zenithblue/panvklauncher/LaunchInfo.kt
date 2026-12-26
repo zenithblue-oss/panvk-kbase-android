@@ -37,7 +37,7 @@ object LaunchInfoResolver {
         if (c == null) {
             // A choice that is gone does not count as missing: the start says so and offers PanPlay's build.
             val chosen = type in ComponentChoice.TYPES && (sc.components[type] ?: ComponentChoice.global(ctx)[type]) != null
-            return LaunchItem(label, name, if (chosen) "chosen version is not installed" else "not installed", missing = !chosen)
+            return LaunchItem(label, name, Lang.s(if (chosen) R.string.game_chosen_missing else R.string.component_none), missing = !chosen)
         }
         val shown = if (useDescription) c.description.ifEmpty { name } else name
         return LaunchItem(label, shown, versionLabel(c.versionName))
@@ -48,15 +48,15 @@ object LaunchInfoResolver {
         val ctl = ControllerConfig.resolve(ctx, sc.id, exe)
         val dxvk = item(ctx, sc, "DXVK", "DXVK", "DXVK")
         return LaunchInfo(
-            rootfs = item(ctx, sc, "imagefs", "Rootfs", "imagefs", useDescription = true),
+            rootfs = item(ctx, sc, "imagefs", Lang.s(R.string.component_rootfs), "imagefs", useDescription = true),
             wine = item(ctx, sc, "Proton", "Wine", "Proton Wine"),
-            fex = item(ctx, sc, "FEXCore", "FEX", "FEXCore"),
+            fex = item(ctx, sc, "FEXCore", Lang.s(R.string.component_fex), "FEXCore"),
             dxvk = dxvk,
             dxvkEnabled = ContainerManager.isDxvkEnabled(ctx),
-            controller = LaunchItem("Controller", ctl.name, "output: ${ctl.output}"),
+            controller = LaunchItem(Lang.s(R.string.settings_tab_controller), ctl.name, Lang.s(R.string.game_controller_output, ctl.output)),
             exePath = exe,
             exeExists = File(exe).exists(),
-            arch = if (sc.arch != "auto") sc.arch else (PeInfo.arch(exe) ?: "unknown")
+            arch = if (sc.arch != "auto") sc.arch else (PeInfo.arch(exe) ?: Lang.s(R.string.game_arch_unknown))
         )
     }
 }

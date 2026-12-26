@@ -79,10 +79,10 @@ object BindlessTest {
         val need = BindlessZip.ZIP_BYTES + BindlessZip.UNPACKED_BYTES + (50L shl 20) - HttpLoad.loaded(ctx.cacheDir, BindlessZip.URL)
         val free = ctx.filesDir.usableSpace
         if (free < need) {
-            task.error = "Not enough free space: ${mib(need)} needed while installing, ${mib(free)} free."
+            task.error = Lang.s(R.string.common_no_space_to_install, size(need, mib = true), size(free, mib = true))
             return
         }
-        task.start("Connecting to GitHub…") { downloadAndUnpack(ctx) }
+        task.start(Lang.s(R.string.install_connecting)) { downloadAndUnpack(ctx) }
     }
 
     private suspend fun downloadAndUnpack(ctx: Context) = coroutineScope {
@@ -95,7 +95,7 @@ object BindlessTest {
             if (got > BindlessZip.ZIP_BYTES) throw SecurityException("Download is larger than expected")
             if (got shr 20 != shown) {
                 shown = got shr 20
-                task.progress = "Downloading: $shown of ${mib(BindlessZip.ZIP_BYTES)}" to got.toFloat() / BindlessZip.ZIP_BYTES
+                task.progress = Lang.s(R.string.bindless_downloading, "$shown", size(BindlessZip.ZIP_BYTES, mib = true)) to got.toFloat() / BindlessZip.ZIP_BYTES
             }
         }.getOrThrow().first
         try {
@@ -105,7 +105,7 @@ object BindlessTest {
                 loaded.copyTo(zip)
                 loaded.delete()
             }
-            task.progress = "Checking and unpacking…" to null
+            task.progress = Lang.s(R.string.bindless_unpacking) to null
             ContentManager.deleteTree(File(ctx.filesDir, "games/bindless.tmp")) // a killed older version may have left it
             BindlessZip.unpack(zip, tmp) { ensureActive() }
             ctx.assets.open("bindless/$HELPER").use { i -> File(tmp, "BindlessDeferred/$HELPER").outputStream().use { i.copyTo(it) } }
@@ -120,8 +120,8 @@ object BindlessTest {
 
     fun delete(context: Context) {
         val ctx = context.applicationContext
-        task.start("Deleting…") {
-            try { ContentManager.deleteTree(dir(ctx)) } catch (_: IOException) { throw UserMessage("Some files could not be deleted. Try again.") }
+        task.start(Lang.s(R.string.common_deleting)) {
+            try { ContentManager.deleteTree(dir(ctx)) } catch (_: IOException) { throw UserMessage(R.string.bindless_not_deleted) }
         }
     }
 }
@@ -140,31 +140,29 @@ fun BindlessTestCard(running: Boolean) {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                if (installed) "Installed. Play it from the list above. It runs until you stop it."
-                else "Optional 3D test, not part of the app. Shows the Sponza scene. Needs Direct3D feature level 12_0; without it, " +
-                    "the test only shows an error box. Uses ${mib(BindlessZip.UNPACKED_BYTES)} when installed.",
+                if (installed) Lang.s(R.string.bindless_installed) else Lang.s(R.string.bindless_about, size(BindlessZip.UNPACKED_BYTES, mib = true)),
                 style = MaterialTheme.typography.bodyMedium, color = dim
             )
-            Text("By Matt Pettineo (TheRealMJP), v1.0, MIT license.", style = MaterialTheme.typography.bodySmall, color = dim)
+            Text(Lang.s(R.string.bindless_author), style = MaterialTheme.typography.bodySmall, color = dim)
             BindlessTest.task.error?.let { ErrorBanner(it, onDismiss = { BindlessTest.task.error = null }) }
             progress?.let { (text, fraction) -> BusyCard(text, fraction) }
             if (progress == null) part?.let { PartRow(it) { HttpLoad.forget(it.file); deleted++ } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val size = Modifier.heightIn(min = 48.dp)
                 when {
-                    progress != null -> OutlinedButton(onClick = { BindlessTest.task.cancel() }, modifier = size) { Text("Cancel") }
-                    installed -> OutlinedButton(onClick = { confirm = true }, enabled = !running, modifier = size) { Text("Delete") }
-                    else -> Button(onClick = { BindlessTest.install(ctx) }, modifier = size) { Text(if (part != null) "Continue" else "Download (${mib(BindlessZip.ZIP_BYTES)})") }
+                    progress != null -> OutlinedButton(onClick = { BindlessTest.task.cancel() }, modifier = size) { Text(Lang.s(R.string.common_cancel)) }
+                    installed -> OutlinedButton(onClick = { confirm = true }, enabled = !running, modifier = size) { Text(Lang.s(R.string.common_delete)) }
+                    else -> Button(onClick = { BindlessTest.install(ctx) }, modifier = size) { Text(if (part != null) Lang.s(R.string.common_continue) else Lang.s(R.string.bindless_download, size(BindlessZip.ZIP_BYTES, mib = true))) }
                 }
-                TextButton(onClick = { runCatching { uri.openUri(BindlessTest.SOURCE) } }, modifier = size) { Text("Source and license") }
+                TextButton(onClick = { runCatching { uri.openUri(BindlessTest.SOURCE) } }, modifier = size) { Text(Lang.s(R.string.versions_open)) }
             }
         }
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("Delete this test?") },
-        text = { Text("This frees ${mib(BindlessZip.UNPACKED_BYTES)}. To use the test again, you download it again.") },
-        confirmButton = { TextButton(onClick = { confirm = false; BindlessTest.delete(ctx) }) { Text("Delete") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
+        title = { Text(Lang.s(R.string.bindless_delete_title)) },
+        text = { Text(Lang.s(R.string.bindless_delete_about, size(BindlessZip.UNPACKED_BYTES, mib = true))) },
+        confirmButton = { TextButton(onClick = { confirm = false; BindlessTest.delete(ctx) }) { Text(Lang.s(R.string.common_delete)) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(Lang.s(R.string.common_cancel)) } }
     )
 }
