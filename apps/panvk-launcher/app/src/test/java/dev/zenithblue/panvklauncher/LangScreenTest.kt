@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.winlator.xserver.Drawable
 import java.util.zip.ZipFile
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -207,6 +209,21 @@ class LangScreenTest {
         assertTrue(both.text, both.text.startsWith("wineboot: exit 5\n\n\u27e6") && "PanPlay needs 1.2 GB of" in both.message!!)
     }
 
+    /** What is stored in English is translated when it is shown, also from an older version. What a download keeps is the sentence that the user has read. */
+    @Test fun textsOfTheStores() {
+        Lang.set("en")
+        val stored = listOf(StoreNotes.NOT_FOR_WINDOWS, StoreNotes.ANTI_CHEAT, EpicApi.NEEDS_SIGN_IN, "This game is installed by another program (Origin), so PanPlay cannot install it.")
+        assertEquals(stored, stored.map { StoreNotes.text(it) })
+        val needed = SignInNeeded(SignInAgain(EpicApi), signedOut = true)
+        val paused = LoadPaused(StoreInstall.blocked(null, wifiOnly = true)!!, auto = true)
+        val english = paused.text
+        anotherLanguage()
+        assertTrue(stored.all { StoreNotes.text(it).startsWith("\u27e6") })
+        assertTrue(StoreNotes.needs(listOf(StoreNotes.RUNTIMES, "MSVC2019")).let { "${it[0]}".contains('\u27e6') && it[1] == "MSVC2019" })
+        assertTrue(paused.text.startsWith("\u27e6") && needed.text.startsWith("\u27e6"))
+        assertEquals("for the log", listOf(english, "Sign in to Epic again."), listOf(paused.message, needed.message))
+    }
+
     @Test fun reasonsOfAFailedUpload() {
         Lang.set("en")
         assertEquals("Timed out", friendlyUploadError(java.net.SocketTimeoutException("x")))
@@ -296,6 +313,8 @@ class LangScreenTest {
     @Test fun pictures() {
         shadowOf(manager).setNotificationsEnabled(false)
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 30) // the glass of GlassPage needs a GPU
+        Lang.set("en")
+        gamesOfTheStores() // before the first page that asks for the downloads
         for (tag in listOf("en", "ar")) for (mode in listOf("light", "dark")) {
             Lang.set(tag)
             picture("downloads-$tag-$mode", mode) { DownloadsPage(false, {}, {}, {}) }
@@ -329,6 +348,7 @@ class LangScreenTest {
             picture("mangohud-$tag-$mode", mode, dialog = true) { MangoHudPage("game-1", "Moon Garden") {} }
             picturesOfTheLogs(tag, mode)
             picturesOfTheWindowsFiles(tag, mode)
+            picturesOfTheStores(tag, mode)
             picture("languages-$tag-$mode", mode) {
                 Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
                     NotificationNotice()
@@ -416,6 +436,39 @@ class LangScreenTest {
         repeat(10) { Thread.sleep(25); idle() }
         draw("requirements-ask-$tag-$mode", ShadowDialog.getLatestDialog().window!!.decorView)
         a.pause().stop().destroy()
+    }
+
+    /** Games and downloads of GOG on the device: nothing runs, and without addresses of pictures nothing is asked for in the network. */
+    private fun gamesOfTheStores() {
+        for ((id, title) in listOf("1001" to "Moon Garden", "1002" to "Rust & Rain")) StoreInstall.root(app, GogApi.STORE, id).apply { mkdirs() }.let {
+            File(it, StoreInstall.STATE).writeText(StoreGame(GogApi.STORE, id, title, "1", "1.0", "", "en", id == "1001", listOf("MSVC2019"), StoreNotes.ANTI_CHEAT).toJson().toString())
+        }
+        fun load(id: String, title: String, state: LoadState, reason: String = "", why: String = "") =
+            Download(GogApi.STORE, StoreTitle(id, title), state, reason, done = 3_400_000_000, total = 8_100_000_000, why = why).toJson()
+        val all = listOf(
+            load("1002", "Rust & Rain", LoadState.PAUSED, StoreInstall.errorText(SignInAgain(GogApi), GogApi).text, LoadPaused.SIGN_IN),
+            load("1003", "Hollow Meridian", LoadState.FAILED, StoreInstall.errorText(DamagedPart(), GogApi).text), load("1001", "Moon Garden", LoadState.DONE)
+        )
+        File(app.noBackupFilesDir, "store-downloads.json").writeText(JSONObject().put("boot", 0).put("all", JSONArray(all)).toString())
+    }
+
+    /** The list of the stores, the page of a store and of its game, and the questions before a sign-in and before a start of Steam. */
+    private fun picturesOfTheStores(tag: String, mode: String) {
+        fun page(name: String, dialog: Boolean, tapAt: Float? = null, content: @Composable () -> Unit) {
+            val a = show { PanvkTheme(mode, false) { Surface(Modifier.fillMaxSize()) { content() } } }
+            fun read() = repeat(10) { Thread.sleep(25); idle() }
+            read()
+            tapAt?.let { tap(a.get().window.decorView, if (Lang.rtl) 300f else 100f, it); read() }
+            draw("$name-$tag-$mode", (if (dialog || tapAt != null) ShadowDialog.getLatestDialog().window!! else a.get().window).decorView)
+            a.pause().stop().destroy()
+        }
+        page("stores", true) { StoresPage(false, {}, {}) }
+        page("store", false) { StorePage(StoreBrand.GOG, false, {}, {}) }
+        page("store-game", true, 330f) { StorePage(StoreBrand.GOG, false, {}, {}) }
+        page("steam-window", false) { Column(Modifier.padding(16.dp)) { SteamSection(false) {} } }
+        page("store-uninstall", true) { UninstallDialog(StoreInstall.list(app, GogApi.STORE).first(), {}, {}) }
+        picture("steam-consent-$tag-$mode", mode, dialog = true) { QuestionDialog(SteamHost.TITLE, SteamHost.QUESTION, Lang.s(R.string.steam_host_allow), {}, Lang.s(R.string.common_not_now), {}, {}) }
+        picture("signin-consent-$tag-$mode", mode, dialog = true) { SignInWarning(SteamApi.label, Lang.s(R.string.signin_consent_steam), {}, {}) }
     }
 
     /** The editor of a touch layout is an activity of its own. Not a test of its own: only in the first one of a process Compose sees a change, and a dialog its direction. */

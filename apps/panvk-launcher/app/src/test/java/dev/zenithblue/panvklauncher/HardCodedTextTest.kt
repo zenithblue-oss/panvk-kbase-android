@@ -69,13 +69,7 @@ class HardCodedTextTest {
     private companion object {
         /** Files whose texts are still in the code. Each batch of the move takes its files out. Nothing comes in. */
         val NOT_YET_MOVED = setOf(
-            "Containers.kt",
-            "DownloadQueue.kt", "DownloadsPage.kt", "EpicApi.kt",
-            "EpicManifest.kt", "EpicPage.kt", "EpicStart.kt",
-            "GogApi.kt", "MainActivity.kt",
-            "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamHost.kt", "SteamLink.kt",
-            "SteamSignInActivity.kt", "SteamStart.kt", "StoreApi.kt", "StoreDownloadService.kt", "StoreInstall.kt", "StorePage.kt", "StoreSignInActivity.kt",
-            "StoresScreen.kt", "WhatsNew.kt"
+            "Containers.kt", "MainActivity.kt", "WhatsNew.kt"
         )
     }
 }
