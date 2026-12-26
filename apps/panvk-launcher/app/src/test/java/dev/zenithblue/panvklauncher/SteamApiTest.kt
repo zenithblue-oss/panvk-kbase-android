@@ -385,7 +385,7 @@ class SteamApiTest {
     @Test fun expiredSignIn() {
         assertNull(SteamLink.logOnError(EResult.OK))
         for (r in listOf(EResult.Expired, EResult.Revoked, EResult.AccessDenied, EResult.InvalidPassword))
-            assertEquals(SteamApi.signInAgain, (SteamLink.logOnError(r) as UserMessage).text)
+            assertEquals("Sign in to Steam again.", (SteamLink.logOnError(r) as SignInAgain).text)
         assertTrue("Wait" in (SteamLink.logOnError(EResult.RateLimitExceeded) as UserMessage).text)
         val other = SteamLink.logOnError(EResult.TryAnotherCM)!!
         assertFalse("the sign-in stays", other is UserMessage)

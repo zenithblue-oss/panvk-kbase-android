@@ -61,7 +61,7 @@ object SteamApi : StoreApi {
 
     /** Asks Valve only for what has changed. Without a connection: the list of the last time. */
     override suspend fun games(ctx: Context): List<StoreTitle> = withContext(Dispatchers.IO) {
-        val me = StoreTokens.load(ctx, STORE)?.userId ?: throw UserMessage(signInAgain)
+        val me = StoreTokens.load(ctx, STORE)?.userId ?: throw SignInAgain(this@SteamApi)
         val old = SteamLibrary.read(library(ctx), me, language())
         val new = try { SteamNet.use(ctx) { update(it, old, me) } } catch (e: UserMessage) { throw e } catch (e: IOException) { old.takeIf { it.owned.isNotEmpty() } ?: throw e }
         if (new !== old) new.write(library(ctx))

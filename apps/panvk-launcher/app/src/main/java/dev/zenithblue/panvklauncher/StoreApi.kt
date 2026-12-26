@@ -49,7 +49,6 @@ interface StoreApi {
     val id: String
     val label: String
     val signInPage: Class<out Activity>
-    val signInAgain: String get() = "Sign in to $label again."
     /** Parts that wait for the writer, besides the one that it needs and the next one. More for a store with small parts. */
     val ahead: Int get() = 2
 
@@ -72,7 +71,10 @@ interface StoreApi {
     }
 }
 
-/** The tokens of one store. [renew]: a refresh token to new tokens; [HttpFail] 400 or 401 means that the user must sign in again. */
+/** The sign-in of [store] is missing or worthless, and only the user can help. The code asks for this type, never for the text. */
+class SignInAgain(store: StoreApi) : UserMessage("Sign in to ${store.label} again.")
+
+/** The tokens of one store. [renew]: a refresh token to new tokens; [HttpFail] 400 or 401 means [SignInAgain]. */
 internal class StoreSession(private val store: StoreApi, private val renew: suspend (String) -> Tokens) {
     /** Held while tokens are renewed, stored or deleted, so that two parts do not renew at the same time. */
     private val lock = Mutex()
@@ -84,14 +86,14 @@ internal class StoreSession(private val store: StoreApi, private val renew: susp
 
     /** A valid access token. [refused]: the one that the store just answered with 401. */
     private suspend fun token(ctx: Context, refused: String? = null): String = lock.withLock {
-        val t = StoreTokens.load(ctx, store.id) ?: throw UserMessage(store.signInAgain)
+        val t = StoreTokens.load(ctx, store.id) ?: throw SignInAgain(store)
         if (t.access != refused && t.expiresAt - System.currentTimeMillis() > 60_000) return@withLock t.access
         // Not cancellable: the old refresh token may be worthless as soon as the store has answered.
         withContext(NonCancellable) {
             val new = try { renew(t.refresh) } catch (e: HttpFail) {
                 if (e.code != 400 && e.code != 401) throw e
                 StoreTokens.delete(ctx, store.id)
-                throw UserMessage(store.signInAgain)
+                throw SignInAgain(store)
             }
             StoreTokens.save(ctx, store.id, new)
             new.access

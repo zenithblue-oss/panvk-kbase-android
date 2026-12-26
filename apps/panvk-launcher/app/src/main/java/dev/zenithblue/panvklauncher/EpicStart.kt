@@ -55,7 +55,7 @@ internal object EpicStart {
         var signedOut = false
         val why = try { return runBlocking { withTimeout(limitMs) { job.await() } } }
         catch (_: TimeoutCancellationException) { job.cancel(); "Epic did not answer within ${limitMs / 1000} seconds." }
-        catch (e: UserMessage) { signedOut = e.text == EpicApi.signInAgain; if (signedOut) "You are not signed in to Epic." else e.text }
+        catch (e: UserMessage) { signedOut = e is SignInAgain; if (signedOut) "You are not signed in to Epic." else e.text }
         catch (e: IOException) { "The connection to Epic failed. (${e.message})" }
         say(why + if (game.offline) " The game can run offline, so it starts without the sign-in." else "")
         if (!game.offline) throw SignInNeeded(why, signedOut)

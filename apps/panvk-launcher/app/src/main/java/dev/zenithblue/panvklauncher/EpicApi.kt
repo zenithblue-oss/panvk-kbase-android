@@ -143,12 +143,12 @@ object EpicApi : StoreApi {
     /** The code last: it is only valid for some minutes. */
     private suspend fun ticket(ctx: Context, game: StoreGame): EpicTicket {
         val ownership = if (!game.ownership) null else {
-            val account = StoreTokens.load(ctx, STORE)?.userId ?: throw UserMessage(signInAgain)
+            val account = StoreTokens.load(ctx, STORE)?.userId ?: throw SignInAgain(this)
             parseSecret("proof of purchase", "token", signed(ctx, "$IDENTITIES/$account/ownershipToken", "proof of purchase",
                 query("nsCatalogItemId" to game.link.replace('/', ':'))))
         }
         val code = parseSecret("game sign-in", "code", signed(ctx, EXCHANGE, "game sign-in"))
-        val t = StoreTokens.load(ctx, STORE) ?: throw UserMessage(signInAgain)
+        val t = StoreTokens.load(ctx, STORE) ?: throw SignInAgain(this)
         return EpicTicket(code, t.userId, t.name, ownership)
     }
 

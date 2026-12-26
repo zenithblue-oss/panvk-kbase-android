@@ -172,7 +172,7 @@ class StoreInstallTest {
         assertTrue(StoreInstall.errorText(PartFailed(HttpFail(404, "part")), GogApi).endsWith("(HTTP 404: part)"))
         assertTrue(StoreInstall.errorText(IOException("write failed: ENOSPC (No space left on device)"), GogApi).startsWith("The device ran out of free space. $kept"))
         assertEquals("GOG sent a damaged file. Try again later.", StoreInstall.errorText(DamagedPart(), GogApi))
-        assertEquals("Sign in to GOG again. $kept", StoreInstall.errorText(UserMessage(GogApi.signInAgain), GogApi))
+        assertEquals("Sign in to GOG again. $kept", StoreInstall.errorText(SignInAgain(GogApi), GogApi))
         assertEquals("as it is", StoreInstall.errorText(UserMessage("as it is"), GogApi))
     }
 

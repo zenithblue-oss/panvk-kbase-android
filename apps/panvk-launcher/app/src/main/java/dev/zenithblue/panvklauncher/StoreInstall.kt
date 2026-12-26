@@ -260,7 +260,7 @@ object StoreInstall {
 
     /** What the user can put right is a pause and no failure. */
     internal fun ended(t: Throwable, store: StoreApi, internet: Boolean = true): UserMessage = t as? LoadPaused
-        ?: errorText(t, store).let { if (needsSignIn(t, store)) LoadPaused(it, auto = false, LoadPaused.SIGN_IN) else if (fullStorage(t)) LoadPaused(it, auto = false)
+        ?: errorText(t, store).let { if (t is SignInAgain) LoadPaused(it, auto = false, LoadPaused.SIGN_IN) else if (fullStorage(t)) LoadPaused(it, auto = false)
             else if (!internet && noAnswer(t)) LoadPaused(NO_INTERNET, auto = true, LoadPaused.NO_INTERNET) else UserMessage(it) }
 
     private fun network(ctx: Context) = ctx.getSystemService(ConnectivityManager::class.java).run { getNetworkCapabilities(activeNetwork) }
@@ -373,8 +373,6 @@ object StoreInstall {
         }
     }
 
-    private fun needsSignIn(t: Throwable, store: StoreApi) = t is UserMessage && t.text == store.signInAgain
-
     private fun fullStorage(t: Throwable) = generateSequence(t) { it.cause }.take(5).any { it.message?.contains("ENOSPC") == true }
 
     /** The store was not reached at all. */
@@ -382,7 +380,7 @@ object StoreInstall {
         t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException
 
     internal fun errorText(t: Throwable, store: StoreApi): String = when {
-        t is UserMessage -> if (needsSignIn(t, store)) "${t.text} $KEPT" else t.text
+        t is UserMessage -> if (t is SignInAgain) "${t.text} $KEPT" else t.text
         fullStorage(t) -> "The device ran out of free space. $KEPT Free some space, then tap Continue."
         t is DamagedPart -> "${store.label} sent a damaged file. Try again later."
         t is PartFailed || t is HttpFail || noAnswer(t) ->

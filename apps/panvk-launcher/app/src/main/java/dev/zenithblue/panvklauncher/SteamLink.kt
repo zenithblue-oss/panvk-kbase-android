@@ -286,11 +286,11 @@ internal class SteamLink private constructor() : SteamAuth {
             else -> signInError(r)?.let { throw it } ?: true
         }
 
-        /** Null: logged on. [UserMessage] with [SteamApi.signInAgain]: the token is worthless. */
+        /** Null: logged on. [SignInAgain]: the token is worthless. */
         internal fun logOnError(r: EResult): IOException? = when (r) {
             EResult.OK -> null
             EResult.InvalidPassword, EResult.AccessDenied, EResult.Expired, EResult.Revoked, EResult.InvalidSignature, EResult.LogonSessionReplaced ->
-                UserMessage(SteamApi.signInAgain)
+                SignInAgain(SteamApi)
             EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle -> UserMessage(TOO_MANY)
             else -> SocketException("Steam refused the connection ($r)")
         }
@@ -355,19 +355,20 @@ internal object SteamNet {
     }
 
     private suspend fun logOn(ctx: Context): SteamLink {
-        val t = StoreTokens.load(ctx, SteamApi.STORE) ?: throw UserMessage(SteamApi.signInAgain)
+        val t = StoreTokens.load(ctx, SteamApi.STORE) ?: throw SignInAgain(SteamApi)
         var error: IOException? = null
         repeat(2) { // Valve sometimes sends a client to another server
             val l = SteamLink.open()
-            try { l.logOn(t); return l }
-            catch (e: UserMessage) {
-                l.close()
-                if (e.text == SteamApi.signInAgain) StoreTokens.delete(ctx, SteamApi.STORE)
-                throw e
-            } catch (e: IOException) { l.close(); error = e } catch (t: Throwable) { l.close(); throw t }
+            try { forgetWorthless(ctx) { l.logOn(t) }; return l }
+            catch (e: UserMessage) { l.close(); throw e }
+            catch (e: IOException) { l.close(); error = e } catch (t: Throwable) { l.close(); throw t }
         }
         throw error!!
     }
+
+    /** Only [SignInAgain] deletes the stored sign-in, no other error. */
+    internal suspend fun forgetWorthless(ctx: Context, logOn: suspend () -> Unit) =
+        try { logOn() } catch (e: SignInAgain) { StoreTokens.delete(ctx, SteamApi.STORE); throw e }
 
     private fun drop() { link?.close(); link = null }
 

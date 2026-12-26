@@ -98,10 +98,10 @@ class DownloadQueueTest {
         override suspend fun games(ctx: Context) = emptyList<StoreTitle>()
         override suspend fun signOut(ctx: Context) {}
         override suspend fun newest(ctx: Context, game: StoreTitle, language: String) =
-            if (signedOut) throw UserMessage(signInAgain) else StoreGame(id, game.id, game.title, versions.getValue(game.id).last().build, versions.getValue(game.id).last().build, "", language, false, emptyList())
+            if (signedOut) throw SignInAgain(this) else StoreGame(id, game.id, game.title, versions.getValue(game.id).last().build, versions.getValue(game.id).last().build, "", language, false, emptyList())
         override suspend fun content(ctx: Context, game: StoreGame) = StoreContent(versions.getValue(game.id).first { it.build == game.buildId }.files, emptyList())
         override fun parts(ctx: Context, game: StoreGame): suspend (StoreChunk) -> ByteArray = { c ->
-            if (signedOut) throw UserMessage(signInAgain)
+            if (signedOut) throw SignInAgain(this)
             coroutineScope {
                 val http = URL("http://127.0.0.1:${server.localPort}/${c.id}").openConnection() as HttpURLConnection
                 // Like the real stores: a pause ends a blocked read.

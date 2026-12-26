@@ -97,7 +97,7 @@ class EpicStartTest {
     }
 
     @Test fun signedOutOrNoConnection() {
-        val out: suspend () -> EpicTicket = { throw UserMessage(EpicApi.signInAgain) }
+        val out: suspend () -> EpicTicket = { throw SignInAgain(EpicApi) }
         val e = assertThrows(SignInNeeded::class.java) { EpicStart.ticket(game(), {}, ask = out) }
         assertTrue(e.signedOut)
         assertEquals("You are not signed in to Epic.", e.message)
