@@ -15,16 +15,16 @@
   <img src="https://img.shields.io/badge/Mali-v6%20to%20v14-0091BD?style=flat-square&logo=arm&logoColor=white" alt="Mali arch v6 to v14">
   <img src="https://img.shields.io/badge/DXVK-D3D9%20%7C%2010%20%7C%2011-555?style=flat-square" alt="DXVK D3D9, D3D10, D3D11">
   <img src="https://img.shields.io/badge/vkd3d--proton-D3D12%20FL%2011__0%20to%2012__1-555?style=flat-square" alt="vkd3d-proton D3D12 FL 11_0 to 12_1">
-  <img src="https://img.shields.io/badge/Mesa-26.3--devel-6E4C9A?style=flat-square" alt="Mesa 26.3-devel">
+  <img src="https://img.shields.io/badge/Mesa-27.0--devel-6E4C9A?style=flat-square" alt="Mesa 27.0-devel">
 </p>
 
 <!-- Release rule: every release embeds the PanProbe (apps/panvk-test) and PanPlay (apps/panvk-launcher) 3D screenshots here, at the top. -->
 
 <p align="center">
-  <img src="https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/panplay.png" alt="PanPlay 1.3.1 on build 122i: Poco X6 Pro (v11), DXVK D3D11 cube, 763 fps" width="51%">
-  <img src="https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/panprobe.png" alt="PanProbe 1.3.2 on build 122i: Lenovo TB336FU (v9), 41/41 pass" width="46%">
+  <img src="docs/releases/1.4.0/driver-d3d12-12_1.jpg" alt="PanPlay, driver 27.0.0: Direct3D 12 test scene, level 12_1, Mali-G720 (v12)" width="51%">
+  <img src="docs/releases/1.4.0/panprobe-results.png" alt="PanProbe 1.4.0: 49 of 49 tests pass" width="46%">
   <br>
-  <sub>PanPlay: DXVK D3D11 cube, Poco X6 Pro (v11), 763 fps<br>PanProbe: 41/41 pass, Lenovo TB336FU (v9)</sub>
+  <sub>PanPlay: Direct3D 12 test scene, level 12_1, Mali-G720 (v12)<br>PanProbe: 49/49 pass</sub>
 </p>
 
 <p align="center">
@@ -38,8 +38,8 @@
 </p>
 
 > [!IMPORTANT]
-> **Latest release:** [Mesa PanVK v26.3.1](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v26.3.1), universal v6 to v14 (build 122i).
-> Apps: [PanPlay 1.3.1](https://github.com/zenithblue-oss/panplay/releases/tag/panplay-v1.3.1) and [PanProbe 1.3.2](https://github.com/zenithblue-oss/panprobe/releases/tag/panprobe-v1.3.2). Checksums are in the release notes.
+> **Latest release:** [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0) (`git-521d5e60aa`), universal v6 to v14.
+> Apps: [PanPlay 1.4.0](https://github.com/zenithblue-oss/panplay/releases/tag/panplay-v1.4.0) and [PanProbe 1.4.0](https://github.com/zenithblue-oss/panprobe/releases/tag/panprobe-v1.4.0). Checksums are in the release notes. This is the last driver update of the year.
 
 > [!NOTE]
 > **Testers wanted.** Play games with [PanPlay](https://github.com/zenithblue-oss/panplay/releases/latest). After every run, crashed or not, tap **Send to cloud** (or **Share as ZIP**) on the session logs screen. Send the link or ZIP to the [Telegram group](https://t.me/+E-NhUATmkqE5ODg1) with the game name, your GPU, the FPS and any glitches.
@@ -56,7 +56,7 @@ A patch and build layer around pinned upstream Mesa. It produces one **universal
 |---|---|
 | `driverName` | `panvk` |
 | `driverInfo` | `Mesa 27.0.0-devel (git-<commit>)` |
-| `driverInfo` of v26.3.1 | `Mesa 26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)` |
+| `driverInfo` of v27.0.0 | `Mesa 27.0.0-devel (git-521d5e60aa)` |
 | `deviceName` | Upstream name, for example `Mali-G1-Ultra` or `Mali-G72 MP18` |
 | Name shown in the apps | Mesa PanVK 27.0.0-devel |
 
@@ -96,7 +96,7 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 ## Install
 
 1. Download **PanPlay** from its [releases page](https://github.com/zenithblue-oss/panplay/releases/latest). The driver is bundled. The device needs `mali_kbase` (most Android devices with Mali) and Vulkan.
-2. Optional: check your device with **PanProbe** from its [releases page](https://github.com/zenithblue-oss/panprobe/releases). A full pass is 49/49 with PanProbe 1.4.0 (reached on Mali-G52, G720, G925 and G1-Ultra with git-34a57998b5, which has the same code as the bundled driver apart from default settings, on Mali-G57 and G615 with git-7ed9327b9b, and on a Pixel 7 (Mali v10) with git-0fd4d9ddda), and 41/41 with 1.3.2.
+2. Optional: check your device with **PanProbe** from its [releases page](https://github.com/zenithblue-oss/panprobe/releases). A full pass is 49/49 with PanProbe 1.4.0 (reached on Mali-G52, G720, G925 and G1-Ultra with git-34a57998b5, which has the same code apart from default settings, on Mali-G57 with the bundled driver git-521d5e60aa, on G615 with git-7ed9327b9b, and on a Pixel 7 (Mali v10) with git-0fd4d9ddda), and 41/41 with 1.3.2.
 3. Other loaders that accept an alternate Vulkan ICD can use the [standalone driver packages](https://github.com/zenithblue-oss/panvk-kbase-android/releases) (Android 10 / API 29 or newer, arm64). Check the checksum in the release notes.
 
 ## Usage
