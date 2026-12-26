@@ -16,6 +16,7 @@ import com.winlator.widget.XServerView;
 import com.winlator.xserver.Bitmask;
 import com.winlator.xserver.Cursor;
 import com.winlator.xserver.Drawable;
+import com.winlator.xserver.FramePacer;
 import com.winlator.xserver.Pointer;
 import com.winlator.xserver.Window;
 import com.winlator.xserver.WindowAttributes;
@@ -45,7 +46,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
     private String forceFullscreenWMClass = null;
     private boolean fullscreen = false;
-    private boolean toggleFullscreen = false;
+    private volatile boolean wantFullscreen = false; // panvk-launcher: set, not toggled, so that two quick changes cannot miss each other
     private boolean viewportNeedsUpdate = true;
     private boolean cursorVisible = true;
     private boolean screenOffsetYRelativeToCursor = false;
@@ -54,6 +55,13 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private boolean magnifierEnabled = true;
     private int surfaceWidth;
     private int surfaceHeight;
+    private volatile Drawable gameWindow; // for frame generation: nothing lies on it, null: no such window
+    private volatile FrameGen frameGen; // null while frame generation is off
+    private FrameGen lastFrameGen; // under genLock, like every change of frameGen
+    private final Object genLock = new Object();
+    private boolean paused; // under genLock
+    private FramePlan.Picture lastPicture;
+    private int drawnSlot = -1; // the generated frame in the picture that is being drawn
 
     public GLRenderer(XServerView xServerView, XServer xServer) {
         this.xServerView = xServerView;
@@ -88,6 +96,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         // panvk-launcher: activity may attach after windows were already mapped.
         updateScene();
         viewportNeedsUpdate = true;
+        final FrameGen gen = frameGen;
+        if (gen != null) gen.forgetTextures();
     }
 
     @Override
@@ -99,9 +109,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onDrawFrame(GL10 gl) {
-        if (toggleFullscreen) {
+        if (fullscreen != wantFullscreen) {
             fullscreen = !fullscreen;
-            toggleFullscreen = false;
             viewportNeedsUpdate = true;
         }
 
@@ -193,7 +202,48 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     public void onUpdateWindowContent(Window window) {
         contentUpdates.incrementAndGet();
         if (com.winlator.core.XTiming.on) com.winlator.core.XTiming.contentUpdate();
+        if ((frameGen != null || FrameGen.on()) && generate(window.getContent())) return;
         xServerView.requestRender();
+    }
+
+    /** X server thread: starts and ends frame generation. True: it shows this new content of a window itself. */
+    private boolean generate(Drawable content) {
+        synchronized (genLock) {
+            final Drawable game = gameWindow;
+            final int wanted = !paused && FrameGen.on() ? FrameGen.factor : 0;
+            FrameGen gen = frameGen;
+            if (gen != null && (gen.ended || gen.steps != wanted || gen.level != FrameGen.quality() || (content == game && gen.window != game))) {
+                closeFrameGen();
+                gen = null;
+            }
+            if (game == null || content != game) {
+                if (gen != null && content == gen.window) gen.pause();
+                return false;
+            }
+            if (gen != null) return gen.frame();
+            // Only a game presents like this, see FramePacer. Not the first pictures of a window: it may be a launcher.
+            if (wanted > 1 && game.getAhbCount() > 0 && FramePacer.frameTimes(System.nanoTime() - 1_000_000_000L).length >= 10) frameGen = lastFrameGen = new FrameGen(this, game, wanted, FrameGen.quality(), lastFrameGen);
+            return false;
+        }
+    }
+
+    private void closeFrameGen() {
+        if (frameGen != null) frameGen.close();
+        frameGen = null;
+    }
+
+    /** Main thread. In the background nothing is generated. */
+    public void setPaused(boolean paused) {
+        synchronized (genLock) {
+            this.paused = paused;
+            if (paused) closeFrameGen();
+        }
+    }
+
+    /** Main thread, for good: the next renderer may already want the window. */
+    public void endFrameGen() {
+        setPaused(true);
+        if (lastFrameGen != null) lastFrameGen.join(1000);
     }
 
     @Override
@@ -223,12 +273,24 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         if (drawable == null) return; // vanished/contentless drawable: skip, never fatal on the GL thread
         synchronized (drawable.renderLock) {
             Texture texture = drawable.getTexture();
-            if (com.winlator.core.XTiming.on && texture.isNeedsUpdate()) {
+            final FrameGen gen = drawable == gameWindow ? frameGen : null;
+            FramePlan.Picture picture = gen != null ? gen.picture() : null;
+            int textureId = 0;
+            if (picture != null) {
+                if (!picture.real) textureId = gen.texture(picture.buffer);
+                else if (texture.showAhb(drawable, picture.buffer)) textureId = texture.getTextureId();
+                if (textureId == 0) picture = null;
+            }
+            if (drawable == gameWindow && FrameGen.on()) {
+                if (picture != null ? picture != lastPicture : texture.isNeedsUpdate()) FrameGen.shown.add(System.nanoTime());
+                lastPicture = picture;
+            }
+            if (com.winlator.core.XTiming.on && texture.isNeedsUpdate() && picture == null) {
                 final long t0 = System.nanoTime();
                 texture.updateFromDrawable(drawable);
                 com.winlator.core.XTiming.upload(System.nanoTime() - t0);
             }
-            else texture.updateFromDrawable(drawable);
+            else if (picture == null) texture.updateFromDrawable(drawable);
 
             if (forceFullscreen) {
                 short newHeight = (short)Math.min(xServer.screenInfo.height, ((float)xServer.screenInfo.width / drawable.width) * drawable.height);
@@ -240,12 +302,13 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             XForm.multiply(tmpXForm1, tmpXForm1, tmpXForm2);
 
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture.getTextureId());
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, picture != null ? textureId : texture.getTextureId());
             GLES20.glUniform1i(material.getUniformLocation("texture"), 0);
             GLES20.glUniform1fv(material.getUniformLocation("xform"), tmpXForm1.length, tmpXForm1, 0);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
-            if (drawable.markDrawn()) fencedDrawables.add(drawable);
+            if (picture != null && !picture.real) drawnSlot = picture.buffer;
+            else if (drawable.markDrawn(picture != null ? picture.buffer : -1)) fencedDrawables.add(drawable);
         }
     }
 
@@ -253,9 +316,12 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private final java.util.ArrayList<Drawable> fencedDrawables = new java.util.ArrayList<>();
 
     private void fenceWindows(boolean flush) {
-        if (fencedDrawables.isEmpty()) return;
+        if (fencedDrawables.isEmpty() && drawnSlot < 0) return;
         final FrameFence fence = FrameFence.create(flush);
         for (Drawable drawable : fencedDrawables) drawable.endFrame(fence);
+        final FrameGen gen = frameGen;
+        if (drawnSlot >= 0 && gen != null) gen.drawn(drawnSlot, fence);
+        drawnSlot = -1;
         if (fence != null) fence.release();
         fencedDrawables.clear();
     }
@@ -309,8 +375,9 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             viewTransformation.viewOffsetY + " " + viewTransformation.viewWidth + "x" + viewTransformation.viewHeight;
     }
 
-    public void toggleFullscreen() {
-        toggleFullscreen = true;
+    /** The picture fills the surface and loses its shape. */
+    public void setFullscreen(boolean fullscreen) {
+        wantFullscreen = fullscreen;
         xServerView.requestRender();
     }
 
@@ -326,6 +393,9 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER)) {
             renderableWindows.clear();
             collectRenderableWindows(xServer.windowManager.rootWindow, xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY());
+            final Drawable top = renderableWindows.isEmpty() ? null : renderableWindows.get(renderableWindows.size() - 1).content;
+            gameWindow = top != null && top.width * top.height * 2 >= xServer.screenInfo.width * xServer.screenInfo.height ? top : null;
+            FrameGen.small = top != null && gameWindow == null;
         }
     }
 
@@ -434,7 +504,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     public boolean isFullscreen() {
-        return fullscreen;
+        return wantFullscreen;
     }
 
     public float getMagnifierZoom() {

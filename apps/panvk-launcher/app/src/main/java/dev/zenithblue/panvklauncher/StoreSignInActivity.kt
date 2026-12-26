@@ -174,30 +174,30 @@ abstract class StoreSignInActivity(private val label: String) : ComponentActivit
                 TextButton(onClick = { finish() }) { Text("Close") }
             }
             when (step) {
-                Step.WARNING -> Warning()
+                Step.WARNING -> SignInWarning(label, "You sign in on $label's own page. PanPlay never sees or stores your password.", onAccept = { openPage() }, onCancel = { finish() })
                 Step.PAGE -> web?.let { w -> AndroidView(factory = { w }, modifier = Modifier.fillMaxSize()) }
                 Step.BUSY -> BusyCard("Connecting to $label…", modifier = Modifier.padding(16.dp))
                 Step.FAILED -> ErrorBanner(error, modifier = Modifier.padding(16.dp))
             }
         }
     }
-
-    @Composable
-    private fun Warning() = AlertDialog(
-        onDismissRequest = { finish() },
-        title = { Text("Before you sign in to $label") },
-        text = {
-            Text(
-                "PanPlay is not made or approved by $label. $label offers no official way for other apps to download your games. " +
-                    "PanPlay uses the same connection as $label's own program.\n\n" +
-                    "$label's terms do not allow every program to do this. $label could block the sign-in or limit your account. " +
-                    "PanPlay cannot help you with that.\n\n" +
-                    "You sign in on $label's own page. PanPlay never sees or stores your password. " +
-                    "It stores a sign-in key, encrypted, on this device only.",
-                Modifier.verticalScroll(rememberScrollState())
-            )
-        },
-        confirmButton = { TextButton(onClick = { openPage() }) { Text("I accept, continue") } },
-        dismissButton = { TextButton(onClick = { finish() }) { Text("Cancel") } }
-    )
 }
+
+/** The risk for the account, before each sign-in. [how]: where the user signs in, and what happens with the password. */
+@Composable
+internal fun SignInWarning(label: String, how: String, onAccept: () -> Unit, onCancel: () -> Unit) = AlertDialog(
+    onDismissRequest = onCancel,
+    title = { Text("Before you sign in to $label") },
+    text = {
+        Text(
+            "PanPlay is not made or approved by $label. $label offers no official way for other apps to download your games. " +
+                "PanPlay uses the same connection as $label's own program.\n\n" +
+                "$label's terms do not allow every program to do this. $label could block the sign-in or limit your account. " +
+                "PanPlay cannot help you with that.\n\n" +
+                "$how It stores a sign-in key, encrypted, on this device only.",
+            Modifier.verticalScroll(rememberScrollState())
+        )
+    },
+    confirmButton = { TextButton(onClick = onAccept) { Text("I accept, continue") } },
+    dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } }
+)

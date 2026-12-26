@@ -49,10 +49,23 @@ public class XServerView extends GLSurfaceView {
         return xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER);
     }
 
+    @Override
+    public void onPause() {
+        renderer.setPaused(true);
+        super.onPause();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        renderer.setPaused(false);
+    }
+
     /** panvk-launcher: a recreated activity adds its own renderer. */
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow(); // the GL thread has ended
+        renderer.endFrameGen();
         com.winlator.xserver.Drawable.dropFences();
         try (XLock lock = lockListeners()) {
             xServer.windowManager.removeOnWindowModificationListener(renderer);

@@ -8,6 +8,9 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
 
 import com.winlator.math.Mathf;
@@ -51,10 +54,23 @@ public class TouchpadView extends View {
         updateXform(context.getResources().getDisplayMetrics().widthPixels, context.getResources().getDisplayMetrics().heightPixels, xServer.screenInfo.width, xServer.screenInfo.height);
     }
 
+    // panvk: the on-screen keyboard sends plain key events (TYPE_NULL: no suggestions, nothing learned) and does not cover the game.
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo info) {
+        info.inputType = EditorInfo.TYPE_NULL;
+        info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        return new BaseInputConnection(this, false);
+    }
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         updateXform(w, h, xServer.screenInfo.width, xServer.screenInfo.height);
+    }
+
+    /** panvk-launcher: after GLRenderer.setFullscreen(). */
+    public void updateXform() {
+        if (getWidth() > 0) updateXform(getWidth(), getHeight(), xServer.screenInfo.width, xServer.screenInfo.height);
     }
 
     private void updateXform(int outerWidth, int outerHeight, int innerWidth, int innerHeight) {
@@ -66,7 +82,7 @@ public class TouchpadView extends View {
             XForm.makeTranslation(xform, -viewTransformation.viewOffsetX, -viewTransformation.viewOffsetY);
             XForm.scale(xform, invAspect, invAspect);
         }
-        else XForm.makeScale(xform, invAspect, invAspect);
+        else XForm.makeScale(xform, (float)innerWidth / outerWidth, (float)innerHeight / outerHeight);
     }
 
     private class Finger {

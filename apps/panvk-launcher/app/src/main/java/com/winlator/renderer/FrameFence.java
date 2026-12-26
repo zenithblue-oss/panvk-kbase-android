@@ -33,6 +33,11 @@ public final class FrameFence {
         return waitSync(sync, TIMEOUT_NS);
     }
 
+    /** As [await], but only asks. */
+    boolean passed() {
+        return waitSync(sync, 0);
+    }
+
     private static native long createSync(boolean flush);
     private static native boolean waitSync(long sync, long timeoutNs);
     private static native void destroySync(long sync);

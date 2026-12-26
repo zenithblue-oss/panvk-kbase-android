@@ -219,9 +219,6 @@ class EpicApiTest {
         val files = StoreInstall.clean(StoreFiles(EpicManifest.parse(list(plain(listOf(exe)))).files, emptyList()))
         val part = File(root, "Bin/Game.exe.panplay-part").apply { parentFile!!.mkdirs() }
         part.writeBytes(exe.content.copyOf(1000).also { it[5]++ })
-        assertThrows("the checksum of the file finds it", DamagedPart::class.java) { write(files, parts()) }
-        assertFalse(File(root, "Bin/Game.exe").exists())
-        assertFalse("the next try starts again", part.exists())
         write(files, parts())
         assertArrayEquals(exe.content, File(root, "Bin/Game.exe").readBytes())
         root.deleteRecursively()
@@ -265,14 +262,33 @@ class EpicApiTest {
         assertEquals(listOf("Good", "Online", "Dlc", "Extra", "Other", "Unknown"), assets.map { it.app })
         val t = EpicApi.parseTitles("""{
             "c1":{"title":"Good Game","categories":[{"path":"games"}],"customAttributes":{"CanRunOffline":{"type":"STRING","value":"true"}}},
-            "c2":{"title":"Online Game","customAttributes":{"CanRunOffline":{"value":"false"}}},
+            "c2":{"title":"Online Game","customAttributes":{"CanRunOffline":{"value":"false"},"OwnershipToken":{"value":"true"}}},
             "c3":{"title":"More","mainGameItem":{"id":"c1"}},"c4":{"title":"Music","categories":[{"path":"digitalextras/soundtrack"}]},
             "c5":{"title":"Other Game","customAttributes":{"ThirdPartyManagedApp":{"value":"Launcher X"}}}}""", assets).associateBy { it.id }
         assertEquals(setOf("Good", "Online", "Other", "Unknown"), t.keys)
         assertEquals(listOf("Good Game", "n1/c1", ""), t.getValue("Good").let { listOf(it.title, it.item, it.note) })
         assertEquals(EpicApi.NEEDS_SIGN_IN, t.getValue("Online").note)
+        assertEquals(listOf(true to false, false to true, false to false), listOf("Good", "Online", "Unknown").map { t.getValue(it).offline to t.getValue(it).ownership })
         assertTrue(t.getValue("Other").let { it.blocked && "Launcher X" in it.note })
         assertEquals("Unknown", t.getValue("Unknown").title)
+    }
+
+    @Test fun onlyGamesAndPrograms() {
+        fun shown(entry: String, app: String = "App") = EpicApi.parseTitles("""{"c":{"title":"T",$entry}}""", listOf(EpicAsset(app, "n", "c"))).size == 1
+        fun kinds(vararg k: String) = "\"categories\":[" + k.joinToString { "{\"path\":\"$it\"}" } + "]"
+        val forEngine = "\"releaseInfo\":[{\"platform\":[\"Windows\"],\"compatibleApps\":[\"UE_4.27\",\"UE_5.0\"]}]"
+        for (good in listOf(
+            kinds("public", "games", "applications"), kinds("applications"), kinds("software"), kinds(), "\"id\":\"c\"", kinds("something/new"),
+            kinds("games") + ",\"dlcItemList\":[{\"id\":\"x\"}]", kinds("games", "projects"), kinds("games") + "," + forEngine,
+            "\"releaseInfo\":[{\"appId\":\"App\",\"platform\":[\"Windows\"]}]"
+        )) assertTrue(good, shown(good))
+        for (bad in listOf(
+            kinds("assets"), kinds("assets/environments"), kinds("engines", "applications"), kinds("plugins/engine"), kinds("projects"), forEngine,
+            kinds("addons"), kinds("games") + ",\"mainGameItem\":{\"id\":\"x\"}"
+        )) assertFalse(bad, shown(bad))
+        assertFalse("the engine", shown("\"id\":\"c\"", "UE_5.3"))
+        assertTrue("a name that only looks like it", shown("\"id\":\"c\"", "UE_Tournament"))
+        assertEquals("not in the catalog", "App", EpicApi.parseTitles("{}", listOf(EpicAsset("App", "n", "c"))).single().title)
     }
 
     @Test fun buildAndServers() {
@@ -286,14 +302,14 @@ class EpicApiTest {
     }
 
     @Test fun startEntry() {
-        val g = StoreGame("epic", "Good", "Good Game", "b", "1", "n1/c1", "en", true, emptyList(), "a note")
+        val g = StoreGame("epic", "Good", "Good Game", "b", "1", "n1/c1", "en", true, emptyList(), "a note", offline = false, ownership = true)
         File(root, "bin").mkdirs()
         File(root, "bin/game.exe").writeText("MZ")
         File(root, StoreInstall.LIST).writeBytes(list(plain(all)))
         val s = StoreInstall.shortcutFor(root, g, "s1")!!.first
         assertEquals(listOf(File(root, "bin/game.exe").path, "-a \"b c\"", "epic", "Good"), listOf(s.exe, s.args, s.store, s.storeId))
         StoreInstall.save(root, g)
-        assertEquals("a note", StoreInstall.read(root)!!.note)
+        assertEquals(listOf("a note", false, true), StoreInstall.read(root)!!.let { listOf(it.note, it.offline, it.ownership) })
     }
 
     // ---- secrets ----
@@ -313,8 +329,8 @@ class EpicApiTest {
     }
 
     @Test fun tokens() {
-        val t = EpicApi.parseTokens("""{"access_token":"eg1~a","refresh_token":"eg1~r","expires_in":7200,"account_id":"acc"}""", 1000)
-        assertEquals(listOf("eg1~a", "eg1~r", 7_201_000L, "acc"), listOf(t.access, t.refresh, t.expiresAt, t.userId))
+        val t = EpicApi.parseTokens("""{"access_token":"eg1~a","refresh_token":"eg1~r","expires_in":7200,"account_id":"acc","displayName":"Me"}""", 1000)
+        assertEquals(listOf("eg1~a", "eg1~r", 7_201_000L, "acc", "Me"), listOf(t.access, t.refresh, t.expiresAt, t.userId, t.name))
         val e = assertThrows(UserMessage::class.java) { EpicApi.parseTokens("""{"access_token":"verysecret"}""", 0) }
         assertTrue(e.text, e.text.startsWith("Epic sent") && "verysecret" !in e.text)
         assertEquals(

@@ -2,6 +2,7 @@ package dev.zenithblue.panvklauncher
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,7 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
@@ -45,8 +46,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+/** Space beside the content of a page that is [width] wide. */
+fun pageSide(width: Dp) = 16.dp + ((width - 760.dp) / 2).coerceAtLeast(0.dp)
 
 /** Scrolling page body: 16dp gutters, content capped at 760dp and centered so landscape/tablet stay readable. */
 @Composable
@@ -54,12 +59,12 @@ fun PageList(
     modifier: Modifier = Modifier,
     content: LazyListScope.() -> Unit
 ) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        // The list has the whole width, so that a swipe beside the content scrolls too.
+        val side = pageSide(maxWidth)
         LazyColumn(
-            modifier = Modifier
-                .widthIn(max = 760.dp)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = side, end = side, top = LocalBarHeight.current + 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content
         )
@@ -166,7 +171,7 @@ fun InfoRow(label: String, value: String, sub: String = "", subIsError: Boolean 
             label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             // With a larger system font, "vkd3d-proton" is wider than the column: it gets smaller instead of a second line.
             maxLines = 1, autoSize = TextAutoSize.StepBased(5.sp, MaterialTheme.typography.labelLarge.fontSize),
-            modifier = Modifier.widthIn(min = labelWidth.dp, max = labelWidth.dp)
+            modifier = Modifier.width(labelWidth.dp).padding(end = 8.dp)
         )
         Column(Modifier.weight(1f)) {
             Text(value, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -313,45 +318,6 @@ fun ResolutionField(label: String, value: String, onValue: (String) -> Unit, def
             dismissButton = { androidx.compose.material3.TextButton(onClick = { custom = false }) { Text("Cancel") } }
         )
     }
-}
-
-/** FPS limit dropdown: Off (0), 30/60/120, or Custom… (1..1000). */
-@Composable
-fun FpsLimitField(value: Int, onValue: (Int) -> Unit) {
-    var custom by remember { mutableStateOf(false) }
-    val presets = listOf(30, 40, 45, 60, 90, 120)
-    val opts = buildList {
-        add("0" to "Off")
-        presets.forEach { add("$it" to "$it FPS") }
-        if (value > 0 && value !in presets) add("$value" to "$value FPS (custom)")
-        add("__custom__" to "Custom…")
-    }
-    DropdownField("FPS limit", opts, value.toString(), { if (it == "__custom__") custom = true else onValue(it.toInt()) })
-    if (custom) FpsCustomDialog(value, onValue) { custom = false }
-}
-
-/** "Custom FPS limit" prompt (1..1000); [onValue] then [onDismiss] on Use. */
-@Composable
-fun FpsCustomDialog(value: Int, onValue: (Int) -> Unit, onDismiss: () -> Unit) {
-    var t by remember { mutableStateOf(if (value > 0) value.toString() else "") }
-    val n = t.toIntOrNull()
-    val ok = n != null && n in 1..1000
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Custom FPS limit") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.OutlinedTextField(
-                    t, { t = it.filter(Char::isDigit).take(4) }, label = { Text("FPS (1-1000)") }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                    isError = !ok
-                )
-                if (!ok) Text("Enter 1 to 1000.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { onValue(n!!); onDismiss() }, enabled = ok) { Text("Use") } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
 }
 
 /** Busy card: text plus a determinate bar when [progress] is known, indeterminate otherwise. */

@@ -77,6 +77,8 @@ class TouchOverlayView(context: Context) : View(context), TouchEngine.Host {
     var hidden: Boolean
         get() = engine.hidden
         set(v) { engine.hidden = v; invalidate() }
+    /** Where the controls are now, px. */
+    val shownBoxes get() = if (hidden) emptyList() else engine.lives.map { it.box }
 
     init { loadPrefs() }
 
@@ -108,7 +110,7 @@ class TouchOverlayView(context: Context) : View(context), TouchEngine.Host {
     }
 
     private fun captions() {
-        val cfg = preview ?: ControllerInput.config
+        val cfg = preview ?: ControllerSlots.config(ControllerSlots.touchSlot())
         for (l in engine.lives) { l.caption = ControlTypes.caption(l.c, cfg); l.icon = TouchIcons.path(l.c.icon) }
     }
 

@@ -15,7 +15,6 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,10 +26,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
-/** Touch layout and controller config libraries: read-only templates, user entries (new / edit / duplicate / delete / import / export). */
+/** [touch]: the touch layout library, else the controller config library: read-only templates, user entries (new / edit / duplicate / delete / import / export). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ControlsScreen(onLog: (String) -> Unit) {
+fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
     val ctx = LocalContext.current
     var rev by remember { mutableStateOf(0) }
     val templates = remember(rev) { ControllerLibrary.templates(ctx) }
@@ -93,104 +92,89 @@ fun ControlsScreen(onLog: (String) -> Unit) {
         exporter.launch("${name.replace(Regex("[^A-Za-z0-9._-]"), "_")}.json")
     }
 
-    var padName by remember { mutableStateOf(GamepadBridge.physicalName()) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); padName = GamepadBridge.physicalName() } }
-
     PageList {
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.SportsEsports, contentDescription = null)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(padName ?: "No controller connected", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (padName != null) "Physical controller connected" else "Connect one by USB or Bluetooth", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
         error?.let { msg -> item { ErrorBanner(msg, { error = null }) } }
 
-        item { SectionTitle("Touch layouts") }
-        item {
-            Text(
-                "Where the on-screen controls are, how they look and what they send. Pick one per game in its Edit sheet or in the in-game menu; other games use the one for all games. " +
-                    "Automatic is keyboard + mouse, or the pad for a game you chose a controller config for.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        item { DropdownField("Layout for all games", defaultOptions, defaultLayout, { TouchLayouts.assign(ctx, null, it); touchRev++ }, Modifier.fillMaxWidth()) }
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { layoutEditor.launch(TouchLayoutActivity.intent(ctx, TouchLayouts.autoRef(ctx, null))) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("New layout")
-                }
-                OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Import layout")
-                }
-            }
-        }
-        items(layouts, key = { "touch " + it.ref }) { e ->
-            val edit = { layoutEditor.launch(TouchLayoutActivity.intent(ctx, e.ref)) }
-            LibraryCard(
-                e.layout.name, "${e.layout.controls.size} controls", if (e.ref == defaultLayout) "Default for all games" else null, e.template,
-                openLabel = if (e.template) "Edit a copy" else "Edit",
-                onOpen = edit,
-                onDuplicate = {
-                    try { TouchLayouts.save(ctx, null, e.layout.copy(name = TouchLayouts.copyName(ctx, e.layout.name))) }
-                    catch (t: java.io.IOException) { error = "Copy failed: ${t.message}" }
-                    touchRev++
-                },
-                onExport = { export(e.layout.name, e.layout.toJson()) },
-                onDelete = if (e.template) null else { { deletingLayout = e } },
-                onDefault = if (e.ref == defaultLayout) null else { { TouchLayouts.assign(ctx, null, e.ref); touchRev++ } })
-        }
-
-        item { SectionTitle("Controller configs") }
-        item {
-            Text(
-                "Controller configs map the on-screen pad and physical controllers: every button, trigger and stick to the Xbox pad, " +
-                    "any key, mouse button, wheel or mouse movement. Assign one to a game in its Edit sheet; games without one use their exe template or Gamepad.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { templates.firstOrNull { it.ref == "preset:default.json" }?.let { editing = clone(it) } }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("New config")
-                }
-                OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Import JSON")
-                }
-            }
-        }
-
-        item { SectionTitle("My configs") }
-        if (mine.isEmpty()) {
+        if (touch) {
             item {
                 Text(
-                    "None yet. Clone a template below or tap New config.",
+                    "Where the on-screen controls are, how they look and what they send. Pick one per game in its Edit sheet or in the in-game menu; other games use the one for all games. " +
+                        "Automatic is keyboard + mouse, or the pad for a game you chose a controller config for.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
-        items(mine, key = { it.ref }) { e ->
-            LibraryCard(e.config.name, e.config.summary(), null, false,
-                openLabel = "Edit",
-                onOpen = { editing = e },
-                onDuplicate = { clone(e) },
-                onExport = { export(e.config.name, e.config.toJson()) },
-                onDelete = { deleting = e })
-        }
+            item { DropdownField("Layout for all games", defaultOptions, defaultLayout, { TouchLayouts.assign(ctx, null, it); touchRev++ }, Modifier.fillMaxWidth()) }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { layoutEditor.launch(TouchLayoutActivity.intent(ctx, TouchLayouts.autoRef(ctx, null))) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("New layout")
+                    }
+                    OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Rounded.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Import layout")
+                    }
+                }
+            }
+            items(layouts, key = { "touch " + it.ref }) { e ->
+                val edit = { layoutEditor.launch(TouchLayoutActivity.intent(ctx, e.ref)) }
+                LibraryCard(
+                    e.layout.name, "${e.layout.controls.size} controls", if (e.ref == defaultLayout) "Default for all games" else null, e.template,
+                    openLabel = if (e.template) "Edit a copy" else "Edit",
+                    onOpen = edit,
+                    onDuplicate = {
+                        try { TouchLayouts.save(ctx, null, e.layout.copy(name = TouchLayouts.copyName(ctx, e.layout.name))) }
+                        catch (t: java.io.IOException) { error = "Copy failed: ${t.message}" }
+                        touchRev++
+                    },
+                    onExport = { export(e.layout.name, e.layout.toJson()) },
+                    onDelete = if (e.template) null else { { deletingLayout = e } },
+                    onDefault = if (e.ref == defaultLayout) null else { { TouchLayouts.assign(ctx, null, e.ref); touchRev++ } })
+            }
+        } else {
+            item {
+                Text(
+                    "Controller configs map the on-screen pad and physical controllers: every button, trigger and stick to the Xbox pad, " +
+                        "any key, mouse button, wheel or mouse movement. Assign one to a game in its Edit sheet; games without one use their exe template or Gamepad.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { templates.firstOrNull { it.ref == "preset:default.json" }?.let { editing = clone(it) } }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("New config")
+                    }
+                    OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Rounded.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Import JSON")
+                    }
+                }
+            }
 
-        item { SectionTitle("Templates (read-only)") }
-        items(templates, key = { it.ref }) { e ->
-            LibraryCard(e.config.name, e.config.summary(), if (e.config.exe.isEmpty()) null else "Auto for ${e.config.exe.joinToString(", ")}", true,
-                openLabel = "View",
-                onOpen = { editing = e },
-                onDuplicate = { editing = clone(e) },
-                onExport = { export(e.config.name, e.config.toJson()) },
-                onDelete = null)
+            item { SectionTitle("My configs") }
+            if (mine.isEmpty()) {
+                item {
+                    Text(
+                        "None yet. Clone a template below or tap New config.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            items(mine, key = { it.ref }) { e ->
+                LibraryCard(e.config.name, e.config.summary(), null, false,
+                    openLabel = "Edit",
+                    onOpen = { editing = e },
+                    onDuplicate = { clone(e) },
+                    onExport = { export(e.config.name, e.config.toJson()) },
+                    onDelete = { deleting = e })
+            }
+
+            item { SectionTitle("Templates (read-only)") }
+            items(templates, key = { it.ref }) { e ->
+                LibraryCard(e.config.name, e.config.summary(), if (e.config.exe.isEmpty()) null else "Auto for ${e.config.exe.joinToString(", ")}", true,
+                    openLabel = "View",
+                    onOpen = { editing = e },
+                    onDuplicate = { editing = clone(e) },
+                    onExport = { export(e.config.name, e.config.toJson()) },
+                    onDelete = null)
+            }
         }
     }
 

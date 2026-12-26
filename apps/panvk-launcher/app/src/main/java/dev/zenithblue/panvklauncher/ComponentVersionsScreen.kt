@@ -31,8 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,8 +52,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -75,7 +71,7 @@ private fun about(type: String): String = when (type) {
     "DXVK" -> "Direct3D 8 to 11. PanPlay's build has fixes that other builds lack: with other builds, pictures may be black and performance data may be missing."
     "VKD3D" -> "Direct3D 12."
     "FEXCore" -> "Translates games for the Arm processor. 64-bit games always use FEX. 32-bit games use FEX or Box64."
-    "Box64" -> "Translates 32-bit games only, and only when Box64 is chosen as the 32-bit translator on the Launch card of the game. 64-bit games always use FEX."
+    "Box64" -> "Translates 32-bit games only, and only when Box64 is chosen as the 32-bit translator on the page Compatibility of the game. 64-bit games always use FEX."
     ComponentChoice.DRIVER -> "The Vulkan driver for Mali GPUs. A downloaded driver appears on the Drivers tab and in the driver list of each game."
     else -> ""
 }
@@ -110,9 +106,9 @@ fun GlobalVersionField(type: String, installed: List<InstalledContent>, enabled:
     VersionNotes(type, installed.firstOrNull { it.type == type && it.versionName == selected })
 }
 
-/** "Component versions" of one game: closed by default, the first entry of every list is the global setting. */
+/** "Component versions" of one game, for the components [types]: closed by default, the first entry of every list is the global setting. */
 @Composable
-fun ComponentChoiceFields(selected: Map<String, String>, onChange: (Map<String, String>) -> Unit) {
+fun ComponentChoiceFields(types: List<String>, selected: Map<String, String>, onChange: (Map<String, String>) -> Unit) {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val rev = componentChoiceRev.intValue + ComponentInstall.task.revision
@@ -124,7 +120,7 @@ fun ComponentChoiceFields(selected: Map<String, String>, onChange: (Map<String, 
         value = list
     }
     TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Component versions" + if (selected.isEmpty()) "" else " (${selected.size} changed)", Modifier.weight(1f, fill = false))
+        Text("Component versions" + selected.keys.count { it in types }.let { if (it == 0) "" else " ($it changed)" }, Modifier.weight(1f, fill = false))
         Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = if (open) "Close" else "Open")
     }
     val list = installed
@@ -133,7 +129,7 @@ fun ComponentChoiceFields(selected: Map<String, String>, onChange: (Map<String, 
             "Only for this game. More versions: Components, then \"Other versions\".",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        for (type in ComponentChoice.TYPES) {
+        for (type in types) {
             val sel = selected[type].orEmpty()
             DropdownField(
                 label = ComponentChoice.title(type),
@@ -203,7 +199,7 @@ fun LoadedParts(busy: Boolean) {
     val ctx = LocalContext.current
     var deleted by remember { mutableIntStateOf(0) }
     val parts = remember(busy, deleted, ComponentInstall.task.revision) {
-        HttpLoad.parts(ctx.cacheDir).filter { it.url != BindlessZip.URL } // that one is on its own card
+        HttpLoad.parts(ctx.cacheDir).filter { it.url != BindlessZip.URL && !Requirements.owns(it.url) } // those are on their own cards
     }
     if (busy || parts.isEmpty()) return
     PlainCard {
@@ -230,101 +226,100 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
     val shown = sources.filter { it.type == type && (showTest || !it.test) }
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Scaffold(topBar = {
-                TopAppBar(
-                    title = { Text("Other versions") },
-                    navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
-                    actions = { IconButton(onClick = { refresh++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "Load the lists from GitHub again") } }
-                )
-            }) { pad ->
-                PageList(Modifier.padding(pad)) {
+    FullScreenDialog(onDismiss) {
+        GlassPage(bar = {
+            TopAppBar(
+                title = { Text("Other versions") },
+                navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
+                actions = { IconButton(onClick = { refresh++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "Load the lists from GitHub again") } },
+                colors = glassBarColors()
+            )
+        }) {
+            PageList {
+                item {
+                    DropdownField(
+                        "Component", (ComponentChoice.TYPES + ComponentChoice.DRIVER).map { it to ComponentChoice.title(it) }, type, { type = it }
+                    )
+                }
+                item {
+                    Text(
+                        "PanPlay's own build is the default and always stays available. Everything below comes from other projects on GitHub, " +
+                            "unless it says otherwise. PanPlay did not build or test it. " + about(type),
+                        style = MaterialTheme.typography.bodyMedium, color = dim
+                    )
+                }
+                task.error?.let { item { ErrorBanner(it, onDismiss = { task.error = null }) } }
+                task.progress?.let { (text, fraction) ->
                     item {
-                        DropdownField(
-                            "Component", (ComponentChoice.TYPES + ComponentChoice.DRIVER).map { it to ComponentChoice.title(it) }, type, { type = it }
-                        )
-                    }
-                    item {
-                        Text(
-                            "PanPlay's own build is the default and always stays available. Everything below comes from other projects on GitHub, " +
-                                "unless it says otherwise. PanPlay did not build or test it. " + about(type),
-                            style = MaterialTheme.typography.bodyMedium, color = dim
-                        )
-                    }
-                    task.error?.let { item { ErrorBanner(it, onDismiss = { task.error = null }) } }
-                    task.progress?.let { (text, fraction) ->
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                BusyCard(text, fraction)
-                                OutlinedButton(onClick = { task.cancel() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BusyCard(text, fraction)
+                            OutlinedButton(onClick = { task.cancel() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                         }
                     }
+                }
 
-                    item { LoadedParts(task.progress != null) }
+                item { LoadedParts(task.progress != null) }
 
-                    if (type != ComponentChoice.DRIVER) {
-                        item { SectionTitle("Installed") }
-                        item {
-                            PlainCard {
-                                GlobalVersionField(type, installed, enabled = !running)
-                                val extra = installed.filter { it.type == type && !ContentManager.ours(it) }
-                                extra.forEach { c ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(ComponentChoice.label(c), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                        IconButton(
-                                            onClick = { deleting = c to ComponentChoice.usedBy(ctx, type, c.versionName) },
-                                            enabled = !running && task.progress == null
-                                        ) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete ${ComponentChoice.label(c)}") }
-                                    }
-                                }
-                                if (extra.isEmpty()) Text("Only PanPlay's build is installed.", style = MaterialTheme.typography.bodySmall, color = dim)
-                            }
-                        }
-                    }
-
-                    // A deleted Proton leaves its Windows files, because they can hold saves. This list is the way to remove them.
-                    val prefixes = if (type == "Proton") ContainerManager.extraPrefixes(ctx) else emptyList()
-                    if (prefixes.isNotEmpty()) {
-                        item { SectionTitle("Windows files of other Protons") }
-                        item {
-                            PlainCard {
-                                for (p in prefixes) Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(prefixTitle(p), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                    IconButton(onClick = { deletingPrefix = p }, enabled = !running && task.progress == null) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete the Windows files of ${prefixTitle(p)}")
-                                    }
+                if (type != ComponentChoice.DRIVER) {
+                    item { SectionTitle("Installed") }
+                    item {
+                        PlainCard {
+                            GlobalVersionField(type, installed, enabled = !running)
+                            val extra = installed.filter { it.type == type && !ContentManager.ours(it) }
+                            extra.forEach { c ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(ComponentChoice.label(c), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                    IconButton(
+                                        onClick = { deleting = c to ComponentChoice.usedBy(ctx, type, c.versionName) },
+                                        enabled = !running && task.progress == null
+                                    ) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete ${ComponentChoice.label(c)}") }
                                 }
                             }
+                            if (extra.isEmpty()) Text("Only PanPlay's build is installed.", style = MaterialTheme.typography.bodySmall, color = dim)
                         }
                     }
+                }
 
-                    if (type == "Proton" && ContainerRescue.old(ctx.filesDir).isNotEmpty()) item {
-                        OldContainerList(enabled = !running && task.progress == null)
-                    }
-
-                    if (sources.any { it.type == type && it.test }) item {
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = showTest, role = Role.Switch, onValueChange = { showTest = it }),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Show test builds", style = MaterialTheme.typography.bodyLarge)
-                                Text("Nightly and experimental builds. They are often broken: games may crash or not start.",
-                                    style = MaterialTheme.typography.bodySmall, color = if (showTest) MaterialTheme.colorScheme.error else dim)
+                // A deleted Proton leaves its Windows files, because they can hold saves. This list is the way to remove them.
+                val prefixes = if (type == "Proton") ContainerManager.extraPrefixes(ctx) else emptyList()
+                if (prefixes.isNotEmpty()) {
+                    item { SectionTitle("Windows files of other Protons") }
+                    item {
+                        PlainCard {
+                            for (p in prefixes) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(prefixTitle(p), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { deletingPrefix = p }, enabled = !running && task.progress == null) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete the Windows files of ${prefixTitle(p)}")
+                                }
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Switch(checked = showTest, onCheckedChange = null)
                         }
                     }
-                    if (sources.none { it.type == type }) item {
-                        Text("No other project offers a build of this component that fits PanPlay. You can add a .wcp file on the Components page.",
-                            style = MaterialTheme.typography.bodyMedium, color = dim)
+                }
+
+                if (type == "Proton" && ContainerRescue.old(ctx.filesDir).isNotEmpty()) item {
+                    OldContainerList(enabled = !running && task.progress == null)
+                }
+
+                if (sources.any { it.type == type && it.test }) item {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = showTest, role = Role.Switch, onValueChange = { showTest = it }),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Show test builds", style = MaterialTheme.typography.bodyLarge)
+                            Text("Nightly and experimental builds. They are often broken: games may crash or not start.",
+                                style = MaterialTheme.typography.bodySmall, color = if (showTest) MaterialTheme.colorScheme.error else dim)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(checked = showTest, onCheckedChange = null)
                     }
-                    shown.forEach { src ->
-                        item(key = "${src.repo}/${src.tag}/${src.asset.pattern}") { SourceCard(src, refresh, showTest, busy = task.progress != null, rev = task.revision) }
-                    }
+                }
+                if (sources.none { it.type == type }) item {
+                    Text("No other project offers a build of this component that fits PanPlay. You can add a .wcp file in Settings, Components.",
+                        style = MaterialTheme.typography.bodyMedium, color = dim)
+                }
+                shown.forEach { src ->
+                    item(key = "${src.repo}/${src.tag}/${src.asset.pattern}") { SourceCard(src, refresh, showTest, busy = task.progress != null, rev = task.revision) }
                 }
             }
         }
@@ -372,7 +367,8 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
     }
 }
 
-private fun prefixTitle(p: File) = if (p.name == ContentManager.PANPLAY) "PanPlay's Proton" else "Proton ${versionLabel(p.name)}"
+private fun prefixTitle(p: File) = prefixTitle(p.name)
+internal fun prefixTitle(use: String) = if (use == ContentManager.PANPLAY) "PanPlay's Proton" else "Proton ${versionLabel(use)}"
 
 /** One repository: its versions, or why they cannot be shown. */
 @Composable

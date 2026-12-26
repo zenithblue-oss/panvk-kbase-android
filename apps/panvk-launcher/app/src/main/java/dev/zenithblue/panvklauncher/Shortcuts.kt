@@ -25,16 +25,21 @@ data class Shortcut(
     val resolution: String = "", // "" = launcher default, else e.g. 1280x720
     val driver: String = "", // "" = launcher default, else Driver.id
     val fex: String = "", // "" = FexPresets.DEFAULT, else a FexPresets mode
-    val fpsLimit: Int = 0, // 0 = off, else 1..1000 (DXVK_FRAME_RATE / VKD3D_FRAME_RATE)
+    val fpsLimit: Int = 0, // 0 = off, else 1..1000 (FramePacer)
+    val frameGen: Int = 0, // 0 = off, else 2..4 pictures for each real frame (FrameGen)
+    val frameGenQuality: Int = 0, // 0 = what suits the GPU, else 1..3
     val audio: String = "", // "" = launcher default, else GameAudio.PULSE | ALSA | OFF
     val renderApi: String = RenderApi.AUTO, // RenderApi.AUTO | DXVK | VKD3D | WINED3D | OPENGL | VULKAN | CNC
     val present: String = "", // "" = global present path, else DisplayServer.PRESENT_DEFAULT | PRESENT_EGL
-    val lastApi: String = "", // API the last run actually used (RenderApi.used), shown on the launch card
+    val gpu: String = "", // "" = the global setting, else the GPU that the game is told: ShownGpu.cardOptions
+    val gpuMemory: String = "", // "" = the global setting, else its memory: ShownGpu.memoryOptions
+    val lastApi: String = "", // API the last run actually used (RenderApi.used), shown on the page Graphics of the game
     val components: Map<String, String> = emptyMap(), // component type -> version or ComponentChoice.OWN; absent = the global choice
     val needsMesa: Int = 0, // built-in tests only, never stored: first Mesa version whose driver can pass
     val icon: String = "auto",
     val created: Long = System.currentTimeMillis(),
     val lastPlayed: Long = 0,
+    val playSec: Long = 0, // seconds of all runs since PanPlay 1.4.0, which was the first to count them
     val store: String = "", // "" = made by the user, else the store that installed the game (StoreInstall)
     val storeId: String = ""
 )
@@ -46,12 +51,20 @@ data class LaunchOptions(
     val driverId: String = "",
     val fexMode: String = "",
     val fpsLimit: Int = 0,
+    val frameGen: Int = 0,
+    val frameGenQuality: Int = 0,
     val audio: String = "",
     val renderApi: String = RenderApi.AUTO,
     val present: String = "",
+    val gpu: String = "",
+    val gpuMemory: String = "",
     val gameId: String = "", // shortcut id: per-game MangoHud settings
-    val components: Map<String, String> = emptyMap() // see Shortcut.components
-)
+    val components: Map<String, String> = emptyMap(), // see Shortcut.components
+    val signIn: Boolean = true // false: start a game of Epic without its sign-in, or one of Steam without Steam
+) {
+    /** The FPS limit at the start, 0 = off: also for a game with a DXVK_FRAME_RATE of its own, whose user limits it that way. */
+    val startLimit get() = fpsLimit.takeIf { it in 1..1000 && "DXVK_FRAME_RATE" !in env } ?: 0
+}
 
 /** FEX emulation presets, applied as FEX_* env on the Wine process (FEX also reads them in libwow64fex.dll). */
 object FexPresets {
@@ -138,8 +151,10 @@ object ShortcutRequests {
 
 object ShortcutStore {
     private fun dir(ctx: Context) = File(ctx.filesDir, "shortcuts").apply { mkdirs() }
-    fun iconFile(ctx: Context, s: Shortcut): File? =
-        if (s.icon == "auto" || s.icon == "none") null else File(dir(ctx), s.icon).takeIf { it.isFile }
+    fun iconFile(ctx: Context, s: Shortcut): File? = iconName(s)?.let { File(dir(ctx), it) }?.takeIf { it.isFile }
+
+    /** The icon of the program, or null if it has none, or if the program is Steam that only starts the game: that icon is Steam's. */
+    internal fun iconName(s: Shortcut): String? = s.icon.takeIf { it != "auto" && it != "none" && !SteamGames.throughSteam(s) }
 
     fun newId() = "g" + UUID.randomUUID().toString().replace("-", "").take(8)
 
@@ -147,8 +162,9 @@ object ShortcutStore {
     fun toJson(s: Shortcut, into: JSONObject = JSONObject()) = into.apply {
         put("id", s.id); put("name", s.name); put("exe", s.exe); put("args", s.args)
         put("env", JSONObject(s.env)); put("arch", s.arch); put("resolution", s.resolution)
-        put("driver", s.driver); put("fex", s.fex); put("fpsLimit", s.fpsLimit); put("audio", s.audio); put("renderApi", s.renderApi); put("present", s.present);put("lastApi", s.lastApi); put("icon", s.icon); put("created", s.created)
-        put("lastPlayed", s.lastPlayed); put("hudV", 1)
+        put("driver", s.driver); put("fex", s.fex); put("fpsLimit", s.fpsLimit); put("frameGen", s.frameGen); put("frameGenQuality", s.frameGenQuality); put("audio", s.audio); put("renderApi", s.renderApi); put("present", s.present);put("lastApi", s.lastApi); put("icon", s.icon); put("created", s.created)
+        put("lastPlayed", s.lastPlayed); put("playSec", s.playSec); put("hudV", 1)
+        put("gpu", s.gpu); put("gpuMemory", s.gpuMemory)
         if (s.components.isEmpty()) remove("components") else put("components", JSONObject(s.components))
         if (s.store.isEmpty()) { remove("store"); remove("storeId") } else { put("store", s.store); put("storeId", s.storeId) }
     }
@@ -165,10 +181,13 @@ object ShortcutStore {
             exe = j.getString("exe"), args = j.optString("args", ""), env = env,
             arch = j.optString("arch", "auto"), resolution = j.optString("resolution", ""),
             driver = j.optString("driver", ""), fex = j.optString("fex", ""), fpsLimit = j.optInt("fpsLimit", 0).takeIf { it in 1..1000 } ?: 0,
+            frameGen = j.optInt("frameGen", 0).takeIf { it in 2..4 } ?: 0,
+            frameGenQuality = j.optInt("frameGenQuality", 0).takeIf { it in 1..3 } ?: 0,
             audio = j.optString("audio", "").takeIf { a -> GameAudio.drivers.any { it.first == a } } ?: "", renderApi = RenderApi.norm(j.optString("renderApi", RenderApi.AUTO)), present = j.optString("present", ""), lastApi = j.optString("lastApi", ""),
+            gpu = ShownGpu.norm(ShownGpu.cardOptions, j.optString("gpu", "")), gpuMemory = ShownGpu.norm(ShownGpu.memoryOptions, j.optString("gpuMemory", "")),
             components = strings(j.optJSONObject("components")).filterValues { it.isNotEmpty() },
             icon = j.optString("icon", "auto"),
-            created = j.optLong("created", 0), lastPlayed = j.optLong("lastPlayed", 0),
+            created = j.optLong("created", 0), lastPlayed = j.optLong("lastPlayed", 0), playSec = j.optLong("playSec", 0),
             store = j.optString("store", ""), storeId = j.optString("storeId", "")
         )
     }
@@ -204,7 +223,7 @@ object ShortcutStore {
 
     /** Without the store: the copy belongs to the user, so uninstalling the game does not delete it. */
     internal fun copyOf(s: Shortcut, id: String, icon: String) = s.copy(
-        id = id, name = s.name + " (copy)", icon = icon, created = System.currentTimeMillis(), lastPlayed = 0, store = "", storeId = ""
+        id = id, name = s.name + " (copy)", icon = icon, created = System.currentTimeMillis(), lastPlayed = 0, playSec = 0, store = "", storeId = ""
     )
 
     fun duplicate(ctx: Context, s: Shortcut): Shortcut {
@@ -275,8 +294,8 @@ object ShortcutStore {
     }
 
     fun launchOptions(ctx: Context, s: Shortcut) = LaunchOptions(
-        args = splitArgs(s.args), env = s.env, driverId = s.driver, fexMode = Box64Presets.modeFor(s), fpsLimit = s.fpsLimit,
-        audio = s.audio, renderApi = RenderApi.norm(s.renderApi), present = s.present, gameId = s.id, components = s.components
+        args = splitArgs(s.args), env = s.env, driverId = s.driver, fexMode = Box64Presets.modeFor(s), fpsLimit = s.fpsLimit, frameGen = s.frameGen, frameGenQuality = s.frameGenQuality,
+        audio = s.audio, renderApi = RenderApi.norm(s.renderApi), present = s.present, gpu = s.gpu, gpuMemory = s.gpuMemory, gameId = s.id, components = s.components
     )
 
     /** Whitespace split honouring "double quotes". */
@@ -331,6 +350,11 @@ object PeInfo {
             }
         }
     } catch (_: Throwable) { null }
+
+    /** Names of the sections (empty when unreadable). */
+    fun sections(path: String): List<String> = try {
+        RandomAccessFile(path, "r").use { f -> Pe(f).run { List(nSec) { String(bytes(secOff + it * 40L, 8)).trimEnd('\u0000') } } }
+    } catch (_: Throwable) { emptyList() }
 
     /** Lower-case DLL names the PE statically imports (empty when unreadable). */
     fun imports(path: String): Set<String> = try {

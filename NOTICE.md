@@ -114,8 +114,44 @@ Vendored locations:
 These files stay LGPL-2.1 and are not relicensed. Full source is in this
 repository so recipients can modify the code and rebuild the launcher APK.
 
+## 7a. ZeroFG — VENDORED (Apache-2.0)
+
+Frame generation in PanPlay. `apps/panvk-launcher/third_party/zerofg/`: a part of version 1.3.0, commit
+`1e4b887c535d68d94051a9603026d04f60994e0b`, of https://github.com/ZeroFGLabs/ZeroFG, unmodified.
+Copyright 2026 hy300leosquizz and the ZeroFG contributors. Upstream offers `Apache-2.0 OR GPL-2.0-or-later`; this repository
+uses it under Apache-2.0. The license text is in that directory, which also lists the copied files.
+
 ## 8. FristOneRR-Panvk-Source (Mesa-derived, MIT)
 
 `https://github.com/FristOneRR-Admin/FristOneRR-Panvk-Source` at commit `efd07ba`:
 Mesa-derived, MIT per-file headers kept. Used for the JM kbase submission and
 v9 JM backend in `patches/jm-v9`.
+
+## 9. Libraries in the PanPlay APK (not vendored)
+
+Gradle downloads these libraries, and they are part of the APK. Copyright notices and conditions are in
+`apps/panvk-launcher/app/src/main/assets/components-NOTICE.txt`, which the app shows in Settings > License
+together with `LICENSES/Apache-2.0.txt`.
+
+- For the stores: JavaSteam 1.8.0 (MIT), Protocol Buffers for Java 4.31.1 (BSD-3-Clause), OkHttp 5.3.2,
+  Okio 3.16.4 and Apache Commons Lang 3.20.0 (Apache-2.0)
+- For packed files: XZ for Java 1.10 (0BSD), zstd-jni 1.5.7-4 (BSD-2-Clause) with Zstandard (BSD-3-Clause),
+  Apache Commons Compress 1.28.0, Codec 1.19.0 and IO 2.20.0 (Apache-2.0)
+- For the user interface and the language: AndroidX, Jetpack Compose, Kotlin, kotlinx.coroutines and
+  kotlinx.serialization (Apache-2.0)
+
+The facts on the stores' interfaces come from the unofficial GOG API documentation
+(https://gogapidocs.readthedocs.io), egs-api (MIT, https://docs.rs/egs-api) and node-steam-user (MIT).
+The store icons are from Simple Icons (CC0-1.0).
+
+## 10. Windows files in the PanPlay APK — VENDORED
+
+They are in `apps/panvk-launcher/app/src/main/assets/deps/`. PanPlay copies them into the Wine container.
+
+- `x64/` and `x86/`: `mfc140.dll`, `mfc140u.dll` and `mfc140enu.dll`, version 14.44.35211.0, copyright (c) Microsoft
+  Corporation. They are unmodified files from the Microsoft Visual C++ Redistributable, under Microsoft's own terms.
+  The MIT license of this repository does not cover them.
+- `ddraw/ddraw.dll`: cnc-ddraw 7.1.0.0 (MIT, copyright (c) 2022 github.com/FunkyFr3sh),
+  https://github.com/FunkyFr3sh/cnc-ddraw commit `541b5de`. The license text is in `components-NOTICE.txt`.
+- `x86/d3dcompiler_43.dll` and `x86/wined3d.dll`: Wine 11.19 (LGPL-2.1-or-later); source and the one change are in
+  `components-NOTICE.txt`.

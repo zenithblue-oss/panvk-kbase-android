@@ -6,13 +6,15 @@ import dev.zenithblue.panvklauncher.GogApi.objects
 import dev.zenithblue.panvklauncher.GogApi.parse
 import dev.zenithblue.panvklauncher.GogApi.query
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -31,10 +33,6 @@ class EpicBuild(val hash: String, val version: String, val lists: List<Pair<Stri
 /**
  * The part of Epic's interface that is needed to list and load owned games. Epic has no public documentation for it. Source of
  * the facts: the MIT-licensed egs-api, https://docs.rs/egs-api. Epic can change it at any time.
- *
- * shortcut: PanPlay does not give a game the one-time sign-in code that Epic's launcher puts on the command line, because the
- * command line is written to our log and shown on the screen. [NEEDS_SIGN_IN] tells the user. Add the code when it can reach the
- * game without our command line.
  */
 object EpicApi : StoreApi {
     const val STORE = "epic"
@@ -51,10 +49,18 @@ object EpicApi : StoreApi {
     private const val ACCOUNT = "https://account-public-service-prod03.ol.epicgames.com/account/api/oauth/token"
     private const val ASSETS = "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/public/assets"
     private const val CATALOG = "https://catalog-public-service-prod06.ol.epicgames.com/catalog/api/shared/namespace"
+    private const val EXCHANGE = "https://account-public-service-prod03.ol.epicgames.com/account/api/oauth/exchange"
+    private const val IDENTITIES = "https://ecommerceintegration-public-service-ecomprod02.ol.epicgames.com/ecommerceintegration/api/public/platforms/EPIC/identities"
     private const val MAX = 64 shl 20 // bytes of one answer
-    internal const val NEEDS_SIGN_IN = "Epic's launcher signs this game in at every start. PanPlay cannot do that yet, so the game may " +
-        "refuse to start or run without its online functions."
+    internal const val NEEDS_SIGN_IN = "Epic signs this game in at every start: stay signed in and connected to the internet. " +
+        "PanPlay does not have Epic's launcher, its overlay or anti-cheat programs. A game that needs one of them may not start."
     private val CODE = Regex(""""authorizationCode"\s*:\s*"([A-Za-z0-9_\-]{16,128})"""")
+    /** Kinds of images in the catalog, the best one for a wide card first. */
+    private val COVERS = listOf("DieselGameBox", "DieselStoreFrontWide", "OfferImageWide", "DieselGameBoxTall", "OfferImageTall", "Thumbnail")
+    /** Categories of what Unreal Engine and Fab offer to developers; the first part of the path. */
+    private val FOR_DEVELOPERS = setOf("assets", "engines", "plugins", "projects")
+    private val ENGINE = Regex("UE_\\d.*")
+    private val ANTI_CHEAT = setOf("easyanticheat", "easyanticheat_eos", "battleye")
     private val NAME = Regex("[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,99}")
 
     private val session = StoreSession(this) { requestTokens("refresh_token", "refresh_token" to it) }
@@ -79,7 +85,7 @@ object EpicApi : StoreApi {
     // ---- requests ----------------------------------------------------------------------------------------------
 
     /** With [auth] a redirect is an error. The connection stays open for the next part: a new one for each MiB would be slow. */
-    private suspend fun request(url: String, what: String, auth: String? = null, form: String? = null, max: Int = MAX): ByteArray =
+    internal suspend fun request(url: String, what: String, auth: String? = null, form: String? = null, max: Int = MAX): ByteArray =
         withContext(Dispatchers.IO) {
             if (!url.startsWith("https://")) throw IOException("Not a safe address: $what")
             val c = URL(url).openConnection() as HttpURLConnection
@@ -88,17 +94,63 @@ object EpicApi : StoreApi {
             c.instanceFollowRedirects = auth == null
             c.setRequestProperty("User-Agent", "PanPlay")
             if (auth != null) c.setRequestProperty("Authorization", auth)
+            // A blocked read does not see a cancel: this closes the connection under it.
+            var done = false
+            val watch = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { if (!done) c.disconnect() } }
             try {
                 if (form != null) {
                     c.doOutput = true
                     c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                     c.outputStream.use { it.write(form.toByteArray()) }
                 }
-                GogApi.read(c, what, max)
-            } catch (t: Throwable) { c.disconnect(); throw t }
+                GogApi.read(c, what, max).also { done = true }
+            } catch (t: Throwable) { c.disconnect(); ensureActive(); throw t } finally { watch.cancel() }
         }
 
-    private suspend fun signed(ctx: Context, url: String, what: String): String = session.signed(ctx) { String(request(url, what, "Bearer $it")) }
+    private suspend fun signed(ctx: Context, url: String, what: String, form: String? = null): String =
+        session.signed(ctx) { String(request(url, what, "Bearer $it", form)) }
+
+    // ---- start of a game ---------------------------------------------------------------------------------------
+
+    /** Not in the Wine container: the Files app shows that one to other apps. */
+    private fun ownershipFile(ctx: Context) = File(ctx.noBackupFilesDir, "epic.ovt")
+
+    fun forgetStart(ctx: Context) { ownershipFile(ctx).delete() }
+
+    /**
+     * The sign-in for the start of [exe], with a new code each time; nothing if it is not a game of Epic. Call it directly before
+     * the start and [forgetStart] after the game. [SignInNeeded]: the game cannot do without, and Epic did not give it.
+     */
+    fun startArgs(ctx: Context, exe: File, say: (String) -> Unit): SecretArgs {
+        forgetStart(ctx) // left when the app died during a game
+        val games = File(ctx.filesDir, "games/$STORE").canonicalFile
+        val path = exe.canonicalFile
+        if (!path.startsWith(games)) return SecretArgs.NONE
+        val root = File(games, path.relativeTo(games).path.substringBefore(File.separator))
+        val game = StoreInstall.read(root) ?: return SecretArgs.NONE
+        antiCheat(root)?.let {
+            say("This game has the anti-cheat program ${it.name}. That does not run in PanPlay, so the game may not start or not go online.")
+        }
+        say("Signing the game in to Epic")
+        val t = EpicStart.ticket(game, say) { ticket(ctx, game) } ?: return SecretArgs.NONE
+        t.ownership?.let { ownershipFile(ctx).writeText(it) }
+        return EpicStart.args(game, t, t.ownership?.let { ContainerManager.toWinPath(ctx, ownershipFile(ctx).path) })
+    }
+
+    /** The folder of an anti-cheat program in the game folder [root], or null. */
+    internal fun antiCheat(root: File): File? = root.walkTopDown().maxDepth(4).firstOrNull { it.isDirectory && it.name.lowercase() in ANTI_CHEAT }
+
+    /** The code last: it is only valid for some minutes. */
+    private suspend fun ticket(ctx: Context, game: StoreGame): EpicTicket {
+        val ownership = if (!game.ownership) null else {
+            val account = StoreTokens.load(ctx, STORE)?.userId ?: throw UserMessage(signInAgain)
+            parseSecret("proof of purchase", "token", signed(ctx, "$IDENTITIES/$account/ownershipToken", "proof of purchase",
+                query("nsCatalogItemId" to game.link.replace('/', ':'))))
+        }
+        val code = parseSecret("game sign-in", "code", signed(ctx, EXCHANGE, "game sign-in"))
+        val t = StoreTokens.load(ctx, STORE) ?: throw UserMessage(signInAgain)
+        return EpicTicket(code, t.userId, t.name, ownership)
+    }
 
     /** Two steps: the names of the programs that the account owns, then their titles from the catalog. */
     override suspend fun games(ctx: Context): List<StoreTitle> = coroutineScope {
@@ -122,7 +174,7 @@ object EpicApi : StoreApi {
     }
 
     override suspend fun newest(ctx: Context, game: StoreTitle, language: String): StoreGame = build(ctx, game.item, game.id).let {
-        StoreGame(STORE, game.id, game.title, it.hash, it.version, game.item, language, false, emptyList(), game.note)
+        StoreGame(STORE, game.id, game.title, it.hash, it.version, game.item, language, false, emptyList(), game.note, game.offline, game.ownership)
     }
 
     /** Epic only gives the newest file list: the one of a started game is kept in its folder. */
@@ -163,8 +215,12 @@ object EpicApi : StoreApi {
     private fun sha1(b: ByteArray) = MessageDigest.getInstance("SHA-1").digest(b).joinToString("") { "%02x".format(it) }
 
     internal fun parseTokens(json: String, now: Long): Tokens = parse("sign-in", json, "Epic") { j ->
-        Tokens(j.getString("access_token"), j.getString("refresh_token"), now + j.getLong("expires_in") * 1000, j.getString("account_id"))
+        Tokens(j.getString("access_token"), j.getString("refresh_token"), now + j.getLong("expires_in") * 1000, j.getString("account_id"), j.optString("displayName"))
     }
+
+    /** Shorter than [SecretArgs.MIN] it could not be kept out of the logs. */
+    internal fun parseSecret(what: String, field: String, json: String): String = parse(what, json, "Epic") { it.getString(field) }
+        .also { if (it.length < SecretArgs.MIN) throw UserMessage("Epic sent an empty answer: $what") }
 
     /** Without the parts of the Unreal Engine, and without names that cannot be a folder or an address. */
     internal fun parseAssets(json: String): List<EpicAsset> = parse("list of games", "{\"list\":$json}", "Epic") { j ->
@@ -172,21 +228,33 @@ object EpicApi : StoreApi {
             .filter { it.namespace != "ue" && NAME.matches(it.app) && NAME.matches(it.namespace) && NAME.matches(it.item) }
     }
 
-    /** The games among [assets], without DLC. A program that the catalog does not know keeps its short name. */
+    /**
+     * True for the engine itself and for assets, plugins and sample projects. Only what the entry [i] says clearly counts: a wrong
+     * line in the list is better than a missing game.
+     */
+    private fun forDevelopers(app: String, i: JSONObject, kinds: List<String>): Boolean = kinds.none { it.substringBefore('/') == "games" } && (ENGINE.matches(app) ||
+        kinds.any { it.substringBefore('/') in FOR_DEVELOPERS } ||
+        i.optJSONArray("releaseInfo").objects().any { r -> r.optJSONArray("compatibleApps")?.let { a -> (0 until a.length()).any { ENGINE.matches(a.optString(it)) } } == true })
+
+    /** The games and programs among [assets], without DLC. One that the catalog does not know keeps its short name. */
     internal fun parseTitles(json: String, assets: List<EpicAsset>): List<StoreTitle> = parse("game titles", json, "Epic") { j ->
         assets.mapNotNull { a ->
             val i = j.optJSONObject(a.item) ?: JSONObject()
             val kinds = i.optJSONArray("categories").objects().map { it.optString("path") }
-            if (i.optJSONObject("mainGameItem") != null || kinds.any { it.startsWith("addons") || it.startsWith("digitalextras") }) return@mapNotNull null
+            if (i.optJSONObject("mainGameItem") != null || kinds.any { it.startsWith("addons") || it.startsWith("digitalextras") } || forDevelopers(a.app, i, kinds)) return@mapNotNull null
             fun attribute(name: String) = i.optJSONObject("customAttributes")?.optJSONObject(name)?.optString("value").orEmpty()
             val other = attribute("ThirdPartyManagedApp")
+            val offline = attribute("CanRunOffline") == "true"
+            val ownership = attribute("OwnershipToken") == "true"
             StoreTitle(
-                a.app, i.optString("title").ifEmpty { a.app }, "${a.namespace}/${a.item}", blocked = other.isNotEmpty(),
+                a.app, i.optString("title").ifEmpty { a.app }, "${a.namespace}/${a.item}", blocked = other.isNotEmpty(), offline = offline, ownership = ownership,
                 note = when {
                     other.isNotEmpty() -> "This game is installed by another program ($other), so PanPlay cannot install it."
-                    attribute("CanRunOffline") != "true" || attribute("OwnershipToken") == "true" -> NEEDS_SIGN_IN
+                    !offline || ownership -> NEEDS_SIGN_IN
                     else -> ""
-                }
+                },
+                image = i.optJSONArray("keyImages").objects().associate { it.optString("type") to it.optString("url") }.let { all -> COVERS.firstNotNullOfOrNull(all::get) }
+                    ?.takeIf { it.isNotEmpty() && '?' !in it }?.let { "$it?w=480&resize=1&quality=medium" }.orEmpty()
             )
         }
     }
@@ -208,34 +276,22 @@ object EpicApi : StoreApi {
  * Loads the blocks of one game and cuts the parts out of them. Small files share a block, and one block can be used again later:
  * the last ones stay in memory. [ask] gets the servers, [load] one address.
  */
-internal class EpicParts(private val ask: suspend () -> List<Pair<String, String>>, private val load: suspend (url: String, max: Int) -> ByteArray) {
+internal class EpicParts(ask: suspend () -> List<Pair<String, String>>, private val load: suspend (url: String, max: Int) -> ByteArray) {
     companion object {
         private const val KEEP = 32L shl 20
         private const val HEADER = 64 shl 10 // more than the header of a block needs
     }
 
-    private val lock = Mutex() // for the servers
+    private val servers = StoreServers("Epic", ask)
     private val limit = Semaphore(5) // as many connections as Android keeps open for one server
-    private var servers = emptyList<Pair<String, String>>()
-    private var at = 0
 
     /** The least recently used first, with those that are still loading. Only used in synchronized(blocks). */
     private val blocks = LinkedHashMap<EpicChunk, CompletableDeferred<ByteArray>>(16, 0.75f, true)
 
-    private suspend fun server() = lock.withLock {
-        if (servers.isEmpty()) { servers = ask().ifEmpty { throw IOException("Epic sent no download address") }; at = 0 }
-        servers[at]
-    }
-
-    /** The next server gets its turn, after the last one with new addresses: a query is only valid for some time. */
-    private suspend fun failed(s: Pair<String, String>) = lock.withLock {
-        if (servers.getOrNull(at) === s && ++at == servers.size) servers = emptyList()
-    }
-
     private suspend fun block(c: EpicChunk): ByteArray = limit.withPermit {
-        val s = server()
+        val s = servers.next()
         val max = (if (c.packed > 0) c.packed.toInt() else c.window) + HEADER
-        try { EpicManifest.block(load("${s.first}/${c.path}${s.second}", max), c) } catch (e: UserMessage) { throw e } catch (e: IOException) { failed(s); throw e }
+        try { EpicManifest.block(load("${s.first}/${c.path}${s.second}", max), c) } catch (e: UserMessage) { throw e } catch (e: IOException) { servers.failed(s); throw e }
     }
 
     suspend fun part(p: EpicPart): ByteArray {

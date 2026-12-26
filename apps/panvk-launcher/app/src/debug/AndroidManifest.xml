@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only in debug builds, see RequirementsSelfTest. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- DUMP: adb has it, other apps cannot get it. -->
+        <service
+            android:name=".RequirementsSelfTest"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <provider
+            android:name=".SelfTestCleaner"
+            android:authorities="dev.zenithblue.panvklauncher.reqtest"
+            android:exported="false" />
+    </application>
+</manifest>

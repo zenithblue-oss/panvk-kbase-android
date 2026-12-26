@@ -1,6 +1,5 @@
 package dev.zenithblue.panvklauncher
 
-import android.app.Activity
 import android.content.Context
 import com.winlator.sysvshm.SysVSHMConnectionHandler
 import com.winlator.sysvshm.SysVSHMRequestHandler
@@ -14,6 +13,8 @@ import com.winlator.xserver.XClientRequestHandler
 import com.winlator.xserver.XServer
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** "WxH" X screen sizes: presets plus validated custom sizes. */
 object Resolution {
@@ -63,7 +64,9 @@ object BuiltinXServer {
     private var xConnector: XConnectorEpoll? = null
     private var shmConnector: XConnectorEpoll? = null
     private var shm: SysVSharedMemory? = null
-    private var activity: WeakReference<Activity>? = null
+    private var activity: WeakReference<XServerActivity>? = null
+    /** Open once the running server has a screen, and when it stops. */
+    @Volatile private var screen = CountDownLatch(1)
 
     fun isRunning(): Boolean = xServer != null
 
@@ -72,6 +75,7 @@ object BuiltinXServer {
     fun start(ctx: Context, resolution: String, useShm: Boolean, egl: Boolean, onLine: (String) -> Unit): DisplayServer.Session? =
         synchronized(lock) {
             stopLocked()
+            screen = CountDownLatch(1)
             com.winlator.xserver.Drawable.eglPresent = egl
             killStaleTermuxX11(onLine)
             val usr = usrDir(ctx)
@@ -86,6 +90,7 @@ object BuiltinXServer {
                 onLine("Built-in X server init failed: $t")
                 return null
             }
+            xs.windowManager.addOnWindowModificationListener(PictureWatch()) // no client yet: nobody calls the listeners
             com.winlator.core.XLog.open(File(ctx.filesDir, "xserver.log"))
             val env = linkedMapOf<String, String>()
             try {
@@ -143,6 +148,7 @@ object BuiltinXServer {
     private fun stopLocked() {
         val a = activity?.get()
         activity = null
+        screen.countDown()
         xConnector?.stop()
         xConnector = null
         shmConnector?.stop()
@@ -153,7 +159,15 @@ object BuiltinXServer {
         xServer?.cursorLocker?.stop()
         if (xServer != null) { GamepadBridge.stop(); ControllerInput.stop() }
         xServer = null
-        a?.runOnUiThread { a.finish() }
+        a?.runOnUiThread { a.serverStopped() }
+    }
+
+    /** Whether a Windows program has a window on the screen. */
+    fun hasWindow(): Boolean {
+        val xs = xServer ?: return false
+        return xs.lock(XServer.Lockable.WINDOW_MANAGER).use {
+            xs.windowManager.rootWindow.children.any { it.attributes.isMapped && it.isInputOutput && it.width > 1 && it.height > 1 }
+        }
     }
 
     /** Window tree + pixel stats, for debugging blank displays. adb: run-as ... cat files/xdump.txt */
@@ -169,8 +183,8 @@ object BuiltinXServer {
                 return
             }
             var nz = 0
-            val data = d.data
-            if (data != null) {
+            synchronized(d.renderLock) { // the buffers can be replaced, see Drawable.replaceAhbs
+                val data = d.data ?: return@synchronized
                 val n = data.capacity()
                 var i = 0
                 val step = maxOf(1, n / 4096)
@@ -197,9 +211,18 @@ object BuiltinXServer {
         }, "xdump").apply { isDaemon = true }.start()
     }
 
-    fun attach(a: Activity) = synchronized(lock) { activity = WeakReference(a) }
+    /** [xs]: the server that [a] shows. It may have ended while the activity was created. */
+    fun attach(a: XServerActivity, xs: XServer) = synchronized(lock) {
+        if (xServer !== xs) a.finish() else { activity = WeakReference(a); screen.countDown() }
+    }
 
-    fun detach(a: Activity) = synchronized(lock) {
+    /**
+     * X clients need the renderer, which comes with the activity. Android creates that late or never when another page covers it
+     * or the app is in the background. False: not within [seconds]. True also when the server was stopped meanwhile.
+     */
+    fun awaitScreen(seconds: Long): Boolean = screen.await(seconds, TimeUnit.SECONDS)
+
+    fun detach(a: XServerActivity) = synchronized(lock) {
         if (activity?.get() === a) activity = null
     }
 }

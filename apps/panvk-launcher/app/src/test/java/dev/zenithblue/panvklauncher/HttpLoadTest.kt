@@ -65,10 +65,10 @@ class HttpLoadTest {
         write(d, 0, upTo); flush()
     }
 
-    private fun OutputStream.rest(d: ByteArray, from: Int, tag: String = "a") {
+    private fun OutputStream.rest(d: ByteArray, from: Int, tag: String = "a", upTo: Int = d.size) {
         write(("HTTP/1.1 206 Partial Content\r\nETag: \"$tag\"\r\nContent-Range: bytes $from-${d.size - 1}/${d.size}\r\n" +
             "Content-Length: ${d.size - from}\r\nConnection: close\r\n\r\n").toByteArray())
-        write(d, from, d.size - from); flush()
+        write(d, from, upTo - from); flush()
     }
 
     private fun sha(d: ByteArray) = MessageDigest.getInstance("SHA-256").digest(d).joinToString("") { "%02x".format(it) }
@@ -130,6 +130,29 @@ class HttpLoadTest {
         assertTrue(requests.last().containsKey("range"))
     }
 
+    private val step = 3 shl 19 // 1.5 MiB
+    private val big = ByteArray(step * 8) { (it * 31 / 7).toByte() }
+
+    @Test fun moreThanFiveDropsWithProgressEndWell() {
+        serve { _, from, out -> if (from == 0) out.full(big, upTo = step) else out.rest(big, from, upTo = from + step) }
+        assertEquals(sha(big), load(sha(big)))
+        assertArrayEquals(big, part.readBytes())
+        assertEquals(8, requests.size)
+    }
+
+    @Test fun fiveDropsWithAFewBytesEndTheLoad() {
+        serve { n, from, out -> if (n == 0) out.full(big, upTo = 100) else out.rest(big, from, upTo = from + 100) }
+        assertThrows(IOException::class.java) { load(sha(big)) }
+        assertEquals(5, requests.size)
+        assertEquals(500L, part.length())
+    }
+
+    @Test fun startingFromZeroEachTimeIsNoProgress() {
+        serve { _, _, out -> out.full(big, upTo = step) } // no Range
+        assertThrows(IOException::class.java) { load(sha(big)) }
+        assertEquals(5, requests.size)
+    }
+
     @Test fun wrongHashAfterContinuingDeletesEverything() {
         val other = data.reversedArray() // same tag and size, another content
         serve { n, from, out -> if (n == 0) out.full(data, upTo = half) else out.rest(other, from) }
@@ -144,10 +167,10 @@ class HttpLoadTest {
     }
 
     /** Starts a load that [cancelAt] cancels; returns how long the load went on after that, in ms. */
-    private fun cancelled(readTimeoutMs: Int, cancelAt: suspend (Job) -> Unit, onProgress: (Job, Long) -> Unit = { _, _ -> }): Long = runBlocking {
+    private fun cancelled(readTimeoutMs: Int, waitMs: Long = 1, cancelAt: suspend (Job) -> Unit, onProgress: (Job, Long) -> Unit = { _, _ -> }): Long = runBlocking {
         lateinit var job: Job
         job = CoroutineScope(Dispatchers.IO).launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            HttpLoad.load(URL("http://127.0.0.1:${server.localPort}/f"), part, sha(data), onlyHttps = false, readTimeoutMs = readTimeoutMs, waitMs = 1) { onProgress(job, it) }
+            HttpLoad.load(URL("http://127.0.0.1:${server.localPort}/f"), part, sha(data), onlyHttps = false, readTimeoutMs = readTimeoutMs, waitMs = waitMs) { onProgress(job, it) }
         }
         job.start()
         cancelAt(job)
@@ -160,6 +183,14 @@ class HttpLoadTest {
         serve { _, _, _ -> Thread.sleep(8000) } // never answers
         val ms = cancelled(readTimeoutMs = 8000, cancelAt = { while (requests.isEmpty()) kotlinx.coroutines.delay(10); kotlinx.coroutines.delay(100) })
         assertTrue("$ms ms", ms < 3000)
+        assertEquals(0, tmp.root.list()!!.size)
+    }
+
+    @Test fun cancelDuringTheWaitAfterADropEndsAtOnce() {
+        serve { _, from, out -> if (from == 0) out.full(big, upTo = step) else out.rest(big, from, upTo = from + step) }
+        val ms = cancelled(readTimeoutMs = 2000, waitMs = 60_000, cancelAt = { while (part.length() < step) kotlinx.coroutines.delay(10); kotlinx.coroutines.delay(200) })
+        assertTrue("$ms ms", ms < 3000)
+        assertEquals(1, requests.size)
         assertEquals(0, tmp.root.list()!!.size)
     }
 

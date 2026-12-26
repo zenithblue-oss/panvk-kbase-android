@@ -42,14 +42,20 @@ Not legal advice. `NOTICE.md` should get a Winlator LGPL-2.1 entry before a rele
 - A graphical launch makes sure `user.reg` holds `GrabPointer=N` and `UseEGL=Y` under `HKCU\Software\Wine\X11 Driver`. It edits the file while no wineserver runs: a `reg add` right before the launch was lost, because the cleanup kills wineserver before it saves the registry.
 - A client's own pointer grab gets button presses, motion and releases through the grab. Upstream delivered presses only to listeners on the grab window, so core clicks were lost while Wine clipped the cursor.
 - Software present only (CPU copy). Performance claims in the test results are for that path.
+- FPS limit (`FramePacer`): the X server leaves the next picture of a game unread until it is due, and a `timerfd` wakes it at that time. Mesa has at most two frames on the way, so the game itself waits, for Vulkan (DXVK, vkd3d-proton) and for OpenGL (Zink). A change counts from the next frame on. DXVK's and vkd3d-proton's own limits are used only with Termux:X11.
+- In-game menu (`GameMenu`): the pages Quick, Display, Controls, Performance and Session. What it changes counts at once. The FPS limit, the touch layout and the controller config are stored for the game; the filled screen and MangoHud on or off count for the session. MangoHud reads its config file again when it changes. It can only be loaded at the start, so it is always loaded, and hidden when it is off in the settings; `DISABLE_MANGOHUD=1` in the variables of a game keeps it out.
 
 ## Controller
 
 Chosen: SDL virtual joystick via an LD_PRELOAD shim (own code, `app/src/main/cpp/padshim.c`).
 
 - Proton's `winebus.so` has an SDL backend only (no udev, Android apps cannot read `/dev/input`). Imagefs ships SDL 2.32.6 with `SDL_JoystickAttachVirtualEx`.
-- `GamepadBridge` maps Android `KeyEvent`/`MotionEvent` (SOURCE_GAMEPAD/JOYSTICK) and the touch overlay to a 64-byte file in `files/gamepad_shm/gamepad.mem`.
-- `libpadshim.so`, injected via `LD_PRELOAD` into Wine processes, waits for `winebus.so` to load, then attaches an Xbox 360 (045e:028e) virtual joystick and polls the file every 4 ms. Wine exposes it as XInput/DInput.
+- `GamepadBridge` maps Android `KeyEvent`/`MotionEvent` (SOURCE_GAMEPAD/JOYSTICK) and the touch overlay to `files/gamepad_shm/gamepad.mem`: four blocks of 64 bytes, one per player.
+- `libpadshim.so`, injected via `LD_PRELOAD` into Wine processes, waits for `winebus.so` to load, then attaches one Xbox 360 (045e:028e) virtual joystick per player and polls the file every 4 ms. Wine exposes them as XInput/DInput.
+- Players (`ControllerSlots`): slot n is XInput user index n - 1. XInput gives a new pad the first free index, and a program that starts later gets the pads in the order of their device ids. In Proton 11.0-2 and 11.0-3 these contain the number winebus counts up (`version&serial&0&number&1`), so attaching in order is enough. Wine 11.23 hashes the ids: there the order is random for pads that are connected before the program starts. Check this when Proton moves to a newer Wine.
+- The virtual pads of a session are only added, never removed: if one went away, the next pad would get its number. An unplugged pad is at rest until it returns to its slot (same `InputDevice` descriptor). A free slot below a used one is a pad at rest too.
+- Without a slot of their own the touch controls are player 1, together with its pad. With two or more pads they take the next free slot at the first input for the pad.
+- Rumble goes to the pad of the player, or to the phone for the touch controls (`GamepadBridge.pollRumble`).
 - Touch overlay (`TouchOverlayView`): draws the game's touch layout, see below. Shown when no hardware pad is connected; a four-finger tap or the in-game menu toggles it. Only the small menu icon stays, and Back opens the menu too. Tablets with their own three-finger gestures (Lenovo ZUI) cancel the four-finger tap, and can also take three fingers that land at the same moment for a screenshot; turn those gestures off in the system settings.
 
 ### Touch layouts

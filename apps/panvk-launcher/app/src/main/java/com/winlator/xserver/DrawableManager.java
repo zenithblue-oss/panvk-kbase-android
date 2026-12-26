@@ -3,6 +3,7 @@ package com.winlator.xserver;
 import android.util.SparseArray;
 
 import com.winlator.core.Callback;
+import com.winlator.renderer.GLRenderer;
 import com.winlator.renderer.Texture;
 
 import java.util.Collections;
@@ -49,8 +50,9 @@ public class DrawableManager extends XResourceManager implements XResourceManage
         Drawable drawable = drawables.get(id);
 
         final Texture texture = drawable.getTexture();
-        // AHB after its EGLImage texture, both on the GL thread.
-        if (texture != null) xServer.getRenderer().xServerView.queueEvent(() -> { texture.destroy(); drawable.releaseAhb(); });
+        // AHB after its EGLImage texture, both on the GL thread. No renderer: the game's screen has not opened yet, so nothing is in GL.
+        final GLRenderer renderer = xServer.getRenderer();
+        if (texture != null && renderer != null) renderer.xServerView.queueEvent(() -> { texture.destroy(); drawable.releaseAhb(); });
         else drawable.releaseAhb();
 
         Callback<Drawable> onDestroyListener = drawable.getOnDestroyListener();

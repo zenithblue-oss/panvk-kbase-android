@@ -10,13 +10,15 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- Overlay "strong" haptics (Vibrator predefined effects). -->
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Game downloads in the background (StoreDownloadService), and the "Only on Wi-Fi" rule. -->
+    <!-- Game downloads in the background (StoreDownloadService), a running game (GameService), and the "Only on Wi-Fi" rule. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/backup_rules"
+        android:fullBackupContent="@xml/backup_rules_old"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
@@ -29,6 +31,7 @@
         <meta-data android:name="stores" android:value="${stores}" />
         <activity
             android:name=".MainActivity"
+            android:windowSoftInputMode="adjustResize"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout|smallestScreenSize|uiMode|density"
             android:exported="true">
@@ -69,12 +72,20 @@
         <service
             android:name=".StoreDownloadService"
             android:exported="false" />
+        <!-- From targetSdk 34 on this needs foregroundServiceType="specialUse" and FOREGROUND_SERVICE_SPECIAL_USE. -->
+        <service
+            android:name=".GameService"
+            android:exported="false" />
         <activity
             android:name=".GogSignInActivity"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout|smallestScreenSize|uiMode|density"
             android:exported="false" />
         <activity
             android:name=".EpicSignInActivity"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout|smallestScreenSize|uiMode|density"
+            android:exported="false" />
+        <activity
+            android:name=".SteamSignInActivity"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout|smallestScreenSize|uiMode|density"
             android:exported="false" />
         <provider

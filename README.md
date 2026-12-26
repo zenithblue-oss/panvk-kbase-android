@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Vulkan-1.4-AC162C?style=flat-square&logo=vulkan&logoColor=white" alt="Vulkan 1.4">
   <img src="https://img.shields.io/badge/Mali-v6%20to%20v14-0091BD?style=flat-square&logo=arm&logoColor=white" alt="Mali arch v6 to v14">
   <img src="https://img.shields.io/badge/DXVK-D3D9%20%7C%2010%20%7C%2011-555?style=flat-square" alt="DXVK D3D9, D3D10, D3D11">
-  <img src="https://img.shields.io/badge/vkd3d--proton-D3D12%20FL%2011__x-555?style=flat-square" alt="vkd3d-proton D3D12 FL 11_x">
+  <img src="https://img.shields.io/badge/vkd3d--proton-D3D12%20FL%2011__0%20to%2012__1-555?style=flat-square" alt="vkd3d-proton D3D12 FL 11_0 to 12_1">
   <img src="https://img.shields.io/badge/Mesa-26.3--devel-6E4C9A?style=flat-square" alt="Mesa 26.3-devel">
 </p>
 
@@ -80,15 +80,15 @@ PanProbe passed 41/41 on the maintainer devices of v6, v7 and v9 to v14 with bui
 | | App | What it is |
 |:---:|---|---|
 | <img src="apps/panvk-launcher/docs/panplay-logo-512.png" width="48" alt="PanPlay logo"> | [**PanPlay**](apps/panvk-launcher) | Windows game launcher: Wine/Proton, FEX-Emu, built-in X server, bundled PanVK. |
-| <img src="apps/panvk-test/docs/panprobe-logo-512.png" width="48" alt="PanProbe logo"> | [**PanProbe**](apps/panvk-test) | Vulkan feature, conformance-style and performance tests (41). |
+| <img src="apps/panvk-test/docs/panprobe-logo-512.png" width="48" alt="PanProbe logo"> | [**PanProbe**](apps/panvk-test) | Vulkan feature, conformance-style and performance tests (49). |
 
 ### Direct3D and OpenGL in PanPlay
 
 | API | Path | Support |
 |---|---|---|
-| D3D9, 10, 11 | DXVK | D3D11 feature levels 10_0 to 11_1 |
-| D3D12 | vkd3d-proton | Feature level 11_x ([no 12_x](#known-issues)) |
-| D3D9 to 11 | WineD3D-Zink | OpenGL, then Zink on PanVK |
+| D3D8, 9, 10, 11 | DXVK | D3D11 feature levels 10_0 to 11_1 |
+| D3D12 | vkd3d-proton | Feature levels 11_0 to 12_1 with driver 27.0.0 ([what is tested](#known-issues)) |
+| D3D8 to 11 | WineD3D-Zink | OpenGL, then Zink on PanVK |
 | OpenGL | Mesa Zink 26.2.4 | OpenGL games |
 
 D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feature-level tests and MangoHud; the [full list](apps/panvk-launcher/app/src/main/java/dev/zenithblue/panvklauncher/WhatsNew.kt) is shown in the app after each update.
@@ -96,21 +96,27 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 ## Install
 
 1. Download **PanPlay** from its [releases page](https://github.com/zenithblue-oss/panplay/releases/latest). The driver is bundled. The device needs `mali_kbase` (most Android devices with Mali) and Vulkan.
-2. Optional: check your device with **PanProbe** from its [releases page](https://github.com/zenithblue-oss/panprobe/releases). A full pass is 49/49 with PanProbe 1.4.0 (reached on a Mali-G57 with the driver git-f8db14390b; also on a Mali-G615, with the earlier test build git-914110e46e), and 41/41 with 1.3.2.
+2. Optional: check your device with **PanProbe** from its [releases page](https://github.com/zenithblue-oss/panprobe/releases). A full pass is 49/49 with PanProbe 1.4.0 (reached on Mali-G52, G720, G925 and G1-Ultra with git-34a57998b5, which has the same code as the bundled driver apart from default settings, on Mali-G57 and G615 with git-7ed9327b9b, and on a Pixel 7 (Mali v10) with git-0fd4d9ddda), and 41/41 with 1.3.2.
 3. Other loaders that accept an alternate Vulkan ICD can use the [standalone driver packages](https://github.com/zenithblue-oss/panvk-kbase-android/releases) (Android 10 / API 29 or newer, arm64). Check the checksum in the release notes.
 
 ## Usage
 
 - **PanPlay:** add a Windows game or `.exe`, pick a Render API (Auto is fine) and launch.
-- **HUD:** the DXVK HUD and MangoHud are off by default. Switch them on in Settings > Graphics, or for one game in its menu under Edit.
+- **Stores:** PanPlay 1.4.0 can also sign in to GOG, Steam and Epic and download your Windows games. The stores have not approved this, so you use it at your own risk.
+- **HUD:** the DXVK HUD and MangoHud are off by default. Switch them on in Settings > Graphics, or for one game on its page under Graphics.
 - **Logs:** after a run, share them from the session logs screen.
 - **PanProbe:** open it and run all tests. The results show `driverInfo`, so you can confirm which build ran. For automation, see [Development](docs/DEVELOPMENT.md).
 
 ## Known issues
 
 - Fallout 4 on the DXVK path shows a black face.
+- v11 to v13 with a kbase uAPI below 1.34: a game that nearly fills the memory can hang the GPU (seen in Fallout 4). Driver git-521d5e60aa makes this much less likely, but it can still happen when the phone has no memory left at all. `PANVK_KBASE_TILER_IR=0` in the environment of the game avoids it, but heavy geometry gets slower.
 - D3D11 1 % low fps on v11 is below RC4 (an X server stall at high fps).
-- Direct3D 12 feature level 12_x is not supported in any release. It is reported unsupported and runs as 11_1. FL 12_0 on all archs, then 12_1 on v11 and newer, is in active development.
+- Direct3D 12 feature levels 12_0 and 12_1 need driver 27.0.0; 26.3.1 does not offer them. State with git-521d5e60aa:
+  - v7, v9 and v11 to v14: our 3D test scenes for 12_0 and 12_1 pass. On v9 they ran with this driver, on v7, v12, v13 and v14 with git-34a57998b5, which has the same code apart from default settings, and on v11 with an earlier build. On v7 (Mali-G52) they are very slow, about 2 and 7 fps.
+  - v10: the direct Vulkan tests for 12_1 pass on a Pixel 7 (87 pass, 0 fail) with the earlier build git-0fd4d9ddda. This driver has not run there yet.
+  - v6: not run with this driver yet. Earlier 27.0.0 builds passed the direct Vulkan tests there, but rasterizer ordered views (12_1) were wrong through vkd3d-proton. The repair is not tested on v6.
+  - 12_2 is not supported by Mali GPUs.
 - Small slowdowns in single runs on v6, v7 and v10 PanPlay cubes need an A/B on a second device.
 - v15 is not fully supported.
 
@@ -170,13 +176,14 @@ This project builds on the work of many people. Thank you.
 ### PanPlay
 
 - [Winlator](https://github.com/brunodev85/winlator) (LGPL-2.1): built-in X server, renderer and touchpad view (vendored in `apps/panvk-launcher/third_party/winlator`).
+- [ZeroFG](https://github.com/ZeroFGLabs/ZeroFG) (Apache-2.0): frame generation in PanPlay (vendored in `apps/panvk-launcher/third_party/zerofg`).
 - [Wine](https://gitlab.winehq.org/wine/wine) (LGPL-2.1-or-later) and Valve's [Proton](https://github.com/ValveSoftware/Proton), via the [GameNative proton-wine](https://github.com/GameNative/proton-wine) arm64ec build. Wine 11.19 `d3dcompiler_43` / `wined3d` (with vkd3d-shader) as the HLSL compiler fix.
 - [GameNative](https://github.com/GameNative): `imagefs_bionic` Android userland for Wine.
 - [FEX-Emu](https://github.com/FEX-Emu/FEX) (MIT): x86 / x86-64 emulation (ARM64EC and WoW64).
 - [DXVK](https://github.com/doitsujin/dxvk) (Zlib): Direct3D 8/9/10/11 to Vulkan.
 - [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) (LGPL-2.1): Direct3D 12 to Vulkan.
 - [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw) (MIT): DirectDraw renderer for old games.
-- Microsoft Visual C++ Redistributable (MFC140, VCOMP140): redistributed under Microsoft's redistribution terms.
+- Microsoft Foundation Classes 14.44.35211.0 (`mfc140.dll`, `mfc140u.dll`, `mfc140enu.dll` from the Visual C++ Redistributable): copyright Microsoft, under Microsoft's own terms, not MIT.
 - [llvm-mingw](https://github.com/mstorsjo/llvm-mingw): Windows cross toolchain for FEX, DXVK and vkd3d-proton.
 - [Apache Commons Compress](https://commons.apache.org/proper/commons-compress/) (Apache-2.0), [XZ for Java](https://tukaani.org/xz/java.html) (0BSD) and [zstd-jni](https://github.com/luben/zstd-jni) (BSD-2-Clause): archive unpacking.
 

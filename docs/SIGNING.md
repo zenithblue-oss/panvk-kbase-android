@@ -23,8 +23,8 @@ They are `assembleRelease` outputs: release build type with the projects' releas
 compressed (`useLegacyPackaging`), zipaligned (`zipalign -c -p 4` passes). Not being debuggable means `run-as` and the
 debug-only intent extras (PanPlay's launch-shortcut extra, PanProbe's upload dry run, the driver-version override) do
 not work in these builds; the Firebase game loop does not use them.
-In a clean worktree, PanProbe needs the Vulkan headers at `work/mesa-dxint/include` (untracked; link it from the main
-checkout), or NDK headers that lack `VK_ATTACHMENT_LOAD_OP_NONE_KHR` fail the build.
+PanProbe needs the Vulkan headers of a Mesa checkout: pass `-PpanvkVulkanInclude=<main checkout>/work/mesa/include`
+(untracked; the default is `work/mesa-dxint/include`), or NDK headers that lack `VK_ATTACHMENT_LOAD_OP_NONE_KHR` fail the build.
 
 ## Sign and verify
 
@@ -33,8 +33,8 @@ apksigner is `/opt/android-sdk/build-tools/36.1.0/apksigner`. It asks for the ke
 ```sh
 cd /var/tmp/panvk/release-1.4.0
 sha256sum -c SHA256SUMS
-apksigner sign --ks <keystore> --ks-key-alias <alias> --out PanPlay-1.4.0.apk PanPlay-1.4.0-unsigned.apk
-apksigner sign --ks <keystore> --ks-key-alias <alias> --out PanProbe-1.4.0.apk PanProbe-1.4.0-unsigned.apk
+apksigner sign --v1-signing-enabled true --ks <keystore> --ks-key-alias <alias> --out PanPlay-1.4.0.apk PanPlay-1.4.0-unsigned.apk
+apksigner sign --v1-signing-enabled true --ks <keystore> --ks-key-alias <alias> --out PanProbe-1.4.0.apk PanProbe-1.4.0-unsigned.apk
 apksigner verify --print-certs PanPlay-1.4.0.apk
 apksigner verify --print-certs PanProbe-1.4.0.apk
 ```

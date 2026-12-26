@@ -2,9 +2,12 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -132,7 +135,9 @@ object GogApi : StoreApi {
             c.instanceFollowRedirects = token == null && !secret
             c.setRequestProperty("User-Agent", "PanPlay")
             if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
-            try { read(c, what, max) } finally { c.disconnect() }
+            // A blocked read does not see a cancel: this closes the connection under it, as in EpicApi.
+            val watch = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { c.disconnect() } }
+            try { read(c, what, max) } catch (e: IOException) { ensureActive(); throw e } finally { watch.cancel() }
         }
 
     /** The code first: getInputStream() throws an exception that has the whole address. */
@@ -201,10 +206,13 @@ object GogApi : StoreApi {
     }
 
     /** The Windows games of one page, and the number of pages. */
+    /** GOG sends "//host/hash" and has many sizes of each image: this one is 639 x 361. */
+    private fun cover(image: String) = if (image.startsWith("//")) "https:${image}_product_card_v2_mobile_slider_639.jpg" else ""
+
     internal fun parseGames(json: String): Pair<List<StoreTitle>, Int> = parse("list of games", json) { j ->
         j.getJSONArray("products").objects()
             .filter { it.optBoolean("isGame") && it.optJSONObject("worksOn")?.optBoolean("Windows") == true }
-            .map { StoreTitle(it.get("id").toString(), it.getString("title")) } to j.optInt("totalPages", 1)
+            .map { StoreTitle(it.get("id").toString(), it.getString("title"), image = cover(it.optString("image"))) } to j.optInt("totalPages", 1)
     }
 
     internal fun pickBuild(json: String): GogBuild? = parse("list of builds", json) { j ->

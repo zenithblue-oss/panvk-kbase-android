@@ -65,10 +65,15 @@ object SessionLogs {
         9 to "SIGKILL", 11 to "SIGSEGV", 13 to "SIGPIPE", 15 to "SIGTERM"
     )[n] ?: "signal $n"
 
+    /** The files in [dir] from before [endMs]. A game that was started since then writes its own ones there. */
+    internal fun filesUntil(dir: File?, endMs: Long): List<File> = dir?.listFiles { f -> f.isFile && f.lastModified() <= endMs }?.toList().orEmpty()
+
+    /** [endMs]: when the session was over. The next game may run already. */
     fun collect(
-        ctx: Context, sc: Shortcut?, exePath: String, startMs: Long, launcherLog: String, ok: Boolean
+        ctx: Context, sc: Shortcut?, exePath: String, startMs: Long, launcherLog: String, ok: Boolean, endMs: Long = System.currentTimeMillis()
     ): File {
         val now = System.currentTimeMillis()
+        val userStopped = ContainerManager.userStopped // the next start resets it
         val label = (sc?.name ?: File(exePath).nameWithoutExtension).replace(Regex("[^A-Za-z0-9._-]+"), "_").take(40)
         val dir = File(root(ctx), SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now)) + "_" + label).apply { mkdirs() }
         val run = ContainerManager.lastRun?.takeIf { it.startMs >= startMs - 1000 }
@@ -94,12 +99,12 @@ object SessionLogs {
 
         // DXVK (d3d8/9/10/11, dxgi) and vkd3d logs: DXVK_LOG_PATH / VKD3D_LOG_FILE dir (moved here), else next to the exe.
         val exeFile = File(exePath)
-        gfxLogDir(ctx).listFiles { f -> f.isFile }?.forEach {
+        filesUntil(gfxLogDir(ctx), endMs).forEach {
             if (it.lastModified() >= startMs - 5000) save("dxvk-${it.name}".replace("dxvk-vkd3d", "vkd3d"), cap(it, it.name))
             it.delete()
         }
-        exeFile.parentFile?.listFiles { f -> f.isFile && f.name.endsWith(".log") && (f.name.contains("_d3d") || f.name.contains("_dxgi")) }
-            ?.filter { it.lastModified() >= startMs - 5000 }?.forEach { save("dxvk-${it.name}", cap(it, it.name)) }
+        filesUntil(exeFile.parentFile, endMs).filter { f -> f.name.endsWith(".log") && (f.name.contains("_d3d") || f.name.contains("_dxgi")) }
+            .filter { it.lastModified() >= startMs - 5000 }.forEach { save("dxvk-${it.name}", cap(it, it.name)) }
 
         // Unity Player.log (AppData/LocalLow/<company>/<product>/Player.log) inside the prefix.
         val users = File(ctx.filesDir, "container/.wine/drive_c/users")
@@ -130,15 +135,17 @@ object SessionLogs {
 
         // Exit reason.
         val exit = run?.exit ?: Int.MIN_VALUE
-        val deviceLost = Regex("(?i)device[_ ]lost").containsMatchIn(wineLog + logcat)
+        val deviceLost = run?.deviceLost == true || lostGpu(wineLog + logcat)
+        val wineCrash = run?.crash(endMs).orEmpty()
         var crash = false
         val checks = if (sc != null && BuiltinTests.isBuiltin(sc)) BuiltinTests.checks(wineLog) else null
         val finished = if (exit == 1 && !deviceLost) BuiltinTests.finished(checks) else null
         val reason = when {
             run == null -> if (ok) "No Wine run recorded" else "Launch failed before Wine started"
-            ContainerManager.userStopped -> "User exit (overlay EXIT or Stop)"
-            exit == 0 -> "Game exited normally (exit 0)"
+            userStopped -> "User exit (overlay EXIT or Stop)"
             finished != null -> finished
+            wineCrash.isNotEmpty() && checks.isNullOrEmpty() -> { crash = true; "Crash: $wineCrash" }
+            exit == 0 -> "Game exited normally (exit 0)"
             exit > 128 -> { crash = true; "Crash: Wine killed by ${sig(exit - 128)} (exit $exit)" }
             exit == Int.MIN_VALUE -> { crash = true; "Run aborted (no exit code)" }
             else -> { crash = true; "Abnormal exit (code $exit)" }
@@ -147,7 +154,7 @@ object SessionLogs {
         save("device.txt", deviceText(ctx, sc, tomb))
         save("config.txt", configText(ctx, sc, exePath, run))
 
-        val dur = ((run?.endMs?.takeIf { it > 0 } ?: now) - (run?.startMs ?: startMs)) / 1000
+        val dur = (endMs - (run?.startMs ?: startMs)) / 1000 // not the end of the started exe: it can be a launcher that ends at once
         val uniq = errors.distinct()
 
         val manifestInfo = try {
@@ -160,10 +167,11 @@ object SessionLogs {
             put("time", now); put("startMs", run?.startMs ?: startMs); put("durationSec", dur)
             put("perfId", PerfRecorder.lastId ?: JSONObject.NULL)
             put("game", sc?.name ?: exeFile.name); put("exe", exePath); put("reason", reason)
+            put("api", ContainerManager.lastUsedApi)
             checks?.let { put("checks", it) }
             put("exit", if (exit == Int.MIN_VALUE) JSONObject.NULL else exit)
-            put("userStopped", ContainerManager.userStopped); put("crash", crash || deviceLost)
-            put("deviceLost", deviceLost); put("tombstone", tomb ?: JSONObject.NULL)
+            put("userStopped", userStopped); put("crash", crash || deviceLost)
+            put("deviceLost", deviceLost); put("wineCrash", wineCrash); put("missingDll", run?.missing().orEmpty()); put("tombstone", tomb ?: JSONObject.NULL)
             put("errorCount", uniq.size); put("errors", JSONArray(uniq.take(60)))
             put("files", JSONArray((dir.listFiles() ?: emptyArray()).map { it.name }.sorted()))
             put("manifestInfo", manifestInfo)
@@ -237,13 +245,15 @@ object SessionLogs {
     } catch (_: Throwable) { null }
 
     private fun prune(ctx: Context) {
-        val zips = zipDir(ctx)
-        list(ctx).drop(KEEP).forEach { d ->
-            d.deleteRecursively()
-            zips.listFiles()?.forEach { f ->
-                if (f.isFile && (f.name == "${d.name}.zip" || f.name.startsWith("${d.name}-"))) {
-                    f.delete()
-                }
+        list(ctx).drop(KEEP).forEach { delete(ctx, it) }
+    }
+
+    /** The session [d], and the ZIP files made of it. */
+    fun delete(ctx: Context, d: File) {
+        d.deleteRecursively()
+        zipDir(ctx).listFiles()?.forEach { f ->
+            if (f.isFile && (f.name == "${d.name}.zip" || f.name.startsWith("${d.name}-"))) {
+                f.delete()
             }
         }
     }

@@ -19,8 +19,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -34,8 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import org.json.JSONObject
 import java.io.File
 
@@ -154,6 +150,18 @@ object MangoHudSettings {
     )
     private val ALL = GROUPS.flatMap { it.second }
 
+    /** What does more than show something: it changes the game, or writes files. */
+    private val ACTS = GROUPS.filter { it.first in setOf("Texture filtering (Vulkan)", "Logging and FCAT") }.flatMap { it.second }.map { it.key } +
+        listOf("fps_limit", "fps_limit_method", "vsync", "vulkan_present_mode")
+
+    /** Off means loaded but hidden, so that the game menu can show it. This costs no FPS (0.3 % measured with 224 FPS on a Mali-G57). */
+    fun atStart(cfg: Cfg) = if (cfg.enabled) cfg else cfg.copy(values = cfg.values - ACTS.toSet() + ("no_display" to "1"))
+
+    /** What draws a line of its own. MangoHud's fps_only makes the box as narrow as the number but still draws all of them into it. */
+    private val LINES = GROUPS.filter { it.first in setOf("FPS", "Frame time graph", "GPU", "CPU", "Memory and I/O", "Info", "Battery, network, media") }
+        .flatMap { it.second }.filter { it.kind == 'b' }.map { it.key } - "fps_color_change" +
+        listOf("full", "preset", "fps_metrics", "graphs", "network", "custom_text_center", "custom_text", "exec")
+
     // Options with no data source inside an Android app (tested on Mali-G615 kbase, Android 14): shown greyed out.
     // The MangoHud build also forces the switches among them off (runtimes/mangohud/android-bionic.patch).
     private const val NO_GPU = "Not available on this device: Android blocks the Mali GPU clock and sensor files for apps"
@@ -209,11 +217,15 @@ object MangoHudSettings {
     /** From the stored texts, null = never saved: the game's own, else the global one, else the default (off). */
     fun effective(global: String?, game: String?): Cfg = parse(game) ?: parse(global) ?: Cfg()
 
-    /** MangoHud.conf text. Switches that are off by default are only written when on (some are not 0/1 parsers). */
+    /**
+     * MangoHud.conf text. Switches that are off by default are only written when on (some are not 0/1 parsers). With "FPS only"
+     * all other lines are off, whatever is stored for them.
+     */
     fun confText(cfg: Cfg): String = buildString {
+        val fpsOnly = cfg.values["fps_only"] == "1"
         append("# Written by PanPlay at launch (MangoHud page). Edits here are overwritten.\n")
         for (o in ALL) {
-            val v = cfg.get(o).replace('\n', ' ').replace('\r', ' ').trim()
+            val v = (if (fpsOnly && o.key in LINES) "" else cfg.get(o)).replace('\n', ' ').replace('\r', ' ').trim()
             val na = o.key in NOT_AVAILABLE
             when {
                 na -> if (o.kind == 'b' && o.def == "1") append(o.key).append("=0\n")
@@ -226,10 +238,33 @@ object MangoHudSettings {
         }
     }
 
-    /** Env for the Wine process; empty when MangoHud is off for this game or the component is missing. */
+    /**
+     * MangoHud of the running session. It watches its config file (inotify) and takes a change over at once, for Vulkan and for
+     * OpenGL, which Zink draws with Vulkan. The game gets no key for it, and what is stored stays.
+     */
+    class Live(private val conf: File, private val cfg: Cfg) {
+        var shown by mutableStateOf(cfg.values["no_display"] != "1"); private set
+        val gpuStats = File(conf.parentFile, GPU_STATS)
+        var fpsOnly by mutableStateOf(false); private set // false: the stored settings
+
+        fun set(shown: Boolean = this.shown, fpsOnly: Boolean = this.fpsOnly) {
+            this.shown = shown; this.fpsOnly = fpsOnly
+            fun s(on: Boolean) = if (on) "1" else "0"
+            val more = if (fpsOnly) mapOf("fps_only" to "1") else emptyMap()
+            // In place: a new file under the old name would end the watch.
+            try { conf.writeText(confText(cfg.copy(values = cfg.values + more + ("no_display" to s(!shown))))) } catch (_: java.io.IOException) {}
+        }
+    }
+
+    /** Here PanVK writes the GPU load, for MangoHud and for the overlay of the app. */
+    private const val GPU_STATS = "gpu_stats"
+
+    /** Null: the session runs without MangoHud. It can only be loaded at the start. */
+    @Volatile var live: Live? = null
+
+    /** Env for the Wine process; empty when the component is missing. DISABLE_MANGOHUD=1 in the variables of a game keeps it out. */
     fun env(c: Context, gameId: String?, containerDir: File): Map<String, String> {
-        val cfg = effective(c, gameId)
-        if (!cfg.enabled) return emptyMap()
+        val cfg = atStart(effective(c, gameId))
         val lib = ContentManager.current(c, TYPE)?.let { File(it.dir, "lib/libMangoHud.so") }?.takeIf { it.isFile } ?: return emptyMap()
         val dir = File(containerDir, "mangohud").apply { mkdirs() }
         val layerDir = File(dir, "layer").apply { mkdirs() }
@@ -243,11 +278,13 @@ object MangoHudSettings {
                 .put("enable_environment", JSONObject().put("MANGOHUD", "1"))
                 .put("disable_environment", JSONObject().put("DISABLE_MANGOHUD", "1"))).toString(2))
             startBatteryMirror(c, File(dir, "power_supply"))
+            File(dir, GPU_STATS).delete() // of the last session: this driver may not write one
+            live = Live(conf, cfg)
             mapOf(
                 "MANGOHUD" to "1",
                 "MANGOHUD_POWER_SUPPLY" to File(dir, "power_supply").absolutePath,
                 // PanVK writes GPU load % (from its GPU timestamps) and VRAM used here; MangoHud reads it.
-                "PANVK_GPU_STATS" to File(dir, "gpu_stats").absolutePath,
+                "PANVK_GPU_STATS" to File(dir, GPU_STATS).absolutePath,
                 "MANGOHUD_CONFIGFILE" to conf.absolutePath,
                 "VK_ADD_IMPLICIT_LAYER_PATH" to layerDir.absolutePath,
                 "VK_LOADER_LAYERS_DISABLE" to STOCK_LAYER
@@ -309,40 +346,39 @@ fun MangoHudPage(gameId: String?, gameName: String?, onDismiss: () -> Unit) {
     val installed = remember { ContentManager.current(ctx, MangoHudSettings.TYPE) != null }
     fun update(n: MangoHudSettings.Cfg) { cfg = n; MangoHudSettings.save(ctx, gameId, n) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Scaffold(topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("MangoHud")
-                            Text(if (perGame) "For ${gameName ?: gameId}" else "Global (games without their own settings)",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    },
-                    navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } }
-                )
-            }) { pad ->
-                PageList(Modifier.padding(pad)) {
-                    item {
-                        MhCard {
-                            if (perGame) MhSwitch("Own settings for this game", "Off uses the global MangoHud settings", own) {
-                                own = it
-                                if (it) update(cfg) else { MangoHudSettings.clear(ctx, gameId!!); cfg = MangoHudSettings.effective(ctx, null) }
-                            }
-                            MhSwitch("MangoHud", "Vulkan overlay: FPS, frame time, CPU, RAM, battery. Shown at top-right by default so it does not cover the DXVK HUD. CPU load is the game's share of all cores.", cfg.enabled, own) {
-                                update(cfg.copy(enabled = it))
-                            }
-                            if (!installed) Text("MangoHud is not installed. Install it in Components.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                            OutlinedButton(onClick = { update(MangoHudSettings.Cfg(cfg.enabled)) }, enabled = own, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset options to defaults") }
-                        }
+    FullScreenDialog(onDismiss) {
+        GlassPage(bar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("MangoHud")
+                        Text(if (perGame) "For ${gameName ?: gameId}" else "Global (games without their own settings)",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    MangoHudSettings.GROUPS.forEach { (title, opts) ->
-                        item(key = title) { SectionTitle(title) }
-                        item(key = "$title-card") {
-                            MhCard {
-                                opts.forEach { o -> MhOption(o, cfg.get(o), own) { v -> update(cfg.copy(values = cfg.values + (o.key to v))) } }
-                            }
+                },
+                navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
+                colors = glassBarColors()
+            )
+        }) {
+            PageList {
+                item {
+                    MhCard {
+                        if (perGame) MhSwitch("Own settings for this game", "Off uses the global MangoHud settings", own) {
+                            own = it
+                            if (it) update(cfg) else { MangoHudSettings.clear(ctx, gameId!!); cfg = MangoHudSettings.effective(ctx, null) }
+                        }
+                        MhSwitch("MangoHud", "Vulkan overlay: FPS, frame time, CPU, RAM, battery. Shown at top-right by default so it does not cover the DXVK HUD. CPU load is the game's share of all cores.", cfg.enabled, own) {
+                            update(cfg.copy(enabled = it))
+                        }
+                        if (!installed) Text("MangoHud is not installed. Install it in Settings, Components.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = { update(MangoHudSettings.Cfg(cfg.enabled)) }, enabled = own, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset options to defaults") }
+                    }
+                }
+                MangoHudSettings.GROUPS.forEach { (title, opts) ->
+                    item(key = title) { SectionTitle(title) }
+                    item(key = "$title-card") {
+                        MhCard {
+                            opts.forEach { o -> MhOption(o, cfg.get(o), own) { v -> update(cfg.copy(values = cfg.values + (o.key to v))) } }
                         }
                     }
                 }

@@ -6,12 +6,15 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
+import com.winlator.renderer.FrameGen
+import com.winlator.xserver.FramePacer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -41,9 +44,19 @@ object ContainerManager {
     private var currentProcess: Process? = null
 
     /** Last real (non-registry) Wine run: log file, env, exit code. Read by [SessionLogs] after the run returns. */
-    class RunInfo(val logFile: File, val startMs: Long, val command: List<String>, val env: Map<String, String>) {
+    class RunInfo(val logFile: File, val startMs: Long, val command: List<String>, val env: Map<String, String>) { // command: as shown, see SecretArgs
         @Volatile var exit: Int = Int.MIN_VALUE
-        @Volatile var endMs: Long = 0
+        @Volatile var deviceLost = false
+        @Volatile private var crashed: Pair<Long, String>? = null
+        private val missing = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+        fun line(s: String) {
+            wineCrash(s)?.let { crashed = System.currentTimeMillis() to it }
+            if (missing.size < 200) missingDll(s)?.let { missing += it }
+        }
+        /** The DLL that the program did not start without, "" when the log names none. */
+        fun missing() = if (exit == NO_DLL) missingRoot(missing) else ""
+        /** The crash that ended the session. Not one long before the end: that was a helper, the game went on. */
+        fun crash(endMs: Long) = crashed?.takeIf { endMs - it.first < 60_000 }?.second.orEmpty()
     }
     @Volatile var lastRun: RunInfo? = null
 
@@ -122,6 +135,13 @@ object ContainerManager {
         val dir = prefixOf(ctx, game).dir
         if (!endLeftovers(ctx) || claim { ProtonPrefix.moveOwnUsers(ctx.filesDir, dir); true } == null) throw UserMessage(BUSY_TEXT)
     }
+
+    /** The Windows files that are there: whose Proton they belong to, and their folder. */
+    fun containers(ctx: Context): List<Pair<String, File>> = if (!isSetup(ctx)) emptyList() else
+        listOf(originalUse(ctx) to original(ctx)) + extraPrefixes(ctx).filter { isSetup(it) }.map { readJson(File(it, "container.json")).optString(USE_PROTON).ifEmpty { it.name } to it }
+
+    /** Whose Windows files a game with these choices uses, see [containers]. */
+    fun containerOf(ctx: Context, game: Map<String, String>): String = prefixOf(ctx, game).use
 
     /** Folder of the prefix for Proton [version], when the original one does not belong to it. */
     fun extraPrefix(ctx: Context, version: String): File =
@@ -540,7 +560,7 @@ object ContainerManager {
     private const val STOPPED = "Stopped. The next start creates the Windows files again."
     const val UPDATE_FAILED = "PanPlay could not update the Windows files last time.\n\n\"Try again\" can take up to 20 minutes.\n\n" +
         "\"Start anyway\" skips the update; games may not work correctly."
-    const val NO_PROTON = "Wine (Proton) is missing or damaged. Install it again in Components; games and saves stay."
+    const val NO_PROTON = "Wine (Proton) is missing or damaged. Install it again in Settings, Components; games and saves stay."
     const val NO_SPACE = "PanPlay has to update Windows files first and needs 300 MB of free storage. Free some space, then start again."
     private const val UPDATE_BYTES = 300L shl 20
     /** container.json: whose Proton the container uses, [ContentManager.PANPLAY] or the exact version of another one. */
@@ -870,7 +890,7 @@ object ContainerManager {
         val fex = ContentManager.current(ctx, "FEXCore", game)
         val hasFex = File(prefixOf(ctx, game).dir, ".wine/drive_c/windows/system32/libwow64fex.dll").isFile ||
             (fex != null && "system32/libwow64fex.dll" in ComponentPrefix.files("FEXCore", fex.dir))
-        if (!hasFex) return "32-bit games need FEXCore with libwow64fex.dll. Install FEXCore in Components."
+        if (!hasFex) return "32-bit games need FEXCore with libwow64fex.dll. Install FEXCore in Settings, Components."
         return null
     }
 
@@ -895,7 +915,7 @@ object ContainerManager {
     }
 
     /**
-     * Redistributable DLLs Wine does not ship (MFC 14 / vcomp: games bundle plugins importing mfc140u.dll,
+     * Redistributable DLLs Wine does not ship (MFC 14: games bundle plugins importing mfc140u.dll,
      * e.g. Unity's Razer Chroma SDK; without it the game dies in Awake). Bundled in assets/deps/{x86,x64}
      * (extracted from Microsoft's vc_redist) and copied into the prefix when missing; bump DEPS_REV to re-copy.
      * deps/x86 also holds Wine 11.19's i386 d3dcompiler_43.dll + wined3d.dll (vkd3d-shader 2.1) with the
@@ -904,7 +924,7 @@ object ContainerManager {
      */
     private const val DEPS_REV = "4"
     /** Internal launch-opts env key: per-game DLL overrides appended to WINEDLLOVERRIDES in env(). */
-    private const val EXTRA_DLL_OVERRIDES = "PANPLAY_EXTRA_DLLOVERRIDES"
+    internal const val EXTRA_DLL_OVERRIDES = "PANPLAY_EXTRA_DLLOVERRIDES"
     /** Internal launch-opts env key: Mesa-Zink lib dir; env() adds it to LD_LIBRARY_PATH and sets the Zink/EGL env (RenderApi). */
     private const val GL_LIB_KEY = "PANPLAY_GL_LIB"
     /** API the last runExe() actually used (RenderApi.used), read by the UI after the run. */
@@ -1018,7 +1038,8 @@ object ContainerManager {
         // nsiproxy.sys=d: on Android the driver's netlink bind is denied (errno 13) and GetAdaptersAddresses /
         // GetBestRoute then block forever. Games probe the network at startup (UPnP, Steam API, Unity), so
         // they sat on a black screen. Without the driver those calls fail fast; services/winebus stay up.
-        val dllOverrides = defaultDllOverrides(ctx)
+        // Not while Wine updates the prefix: that must not depend on what was installed into it.
+        val dllOverrides = defaultDllOverrides(ctx) + if (updating) "" else Requirements.overrides(containerDir)
 
         val envMap = mutableMapOf(
             "WINEPREFIX" to File(containerDir, ".wine").absolutePath,
@@ -1127,10 +1148,10 @@ object ContainerManager {
                 else -> envMap[k] = v
             }
         }
-        // FPS cap. DXVK 3.x dropped the DXVK_FRAME_RATE env (config option instead); vkd3d-proton reads VKD3D_FRAME_RATE.
-        // A user-set DXVK_FRAME_RATE in the shortcut env means they manage it themselves.
-        val fps = launchOpts.get()?.fpsLimit ?: 0
-        if (fps in 1..1000 && launchOpts.get()?.env?.containsKey("DXVK_FRAME_RATE") != true) {
+        // FPS limit on the other display server (Termux:X11). The built-in one paces the game itself, see FramePacer.
+        // DXVK 3.x dropped the DXVK_FRAME_RATE env (config option instead); vkd3d-proton reads VKD3D_FRAME_RATE.
+        val fps = launchOpts.get()?.startLimit ?: 0
+        if (fps > 0 && !BuiltinXServer.isRunning()) {
             envMap["DXVK_FRAME_RATE"] = "$fps"
             envMap["VKD3D_FRAME_RATE"] = "$fps"
             envMap["DXVK_CONFIG"] = (envMap["DXVK_CONFIG"]?.let { "$it; " } ?: "") + "dxvk.maxFrameRate = $fps"
@@ -1151,12 +1172,17 @@ object ContainerManager {
         } catch (_: Exception) {}
     }
 
+    /** Reads what the last game and everything that it started print, until the last of them has ended. */
+    @Volatile private var output: Thread? = null
+
     private fun runInternal(
         ctx: Context,
         args: List<String>,
         workingDirectory: File,
         onLine: (String) -> Unit,
-        extraEnv: Map<String, String>? = null
+        extraEnv: Map<String, String>? = null,
+        secret: SecretArgs = SecretArgs.NONE,
+        game: Boolean = false
     ): Int {
         val config = getContainerConfig(ctx)
         val wineDir = config?.first ?: run {
@@ -1185,29 +1211,25 @@ object ContainerManager {
         val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val logFile = File(logsDir, "run-$timestamp.log")
 
-        val cmdStr = "$ " + command.joinToString(" ")
-        try { logFile.appendText(cmdStr + "\n") } catch (_: Exception) {}
-        onLine(cmdStr)
-
-        val pb = ProcessBuilder(command)
-        pb.directory(workingDirectory)
         val runEnv = env(ctx, extraEnv)
-        pb.environment().putAll(runEnv)
-        if (extraEnv == null || !extraEnv.containsKey("DISPLAY")) {
-            pb.environment().remove("DISPLAY")
-        }
-        pb.redirectErrorStream(true)
-        val info = RunInfo(logFile, System.currentTimeMillis(), command, runEnv)
+        val info = RunInfo(logFile, System.currentTimeMillis(), command + secret.shown, runEnv)
         if (args.firstOrNull() != "reg") lastRun = info
 
-        val process = try {
-            pb.start()
-        } catch (e: Exception) {
-            val errMsg = e.message ?: e.toString()
-            try { logFile.appendText(errMsg + "\n") } catch (_: Exception) {}
-            onLine(errMsg)
-            return -1
+        // Java closes its own pipe when the started exe ends. Many games come from a small starter that ends at once (Epic's
+        // EOSBootstrapper), and the output of the game itself, with its web links, would be lost: so a game gets a pipe of ours.
+        val pipe = if (game) try { android.os.ParcelFileDescriptor.createPipe() } catch (_: IOException) { null } else null
+        val process = secret.start(command, { s ->
+            try { logFile.appendText(s + "\n") } catch (_: Exception) {}
+            onLine(s)
+        }) {
+            pipe?.let { redirectOutput(ProcessBuilder.Redirect.appendTo(File("/proc/self/fd/${it[1].fd}"))) }
+            directory(workingDirectory)
+            environment().putAll(runEnv)
+            if (extraEnv == null || !extraEnv.containsKey("DISPLAY")) environment().remove("DISPLAY")
+            redirectErrorStream(true)
         }
+        pipe?.get(1)?.close() // only Wine writes: the output ends with its last process
+        if (process == null) { pipe?.get(0)?.close(); return -1 }
 
         val aborted = synchronized(lifecycleLock) {
             if (LaunchGate.cancelled(stopRequested, state == State.STOPPING)) {
@@ -1217,9 +1239,11 @@ object ContainerManager {
                 false
             }
         }
+        if (!aborted && args.firstOrNull() !in setOf("reg", "wineboot")) SessionFlow.step(LoadStep.GAME)
         if (aborted) {
             try {
                 process.destroyForcibly()
+                pipe?.get(0)?.close()
             } catch (_: Exception) {}
             val cancelMsg = "Process start aborted: stop requested"
             try { logFile.appendText(cancelMsg + "\n") } catch (_: Exception) {}
@@ -1232,22 +1256,25 @@ object ContainerManager {
         var lastFlush = System.currentTimeMillis()
         fun log(s: String) {
             try {
-                logW?.write(s); logW?.write("\n")
+                logW?.write(s + "\n")
                 val now = System.currentTimeMillis()
                 if (now - lastFlush >= 1000) { logW?.flush(); lastFlush = now }
             } catch (_: Exception) {}
         }
+        fun read(from: InputStream) = from.bufferedReader().forEachLine {
+            val l = secret.clean(EpicPage.take(it))
+            log(l)
+            info.line(l)
+            onLine(l)
+        }
+        if (pipe != null) output = Thread({
+            try { read(android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe[0])) } catch (_: IOException) {}
+            try { logW?.close() } catch (_: Exception) {}
+        }, "wine-output").apply { isDaemon = true; start() }
         return try {
-            process.inputStream.bufferedReader().use { reader ->
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    val l = line!!
-                    log(l)
-                    onLine(l)
-                }
-            }
+            if (pipe == null) read(process.inputStream)
             val exitCode = process.waitFor()
-            info.exit = exitCode; info.endMs = System.currentTimeMillis()
+            info.exit = exitCode
             val exitMsg = "exit=$exitCode"
             log(exitMsg)
             onLine(exitMsg)
@@ -1263,7 +1290,7 @@ object ContainerManager {
             onLine(errMsg)
             -1
         } finally {
-            try { logW?.close() } catch (_: Exception) {}
+            if (pipe == null) try { logW?.close() } catch (_: Exception) {}
             synchronized(lifecycleLock) {
                 if (currentProcess == process) {
                     currentProcess = null
@@ -1281,7 +1308,48 @@ object ContainerManager {
         graphics: Boolean = false
     ): Int = at(launchPrefix.get() ?: prefixOf(ctx, emptyMap())) { runHere(ctx, args, workDir, onLine, graphics) }
 
-    private fun runHere(ctx: Context, args: List<String>, workDir: File?, onLine: (String) -> Unit, graphics: Boolean): Int {
+    /**
+     * Runs [steps] as the only user of the Windows files of Proton [use]. It gets their folder and a function that runs one Windows program
+     * until it and what it started have ended. Returns what [steps] says, or why it could not run or finish. [BUSY]: something else runs.
+     */
+    fun install(ctx: Context, use: String, overrides: String, onLine: (String) -> Unit, steps: (File, (List<String>) -> Int) -> String?): String? {
+        var last = ""
+        var ran = false
+        var why: String? = null
+        at(prefixOf(ctx, mapOf("Proton" to use))) {
+            launchOpts.set(LaunchOptions(env = mapOf(EXTRA_DLL_OVERRIDES to overrides)))
+            try {
+                val code = runHere(ctx, emptyList(), null, { last = it; onLine(it) }, false) { run -> ran = true; why = steps(prefixDir(ctx), run) }
+                if (ran && why != null) why = if (userStopped) "The installation was stopped. Nothing is marked as installed."
+                    else if (code != 0) "The installer took more than 20 minutes and was stopped. Nothing is marked as installed." else why
+            } finally { launchOpts.remove() }
+        }
+        return if (ran) why else if (isRunning()) BUSY else last.ifEmpty { "Wine did not start." }
+    }
+    const val BUSY = "busy"
+
+    private fun runSteps(ctx: Context, dir: File, onLine: (String) -> Unit, steps: ((List<String>) -> Int) -> Unit): Int {
+        wineserver(ctx, "-k", 10) // else it writes system.reg again, over the next change
+        killPrefixProcesses(ctx)
+        selectWow64Emulator(ctx, false) // the last game may have used Box64
+        val inTime = limited(ctx, onLine) {
+            steps { args ->
+                if (stopped()) -1 else runInternal(ctx, args, dir, onLine).also {
+                    // An installer can go on in a second program after the first one has ended.
+                    val watch = watchEnd(ctx)
+                    wineserver(ctx, "-w", 0)
+                    watch.interrupt()
+                }
+            }
+            wineserver(ctx, "-k", 10) // saves the registry
+        }
+        killPrefixProcesses(ctx)
+        return if (inTime) 0 else -1
+    }
+
+    private fun runHere(
+        ctx: Context, args: List<String>, workDir: File?, onLine: (String) -> Unit, graphics: Boolean, steps: (((List<String>) -> Int) -> Unit)? = null
+    ): Int {
         synchronized(lifecycleLock) {
             if (state == State.SETTING_UP || state == State.STOPPING) {
                 val msg = busyText()
@@ -1314,8 +1382,8 @@ object ContainerManager {
                 return -1
             }
             state = State.RUNNING
-            stopRequested = false
-            userStopped = false
+            stopRequested = SessionFlow.stopped // cancelled while the start was still being prepared: stop() had nothing to stop
+            userStopped = stopRequested
             currentProcess = null
             runningPrefix = launchPrefix.get()
         }
@@ -1325,7 +1393,9 @@ object ContainerManager {
         var session: DisplayServer.Session? = null
         try {
             lastPrefix = containerDir
+            if (synchronized(lifecycleLock) { stopRequested }) return -1
             stopOtherPrefixes(ctx)
+            Requirements.cleanUp(containerDir) // of an installation that was killed
             val opts = launchOpts.get() ?: LaunchOptions()
             if (graphics) {
                 val problems = ComponentChoice.problems(ctx, opts)
@@ -1336,8 +1406,13 @@ object ContainerManager {
             if (graphics) {
                 lastComponents = ComponentChoice.used(ctx, opts, GL_LIB_KEY in opts.env) + ("Proton" to (getContainerConfig(ctx)?.first?.name ?: "none"))
                 onLine("Components: " + lastComponents.entries.joinToString { "${it.key} ${it.value}" })
+                GameService.start(ctx, opts)
             }
             if (graphics) {
+                FramePacer.start(opts.startLimit)
+                FrameGen.start(opts.frameGen, opts.frameGenQuality)
+                MangoHudSettings.live = null // env() sets it when this session loads MangoHud
+                SessionFlow.step(LoadStep.WINE)
                 session = DisplayServer.prepare(ctx, onLine, launchOpts.get()?.let { it.env["PANPLAY_PRESENT"] ?: it.present } ?: "")
                 if (session == null || synchronized(lifecycleLock) {
                         LaunchGate.cancelled(stopRequested, state == State.STOPPING)
@@ -1345,6 +1420,7 @@ object ContainerManager {
                 ) {
                     return -1
                 }
+                if (DisplayServer.mode(ctx) != DisplayServer.Mode.BUILTIN) SessionFlow.picture() // that app does not tell
                 if (!x11Marker.isFile) {
                     val regArgs = listOf(
                         "reg", "add", """HKCU\Software\Wine\Drivers""",
@@ -1377,6 +1453,7 @@ object ContainerManager {
                     onLine("Wine Graphics=null failed (exit=$regCode). Console launch continues.")
                 }
             }
+            if (steps != null) return runSteps(ctx, containerDir, onLine, steps)
             if (!graphics) return runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env)
             // A game from an earlier session (crashed launcher, detached child) must not keep its GPU and RAM.
             killPrefixProcesses(ctx)
@@ -1384,17 +1461,28 @@ object ContainerManager {
                 onLine("PanPlay could not switch between FEX and Box64: ${e.message}. The game was not started. Maybe the storage is full.")
                 return -1
             }
-            setX11Driver(ctx, onLine)
+            setUserReg(ctx, onLine)
             audioEnv.set(GameAudio.start(ctx, GameAudio.resolve(ctx, launchOpts.get()?.audio),
                 File(containerDir, ".wine").absolutePath, onLine))
-            val code = runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env)
+            val secret = if (opts.signIn) EpicApi.startArgs(ctx, File(args.first()), onLine) else SecretArgs.NONE
+            val code = runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env, secret, game = true)
             // The started exe can exit while the game it spawned keeps running (Fallout4Launcher, start.exe), and a
             // finished game can leave Wine processes behind that hold its memory into the next launch. Wait until
             // wineserver is gone (EXIT's "wineserver -k" ends this wait), then kill whatever is left.
-            if (!synchronized(lifecycleLock) { stopRequested }) wineserver(ctx, "-w", 0)
+            if (!synchronized(lifecycleLock) { stopRequested }) {
+                val watch = if (SessionFlow.view.value != null) watchEnd(ctx) else null
+                wineserver(ctx, "-w", 0)
+                watch?.interrupt()
+            }
             killPrefixProcesses(ctx)
             return code
         } finally {
+            SessionFlow.closing()
+            if (graphics) GameService.stop(ctx) // before IDLE below, so that it never ends the next session's one
+            // Before the logs are collected. Not without a limit: a process that did not die would hold the pipe.
+            if (graphics) output?.join(3000)
+            EpicApi.forgetStart(ctx)
+            EpicPage.forget()
             if (audioEnv.get() != null) { GameAudio.stop(ctx); audioEnv.remove() }
             if (session != null) DisplayServer.close(session)
             synchronized(lifecycleLock) {
@@ -1463,15 +1551,13 @@ object ContainerManager {
         val unity = exeFile.parentFile?.list()?.any { it.equals("UnityPlayer.dll", true) } == true
         // Fallout 4 gets the same cap (it sizes its texture budget from DXGI too) plus 2 shader compiler threads.
         val fo4 = exeFile.name.lowercase() in FO4_EXES
-        val opts = if ((unity || fo4) && opts?.env?.containsKey("DXVK_CONFIG") != true) (opts ?: LaunchOptions()).let {
-            it.copy(env = it.env + ("DXVK_CONFIG" to "dxvk.trackPipelineLifetime = False; dxgi.maxDeviceMemory = 2048; dxgi.maxSharedMemory = 1024" +
-                (if (fo4) "; dxvk.numCompilerThreads = 2" else "")))
-        } else opts
+        val cap = (unity || fo4) && opts?.env?.containsKey("DXVK_CONFIG") != true
+        val opts = withShownGpu(ctx, opts ?: LaunchOptions(), exeFile, gl && api != RenderApi.WINED3D, if (cap) 2048 else null,
+            if (cap && fo4) listOf("dxvk.numCompilerThreads = 2") else emptyList(), onLine)
         // AoE2 (age2_x2 / empires2): the intro-video startup path ends in "undetectable problem in loading the specified
         // device driver" under Wine; its own "nostartup" switch skips it and the menu + games run.
         val aoe = exeFile.name.lowercase() in setOf("age2_x2.exe", "empires2.exe", "age2_x1.exe")
-        val opts2 = if (aoe && opts?.args?.contains("nostartup") != true) (opts ?: LaunchOptions()).let { it.copy(args = it.args + "nostartup") } else opts
-        val o = opts2 ?: LaunchOptions()
+        val o = if (aoe && "nostartup" !in opts.args) opts.copy(args = opts.args + "nostartup") else opts
         // Burnout Paradise compiles its HLSL at runtime through d3dx9_37 -> d3dcompiler_43. Proton 11.0-2's bundled
         // vkd3d-shader 1.18 emits SM3 bytecode that renders the world black/garbage (same bytecode is wrong on desktop
         // RADV too); Wine 11.19's compiler (bundled in deps/x86) gives correct shaders.
@@ -1489,10 +1575,10 @@ object ContainerManager {
         // Appended in env(), after syncComponents: reading defaultDllOverrides here on a fresh install (dxvk_enabled
         // not yet set) dropped d3d9=n, so wined3d loaded and crashed on first launch (NFS MW, G925/G720).
         val glEnv = if (gl && mesa != null) mapOf(GL_LIB_KEY to File(mesa.dir, "lib").absolutePath) else emptyMap()
-        val args = (opts2?.args ?: emptyList()).let { a ->
+        val args = o.args.let { a ->
             if (a.any { it.startsWith("--rendering-driver") }) a else a + RenderApi.godotArgs(api, det)
         }
-        launchOpts.set(o.copy(env = o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to extraOvr)), args = args))
+        launchOpts.set(o.copy(env = o.env + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
         lastUsedApi = ""
         val t0 = System.currentTimeMillis()
         try {
@@ -1504,14 +1590,30 @@ object ContainerManager {
             val logs = SessionLogs.gfxLogDir(ctx).listFiles { f -> f.isFile && f.lastModified() >= t0 - 5000 }?.toList() ?: emptyList()
             val runLog = try { lastRun?.logFile?.takeIf { it.lastModified() >= t0 - 5000 }?.readText() ?: "" } catch (_: Exception) { "" }
             lastUsedApi = RenderApi.used(logs, runLog, gl, ddraw != null)
+            lastRun?.takeIf { it.startMs >= t0 }?.deviceLost = lostGpu(runLog) || logs.any { f -> runCatching { f.useLines { it.any(::lostGpu) } }.getOrDefault(false) }
         }
+    }
+
+    /** [o] with the variables for "GPU shown to games", see [ShownGpu.env]. [exe]: what starts; for a game that starts through Steam its own program counts. */
+    private fun withShownGpu(ctx: Context, o: LaunchOptions, exe: File?, gl: Boolean, capMb: Int?, more: List<String>, onLine: (String) -> Unit): LaunchOptions {
+        val choice = ShownGpu.choice(ctx, o)
+        val game = if (exe != null && o.gameId.isNotEmpty() && SteamClient.isSteam(exe.path))
+            ShortcutStore.find(ctx, o.gameId)?.let { File(ShortcutStore.resolveExe(ctx, it.exe, it.components)) } ?: exe else exe
+        val conf = ShownGpu.conf(game?.parentFile, o.env["DXVK_CONFIG_FILE"].orEmpty(), File(prefixDir(ctx), ".wine/dosdevices"))
+        val add = ShownGpu.env(choice, o.env, conf, game?.let { ShownGpu.exes(it) } ?: emptyList(), gl, capMb, more)
+        if (choice.card != null || choice.gb != null) onLine("GPU shown to the game: ${choice.text}")
+        val settings = add["DXVK_CONFIG"] ?: return o.copy(env = o.env + add)
+        // A DXVK_CONFIG of the user stays a variable, which wins over the file.
+        // shortcut: a dxvk.conf in another folder than the game's is not read, look for it if a game ships one there.
+        val file = File(prefixDir(ctx), "dxvk.conf").apply { writeText(ShownGpu.file(settings, conf)) }
+        return o.copy(env = o.env + (add - "DXVK_CONFIG") + ("DXVK_CONFIG_FILE" to toWinPath(ctx, file.path)))
     }
 
     private val FO4_EXES = setOf("fallout4.exe", "fallout4launcher.exe")
     private const val FO4_KEY = """HKLM\SOFTWARE\Wow6432Node\Bethesda Softworks\Fallout4"""
 
     /** Android path -> Windows path through the prefix drive links (c: prefix, d: Download, e: shared storage, else z:). */
-    private fun toWinPath(ctx: Context, p: String): String {
+    internal fun toWinPath(ctx: Context, p: String): String {
         val c = File(prefixDir(ctx), ".wine/drive_c").path + "/"
         val (drive, rest) = when {
             p.startsWith(c) -> "C" to p.removePrefix(c)
@@ -1599,7 +1701,13 @@ object ContainerManager {
     }
 
     fun runExplorer(ctx: Context, onLine: (String) -> Unit = {}): Int {
-        return run(ctx, listOf("explorer", "/desktop=shell,1280x720"), onLine = onLine, graphics = true)
+        launchOpts.set(withShownGpu(ctx, LaunchOptions(), null, false, null, emptyList(), onLine))
+        try {
+            // The second explorer is the file window. Wine closes a desktop that no program uses after a second.
+            return run(ctx, listOf("explorer", "/desktop=shell,1280x720", "explorer", """C:\"""), onLine = onLine, graphics = true)
+        } finally {
+            launchOpts.remove()
+        }
     }
 
     /** .reg header check: "Windows Registry Editor Version 5.00" (UTF-16LE or UTF-8, optional BOM) or "REGEDIT4". */
@@ -1647,7 +1755,12 @@ object ContainerManager {
         return n
     }
 
-    fun stop(ctx: Context) = synchronized(lifecycleLock) {
+    fun stop(ctx: Context) {
+        SessionFlow.closing(byUser = true)
+        stopNow(ctx)
+    }
+
+    private fun stopNow(ctx: Context) = synchronized(lifecycleLock) {
         if (creating) { // setupHere() sees it and deletes the half-made prefix; boot() kills again what starts meanwhile
             stopRequested = true
             userStopped = true
@@ -1724,20 +1837,31 @@ object ContainerManager {
     private const val X11_KEY = """[Software\\Wine\\X11 Driver]"""
     private val X11_VALUES = listOf("\"GrabPointer\"=\"N\"", "\"UseEGL\"=\"Y\"")
 
+    // Wine's winebrowser.exe gets every web link that a program opens. It runs the first of "Browsers" that starts, else its own Internet
+    // Explorer: an empty window over the game with only the link, because mshtml is off ([defaultDllOverrides]). This one gives the link
+    // to [EpicPage.take] through the output of Wine; stderr, because Wine closes stdout of some programs. "-" replaces a link that is
+    // too long or has a character that no link has: a space, a line break, a backslash. No comma here: it separates browsers.
+    private const val BROWSER_KEY = """[Software\\Wine\\WineBrowser]"""
+    internal const val BROWSER_VALUE = """"Browsers"="/system/bin/sh -c \"case ${'$'}1 in *[!!-~]*|*\\\\*) set -- -;; esac; [ ${'$'}{#1} -gt ${EpicPage.MAX} ] && set -- -; echo \\\"${EpicPage.MARK}${'$'}1\\\" >&2\" sh""""
+
     /** True if this user.reg text has our winex11 values. The last line of a value counts, as when Wine loads the file. */
-    fun hasX11Values(userReg: String): Boolean {
+    fun hasX11Values(userReg: String) = hasValues(userReg, X11_KEY, X11_VALUES)
+
+    private fun hasValues(userReg: String, key: String, values: List<String>): Boolean {
         var inKey = false
-        val lines = userReg.lines().filter { l -> if (l.startsWith("[")) inKey = l.startsWith(X11_KEY, true); inKey }
-        return X11_VALUES.all { v -> lines.lastOrNull { it.startsWith(v.substringBefore('=') + "=", true) } == v }
+        val lines = userReg.lines().filter { l -> if (l.startsWith("[")) inKey = l.startsWith(key, true); inKey }
+        return values.all { v -> lines.lastOrNull { it.startsWith(v.substringBefore('=') + "=", true) } == v }
     }
 
     /** Appended to user.reg directly, for the same reason as in [selectWow64Emulator]; Wine merges a repeated key. */
-    private fun setX11Driver(ctx: Context, onLine: (String) -> Unit) {
+    private fun setUserReg(ctx: Context, onLine: (String) -> Unit) {
         try {
             val reg = File(prefixDir(ctx), ".wine/user.reg")
-            if (!hasX11Values(reg.readText(Charsets.ISO_8859_1))) reg.appendText("\n$X11_KEY\n" + X11_VALUES.joinToString("\n") + "\n")
+            val text = reg.readText(Charsets.ISO_8859_1)
+            for ((key, values) in listOf(X11_KEY to X11_VALUES, BROWSER_KEY to listOf(BROWSER_VALUE)))
+                if (!hasValues(text, key, values)) reg.appendText("\n$key\n" + values.joinToString("\n") + "\n")
         } catch (e: Exception) {
-            onLine("Wine GrabPointer=N / UseEGL=Y not set (${e.message}); mouse clicks may stall in fullscreen games, OpenGL games will not render.")
+            onLine("Wine GrabPointer=N / UseEGL=Y not set (${e.message}); mouse clicks may stall in fullscreen games, OpenGL games will not render, web links open an empty window.")
         }
     }
 
@@ -1767,6 +1891,35 @@ object ContainerManager {
             }
         } catch (_: Exception) {}
         return pids
+    }
+
+    /**
+     * After the started exe is back: shows the exit page once no game is left, and ends Wine's own programs when they do not end by
+     * themselves. A launcher that has started the game is back early too, so this looks for windows first and then for processes.
+     */
+    private fun watchEnd(ctx: Context) = Thread({
+        var quiet = 0
+        try {
+            while (true) {
+                Thread.sleep(500)
+                quiet = if (!BuiltinXServer.hasWindow() && prefixPids(ctx.filesDir).keys.none { isGame(commandLine(it)) }) quiet + 1 else 0
+                if (quiet == 2) SessionFlow.closing()
+                if (quiet == 30) wineserver(ctx, "-k", 10)
+            }
+        } catch (_: InterruptedException) {}
+    }, "session-end").apply { isDaemon = true; start() }
+
+    private fun commandLine(pid: Int) = try { File("/proc/$pid/cmdline").readText() } catch (_: IOException) { "" }
+
+    private val EXE = Regex("""[^\\/\u0000]+\.exe""", RegexOption.IGNORE_CASE)
+    private val WINE_OWN = setOf(
+        "services.exe", "explorer.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "conhost.exe", "tabtip.exe", "wineboot.exe"
+    )
+
+    /** Whether the process with this /proc command line can be a game. An unknown one can; one without a line has ended. */
+    internal fun isGame(cmdline: String): Boolean {
+        val exe = EXE.find(cmdline)?.value?.lowercase() ?: return cmdline.isNotEmpty() && "wineserver" !in cmdline
+        return exe !in WINE_OWN
     }
 
     private fun killPrefixProcesses(ctx: Context) {

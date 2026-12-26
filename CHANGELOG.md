@@ -4,37 +4,89 @@
 
 ### PanPlay 1.4.0 (versionCode 46)
 
+- **Stores:** GOG, Steam and Epic each have a page of their own, behind the card "Stores" on the Games page. After the sign-in, the page lists
+  the Windows games of your account, with a search and a filter. You can install a game there, check its files and uninstall it.
+  An installed game is also on the Games page and starts from there, or from the page of its store.
+- **Sign-in to a store:** for GOG and Epic on the store's own page in the app. For Steam with a QR code in the Steam app, or with name and
+  password, which goes only to Steam. PanPlay does not keep a password. It keeps a sign-in key, encrypted, on the device.
+- **Store downloads:** the games load one after another in a queue, on a page and with a notification of their own. You can pause and continue
+  each download, and one that was interrupted goes on where it stopped. PanPlay loads games only over Wi-Fi, unless you change that.
+- **Valve's own Steam program:** it can be installed from the Steam page. Steam games that need Steam's functions or its protection start
+  through it, after you have signed in there too.
 - **Component versions:** DXVK, vkd3d-proton, FEX, Box64 and Proton can be chosen for all games and per game. A page in Components
   downloads other versions from their GitHub releases. PanPlay's own builds stay the default. Each chosen Proton version has its
   own Windows files and shares the saves in the user folders.
 - **Damaged Windows files:** PanPlay offers to repair the Wine container in place, or to make new Windows files. Saves and settings
   in Documents and AppData come along; the rest stays in a folder `old-N` of the container. PanPlay no longer deletes a used container.
+- **Game requirements:** a page in Settings > Wine, also on the page of a game under Compatibility. It loads .NET (Wine Mono), OpenAL, PhysX,
+  Visual C++ 2005 to 2022 and the DirectX files of June 2010 from the makers' own servers, checks them, and installs them into the Windows files
+  that you choose. You see the maker's license first. Nothing changes for containers without them, and each one that replaces a file of Proton
+  has a switch to turn it off again. They have not been tested with many games yet.
+- **Missing Windows files:** when a game ends with exit code 53 and the log names a missing DLL, PanPlay says which one, with a button to that page.
 - **Bundled components:** FEX 2611.1 (was 2609.1), Box64 0.4.5-2 (was 0.4.5). DXVK stays at 3.1.1-5.
 - **Touch controls:** layouts can be edited, imported and exported, for all games and per game. Keyboard and mouse is the default.
-  The in-game menu is a panel beside the game, and game rumble can vibrate the phone.
+  Game rumble can vibrate the phone.
+- **In-game menu:** a new panel beside the game with the pages Quick, Display, Controls, Performance and Session. It shows the live FPS,
+  can show and hide MangoHud, and can fill the screen. Each setting is one short row with a switch, a choice or a button. It is frosted glass over the game.
+  Its switch "Performance overlay" shows one low row, at the bottom center or at five other places, for every game and graphics API: the FPS, the CPU and RAM that the game and
+  Wine use, the GPU load, the battery temperature, and a graph of the FPS of the last minute. Without a GPU load from the driver, that value
+  is left out. At the top of the menu is the cover of a store game.
+- **Frame generation (experimental):** the in-game menu can show 2x, 3x or 4x as many pictures with ZeroFG, in the quality Fast, Balanced or High.
+  It is off by default and saved for each game. It needs a phone with Vulkan 1.3 and adds some delay to the controls; when it is too slow for the game, PanPlay lowers the quality, then turns it off.
+- **Up to four players:** each controller is an Xbox controller of its own in the game, with its own vibration. Settings > Controller shows
+  the four players, and there you can assign, swap and remove controllers and the touch controls. The in-game menu shows the players too.
+  Before, all controllers were player 1.
+- **Games page:** a search field, and a switch between grid and list. The app remembers the choice.
+- **Game page:** a tap on a game opens a page with Play and its statistics, such as the play time (counted from this version on). The
+  settings of the game are on pages of their own and are saved at once.
+- **Settings:** the bar at the bottom is gone. The app opens with the games, and its top bar has buttons for downloads and settings.
+  The top bar is frosted glass: the page scrolls below it.
+  The settings have tabs for drivers, components, controller, graphics, Wine, logs and general, a search over all of them, and new tabs
+  About and License.
+- **FPS limit:** it can be changed while the game runs, and it also works for OpenGL games. It is one slider up to 120 FPS,
+  with marks at 30 and 60, in the menu and on the page of the game.
 - **Overlays:** the DXVK HUD and MangoHud are off by default, for games and built-in tests. If you changed one of their settings before,
-  your setting stays. Switch them on in Settings > Graphics, or for one game in its menu under Edit. Performance reports work without them.
-- **Bundled driver:** Mesa PanVK 27.0.0-devel (was 26.3.0-devel). It offers `VK_KHR_maintenance10` only on Mali v10 and later: with it,
-  DXVK 3.2.1, which can be downloaded in Components, drew small black blocks in a D3D9 game on a Mali-G57 (v9).
-- **Mali v7:** Direct3D 12 feature level 12_1 now draws correctly on Mali v7 (tested on a G52): programs that use rasterizer ordered
-  views gave wrong pictures with the earlier 27.0.0 test driver.
-- **Mali-G715:** games should now start on Pixel phones with this GPU and kernel interface (kbase uAPI) 1.38, where driver 26.3.1
-  could not create a Vulkan device. Tested on one Pixel 9 with Android 16, in PanProbe only: 27.0.0 passes all 49 tests there, and
-  26.3.1 cannot create the device. PanPlay and games have not run on a Pixel with this driver. Heavy scenes can be much slower there,
-  or fail when the GPU runs out of tiler memory. A better repair is planned for a later driver.
+  your setting stays. Switch them on in Settings > Graphics, or for one game on its page under Graphics. Performance reports work without them.
+- **GPU shown to games:** Direct3D and OpenGL games are now told that the graphics card is an NVIDIA GeForce GT 1030 with 2 GB, so that they
+  do not choose settings that are too high. Settings > Graphics and the page of a game offer other cards, the memory, and the device's own GPU.
+  It does not change the speed, and a game that has already saved its settings keeps them. Vulkan games still see the device's own GPU.
+- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-521d5e60aa), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - **Tests:** a 3D scene each for Direct3D 8, 9, 10 and 11 that checks 36 to 50 features (ARM64EC only), more D3D12 tests for 12_0, 12_1 and 12_2, and the Bindless Sponza test as a download.
 - **Test folders:** the built-in tests are grouped by DirectX version, with one folder per test. A folder shows all variants of the test
   (x86, x64, ARM64EC) and the last result of each.
 - **vkd3d-proton 3.0.1-452-2:** the same commit as before (22307558). The ARM64EC build uses coherent memory for readback heaps, so
   that a program does not read old data from the CPU cache.
+- **Running game:** a notification shows the game, its running time, the container, the graphics driver and the DirectX or OpenGL versions, with
+  "Return to game" and "Stop game". It also keeps the game alive in the background. Swiping PanPlay away stops the game.
+- **Start and end of a game:** a page shows what the start is doing until the game has its first picture, and one shows how it ends. The session
+  logs follow without the Games page in between. For store games the art of the game fills the background of both pages. With Gaming mode
+  on, a crash is explained there, with a button for the logs.
+- **Session logs:** a list of the runs per game. Each run has a summary in plain words, its errors and warnings (repeated ones once), its files
+  and its settings. The log viewer has a search, filters and line numbers, and reads large files in parts. A run can be deleted.
+- **Backup:** logs and session reports are no longer part of Android's backup.
+- Fixed: with Render API "Auto", Ren'Py games and games that use OpenGL through their own DLLs did not start. They now get OpenGL.
 - Fixed: games with the Xbox pad layout sometimes hung at the start and never appeared.
 - Fixed: clicks and keys that did not reach games with raw input or a clipped cursor.
+- Fixed: a game that opens a web page at its start got an empty browser window over it. Web pages that games open are now only noted in the
+  log, apart from the approval page of a store (see the known issues).
+- Fixed: the session log of a game with a small starter, as many Epic games have, ended with the starter. It now goes on until the game ends.
+- Fixed: the CPU and RAM in performance reports left out a game that was started by another program.
 - Fixed: a black picture after Android recreated the game screen.
+- Fixed: PanPlay crashed when a game was started within about a second after "Stop game".
 - Fixed: deleting in Android's Files app followed links into Download and the shared storage.
+- Fixed: PanPlay's log recorded the keys pressed in games, and session reports included it. Keys are no longer recorded, and the old logs are deleted at the first start.
+- Fixed: a game that crashed or lost the GPU was shown as ended normally when a launcher had started it. The page now says that it ended unexpectedly.
+- Fixed: the session logs page could cover the next game, cut its buttons on narrow screens, and counted only the launcher of some games as the duration.
+- Fixed: PanPlay crashed when the options of Fallout 4's launcher were opened. A faulty request of a Windows program no longer ends the app.
+- Fixed: "Keyboard" (Show keyboard) in the in-game menu opened the keyboard, but it closed again at once.
+- Fixed: "Explorer" in the Wine tools closed by itself after a few seconds. It now opens a window with the files of drive C and stays open.
+- Fixed: the Direct3D 11 test scene showed `BC6H_AND_BC7` as failed on Mali GPUs, where the driver stores these textures smaller on purpose. It now judges them by limits.
+- Fixed: a large download on weak Wi-Fi gave up after five interruptions, although it moved on between them.
 - **Picture:** the EGL present path uses three buffers per window and a GPU fence, to prevent shifted lines on some phones.
 
 ### PanProbe 1.4.0 (versionCode 22)
 
+- **Bundled driver:** Mesa PanVK 27.0.0-devel (git-521d5e60aa), was 26.3.0-devel. Its changes are in the part "Driver" below.
 - 49 tests (1.3.2 had 41): new are `upstream_port`, `dx12_fl12_phase0`, `s0_gpu_sparse_gate`, `dx12_fl12_sparse_shadow`,
   `fl12_0_exec`, `fl12_1_exec`, `sparse_alias` and `wait_latency`. A full game loop leaves out `wait_latency`.
 - **Quick run:** all tests with short budgets. The results are marked as quick.
@@ -46,15 +98,153 @@
 - `tests/panprobe/verify_zip.py` checks a result zip against the app's own test list and the SHA-256 values in its manifest, and
   can check for one driver (`--driver`).
 
-### Known issues (1.4.0, both apps)
+### Known issues of PanPlay 1.4.0
 
+- **Stores, your account:** PanPlay is not made or approved by GOG, Valve or Epic. Their terms do not allow every program to do this, and
+  they could block the sign-in or limit your account. You use the stores at your own risk, and PanPlay cannot help you with that.
+- **GOG:** games in an older GOG format cannot be installed yet. You can download the offline installer from gog.com and start it with "Add game".
+- **Epic:** some games need your approval on a page of Epic. PanPlay asks before it opens that page in your browser.
+- **Anti-cheat:** games with an anti-cheat program may not start, and online play could get you banned.
+- **Frame generation:** moving objects can show ghosting and blurred edges. A better quality lowers this, but does not remove it.
+- **DLC:** PanPlay downloads only the game itself, without its DLC.
+- **Second stream output stream:** the check `SECOND_SO_STREAM` of the Direct3D 11 test scene fails. The cause is not proven.
+- **Feature level 12_2:** Mali GPUs do not support it, so its test ends as failed.
+
+### Driver: Mesa PanVK 27.0.0-devel (git-521d5e60aa)
+
+The [complete changelog of the driver](https://github.com/zenithblue-oss/panvk-kbase-android/blob/main/docs/releases/v27.0.0-driver-changelog.md) lists every patch.
+
+Changed since git-c2bb995fb9:
+
+- **Less memory for Direct3D 12 textures:** on Mali v7, v9 and v11 to v14, compressed (BC) textures that a game places in memory itself
+  now take a smaller, slightly lossy form too. On a Mali-G615, a BC1 texture of 2048x2048 with mips takes 5.3 instead of 10.7 MB, and BC5
+  10.7 instead of 16.6 MB. Mali v6 and v10 keep the larger, more exact form, because the smaller one has not run there.
+- **Less memory for BC6H (HDR) textures** without a sign: a quarter on Mali v11 to v14, for textures from 64 KiB on, and less than half on v7
+  and v9. Both forms are slightly lossy.
+- **Mali v7 and v9:** a draw that reads what the draw before has written now waits for it. Without this, 24 of 33 test cases gave wrong
+  pictures. v6 has the change too, but it has not run there.
+- **Compute on Mali v6, v7 and v9:** indirect dispatches with shared memory run as many groups at once as direct ones. On a Mali-G57 our
+  test is 4.6 times as fast. Not run on v6, and not compared on v7.
+- **Compute on Mali v10 and later:** the shared memory of finished dispatches is used again. The saving is not measured.
+
+Fixed since git-0fd4d9ddda:
+
+- **Mali v6 (Mali-G71 and Mali-G72):** a draw that writes no color but writes memory with early depth tests no longer loses these writes.
+  Seen in a Direct3D 11 test on a Mali-G72. Games that use this for hair, transparency or lighting could miss these effects.
+
+Changed in git-0fd4d9ddda, since git-fd636af89c:
+
+- **Mali v11, v12 and v13 with a kernel interface (kbase uAPI) below 1.34:** the driver renews its tiler heap every 2048 render passes.
+  This makes a GPU hang in games with nearly full memory much less likely. The hang was seen in Fallout 4 on a Mali-G615. Its cause is
+  not known. `PANVK_KBASE_HEAP_RENEW_PASSES=0` turns the renewal off.
+- The driver's log shows the renewals, and the state of the tiler heap when the GPU hangs.
+
+Fixed in git-fd636af89c, since git-7ed9327b9b:
+
+- **Old memory interface of the kernel (ION):** 32-bit Direct3D 8 and 9 programs no longer crash at the start on phones where the
+  kernel lists this interface but gives no memory through it. Seen on the Galaxy A05 (Mali-G52). Older drivers had this fault too; for
+  Direct3D 9 it is confirmed with 26.3.1.
+- **Mali v6 and v7:** draws whose size only the GPU knows are much cheaper with a geometry shader. The Direct3D 10 test scene runs at
+  about 6 instead of 2.7 fps on the Galaxy A05. Not run on v6.
+- **Mali v6 and v7:** a query for the texture detail level respects the levels of the view. Not run on v6.
+
+Fixed in git-7ed9327b9b, since git-b3879d113f:
+
+- **Mali v9:** a Direct3D 10 test scene with layered geometry shaders runs at about twice the speed (27.8 instead of 14.1 fps on a
+  Mali-G57).
+- **Mali v9:** point sprites have the right size.
+- **Mali v9:** a multisampled image that is resolved in a pass without a draw is no longer empty.
+- **Mali v9 and later:** a sampler's lowest and highest mip level count with explicit gradients (Direct3D 9: `MAXMIPLEVEL`).
+- **Mali v12 and later:** the LOD bias of a sampler counts with explicit gradients. Seen on v13.
+- **Mali v6, v7 and v9:** the first compute job of a queue waits for earlier drawing. Not run on v6.
+
+Fixed in git-b3879d113f:
+
+- **Mali v9:** the same Direct3D 10 test scene lost the device with the driver before.
+- **Mali v7:** Direct3D 12 feature level 12_1 now draws correctly on Mali v7 (tested on a G52): programs that use rasterizer ordered
+  views gave wrong pictures with the earlier 27.0.0 test driver.
+
+Tests of git-521d5e60aa: it has the same code as git-34a57998b5, apart from the default settings for each GPU generation and the version. The
+wide tests ran with git-34a57998b5, and the new defaults were tested there through their variables, on Mali v7, v9 and v11 to v14.
+
+- **Mali v7 (Mali-G52), v12 (Mali-G720), v13 (Mali-G925) and v14 (Mali-G1-Ultra):** with git-34a57998b5, PanProbe passes 49 of 49, the direct
+  12_0 tests 50 of 50 and the direct 12_1 tests 46 of 46. PanPlay's tests show only known failures; on v7 a few of them did not run.
+- **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** a short check with git-521d5e60aa itself. The draw order tests pass 33 of 33, the direct 12_0
+  tests 50 of 50 and the direct 12_1 tests 46 of 46. The tests of placed BC textures, the 12_0 and 12_1 scenes and SquidRoom pass. The
+  Direct3D 11 scene fails only `SECOND_SO_STREAM`, as before. PanProbe has not run with this build.
+- **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** only the BC texture tests ran with git-34a57998b5. PanProbe and PanPlay's tests ran with
+  earlier builds.
+- **Mali v6 and v10:** neither of the two builds has run there.
+
+Tests of git-c2bb995fb9:
+
+- **Mali v6 (Mali-G72, Galaxy S9):** a test driver with the same repair passed the Direct3D 11 check for these writes in 2 of 2 rounds. It
+  was not tested with a depth buffer. git-c2bb995fb9 itself has not run on v6 yet.
+- For all other Mali GPUs the code is the same as in git-0fd4d9ddda, apart from the name of the driver and line numbers for the log.
+
+Tests of git-0fd4d9ddda:
+
+- **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** PanProbe passes 49 of 49, and the 12_0 and 12_1 test scenes pass. The uncapped Direct3D 8 cube
+  passes in 12 of 12 runs. The Direct3D 9 and 11 test scenes fail only in checks that failed before as well.
+- **Mali v10 (Pixel 7):** PanProbe passes 49 of 49. Of the direct 12_1 tests, 87 pass and none fails.
+- **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** a test build of the same code ran Fallout 4 for 30 minutes without a hang, with nearly full
+  memory. Before, the game hung in 2 of 2 runs. git-0fd4d9ddda itself had only short runs there: Control reached its title
+  screen, the launcher options of Fallout 4 opened five times without a crash, and Ghostwire: Tokyo reached its Direct3D 11 menu (about
+  3 fps, as with 26.3.1). There was no long play session.
+- **Mali v12 and v13:** the renewal has not run there yet.
+
+Tests of git-fd636af89c:
+
+- **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** git-fd636af89c itself ran 12 tests of Direct3D 8 to 12, 32-bit and 64-bit, with the same
+  results as git-7ed9327b9b.
+- **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** git-fd636af89c itself ran 4 tests of Direct3D 9, 11 and 12, three 64-bit and one 32-bit,
+  without a crash or a new failure. The three 64-bit tests gave the same pass and fail results as git-7ed9327b9b.
+- **Mali v7 (Mali-G52, Galaxy A05):** it ran the direct tests: 82 passed, 5 were skipped and none failed. The two `vkd3d_pass` cases pass
+  too. PanProbe (49 of 49) and PanPlay's tests ran there with a test build that has the same code: the 32-bit Direct3D 9 and 8 cubes
+  pass (54.4 and 51.3 fps), and the Direct3D 8 to 11 scenes, 12_0, 12_1 and the vkd3d tests show only known failures.
+
+In git-fd636af89c, the code for Mali v9 to v14 is the same as in git-7ed9327b9b, apart from the check of the old memory interface.
+Tests of git-7ed9327b9b:
+
+- **Mali v9 (Mali-G57):** it ran PanPlay's tests and all 49 PanProbe tests; only known failures.
+- **Mali v11 (Mali-G615, Poco X6 Pro):** it ran PanPlay's tests and all 49 PanProbe tests; only known failures.
+- **Mali v12 (Mali-G720, Galaxy Tab S10 Ultra):** it ran all direct tests, all PanPlay tests and all 49 PanProbe tests; only known
+  failures.
+- **Mali v13:** all direct tests and all PanPlay tests are clean with a test build that has the same code for v13. PanProbe ran there
+  with git-b3879d113f.
+- **Mali v14 (Mali-G1-Ultra, Galaxy Tab SM-X946B):** it ran all direct tests, all PanPlay tests and all 49 PanProbe tests; only known
+  failures.
+
+Other changes since driver 26.3.1:
+
+- **Mali-G715:** games should now start on Pixel phones with this GPU and kernel interface (kbase uAPI) 1.38, where driver 26.3.1
+  could not create a Vulkan device. Tested on one Pixel 9 with Android 16, in PanProbe only: 27.0.0 passes all 49 tests there, and
+  26.3.1 cannot create the device. PanPlay and games have not run on a Pixel with this driver. Heavy scenes can be much slower there,
+  or fail when the GPU runs out of tiler memory. A better repair is planned for a later driver.
+- `VK_KHR_maintenance10` is offered only on Mali v10 and later: with it, DXVK 3.2.1 drew small black blocks in a D3D9 game on a
+  Mali-G57 (v9).
+
+### Known issues of driver git-521d5e60aa
+
+- **GPU hang without free memory:** on Mali v11 to v13 with a kbase uAPI below 1.34, a game can still hang the GPU when the phone has no
+  memory left at all. `PANVK_KBASE_TILER_IR=0` in the environment of the game avoids it, but heavy geometry gets slower.
 - **BC7 textures load slower:** on Mali v6, v7 and v9 GPUs, and on newer ones without AFRC, driver 27.0.0 stores them in a smaller
   format (ASTC 4x4). They need only about a quarter of the memory (calculated), but the upload takes longer: on a Mali-G57 about 134 ms
   of GPU time for a 2048x2048 texture with mips, instead of 13 ms with 26.3.1. D3D11 and D3D12 games may therefore load longer or stutter
   when new textures appear; we have not measured this in a game. A faster encoder is planned for a later driver.
+  BC6H textures load slower too on v11 to v14.
+- **Compressed textures are not as exact as on a PC:** BC6H without a sign is up to 1.57 % off, except on v6, and more in single small blocks on
+  v11 to v14. Direct3D 12 textures that a game places in memory itself are slightly lossy on v7, v9 and v11 to v14. If textures look wrong,
+  try `PANVK_BC_ALIAS=exact`, and on v11 to v14 also `PANVK_BC_BC6H=exact`, in the environment of the game. Both need more memory.
+- **Mali v7 and v9:** a program that submits one compute command buffer twice at the same time loses the device. DXVK and vkd3d-proton
+  never do that.
 - **Feature level 12_1 on Mali v6 (G71, G72):** The same repair is in the driver, but it is not yet tested on a v6 device.
-- **Mali v9 (for example G57):** Resolving a multisampled image in a pass without any draw leaves the result empty.
 - **Mali v6 and v7:** Programs that use rasterizer ordered views run somewhat slower with the repair.
+- **Stutter on Mali v12 and v13:** the 12_0 test scene stutters: the slowest frames fall to about 25 fps at an average of 185 to 191. This is
+  not new in this driver.
+- **Mali v7 (Mali-G52):** heavy tests are still slow: SquidRoom (Direct3D 12) runs at 3.3 fps, the 12_0 scene at 1.9, the 12_1 scene at 7.3 and
+  the Direct3D 10 scene at 8.5 fps.
+- **Mali v6 and v10:** this driver has not run on a device yet.
 
 ## Unreleased (115)
 

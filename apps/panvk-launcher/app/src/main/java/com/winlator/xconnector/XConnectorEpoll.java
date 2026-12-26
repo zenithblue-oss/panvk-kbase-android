@@ -14,6 +14,7 @@ public class XConnectorEpoll implements Runnable {
     private final int epollFd;
     private final int serverFd;
     private final int shutdownFd;
+    private final int timerFd; // panvk-launcher: the next held client may go on
     private Thread epollThread;
     private boolean running = false;
     private boolean multithreadedClients = false;
@@ -53,6 +54,15 @@ public class XConnectorEpoll implements Runnable {
             closeFd(shutdownFd);
             closeFd(epollFd);
             throw new RuntimeException("Failed to add shutdown fd to epoll.");
+        }
+
+        timerFd = createTimerFd();
+        if (!addFdToEpoll(epollFd, timerFd)) {
+            closeFd(serverFd);
+            closeFd(shutdownFd);
+            closeFd(timerFd);
+            closeFd(epollFd);
+            throw new RuntimeException("Failed to add timer fd to epoll.");
         }
 
         epollThread = new Thread(this);
@@ -102,24 +112,63 @@ public class XConnectorEpoll implements Runnable {
 
     @Keep
     private void handleExistingConnection(int fd) {
+        if (fd == timerFd) {
+            resumeHeld();
+            return;
+        }
         Client client = connectedClients.get(fd);
         if (client == null) return;
 
         XInputStream inputStream = client.getInputStream();
         try {
             if (inputStream != null) {
-                if (inputStream.readMoreData(canReceiveAncillaryMessages) > 0) {
-                    int activePosition = 0;
-                    while (running && requestHandler.handleRequest(client)) activePosition = inputStream.getActivePosition();
-                    inputStream.setActivePosition(activePosition);
-                }
+                if (inputStream.readMoreData(canReceiveAncillaryMessages) > 0) handleRequests(client);
                 else killConnection(client);
             }
             else requestHandler.handleRequest(client);
         }
-        catch (IOException e) {
-            killConnection(client);
+        catch (IOException | RuntimeException e) {
+            drop(client, e);
         }
+    }
+
+    /** panvk-launcher: only this program loses its connection. Uncaught here, the exception would end the app. */
+    private void drop(Client client, Exception e) {
+        if (e instanceof RuntimeException) com.winlator.core.XLog.log("connection dropped", e);
+        killConnection(client);
+    }
+
+    private void handleRequests(Client client) throws IOException {
+        XInputStream inputStream = client.getInputStream();
+        client.heldUntil = 0;
+        int activePosition = inputStream.getActivePosition();
+        while (running && requestHandler.handleRequest(client)) activePosition = inputStream.getActivePosition();
+        inputStream.setActivePosition(activePosition);
+        if (client.heldUntil != 0) setTimer();
+    }
+
+    /** panvk-launcher: the held clients whose time has come. The others were served meanwhile, nothing sleeps. */
+    private void resumeHeld() {
+        for (int i = connectedClients.size()-1; i >= 0; i--) {
+            Client client = connectedClients.valueAt(i);
+            if (client.heldUntil == 0 || client.heldUntil - System.nanoTime() > 0) continue;
+            try {
+                handleRequests(client);
+            }
+            catch (IOException | RuntimeException e) {
+                drop(client, e);
+            }
+        }
+        setTimer();
+    }
+
+    private void setTimer() {
+        long next = 0;
+        for (int i = 0; i < connectedClients.size(); i++) {
+            long until = connectedClients.valueAt(i).heldUntil;
+            if (until != 0 && (next == 0 || until - next < 0)) next = until;
+        }
+        setTimer(timerFd, next);
     }
 
     public Client getClient(int fd) {
@@ -159,6 +208,7 @@ public class XConnectorEpoll implements Runnable {
         removeFdFromEpoll(epollFd, shutdownFd);
         closeFd(serverFd);
         closeFd(shutdownFd);
+        closeFd(timerFd);
         closeFd(epollFd);
     }
 
@@ -208,6 +258,10 @@ public class XConnectorEpoll implements Runnable {
     private native int createEpollFd();
 
     private native int createEventFd();
+
+    private native int createTimerFd();
+
+    private native void setTimer(int fd, long ns);
 
     private native boolean doEpollIndefinitely(int epollFd, int serverFd, boolean addClientToEpoll);
 

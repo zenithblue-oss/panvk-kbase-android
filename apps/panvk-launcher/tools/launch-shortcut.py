@@ -132,7 +132,7 @@ def pull_logs(sc, out):
 def main():
     global SERIAL
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('-s', '--serial', default=os.environ.get('ADB_SERIAL', '192.168.1.34:40501'))
+    p.add_argument('-s', '--serial', default=os.environ.get('ADB_SERIAL'), required='ADB_SERIAL' not in os.environ)
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument('--list', action='store_true')
     g.add_argument('--add', metavar='EXE')

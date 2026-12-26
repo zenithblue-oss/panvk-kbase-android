@@ -96,6 +96,7 @@ object DisplayServer {
             ctx.startActivity(
                 Intent(ctx, XServerActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .addFlags(if (SessionFlow.waits) Intent.FLAG_ACTIVITY_NO_ANIMATION else 0) // the same page is on both screens
             )
             null
         } catch (t: Throwable) {
@@ -122,8 +123,16 @@ object DisplayServer {
     fun prepare(ctx: Context, onLine: (String) -> Unit, present: String = ""): Session? {
         if (mode(ctx) == Mode.BUILTIN) {
             val session = BuiltinXServer.start(ctx, effectiveResolution(ctx), useShm(ctx), eglPresent(ctx, present), onLine) ?: return null
-            val err = openBuiltin(ctx)
-            if (err != null) onLine(err) else onLine("Display activity opened (surface and input).")
+            val err = openBuiltin(ctx) ?: if (BuiltinXServer.awaitScreen(30)) null
+                else "The game screen failed to open within 30 s. Keep PanPlay in front while a game starts."
+            if (err != null) {
+                val msg = "$err The game was not started."
+                onLine(msg)
+                ctx.mainExecutor.execute { android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() }
+                BuiltinXServer.stop()
+                return null
+            }
+            onLine("Display activity opened (surface and input).")
             return session
         }
         if (!isInstalled(ctx)) {

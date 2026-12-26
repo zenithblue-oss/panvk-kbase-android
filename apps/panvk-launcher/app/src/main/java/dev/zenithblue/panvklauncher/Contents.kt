@@ -717,7 +717,7 @@ object ContentManager {
 
             // Without a readable profile.json it is what a cut-off deletion left. It is not listed, so the user cannot remove it.
             if (dest.exists() && (list(context).any { it.dir == dest } || !delete(context, InstalledContent(type, versionName, "", dest)))) {
-                throw IllegalStateException("$type $versionName is already installed. Remove it in Components first")
+                throw IllegalStateException("$type $versionName is already installed. Remove it in Settings, Components first")
             }
 
             dest.parentFile?.mkdirs()

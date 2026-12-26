@@ -89,6 +89,7 @@ public class Texture {
     /** panvk-launcher EGL present path: one texture with an EGLImage per AHardwareBuffer of the drawable; eglFailed falls back to uploads. */
     private int[] ahbTextures;
     private long[] eglImages;
+    private int ahbSet; // of the drawable, see Drawable.replaceAhbs()
     private boolean eglFailed = false;
 
     private boolean createAhbTextures(Drawable drawable) {
@@ -111,8 +112,32 @@ public class Texture {
         }
         ahbTextures = textures;
         eglImages = images;
+        ahbSet = drawable.getAhbSet();
         textureId = textures[drawable.getShownAhb()];
         return ok;
+    }
+
+    /** Frame generation: samples buffer [i] of the drawable, which can be older than the newest one. False: not possible. */
+    boolean showAhb(Drawable drawable, int i) {
+        if (ahbTextures != null && ahbSet != drawable.getAhbSet()) destroy();
+        if (eglFailed || i >= drawable.getAhbCount()) return false;
+        if (ahbTextures == null && !createAhbTextures(drawable)) {
+            eglFailed = true;
+            destroy();
+            return false;
+        }
+        textureId = ahbTextures[i];
+        return true;
+    }
+
+    /** Frame generation: a texture for one AHardwareBuffer with a generated frame. False: not possible. */
+    boolean allocateAhb(short width, short height, long ahb) {
+        allocateTexture(width, height, null);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
+        ahbTextures = new int[]{textureId};
+        eglImages = new long[]{bindAhb(ahb)};
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        return eglImages[0] != 0;
     }
 
     public void updateFromDrawable(Drawable drawable) {
@@ -120,6 +145,7 @@ public class Texture {
         if (data == null) return;
 
         if (drawable.getAhbCount() > 0 && !eglFailed) {
+            if (ahbTextures != null && ahbSet != drawable.getAhbSet()) destroy();
             if (ahbTextures == null && !createAhbTextures(drawable)) {
                 eglFailed = true;
                 destroy();

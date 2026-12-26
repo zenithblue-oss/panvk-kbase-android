@@ -16,7 +16,7 @@ data class PadState(
 }
 
 /**
- * Turns the merged pad state (overlay + physical, from [GamepadBridge]) into X11 keyboard / pointer input on the
+ * Turns the pad state of each player (overlay + physical, from [GamepadBridge]) into X11 keyboard / pointer input on the
  * built-in X server, per the game's [config]; inputs bound to "gamepad" go to the virtual Xbox pad instead ([padOut]).
  * Wine sees ordinary key and mouse events. Mouse sticks / axes / "mouse:x+"-style bindings drive relative pointer
  * motion from a 120 Hz ticker.
@@ -26,7 +26,7 @@ object ControllerInput {
     /** On-screen controls of the running game. */
     @Volatile var layout: TouchLayout = TouchLayout.FALLBACK
     /** libpadshim is needed: some input goes to the virtual Xbox pad. */
-    val padNeeded get() = config.usesPad || layout.usesPad
+    val padNeeded get() = config.usesPad || layout.usesPad || ControllerSlots.usesPad
 
     private const val PX_PER_SEC = 900f
     private val lock = Any()
@@ -38,9 +38,10 @@ object ControllerInput {
     @Volatile private var running = false
     private var ticker: Thread? = null
 
-    fun update(s: PadState) {
+    /** [players]: the config and the state of each. They share the keyboard and the mouse. */
+    fun update(players: List<Pair<ControllerConfig, PadState>>) {
         val targets = LinkedHashSet<String>(); val mv = FloatArray(2)
-        collect(config, s, targets, mv)
+        for ((c, s) in players) collect(c, s, targets, mv)
         mvx = mv[0]; mvy = mv[1]
         apply(targets)
     }

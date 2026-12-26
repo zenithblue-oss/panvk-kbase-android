@@ -37,6 +37,26 @@ Wine 11.19 i386 d3dcompiler_43.dll + wined3d.dll (assets/deps/x86, HLSL compiler
   tag at offset 0x40 renamed so Wine loads them as native. Original sha256 f5f517bb1f352af6e5117a238d37b19b10a0625992e416a3a0a87b27a5f60d4e
   (d3dcompiler_43), 1b9362fc31c54dbc9f949f8be9e3209c6526bc26749786e572dfa2a86f41c60f (wined3d).
 
+cnc-ddraw 7.1.0.0 (ddraw.dll in assets/deps/ddraw, DirectDraw for old games)
+  License: MIT, Copyright (c) 2022 github.com/FunkyFr3sh. Source: https://github.com/FunkyFr3sh/cnc-ddraw
+  commit 541b5de218ec3fbd6ea91e606ebfadc07c1786b0. The settings in ddraw.ini are from PanPlay.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to the following conditions:
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+    the Software.
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+    WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Microsoft Foundation Classes 14.44.35211.0 (mfc140.dll, mfc140u.dll, mfc140enu.dll in assets/deps/x64 and
+assets/deps/x86)
+  License: Microsoft's own terms; not under the MIT License of PanPlay. Copyright (c) Microsoft Corporation.
+  Unmodified files from the Microsoft Visual C++ Redistributable, for games that need them and do not bring their own.
+
 Built-in D3D12 tests (assets/builtin, extracted to files/games/builtin; sources, patches and build scripts in the
 PanVK repository under apps/panvk-launcher/tests/dx12)
 
@@ -83,6 +103,52 @@ vkd3d-proton test program (vkd3d-tests-x86_64.exe, vkd3d-tests-arm64ec.exe)
   script and the license text are in tests/dx12/vkd3d-tests of the PanVK repository. Built with llvm-mingw 20260922.
 
 Helper d3dcompiler_47.dll for the downloadable Bindless Sponza test (own code): MIT, source in tests/dx12/bindless-v1.0.
+
+Store icons in the app (ic_store_steam, ic_store_gog, ic_store_epic)
+  License: CC0-1.0. Source: Simple Icons 16.41.0, https://github.com/simple-icons/simple-icons (steam, gogdotcom, epicgames).
+  Steam is a trademark of Valve Corporation, GOG of GOG sp. z o.o., Epic Games of Epic Games, Inc. PanPlay uses the names and
+  logos only to name the store, and is not made or approved by these companies.
+
+ZeroFG 1.3.0 (frame generation, inside the app)
+  Copyright 2026 hy300leosquizz and the ZeroFG contributors. License: Apache-2.0 (text in its own entry).
+  Source: https://github.com/ZeroFGLabs/ZeroFG commit 1e4b887c535d68d94051a9603026d04f60994e0b, without changes.
+
+Libraries for the Steam library (inside the app's own code)
+  JavaSteam 1.8.0. License: MIT, Copyright (c) 2018 Long Tran (license text as above).
+  Source: https://github.com/Longi94/JavaSteam tag 1.8.0. Unchanged. Not made or approved by Valve.
+  Protocol Buffers for Java 4.31.1. License: BSD-3-Clause, Copyright 2008 Google Inc.
+  Source: https://github.com/protocolbuffers/protobuf
+    Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+    following conditions are met: Redistributions of source code must retain the above copyright notice, this list of
+    conditions and the following disclaimer. Redistributions in binary form must reproduce the above copyright notice, this
+    list of conditions and the following disclaimer in the documentation and/or other materials provided with the
+    distribution. Neither the name of Google Inc. nor the names of its contributors may be used to endorse or promote
+    products derived from this software without specific prior written permission.
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+    INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+    WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  OkHttp 5.3.2 and Okio 3.16.4 (Square, Inc.), also used for GOG and Epic. License: Apache-2.0 (text in its own entry).
+  Apache Commons Lang 3.20.0. License: Apache-2.0. Copyright 2001-2025 The Apache Software Foundation.
+  This product includes software developed at The Apache Software Foundation (https://www.apache.org/).
+
+Libraries for packed files (Steam downloads and components, inside the app)
+  XZ for Java 1.10. License: 0BSD. Source: https://github.com/tukaani-project/xz-java
+  Apache Commons Compress 1.28.0, Commons Codec 1.19.0 and Commons IO 2.20.0. License: Apache-2.0 (text in its own entry).
+  Copyright 2002-2025 The Apache Software Foundation. This product includes software developed at The Apache Software
+  Foundation (https://www.apache.org/).
+  zstd-jni 1.5.7-4. License: BSD-2-Clause, Copyright (c) 2015-present, Luben Karavelov. Source: https://github.com/luben/zstd-jni
+  Zstandard, in zstd-jni. License: BSD-3-Clause, Copyright (c) Meta Platforms, Inc. and affiliates.
+  Source: https://github.com/facebook/zstd
+    The conditions and the disclaimer of both are the ones of Protocol Buffers above. For zstd-jni without the condition on
+    names. For Zstandard the names are: neither the name Facebook, nor Meta, nor the names of its contributors.
+
+Libraries of the user interface and the language (inside the app)
+  AndroidX with Jetpack Compose and the Material icons (The Android Open Source Project), Kotlin 2.3.21, kotlinx.coroutines 1.10.2
+  and kotlinx.serialization 1.7.3 (JetBrains s.r.o. and contributors). License: Apache-2.0 (text in its own entry).
 
 For any LGPL/GPL component above, the corresponding source is available from the listed upstream at the
 listed revision.

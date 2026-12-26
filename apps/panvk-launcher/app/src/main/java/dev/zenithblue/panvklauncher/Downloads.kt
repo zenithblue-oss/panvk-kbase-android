@@ -65,7 +65,7 @@ class DownloadTask {
 }
 
 /** A failure that already has a text for the user. */
-class UserMessage(val text: String) : IOException(text)
+open class UserMessage(val text: String) : IOException(text)
 
 fun downloadError(t: Throwable): String = when {
     t is UserMessage -> t.text
@@ -86,6 +86,8 @@ fun downloadError(t: Throwable): String = when {
 object HttpLoad {
     private const val MAX = 2L shl 30
     private const val TRIES = 5
+    /** The failures count from one again when the part has grown this much, so a server that sends a few bytes each time cannot go on for ever. */
+    private const val PROGRESS = 1L shl 20
     private const val KEEP_MS = 7L * 24 * 3600 * 1000
 
     /** The loaded part is not as long as what was written: Android may delete files in the cache folder at any time. */
@@ -158,6 +160,7 @@ object HttpLoad {
         val job = currentCoroutineContext()
         var failed = 0
         var gone = 0
+        var most = part.length() // not the bytes of a try: a server without Range starts from zero each time
         while (true) {
             job.ensureActive()
             try {
@@ -173,6 +176,7 @@ object HttpLoad {
                     forget(part)
                     if (++gone > 2) throw UserMessage("The device deleted the loaded part during the download. Free some storage and try again.")
                 } else {
+                    if (part.length() - most >= PROGRESS) { most = part.length(); failed = 0 }
                     if (++failed >= TRIES || e is UserMessage || e.message?.contains("ENOSPC") == true) throw e
                     delay(waitMs * failed)
                 }
