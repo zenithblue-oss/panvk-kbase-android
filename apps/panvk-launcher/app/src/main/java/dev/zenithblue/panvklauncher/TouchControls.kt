@@ -7,6 +7,7 @@ import android.graphics.CornerPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import androidx.annotation.StringRes
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -29,6 +30,8 @@ class Live(val c: TouchControl, val box: Box, val unit: Float) {
     var dir = -1 // stick octant past the haptic deadzone, -1 = centred
     var anim = 0f // 0 = up, 1 = fully pressed (animated)
     var caption = ""
+    /** [caption] is one letter for each direction of a stick: up, left, down, right. */
+    var letters = false
     var icon: Path? = null
     val pressed get() = pid >= 0 || latched
     /** "app:menu" for the menu button, else null. */
@@ -98,7 +101,7 @@ class TouchOut {
  * A kind of control: how it reacts to its finger, what it sends and how it looks. A new kind = one object here and one
  * entry in [ControlTypes].
  */
-abstract class ControlType(val id: String, val title: String) {
+abstract class ControlType(val id: String, @param:StringRes val title: Int) {
     /** A new control of this kind, screen centre. */
     abstract fun create(): TouchControl
     abstract fun accepts(bind: List<String>): Boolean
@@ -132,6 +135,9 @@ object ControlTypes {
 
     private val names = mapOf("BACK" to "SELECT", "DPAD_UP" to "↑", "DPAD_DOWN" to "↓", "DPAD_LEFT" to "←", "DPAD_RIGHT" to "→")
 
+    /** [caption] of a stick is the letters of its keys, and not its label or the word for the mouse, which can have four letters too. */
+    fun letters(c: TouchControl, caption: String) = c.label.isEmpty() && caption.length == 4 && caption != Lang.s(R.string.mouse_short)
+
     /** Text on a control: its own label, else what it sends, as mapped by [cfg]. */
     fun caption(c: TouchControl, cfg: ControllerConfig): String {
         if (c.label.isNotEmpty()) return c.label
@@ -143,14 +149,14 @@ object ControlTypes {
             c.type == "stick" -> cfg.with(leftStick = StickConfig("keys", c.bind[0], c.bind[1], c.bind[2], c.bind[3])).stickCaption(true)
             else -> c.bind.joinToString("+") { b ->
                 if (b.startsWith("in:")) b.substring(3).let { id -> cfg.caption(id).ifEmpty { names[id] ?: id } }
-                else if (b.startsWith("app:")) b.substring(4).uppercase()
+                else if (b.startsWith("app:")) Lang.s(R.string.touch_short_menu)
                 else ControllerKeys.short(b)
             }
         }
     }
 }
 
-object ButtonControl : ControlType("button", "Button") {
+object ButtonControl : ControlType("button", R.string.touch_button) {
     const val TURBO_MS = 60L // half period: about 8 presses a second, each at least 3 frames at 60 fps
     override fun create() = TouchControl(id, 1, 1, 0f, 0f, 60f, 60f, listOf("space"))
     override fun accepts(bind: List<String>) = bind.size <= 4 && bind.all(ControlTypes::target) || bind == listOf("app:menu")
@@ -174,7 +180,7 @@ object ButtonControl : ControlType("button", "Button") {
     }
 }
 
-object StickControl : ControlType("stick", "Stick") {
+object StickControl : ControlType("stick", R.string.touch_stick) {
     override fun create() = TouchControl(id, 1, 1, 0f, 0f, 130f, 130f, listOf("in:LS"))
     override fun accepts(bind: List<String>) = ControlTypes.vectorTargets(bind)
     /** A floating stick's box is only the area it can start in, so its travel has a limit of its own. */
@@ -200,7 +206,7 @@ object StickControl : ControlType("stick", "Stick") {
         p.fill(ControlPainter.BASE, 130); canvas.drawCircle(l.cx, l.cy, r, p.fill)
         p.line(l.c.color, (60 + 90 * a).toInt()); canvas.drawCircle(l.cx, l.cy, r, p.line)
         val s = l.caption
-        if (l.icon != null || s.isNotEmpty() && (l.c.label.isNotEmpty() || s.length != 4)) p.caption(canvas, l, s, l.cx, l.cy - r * 0.72f, r * 1.1f, 0.4f)
+        if (l.icon != null || s.isNotEmpty() && !l.letters) p.caption(canvas, l, s, l.cx, l.cy - r * 0.72f, r * 1.1f, 0.4f)
         else for (i in 0..3) { // up, left, down, right: the keys' letters, else small arrows
             val ux = if (i == 1) -1f else if (i == 3) 1f else 0f; val uy = if (i == 0) -1f else if (i == 2) 1f else 0f
             val x = l.cx + ux * r * 0.78f; val y = l.cy + uy * r * 0.78f
@@ -212,7 +218,7 @@ object StickControl : ControlType("stick", "Stick") {
     }
 }
 
-object DpadControl : ControlType("dpad", "D-pad") {
+object DpadControl : ControlType("dpad", R.string.pad_dpad) {
     override fun create() = TouchControl(id, 1, 1, 0f, 0f, 140f, 140f, listOf("in:DPAD"), "rect")
     override fun accepts(bind: List<String>) = ControlTypes.vectorTargets(bind)
     override fun move(l: Live, x: Float, y: Float): Int {
@@ -250,7 +256,7 @@ object DpadControl : ControlType("dpad", "D-pad") {
 }
 
 /** Analog: the further down the finger is, the further it is pulled. */
-object TriggerControl : ControlType("trigger", "Trigger (analog)") {
+object TriggerControl : ControlType("trigger", R.string.touch_trigger) {
     override fun create() = TouchControl(id, 1, 1, 0f, 0f, 64f, 120f, listOf("in:RT"), "rect")
     override fun accepts(bind: List<String>) = bind.size <= 4 && bind.all(ControlTypes::target)
     override fun down(l: Live, x: Float, y: Float): Int { move(l, x, y); return Feel.PRESS }

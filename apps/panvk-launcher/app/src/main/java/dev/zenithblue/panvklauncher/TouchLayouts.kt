@@ -35,8 +35,24 @@ object TouchLayouts {
     /** Templates read so far; they cannot change. The in-game size slider asks for [padRef] on every step. */
     private val read = ConcurrentHashMap<String, TouchLayout>()
 
+    /** Names of the templates by asset file. A copy keeps the name it got. */
+    internal val NAMES = mapOf(
+        "keyboard-mouse.json" to R.string.preset_keyboard_mouse, "pad.json" to R.string.preset_gamepad, "pad-wide.json" to R.string.preset_gamepad_wide,
+        "racing.json" to R.string.preset_racing, "racing-pad.json" to R.string.preset_racing_gamepad
+    )
+    /** The only label of a template that is a word. */
+    internal const val DRIFT = "DRIFT"
+
+    /** A template in the present language. */
+    private fun TouchLayout.named(ref: String): TouchLayout {
+        val id = NAMES[ref.removePrefix("preset:")] ?: return this
+        return copy(name = Lang.s(id), controls = controls.map { if (it.label == DRIFT) it.copy(label = Lang.s(R.string.preset_racing_drift)) else it })
+    }
+
     /** null = no such layout or unreadable. Only names found in the two directories are opened. */
-    fun load(ctx: Context, ref: String): TouchLayout? = read[ref] ?: try {
+    fun load(ctx: Context, ref: String): TouchLayout? = (read[ref] ?: open(ctx, ref))?.named(ref)
+
+    private fun open(ctx: Context, ref: String): TouchLayout? = try {
         val n = ref.substringAfter(':')
         when {
             ref.startsWith("preset:") && n in ctx.assets.list(ASSETS).orEmpty() -> ctx.assets.open("$ASSETS/$n").bufferedReader().use { it.readText() }
@@ -105,18 +121,12 @@ object TouchLayouts {
         p.edit().apply { p.all.forEach { (k, v) -> if (v == ref) remove(k) } }.apply()
     }
 
-    /** Unique "name copy" style name. */
-    fun copyName(ctx: Context, base: String): String {
-        val names = all(ctx).map { it.layout.name }.toSet()
-        var n = "$base copy"; var i = 2
-        while (n in names) n = "$base copy ${i++}"
-        return n
-    }
+    fun copyName(ctx: Context, base: String) = copyName(base, all(ctx).map { it.layout.name }.toSet())
 
     /** Choices for a game ([shortcutId]) with controller config [config], or for the default of all games (null), as (ref, name). */
     fun options(ctx: Context, shortcutId: String?, config: String = configRef(ctx, shortcutId)): List<Pair<String, String>> = buildList {
         val auto = (if (shortcutId == null) "" else assignment(ctx, null)).ifEmpty { autoRef(ctx, shortcutId, config) }
-        add("" to "Automatic (${load(ctx, auto)?.name})")
+        add("" to Lang.s(R.string.touch_automatic, load(ctx, auto)?.name))
         all(ctx).forEach { add(it.ref to it.layout.name) }
     }
 

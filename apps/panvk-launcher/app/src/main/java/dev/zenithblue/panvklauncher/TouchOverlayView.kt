@@ -113,7 +113,7 @@ class TouchOverlayView(context: Context) : View(context), TouchEngine.Host {
 
     private fun captions() {
         val cfg = preview ?: ControllerSlots.config(ControllerSlots.touchSlot())
-        for (l in engine.lives) { l.caption = ControlTypes.caption(l.c, cfg); l.icon = TouchIcons.path(l.c.icon) }
+        for (l in engine.lives) { l.caption = ControlTypes.caption(l.c, cfg); l.letters = ControlTypes.letters(l.c, l.caption); l.icon = TouchIcons.path(l.c.icon) }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { editFit = 0f; rebuild() }
