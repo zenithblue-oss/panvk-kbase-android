@@ -32,7 +32,7 @@
   Wine use, the GPU load, the battery temperature, and a graph of the FPS of the last minute. Without a GPU load from the driver, that value
   is left out. At the top of the menu is the cover of a store game.
 - **Frame generation (experimental):** the in-game menu can show 2x, 3x or 4x as many pictures with ZeroFG, in the quality Fast, Balanced or High.
-  It needs a phone with Vulkan 1.3 and adds some delay to the controls; when it is too slow for the game, PanPlay lowers the quality, then turns it off.
+  It is off by default and saved for each game. It needs a phone with Vulkan 1.3 and adds some delay to the controls; when it is too slow for the game, PanPlay lowers the quality, then turns it off.
 - **Up to four players:** each controller is an Xbox controller of its own in the game, with its own vibration. Settings > Controller shows
   the four players, and there you can assign, swap and remove controllers and the touch controls. The in-game menu shows the players too.
   Before, all controllers were player 1.
@@ -80,7 +80,7 @@
 - Fixed: PanPlay crashed when the options of Fallout 4's launcher were opened. A faulty request of a Windows program no longer ends the app.
 - Fixed: "Keyboard" (Show keyboard) in the in-game menu opened the keyboard, but it closed again at once.
 - Fixed: "Explorer" in the Wine tools closed by itself after a few seconds. It now opens a window with the files of drive C and stays open.
-- Fixed: the Direct3D 11 test scene showed `BC6H_AND_BC7` as failed on Mali GPUs, where the driver stores these textures smaller on purpose. It now counts as known.
+- Fixed: the Direct3D 11 test scene showed `BC6H_AND_BC7` as failed on Mali GPUs, where the driver stores these textures smaller on purpose. It now judges them by limits.
 - Fixed: a large download on weak Wi-Fi gave up after five interruptions, although it moved on between them.
 - **Picture:** the EGL present path uses three buffers per window and a GPU fence, to prevent shifted lines on some phones.
 
@@ -105,6 +105,7 @@
 - **GOG:** games in an older GOG format cannot be installed yet. You can download the offline installer from gog.com and start it with "Add game".
 - **Epic:** some games need your approval on a page of Epic. PanPlay asks before it opens that page in your browser.
 - **Anti-cheat:** games with an anti-cheat program may not start, and online play could get you banned.
+- **Frame generation:** moving objects can show ghosting and blurred edges. A better quality lowers this, but does not remove it.
 - **DLC:** PanPlay downloads only the game itself, without its DLC.
 - **Second stream output stream:** the check `SECOND_SO_STREAM` of the Direct3D 11 test scene fails. The cause is not proven.
 - **Feature level 12_2:** Mali GPUs do not support it, so its test ends as failed.
