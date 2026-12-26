@@ -878,8 +878,9 @@ static void block_check(const char *name, DXGI_FORMAT f, const BYTE *b, UINT siz
             float v = want[which][y % 4 * 4 + x % 4][k];
             bc_value(name, (int)mip, i ? (int)layer : -1, g[(y * w + x) * 4 + (UINT)k], v, v == 0 || fabsf(v) == 1 ? 0 : tol + (span ? 0.03f * span[which][k] : 0));
         }
+        if (f == DXGI_FORMAT_BC7_UNORM) for (UINT y = 0; y < h; y += 4) for (UINT x = 0; x < w; x += 4) bc7_block(g + (y * w + x) * 4, w, want[(x / 4 + y / 4 + layer + mip) & 1]);
     }
-    bc_end(name, f == DXGI_FORMAT_BC7_UNORM ? BC_7 : f <= DXGI_FORMAT_BC3_UNORM_SRGB ? BC_COLOR : BC_ALPHA);
+    if (f != DXGI_FORMAT_BC7_UNORM) bc_end(name, f <= DXGI_FORMAT_BC3_UNORM_SRGB ? BC_COLOR : BC_ALPHA);
 }
 static void span_color(const BYTE *c, float s[4])
 {
@@ -926,29 +927,19 @@ static int c_bc1_5(void)
     }
     return bc_result();
 }
-static void put(BYTE *b, int *at, UINT v, int bits) { for (int i = 0; i < bits; i++, ++*at) if (v >> i & 1) b[*at / 8] |= (BYTE)(1 << *at % 8); }
 static int c_bc6h_bc7(void)
 {
-    static const int wt[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+    const int *wt = bc_weight;
     float w[2][16][4];
     BYTE b[2][16];
     bc_start();
     memset(b, 0, sizeof(b));
-    for (int k = 0; k < 2; k++) { /* BC7 mode 6: RGBA with 7 bits and a common lowest bit per end point, 16 steps */
-        const UINT e[2][4] = { { 5 + 40 * (UINT)k, 100, 127, 64 }, { 120, 3, 60, 127 - 30 * (UINT)k } };
-        const UINT low[2] = { 1, (UINT)k };
-        int at = 0;
-        put(b[k], &at, 1 << 6, 7);
-        for (int c = 0; c < 4; c++) for (int i = 0; i < 2; i++) put(b[k], &at, e[i][c], 7);
-        for (int i = 0; i < 2; i++) put(b[k], &at, low[i], 1);
-        for (int i = 0; i < 16; i++) {
-            UINT ix = (UINT)(i * 5 + k) & (i ? 15 : 7);
-            put(b[k], &at, ix, i ? 4 : 3); /* the top bit of the first index is not stored */
-            for (int c = 0; c < 4; c++)
-                w[k][i][c] = (float)(((UINT)(64 - wt[ix]) * (e[0][c] << 1 | low[0]) + (UINT)wt[ix] * (e[1][c] << 1 | low[1]) + 32) >> 6) / 255;
-        }
+    for (int soft = 1; soft >= 0; soft--) {
+        memset(b, 0, sizeof(b));
+        for (UINT k = 0; k < 2; k++) bc7_make(k, &bc7_blocks[soft][k], b[k], w[k]);
+        block_check(soft ? "BC7 soft" : "BC7 hard", DXGI_FORMAT_BC7_UNORM, b[0], 16, w, 0.1f / 255, NULL);
+        bc7_end(soft ? "BC7 soft" : "BC7 hard", soft ? BC_7_SOFT : BC_7_HARD);
     }
-    block_check("BC7", DXGI_FORMAT_BC7_UNORM, b[0], 16, w, 0.1f / 255, NULL);
     for (int s = 0; s < 2; s++) { /* BC6H mode 11: one region, two end points with 10 bits, 16 steps */
         memset(b, 0, sizeof(b));
         for (int k = 0; k < 2; k++) {

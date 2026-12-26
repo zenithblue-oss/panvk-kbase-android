@@ -45,6 +45,10 @@ The last line is `PASS` or `FAIL`. With `FAIL`, `reason=` names the features, or
 | `DEVIATION` | breaks the rules on purpose, only on a Mali GPU: PanVK stores BC textures in another form to save memory. Up to a measured limit for each format; above it `FAIL` | no |
 | `KNOWN_LIMIT` | a known limit of the hardware or driver, only on a Mali GPU | no |
 
+The checks of compressed textures print for each format, for example, `BC1 792/1408 mean 18 max 67`: 792 of 1408 values are off by more than
+the rules allow, and the mean error of all values and the largest one are 18 and 67 steps of 255 (percent for BC6H). For BC7, `block` is the
+mean error of the worst 4 x 4 block, which decides. `BC7 soft` has blocks as in pictures, `BC7 hard` has jumping colors and a wide limit.
+
 A known fault of DXVK stays a `FAIL`. The text of the check then names the cause. A driver fault can look the same.
 
 **Control.** With `nodraw` every draw and dispatch is left out. Then no check may pass; one that does proves nothing and is printed as
@@ -161,7 +165,7 @@ tried yet.
 
 `DXSCENES="d3d11scene"` builds only that program. `DXSCENE_SKIP_SHADERS=1` takes the checked-in `*_shaders.h`; after a change in a `.hlsl`
 file build once without it. `dxpatch.py` adds what vkd3d-compiler 1.19 cannot write for shader models 4 and 5. The shaders of `d3d8scene`
-are written as tokens in the C file. `bc6h_selftest.c` checks the limits for BC6H in `scene.h` without a GPU; its first lines say how.
+are written as tokens in the C file. `bc6h_selftest.c` checks the limits for BC6H and BC7 in `scene.h` without a GPU; its first lines say how.
 
 ## What a pass does not prove
 

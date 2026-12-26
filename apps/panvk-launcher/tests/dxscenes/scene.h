@@ -73,7 +73,7 @@ static DWORD WINAPI watchdog(void *arg) /* 60 s without a step: the device is lo
 }
 
 /* ---- check helpers: a check returns the value of one of these ---- */
-static char why[240];
+static char why[560];
 static int say(int r, const char *fmt, ...)
 {
     va_list ap;
@@ -99,18 +99,26 @@ static int close8(UINT a, UINT b, int tol)
 #define COLOR(what, got, want, tol) do { UINT g_ = (got), w_ = (want); \
     if (!close8(g_, w_, tol)) return bad("%s: got %08x, want %08x", what, g_, w_); } while (0)
 
-/* ---- compressed textures: every texel of every format, and the largest difference of each format in the result ----
+/* ---- compressed textures: every texel of every format. The result has for each format how many values
+ * are off by more than the rules allow, the mean error of all values and the largest one ----
  * PanVK stores them in another compressed form on a Mali GPU to save memory (BC1 as ETC2, BC7 with loss, BC4 and BC5 with 8 bits,
  * unsigned BC6H as B10G11R11).
  * That breaks the D3D11 rules (functional specification 19.5.2), but on purpose: DEVIATION. Each format has a limit for it, and
  * anything above is a FAIL, as every difference is on another GPU. The limits are not derived but measured: the largest difference
- * on a Mali-G57 and a Mali-G615 plus 3 steps of 255 (BC1 to BC3: 67, in a block with four strong colours; BC4 and BC5: 13; BC7: 9).
+ * on a Mali-G57 and a Mali-G615 plus 3 steps of 255 (BC1 to BC3: 67, in a block with four strong colours; BC4 and BC5: 13).
  * Only BC_6H is derived: half a step of the 5 bit mantissa of B10G11R11 is up to 1.57 % of the value. */
 #define BC_COLOR 70
 #define BC_ALPHA 16
-#define BC_7 12
+/* BC7 is judged by the mean error of its worst 4 x 4 block, in steps of 255, as AFRC (Mali v10 and later) is far off in single values.
+ * Soft: close end points and indices that run smoothly, as in pictures. PROVISIONAL limit. Hard: far end points and jumping indices, which AFRC
+ * stores badly (13 on Mali v13), so this limit finds swapped blocks, whole wrong end points and most wrong indices (32 and more). It lets one
+ * wrong top bit of an end point through (16), which the soft blocks find. Both let a wrong middle bit through (2). bc6h_selftest.c has the
+ * numbers. */
+#define BC_7_SOFT 4.0
+#define BC_7_HARD 24.0
 #define BC_6H 1.6 /* percent */
-static struct { char list[150], first[90]; double now, worst; int n, out, over; } bc;
+/* all: the values of a format so far, off: those above the tolerance, block: the largest mean of a block */
+static struct { char list[400], first[90]; double now, worst, sum, block; int n, all, off, out, over; } bc;
 static void bc_start(void) { memset(&bc, 0, sizeof(bc)); }
 /* layer -1: a texture without levels and layers */
 static void bc_value(const char *name, int level_, int layer, double got, double want, double tol)
@@ -121,44 +129,102 @@ static void bc_value(const char *name, int level_, int layer, double got, double
         if (layer >= 0) snprintf(where, sizeof(where), " level %d layer %d", level_, layer);
         if (!bc.out++) snprintf(bc.first, sizeof(bc.first), "%s%s: got %g, want %g", name, where, got, want);
         if (!(d <= bc.worst)) bc.worst = d;
+        bc.off++;
     }
     if (!(d <= bc.now)) bc.now = d;
+    bc.sum += d;
+    bc.all++;
 }
-static void bc_end(const char *name, int limit) /* of one format */
+static void bc_add(const char *fmt, ...) /* to the list */
 {
     size_t at = strlen(bc.list);
-    snprintf(bc.list + at, sizeof(bc.list) - at, "%s%s %.3g", bc.n++ ? ", " : "", name, bc.now * 255);
-    if (bc.worst * 255 > limit) bc.over = 1;
-    bc.now = bc.worst = 0;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(bc.list + at, sizeof(bc.list) - at, fmt, ap);
+    va_end(ap);
 }
-/* The error in percent of the value. Below 2^-14 the steps of B10G11R11 stay the same size, so there it is percent of 2^-14; 0 has to be exact. */
+static void bc_line(const char *name)
+{
+    bc_add("%s%s %d/%d mean %.3g max %.3g", bc.n++ ? ", " : "", name, bc.off, bc.all, bc.sum / bc.all * 255, bc.now * 255);
+    bc.now = bc.worst = bc.sum = bc.block = 0;
+    bc.all = bc.off = 0;
+}
+static void bc_end(const char *name, int limit) /* of one format, by its largest difference */
+{
+    if (bc.worst * 255 > limit) bc.over = 1;
+    bc_line(name);
+}
+/* A block of BC7 at g in a picture of w texels a line, after its values. By block, as one wrong block among many hardly moves the mean of all. */
+static inline void bc7_block(const float *g, UINT w, float want[16][4])
+{
+    double sum = 0;
+    for (UINT i = 0; i < 64; i++) sum += fabs(g[i / 16 * w * 4 + i % 16] - want[i / 4][i % 4]);
+    if (!(sum / 64 <= bc.block)) bc.block = sum / 64;
+}
+static inline void bc7_end(const char *name, double limit)
+{
+    double block = bc.block * 255;
+    int over = bc.worst > 0 && !(block <= limit);
+    bc.over |= over;
+    bc_line(name);
+    bc_add(over ? " block %.3g over %g" : " block %.3g", block, limit);
+}
+static inline void put(BYTE *b, int *at, UINT v, int bits) { for (int i = 0; i < bits; i++, ++*at) if (v >> i & 1) b[*at / 8] |= (BYTE)(1 << *at % 8); }
+static const int bc_weight[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+typedef struct { UINT e[2][4]; BYTE ix[16]; } bc7_source; /* end points with 7 bits, and the steps from the first to the second */
+/* [soft][block]. Soft: in each channel every bit is 0 in one of the 4 end points and 1 in another. The first index is below 8. */
+static const bc7_source bc7_blocks[2][2] = {
+    { { { { 5, 100, 127, 64 }, { 120, 3, 60, 127 } }, { 0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11 } },
+      { { { 45, 100, 127, 64 }, { 120, 3, 60, 97 } }, { 1, 6, 11, 0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12 } } },
+    { { { { 48, 77, 53, 80 }, { 60, 66, 64, 69 } }, { 0, 3, 6, 9, 2, 5, 8, 11, 4, 7, 10, 13, 6, 9, 12, 15 } },
+      { { { 67, 61, 63, 58 }, { 79, 50, 74, 47 } }, { 6, 4, 2, 0, 9, 7, 5, 3, 12, 10, 8, 6, 15, 13, 11, 9 } } },
+};
+/* Block k in BC7 mode 6: RGBA with 7 bits and a common lowest bit per end point, 16 steps. b: the block, all 0 before; w: its texels */
+static inline void bc7_make(UINT k, const bc7_source *s, BYTE *b, float w[16][4])
+{
+    const UINT low[2] = { 1, k };
+    int at = 0;
+    put(b, &at, 1 << 6, 7);
+    for (int c = 0; c < 4; c++) for (int i = 0; i < 2; i++) put(b, &at, s->e[i][c], 7);
+    for (int i = 0; i < 2; i++) put(b, &at, low[i], 1);
+    for (int i = 0; i < 16; i++) {
+        UINT t = (UINT)bc_weight[s->ix[i]];
+        put(b, &at, s->ix[i], i ? 4 : 3); /* the top bit of the first index is not stored */
+        for (int c = 0; c < 4; c++) w[i][c] = (float)(((64 - t) * (s->e[0][c] << 1 | low[0]) + t * (s->e[1][c] << 1 | low[1]) + 32) >> 6) / 255;
+    }
+}
+
+/* The error in percent of the value. Below 2^-14 the steps of B10G11R11 stay the same size, so there it is percent of 2^-14. */
 static inline double bc6h_error(double got, double want, int is_signed)
 {
     double d = fabs(got - want), of = is_signed ? fabs(want) : fmax(fabs(want), 0x1p-14);
-    return d == 0 ? 0 : want == 0 || isnan(d) ? HUGE_VAL : 100 * d / of;
+    return d == 0 ? 0 : isnan(d) ? HUGE_VAL : 100 * d / of;
 }
-/* All n values of BC6H. Signed BC6H has no DEVIATION: PanVK stores it without loss. */
+/* All n values of BC6H. Signed BC6H has no DEVIATION: PanVK stores it without loss. 0 has to be exact and has no percent: it is reported by itself. */
 static inline void bc6h_values(const char *name, const float *got, const float *want, int n, int is_signed)
 {
-    size_t at = strlen(bc.list);
-    double worst = 0;
-    int k = 0, over;
+    double worst = 0, sum = 0, zero = 0;
+    int k = 0, z = 0, off = 0, over;
     for (int i = 0; i < n; i++) {
-        double e = bc6h_error(got[i], want[i], is_signed);
+        double e = want[i] == 0 ? 0 : bc6h_error(got[i], want[i], is_signed);
+        if (want[i] == 0 && got[i] != 0) { off++; if (!(fabs(got[i]) <= zero)) { zero = isnan(got[i]) ? HUGE_VAL : fabs(got[i]); z = i; } }
+        if (e > 0.1) off++;
         if (e > worst) { worst = e; k = i; }
+        sum += e;
     }
-    at += (size_t)snprintf(bc.list + at, sizeof(bc.list) - at, "%s%s %.3g %%", bc.n++ ? ", " : "", name, worst);
-    if (worst <= 0.1) return;
-    snprintf(bc.list + at, sizeof(bc.list) - at, " (got %g, want %g)", got[k], want[k]);
-    over = worst > (is_signed ? 0.1 : BC_6H);
+    bc_add("%s%s %d/%d mean %.3g %% max %.3g %%", bc.n++ ? ", " : "", name, off, n, sum / n, worst);
+    if (!off) return;
+    if (worst > 0.1) bc_add(" (got %g, want %g)", got[k], want[k]);
+    if (zero > 0) { bc_add(" 0 off by %.3g", zero); k = z; }
+    over = zero > 0 || worst > (is_signed ? 0.1 : BC_6H);
     if (!bc.out++ || (over && !bc.over)) snprintf(bc.first, sizeof(bc.first), "%s: got %g, want %g", name, got[k], want[k]);
     bc.over |= over;
 }
 static int bc_result(void)
 {
-    if (!bc.out) return good("largest difference of 255: %s", bc.list);
-    if (strstr(gpu_name, "Mali") && !bc.over) return say(DEVIATION, "textures compressed to save memory. Difference of 255: %s", bc.list);
-    return bad("%s. Difference of 255: %s", bc.first, bc.list);
+    if (!bc.out) return good("steps of 255: %s", bc.list);
+    if (strstr(gpu_name, "Mali") && !bc.over) return say(DEVIATION, "textures compressed to save memory. Steps of 255: %s", bc.list);
+    return bad("%s. Steps of 255: %s", bc.first, bc.list);
 }
 
 static inline float half_float(UINT h) /* no infinity or NaN */
