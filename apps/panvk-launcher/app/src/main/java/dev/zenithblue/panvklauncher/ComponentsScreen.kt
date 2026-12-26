@@ -99,14 +99,13 @@ fun ComponentsScreen(
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DropdownField(
-                        label = "Default audio driver",
-                        options = GameAudio.drivers.map { (k, v) -> k to if (k == GameAudio.DEFAULT) "$v (recommended)" else v },
+                        label = Lang.s(R.string.audio_default),
+                        options = GameAudio.drivers.map { (k, v) -> k to if (k == GameAudio.DEFAULT) Lang.s(R.string.audio_recommended, v) else v },
                         selected = audio,
                         onSelect = { audio = it; GameAudio.setDefaultDriver(context, it) }
                     )
                     Text(
-                        "Used by games set to Default; each game can override it on its page Audio. ALSA plays straight to " +
-                            "Android AAudio from the game. PulseAudio runs a sound server for the game session.",
+                        Lang.s(R.string.audio_default_about),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -116,7 +115,7 @@ fun ComponentsScreen(
 
         if (page != "own") return@PageList
         if (others.isNotEmpty()) {
-            item { SectionTitle("Other installed components") }
+            item { SectionTitle(Lang.s(R.string.component_others)) }
             items(others, key = { it.dir.absolutePath }) { c ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -133,7 +132,7 @@ fun ComponentsScreen(
             FilledTonalButton(onClick = onInstallLocalClick, enabled = !busy && !running, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Install local .wcp")
+                Text(Lang.s(R.string.component_install_file))
             }
         }
     }
@@ -141,13 +140,13 @@ fun ComponentsScreen(
     confirmDelete?.let { c ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("Remove ${c.type} ${versionLabel(c.versionName)}?") },
+            title = { Text(Lang.s(R.string.component_remove_title, c.type, versionLabel(c.versionName))) },
             text = {
                 val users = remember(c) { ComponentChoice.usedBy(context, c.type, c.versionName) }
-                Text(deleteText(users) + if (c.versionName == ContentManager.catalogVersion(c.type)) " Games that need it will not start until it is installed again." else "")
+                Text(deleteText(users) + if (c.versionName == ContentManager.catalogVersion(c.type)) " " + Lang.s(R.string.component_remove_needed) else "")
             },
-            confirmButton = { TextButton(onClick = { confirmDelete = null; onDelete(c) }) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { confirmDelete = null; onDelete(c) }) { Text(Lang.s(R.string.common_remove)) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
     versionsOf?.let { type -> ComponentVersionsPage(type, running) { versionsOf = null } }
@@ -180,9 +179,8 @@ private fun ComponentCard(
     onDelete: (InstalledContent) -> Unit
 ) {
     val e = st.entry
-    val tag = if (bundled && st.installedVersion == e.versionName) " (bundled)" else ""
     val ctx = LocalContext.current
-    val verb = if (bundled) "Install" else if (remember(working) { HttpLoad.parts(ctx.cacheDir).any { it.url == st.entry.url } }) "Continue" else "Download"
+    val install = if (bundled) R.string.component_install else if (remember(working) { HttpLoad.parts(ctx.cacheDir).any { it.url == st.entry.url } }) R.string.component_continue else R.string.component_download
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -200,10 +198,12 @@ private fun ComponentCard(
                     }
                 }
                 when (st.status) {
-                    ComponentStatus.Installed -> StatusPill("Installed ${versionLabel(st.installedVersion ?: "")}$tag", Tone.Ok)
-                    ComponentStatus.UpdateAvailable -> StatusPill("Installed ${versionLabel(st.installedVersion ?: "")}", Tone.Warn)
-                    ComponentStatus.Incomplete -> StatusPill("Incomplete", Tone.Error)
-                    ComponentStatus.NotInstalled -> StatusPill("Not installed")
+                    ComponentStatus.Installed -> StatusPill(
+                        Lang.s(if (bundled && st.installedVersion == e.versionName) R.string.component_installed_bundled else R.string.component_installed, versionLabel(st.installedVersion ?: "")), Tone.Ok
+                    )
+                    ComponentStatus.UpdateAvailable -> StatusPill(Lang.s(R.string.component_installed, versionLabel(st.installedVersion ?: "")), Tone.Warn)
+                    ComponentStatus.Incomplete -> StatusPill(Lang.s(R.string.component_incomplete), Tone.Error)
+                    ComponentStatus.NotInstalled -> StatusPill(Lang.s(R.string.common_not_installed))
                 }
             }
 
@@ -211,15 +211,15 @@ private fun ComponentCard(
                 GlobalVersionField(e.type, installedAll, enabled = !busy)
                 TextButton(
                     onClick = onVersions,
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Other versions of ${e.title}" }
-                ) { Text("Other versions…") }
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = Lang.s(R.string.component_other_versions_spoken, e.title) }
+                ) { Text(Lang.s(R.string.component_other_versions)) }
             }
 
             // What is on disk (one line per installed version); description comes from its profile.json.
             st.installed.forEach { c ->
                 val complete = ContentManager.isComplete(c)
                 Text(
-                    (if (st.installed.size > 1 || !complete) "${versionLabel(c.versionName)}${if (!complete) " (incomplete)" else ""}: " else "") +
+                    (if (st.installed.size > 1 || !complete) "${if (complete) versionLabel(c.versionName) else Lang.s(R.string.component_version_incomplete, versionLabel(c.versionName))}: " else "") +
                         c.description.ifEmpty { "${c.type} ${c.versionName}" },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -233,34 +233,34 @@ private fun ComponentCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Files are missing or damaged. Reinstall to repair.", style = MaterialTheme.typography.bodyMedium)
+                    Text(Lang.s(R.string.component_damaged), style = MaterialTheme.typography.bodyMedium)
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 val primaryAction: Pair<ImageVector, String>? = when (st.status) {
-                    ComponentStatus.NotInstalled -> Icons.Rounded.CloudDownload to "$verb ${versionLabel(e.versionName)}"
-                    ComponentStatus.Incomplete -> Icons.Rounded.CloudDownload to "Reinstall ${versionLabel(e.versionName)}"
-                    ComponentStatus.UpdateAvailable -> Icons.Rounded.SystemUpdateAlt to "Update to ${versionLabel(e.versionName)}"
+                    ComponentStatus.NotInstalled -> Icons.Rounded.CloudDownload to Lang.s(install, versionLabel(e.versionName))
+                    ComponentStatus.Incomplete -> Icons.Rounded.CloudDownload to Lang.s(R.string.component_reinstall, versionLabel(e.versionName))
+                    ComponentStatus.UpdateAvailable -> Icons.Rounded.SystemUpdateAlt to Lang.s(R.string.component_update, versionLabel(e.versionName))
                     ComponentStatus.Installed -> null // up to date: nothing to download
                 }
                 if (primaryAction != null) {
                     Button(onClick = onDownload, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(primaryAction.first, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (working) "Working..." else primaryAction.second)
+                        Text(if (working) Lang.s(R.string.component_working) else primaryAction.second)
                     }
                 }
                 Spacer(Modifier.weight(1f))
                 st.installed.forEach { c ->
                     TextButton(
                         onClick = { onDelete(c) }, enabled = !busy,
-                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Remove ${e.title} ${versionLabel(c.versionName)}" },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = Lang.s(R.string.component_remove_spoken, e.title, versionLabel(c.versionName)) },
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (st.installed.size > 1) "Remove ${versionLabel(c.versionName)}" else "Remove")
+                        Text(if (st.installed.size > 1) Lang.s(R.string.component_remove, versionLabel(c.versionName)) else Lang.s(R.string.common_remove))
                     }
                 }
             }
@@ -274,7 +274,7 @@ private fun InstalledRow(c: InstalledContent, busy: Boolean, onDelete: () -> Uni
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
-                "${c.type} ${versionLabel(c.versionName)}" + if (!complete) " (incomplete)" else "",
+                "${c.type} ${versionLabel(c.versionName)}".let { if (complete) it else Lang.s(R.string.component_version_incomplete, it) },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium
             )
@@ -288,7 +288,7 @@ private fun InstalledRow(c: InstalledContent, busy: Boolean, onDelete: () -> Uni
             }
         }
         IconButton(onClick = onDelete, enabled = !busy) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove ${c.type} ${versionLabel(c.versionName)}")
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = Lang.s(R.string.component_remove_spoken, c.type, versionLabel(c.versionName)))
         }
     }
 }

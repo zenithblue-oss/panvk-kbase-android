@@ -2,6 +2,7 @@ package dev.zenithblue.panvklauncher
 
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.StringRes
 import com.github.luben.zstd.ZstdInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,13 +36,16 @@ data class CatalogEntry(
     val url: String,
     val sha256: String?,
     /** Human label of the component kind, e.g. "Wine (Proton)". */
-    val title: String = type,
+    @param:StringRes val titleId: Int,
     /** profile.json versionName the entry installs as; used to detect "already installed" from files. */
     val versionName: String = "",
-    val note: String = "",
+    @param:StringRes val noteId: Int,
     /** APK asset holding this exact archive (bundled builds, see app/bundled-components.json). */
     val asset: String? = null
-)
+) {
+    val title get() = Lang.s(titleId)
+    val note get() = Lang.s(noteId)
+}
 
 enum class ComponentStatus { NotInstalled, Installed, UpdateAvailable, Incomplete }
 
@@ -61,9 +65,9 @@ object ContentManager {
             name = "imagefs_bionic rootfs (GameNative-hosted, licence unclear)",
             url = "https://downloads.gamenative.app/imagefs_bionic.txz",
             sha256 = "368db62bfc58b72c97e5169bda9aa64d4246f07964c447e27c79a065e7e9c48b",
-            title = "Rootfs",
+            titleId = R.string.component_rootfs,
             versionName = "bionic",
-            note = "Android bionic userland for Wine",
+            noteId = R.string.component_rootfs_about,
             asset = "components/imagefs_bionic.txz"
         ),
         CatalogEntry(
@@ -71,9 +75,9 @@ object ContentManager {
             name = "proton-11.0-2-arm64ec (GameNative bionic)",
             url = "https://github.com/GameNative/proton-wine/releases/download/proton-11.0-2-20260928/proton-11.0-2-arm64ec.wcp",
             sha256 = "fffa467241bdae3eacd6ceb7e8096bb7793d617ce53a198dae8bc63a3453f595",
-            title = "Wine (Proton)",
+            titleId = R.string.component_proton,
             versionName = "11.0-2-arm64ec",
-            note = "Proton Wine, ARM64EC build",
+            noteId = R.string.component_proton_about,
             asset = "components/proton-11.0-2-arm64ec.wcp"
         ),
         // FEX and DXVK are built from upstream source (scripts/build-*.sh) and only ship inside the APK.
@@ -82,9 +86,9 @@ object ContentManager {
             name = "FEX-2611.1 ARM64EC + WOW64 (built from FEX-Emu source)",
             url = "",
             sha256 = null,
-            title = "FEX",
+            titleId = R.string.component_fex,
             versionName = "2611.1",
-            note = "x86/x86_64 emulation",
+            noteId = R.string.component_fex_about,
             asset = "components/fexcore-2611.1.wcp"
         ),
         CatalogEntry(
@@ -92,9 +96,9 @@ object ContentManager {
             name = "DXVK v3.1.1 + clear fix, ARM64EC + i686 (built from doitsujin/dxvk source)",
             url = "",
             sha256 = null,
-            title = "DXVK",
+            titleId = R.string.component_dxvk,
             versionName = "3.1.1-5-arm64ec",
-            note = "Direct3D 8/9/10/11 to Vulkan",
+            noteId = R.string.direct3d_dxvk_about,
             asset = "components/dxvk-3.1.1-5-arm64ec.wcp"
         ),
         CatalogEntry(
@@ -102,9 +106,9 @@ object ContentManager {
             name = "vkd3d-proton 3.0.1-452-g22307558 + readback fix, ARM64EC + i686 (built from HansKristian-Work/vkd3d-proton source)",
             url = "",
             sha256 = null,
-            title = "vkd3d-proton",
+            titleId = R.string.component_vkd3d,
             versionName = "3.0.1-452-2-g22307558",
-            note = "Direct3D 12 to Vulkan (commit 22307558)",
+            noteId = R.string.component_vkd3d_about,
             asset = "components/vkd3d-3.0.1-452-2-g22307558.wcp"
         ),
         CatalogEntry(
@@ -112,9 +116,9 @@ object ContentManager {
             name = "Box64 v0.4.5-2 wowbox64.dll, ARM64 PE (built from ptitSeb/box64 source)",
             url = "",
             sha256 = null,
-            title = "WoW64 emulator (32-bit)",
+            titleId = R.string.component_box64,
             versionName = "0.4.5-2-76a690c",
-            note = "Box64 (tag v0.4.5-2), optional per-game alternative to FEX",
+            noteId = R.string.component_box64_about,
             asset = "components/box64-0.4.5-2-76a690c.wcp"
         ),
         // Game audio (scripts/build-audio.sh); the driver is picked per game / on this page (GameAudio).
@@ -123,9 +127,9 @@ object ContentManager {
             name = "PulseAudio 17.0 + AAudio sink, aarch64 bionic (built from pulseaudio source)",
             url = "",
             sha256 = null,
-            title = "PulseAudio",
+            titleId = R.string.component_pulse,
             versionName = "17.0-2",
-            note = "Sound server for Wine's winepulse driver",
+            noteId = R.string.component_pulse_about,
             asset = "components/PulseAudio-17.0-2.wcp"
         ),
         CatalogEntry(
@@ -133,9 +137,9 @@ object ContentManager {
             name = "alsa-lib 1.2.16.1 + PanPlay AAudio PCM plugin, aarch64 bionic (built from source)",
             url = "",
             sha256 = null,
-            title = "ALSA",
+            titleId = R.string.component_alsa,
             versionName = "1.2.16.1-2",
-            note = "Direct AAudio output for Wine's winealsa driver",
+            noteId = R.string.component_alsa_about,
             asset = "components/ALSA-1.2.16.1-2.wcp"
         ),
         // OpenGL for Wine (scripts/build-mesa-zink.sh): Mesa EGL + Zink on PanVK, used through winex11's EGL backend (RenderApi).
@@ -144,9 +148,9 @@ object ContentManager {
             name = "Mesa 26.2.4 EGL + Zink (OpenGL on Vulkan), aarch64 bionic (built from mesa-26.2.4.tar.xz)",
             url = "",
             sha256 = null,
-            title = "OpenGL (Mesa Zink)",
+            titleId = R.string.component_zink,
             versionName = "26.2.4-1",
-            note = "OpenGL for Wine games (Godot 3, Unity GL, old OpenGL titles) on top of PanVK",
+            noteId = R.string.component_zink_about,
             asset = "components/Mesa-Zink-26.2.4-1.wcp"
         ),
         // Performance overlay (scripts/build-mangohud.sh); enabled and configured on the MangoHud page (MangoHudSettings).
@@ -155,9 +159,9 @@ object ContentManager {
             name = "MangoHud v0.8.4 Vulkan overlay layer, aarch64 bionic (built from flightlessmango/MangoHud source)",
             url = "",
             sha256 = null,
-            title = "MangoHud",
+            titleId = R.string.component_mangohud,
             versionName = "0.8.4-1",
-            note = "FPS, frame time, CPU/GPU overlay for Vulkan, DXVK and vkd3d games",
+            noteId = R.string.component_mangohud_about,
             asset = "components/MangoHud-0.8.4-1.wcp"
         )
     )
@@ -583,7 +587,7 @@ object ContentManager {
                                     if (count > 0) {
                                         totalBytes += count
                                         if (totalBytes > maxBytes) {
-                                            throw SecurityException("Archive extracted size exceeds ${mib(maxBytes)} limit")
+                                            throw SecurityException("Archive extracted size exceeds ${maxBytes shr 20} MiB limit")
                                         }
                                         fos.write(buffer, 0, count)
                                     }
@@ -704,7 +708,7 @@ object ContentManager {
             if (type.isEmpty() || type == "." || type == "..") {
                 throw IllegalArgumentException("Invalid type in profile.json: '$rawType'")
             }
-            if (type.equals("Box64EC", ignoreCase = true)) throw UserMessage("Box64EC is not supported yet. 64-bit games always use FEX.")
+            if (type.equals("Box64EC", ignoreCase = true)) throw UserMessage(R.string.component_box64ec)
             if (versionName.isEmpty() || versionName == "." || versionName == "..") {
                 throw IllegalArgumentException("Invalid versionName in profile.json: '$rawVersion'")
             }

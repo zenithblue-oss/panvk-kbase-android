@@ -59,12 +59,12 @@ object ComponentPackage {
                     type == "DXVK" || type == "VKD3D" -> arch == "x86_64" || arch == "arm64ec"
                     else -> arch == "arm64" || arch == "arm64ec"
                 }
-                if (!ok) throw UserMessage("This package does not fit: ${src.name} is built for ${arch ?: "an unknown processor"}. Nothing was installed.")
+                if (!ok) throw if (arch == null) UserMessage(R.string.install_wrong_unknown, src.name) else UserMessage(R.string.install_wrong_arch, src.name, arch)
                 src.copyTo(File(out, to))
             }
         }
         val missing = REQUIRED[type].orEmpty().filter { !File(out, it).isFile }
-        if (missing.isNotEmpty()) throw UserMessage("This archive has an unexpected layout: ${missing.joinToString()} not found. Nothing was installed.")
+        if (missing.isNotEmpty()) throw UserMessage(R.string.install_missing_files, missing.joinToString())
         val list = JSONArray()
         for (d in ComponentPrefix.DIRS) for (n in dlls.orEmpty()) if (File(out, "$d/$n").isFile)
             list.put(JSONObject().put("source", "$d/$n").put("target", "\${$d}/$n"))
@@ -90,15 +90,15 @@ object ComponentInstall {
 
     fun start(context: Context, o: Offer) {
         val ctx = context.applicationContext
-        task.start("Connecting to GitHub…") { install(ctx, o) }
+        task.start(Lang.s(R.string.install_connecting)) { install(ctx, o) }
     }
 
     private suspend fun install(ctx: Context, o: Offer) = coroutineScope {
         val dest = target(ctx, o)
-        if (dest.exists()) throw UserMessage("This version is already installed.")
+        if (dest.exists()) throw UserMessage(R.string.install_already_there)
         val need = ComponentPackage.space(o.type, o.size) - HttpLoad.loaded(ctx.cacheDir, o.url)
         val free = ctx.filesDir.usableSpace
-        if (free < need) throw UserMessage("Not enough free space: ${mib(need)} needed while installing, ${mib(free)} free.")
+        if (free < need) throw UserMessage(R.string.common_no_space_to_install, size(need, mib = true), size(free, mib = true))
         val stage = File(ContentManager.staging(ctx.filesDir), "get_${System.nanoTime()}")
         try {
             if (!stage.mkdirs()) throw IOException("Could not create ${stage.path}")
@@ -108,14 +108,14 @@ object ComponentInstall {
                 if (got > o.size) throw SecurityException("larger than the listed ${o.size} bytes")
                 if (got shr 18 != shown) {
                     shown = got shr 18
-                    task.progress = "Downloading ${o.asset}: ${mib(got)} of ${mib(o.size)}" to got.toFloat() / o.size
+                    task.progress = Lang.s(R.string.common_downloading_file, o.asset, size(got, mib = true), size(o.size, mib = true)) to got.toFloat() / o.size
                 }
             }.getOrThrow()
             val file = File(stage, "download") // from here on it goes with the stage folder
             if (!got0.renameTo(file)) { got0.copyTo(file); got0.delete() }
             if (file.length() != o.size) throw SecurityException("${file.length()} bytes instead of ${o.size}")
             ensureActive()
-            task.progress = "Unpacking and checking…" to null
+            task.progress = Lang.s(R.string.install_unpacking) to null
             val from = ContentSource(o.source.repo, o.tag, o.asset, sha, verified = o.sha256 != null, fits = o.source.fits)
             val ready = if (o.type == ComponentChoice.DRIVER) driver(stage, file, sha, o) else {
                 val raw = ComponentPackage.unpack(o.type, file, File(stage, "raw")) { ensureActive() }
@@ -138,7 +138,7 @@ object ComponentInstall {
             SafeZip.unpack(file, out, ComponentPackage.MAX_UNPACKED)
             val name = try { JSONObject(File(out, "meta.json").readText()).optString("libraryName") } catch (_: Exception) { "" }
             if (name.isEmpty() || name.contains('/') || name.contains("..") || !File(out, name).isFile)
-                throw UserMessage("This archive has an unexpected layout: no driver library found. Nothing was installed.")
+                throw UserMessage(R.string.install_no_library)
             lib = File(out, name)
         } else {
             lib = File(out, "libvulkan_panfrost.so")
@@ -147,8 +147,8 @@ object ComponentInstall {
                 .put("author", o.source.repo.substringBefore('/')).put("description", "Downloaded from ${o.source.repo}, release ${o.tag}")
                 .put("libraryName", lib.name).put("sourceTag", o.tag).put("sha256", sha).toString(2))
         }
-        if (!DriverUpdate.isAarch64So(lib)) throw UserMessage("This driver is not built for 64-bit Arm. Nothing was installed.")
-        if (DriverUpdate.isGlibcSo(lib)) throw UserMessage(DriverUpdate.GLIBC_MSG)
+        if (!DriverUpdate.isAarch64So(lib)) throw UserMessage(R.string.install_not_arm64)
+        if (DriverUpdate.isGlibcSo(lib)) throw UserMessage(R.string.drivers_glibc)
         return out
     }
 }
