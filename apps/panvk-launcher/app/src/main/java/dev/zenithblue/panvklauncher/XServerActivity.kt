@@ -88,6 +88,7 @@ class XServerActivity : ComponentActivity() {
             finish()
             return
         }
+        Covers.forget()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = FrameLayout(this)
         val view = XServerView(this, xs)

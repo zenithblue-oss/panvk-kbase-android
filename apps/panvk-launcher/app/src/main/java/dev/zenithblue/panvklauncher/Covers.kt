@@ -64,6 +64,9 @@ object Covers {
     /** "store/id" to the address of the image in the cache: the Games tab has no address of its own. */
     private fun addresses(ctx: Context) = ctx.getSharedPreferences("covers", Context.MODE_PRIVATE)
 
+    /** A game starts: up to 64 MB for it. The pictures come back from the cache folder. */
+    fun forget() = memory.evictAll()
+
     fun cached(store: String, id: String): ImageBitmap? = memory["$store/$id"]
 
     /** The cover of a game, or null. [url]: its address if the caller knows it. */
