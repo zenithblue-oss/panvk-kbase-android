@@ -39,6 +39,7 @@
   run hung.
 - `tests/panprobe/verify_zip.py` checks a result zip against the app's own test list and the SHA-256 values in its manifest, and
   can check for one driver (`--driver`).
+- **Support:** the Driver page has a link to ko-fi.com/zentithblue at its end.
 
 ### Known issues of PanPlay 1.4.0
 
@@ -105,7 +106,7 @@ wide tests ran with git-34a57998b5, and the new defaults were tested there throu
   12_0 tests 50 of 50 and the direct 12_1 tests 46 of 46. PanPlay's tests show only known failures; on v7 a few of them did not run.
 - **Mali v9 (Mali-G57 MC2, Lenovo TB336FU):** a short check with git-521d5e60aa itself. The draw order tests pass 33 of 33, the direct 12_0
   tests 50 of 50 and the direct 12_1 tests 46 of 46. The tests of placed BC textures, the 12_0 and 12_1 scenes and SquidRoom pass. The
-  Direct3D 11 scene fails only `SECOND_SO_STREAM`, as before. PanProbe has not run with this build.
+  Direct3D 11 scene fails only `SECOND_SO_STREAM`, as before. PanProbe passes 49 of 49.
 - **Mali v11 (Mali-G615 MC6, Poco X6 Pro):** only the BC texture tests ran with git-34a57998b5. PanProbe and PanPlay's tests ran with
   earlier builds.
 - **Mali v6 and v10:** neither of the two builds has run there.
