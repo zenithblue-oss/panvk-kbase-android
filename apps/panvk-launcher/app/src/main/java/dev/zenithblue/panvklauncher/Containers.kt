@@ -1122,6 +1122,8 @@ object ContainerManager {
         val xfixes = File(imagefs, "usr/lib/libXfixes.so.3")
         if (extra?.containsKey("DISPLAY") == true && xfixes.exists())
             envMap["LD_PRELOAD"] = listOfNotNull(envMap["LD_PRELOAD"], xfixes.path).joinToString(":")
+        if (envMap[FILE_READS] == "1")
+            envMap["LD_PRELOAD"] = listOfNotNull(envMap["LD_PRELOAD"], File(ctx.applicationInfo.nativeLibraryDir, "libfilereads.so").path).joinToString(":")
         envMap.remove(EXTRA_DLL_OVERRIDES)?.let { envMap["WINEDLLOVERRIDES"] = envMap["WINEDLLOVERRIDES"] + it }
         // MangoHud Vulkan layer (graphical runs): global or per-game settings from the MangoHud page.
         // Off by default; benchmark runs stay overlay-free.
@@ -1612,10 +1614,12 @@ object ContainerManager {
         return o.copy(env = o.env + (add - "DXVK_CONFIG") + ("DXVK_CONFIG_FILE" to toWinPath(ctx, file.path)))
     }
 
+    internal const val FILE_READS = "PANPLAY_FILE_READS"
     internal val FO4_EXES = setOf("fallout4.exe", "fallout4launcher.exe")
 
-    /** Variables of the driver for Fallout 4; those of the game's page win. On Mali v11, BC textures below 64 KiB get their PC size too. */
+    /** Variables for Fallout 4; those of the game's page win. Its archive cache is mapped from the files, see filereads.c. On Mali v11, BC textures below 64 KiB get their PC size too. */
     internal fun fo4Env(gpu: String, memLog: String?): Map<String, String> = buildMap {
+        put(FILE_READS, "1")
         if (Regex("G[67]15\\b").containsMatchIn(gpu)) put("PANVK_BC_RAW_MIN", "0")
         if (memLog != null) put("PANVK_MEM_LOG", memLog)
     }

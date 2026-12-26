@@ -452,6 +452,10 @@ private fun Overlays(g: Shortcut, onEnv: (String, String) -> Unit) {
     )
     val fo4 = remember(g.exe) { File(ShortcutStore.resolveExe(ctx, g.exe, g.components)).name.lowercase() in ContainerManager.FO4_EXES }
     if (fo4) DropdownField(
+        "Archive cache of the game", listOf("" to "From the game's files, less swap (default)", "0" to "In memory"),
+        g.env[ContainerManager.FILE_READS] ?: "", { onEnv(ContainerManager.FILE_READS, it) }
+    )
+    if (fo4) DropdownField(
         "Small textures (Mali-G615, G715)", listOf("" to "PC size, less memory (default)", "65536" to "With exact copies, more memory"),
         g.env["PANVK_BC_RAW_MIN"] ?: "", { onEnv("PANVK_BC_RAW_MIN", it) }
     )
