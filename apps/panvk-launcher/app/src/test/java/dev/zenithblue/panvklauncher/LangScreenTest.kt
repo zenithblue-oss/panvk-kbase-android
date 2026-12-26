@@ -79,6 +79,10 @@ class LangScreenTest {
         assertEquals("Masalah video", seen["in"])
         assertEquals("each is another one: $seen", Lang.ALL.size, seen.values.toSet().size)
         assertEquals("Video problem", Lang.en(text))
+        Lang.set("ko")
+        assertTrue("the search finds both", found("video PROBLEM", Lang.both(text)) && found(seen.getValue("ko").take(3), Lang.both(text)))
+        Lang.set("en")
+        assertEquals("Video problem", Lang.both(text))
     }
 
     @Test fun pluralsAndDigits() {

@@ -74,6 +74,8 @@ object Lang {
     /** [count] chooses the form. It is not an argument by itself: q(id, n, n). */
     fun q(@PluralsRes id: Int, count: Int, vararg args: Any?) = shown.text(id, count, args)
 
+    /** In the language of the app and in English, for a search. */
+    fun both(@StringRes id: Int) = if (tag == "en") s(id) else "${s(id)} ${en(id)}"
     /** In English, for logs and reports. */
     fun en(@StringRes id: Int, vararg args: Any?) = english.text(id, null, args)
 

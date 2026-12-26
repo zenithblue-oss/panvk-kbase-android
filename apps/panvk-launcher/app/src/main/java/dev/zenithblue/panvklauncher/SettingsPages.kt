@@ -120,6 +120,7 @@ val SETTINGS_LINKS = mapOf(
     "support" to "https://ko-fi.com/zenithblue"
 )
 
+/** Everything that has an id goes in with [Lang.both], so that "driver" is found in every language. [SettingsEntry.words] stay English. */
 internal fun searchSettings(search: String) = SETTINGS.filter { found(search, "${it.title} ${it.tab.title} ${it.about} ${it.words}") }
 
 /** Where the user is in the settings. Kept while the app runs, so that they open at the last tab. */
