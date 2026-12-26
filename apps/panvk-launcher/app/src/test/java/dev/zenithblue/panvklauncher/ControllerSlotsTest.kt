@@ -11,6 +11,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class ControllerSlotsTest {
+    init { englishTexts() }
+
     private val a = Pad("a", "Pad A", 11); private val b = Pad("b", "Pad B", 12); private val c = Pad("c", "Pad C", 13)
     private val d = Pad("d", "Pad D", 14); private val e = Pad("e", "Pad E", 15)
     private fun again(p: Pad, id: Int) = Pad(p.key, p.name, id)
@@ -87,6 +89,8 @@ class ControllerSlotsTest {
     @Test fun savedOrderOfTheReleasedVersion() {
         val s = SlotTable().apply { load(JSONObject("""{"off":[3],"fixed":[{"key":"b","name":"Pad B"},{"key":"touch","name":"Touch controls"},null,null]}""")) }
         assertSame(TOUCH, s.fixed[1]); assertEquals("Touch controls", s.fixed[1]?.name); assertEquals("Pad B", s.fixed[0]?.name)
+        Lang.raw = { _, _ -> "a word of another language" }
+        assertEquals("a word of another language", s.fixed[1]?.name)
         assertEquals("an older version reads the same", "touch Touch controls", s.toJson().getJSONArray("fixed").getJSONObject(1).let { "${it["key"]} ${it["name"]}" })
         s.load(JSONObject("""{"off":[],"fixed":[{"key":"touch","name":"a word of another language"},null,null,null]}"""))
         assertSame(TOUCH, s.fixed[0])

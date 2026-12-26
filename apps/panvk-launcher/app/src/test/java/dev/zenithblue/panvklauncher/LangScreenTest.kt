@@ -14,6 +14,7 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.format.DateUtils
 import android.view.MotionEvent
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -143,6 +144,17 @@ class LangScreenTest {
         assertEquals("5.7 GiB $before", drawn("$before ${Lang.line(listOf("5.7 GiB"))}"))
     }
 
+    /** What goes into a file is the same in every language, and a name in a file has no marks. */
+    @Test fun filesHaveNoLanguage() {
+        val all = MangoHudSettings.Cfg(true, MangoHudSettings.GROUPS.flatMap { it.opts }.associate { it.key to it.hint.ifEmpty { "1.5" } })
+        val seen = Lang.ALL.map { Lang.set(it.tag); MangoHudSettings.confText(all) + MangoHudSettings.toJson(all) + ControllerConfig.WASD.toJson() + SlotTable().apply { put(1, TOUCH) }.toJson() }
+        assertEquals(1, seen.toSet().size)
+        Lang.set("ar")
+        val copy = ControllerLibrary.load(app, ControllerLibrary.save(app, null, ControllerConfig.default(app).with(name = ControllerLibrary.copyName(app, "Moon Garden"))))!!
+        assertTrue(copy.name, "Moon Garden" in copy.name && copy.name.none { it in '\u2066'..'\u2069' })
+        assertEquals("the user's name stays", copy.name, Lang.run { set("de"); ControllerLibrary.user(app).single().config.name })
+    }
+
     @Test fun timeSinceARun() {
         val now = 1798282800000 // 26 December 2026
         fun android(ms: Long) = "${DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)}"
@@ -247,6 +259,11 @@ class LangScreenTest {
             SessionFlow.result(session, RunResult("Crashed", "The run broke off without an exit code.", bad = true)) { app.filesDir } // the page before it has an endless animation: the test would hang
             picture("ended-$tag-$mode", mode) { SessionPages() }
             SessionFlow.clear(session)
+            ControllerSlots.init(app)
+            picture("players-$tag-$mode", mode) { PlayersCard() }
+            for (touch in listOf(true, false)) picture("library-${if (touch) "touch" else "config"}-$tag-$mode", mode) { ControlsScreen(touch) {} }
+            picture("config-$tag-$mode", mode, dialog = true) { ControllerEditorScreen(ControllerConfig.WASD.with(name = "Moon Garden"), false, Lang.s(R.string.library_saved), {}, {}) }
+            picture("mangohud-$tag-$mode", mode, dialog = true) { MangoHudPage("game-1", "Moon Garden") {} }
             picture("languages-$tag-$mode", mode) {
                 Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
                     NotificationNotice()
@@ -254,21 +271,45 @@ class LangScreenTest {
                 }
             }
         }
+        picturesOfTheLayoutEditor()
+    }
+
+    /** The editor of a touch layout is an activity of its own. Not a test of its own: only in the first one of a process Compose sees a change, and a dialog its direction. */
+    private fun picturesOfTheLayoutEditor() {
+        RuntimeEnvironment.setQualifiers("w800dp-h400dp-land-xhdpi")
+        for (tag in listOf("en", "ar")) {
+            Lang.set(tag)
+            for ((name, at) in mapOf("all" to null, "stick" to (76f to 326f), "button" to (722f to 229f), "settings" to ((if (Lang.rtl) 256f else 544f) to 92f), "add" to ((if (Lang.rtl) 448f else 352f) to 92f))) {
+                val a = Robolectric.buildActivity(TouchLayoutActivity::class.java, TouchLayoutActivity.intent(app, "preset:pad.json")).setup(); idle()
+                val v = a.get().window.decorView
+                at?.let { (x, y) -> tap(v, x, y) }
+                draw("layout-$name-$tag", if (name == "add") ShadowDialog.getLatestDialog().window!!.decorView else v)
+                a.pause().stop().destroy()
+            }
+        }
+    }
+
+    private fun tap(v: View, x: Float, y: Float) {
+        val density = app.resources.displayMetrics.density
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) MotionEvent.obtain(0, 50, action, x * density, y * density, 0).let { v.dispatchTouchEvent(it); it.recycle() }
+        idle()
     }
 
     private fun picture(name: String, mode: String, dialog: Boolean = false, tapAt: Int? = null, content: @Composable () -> Unit) {
         val a = show { PanvkTheme(mode, false) { Surface(Modifier.fillMaxSize()) { content() } } }
         val v = (if (dialog) ShadowDialog.getLatestDialog().window!! else a.get().window).decorView
         if (tapAt != null) {
-            val density = app.resources.displayMetrics.density
-            val x = if (!dialog) v.width / 2f else if (Lang.rtl) v.width - 40 * density else 40 * density
-            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) MotionEvent.obtain(0, 50, action, x, tapAt * density, 0).let { v.dispatchTouchEvent(it); it.recycle() }
-            idle()
+            val width = v.width / app.resources.displayMetrics.density
+            tap(v, if (!dialog) width / 2 else if (Lang.rtl) width - 40 else 40f, tapAt.toFloat())
         }
+        draw(name, v)
+        a.pause().stop().destroy()
+    }
+
+    private fun draw(name: String, v: View) {
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         v.draw(Canvas(b))
         assertTrue("$name is not empty", IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }.toSet().size > 10)
         File("build/outputs/pictures/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        a.pause().stop().destroy()
     }
 }

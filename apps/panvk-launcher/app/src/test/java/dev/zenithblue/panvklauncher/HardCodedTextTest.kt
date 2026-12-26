@@ -71,16 +71,15 @@ class HardCodedTextTest {
         val NOT_YET_MOVED = setOf(
             "CloudUpload.kt", "CloudUploadUi.kt", 
             "ContainerCheck.kt", "ContainerDocumentsProvider.kt", "ContainerProblem.kt",
-            "ContainerRescue.kt", "Containers.kt", "ControllerConfig.kt", "ControllerEditor.kt", "ControllerSlots.kt", "ControlsScreen.kt",
+            "ContainerRescue.kt", "Containers.kt",
             "DownloadQueue.kt", "DownloadsPage.kt", "EpicApi.kt",
             "EpicManifest.kt", "EpicPage.kt", "EpicStart.kt",
             "GogApi.kt", "MainActivity.kt",
-            "MangoHud.kt", "OldContainers.kt", "PerfReportActivity.kt", "PlayersCard.kt", "ProtonPrefix.kt", "Requirements.kt",
+            "OldContainers.kt", "PerfReportActivity.kt", "ProtonPrefix.kt", "Requirements.kt",
             "RequirementsScreen.kt", "SessionLogs.kt", "SessionLogsActivity.kt", "SessionSummary.kt", 
             "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamHost.kt", "SteamLink.kt",
             "SteamSignInActivity.kt", "SteamStart.kt", "StoreApi.kt", "StoreDownloadService.kt", "StoreInstall.kt", "StorePage.kt", "StoreSignInActivity.kt",
-            "StoresScreen.kt", "TouchControls.kt", "TouchLayout.kt", "TouchLayoutEditor.kt", "TouchLayouts.kt", 
-            "UploadLogs.kt", "WhatsNew.kt"
+            "StoresScreen.kt", "UploadLogs.kt", "WhatsNew.kt"
         )
     }
 }
@@ -190,7 +189,7 @@ private val CODE = setOf("startsWith", "endsWith", "contains", "removePrefix", "
     "setRequestProperty", "getHeaderField", "getInstance", "forName", "getMethod", "Thread", "Suppress", "SuppressLint", "Deprecated", "RequiresApi", "OptIn", "newPlainText", "loadLibrary")
 /** The words that the search in the settings knows besides the texts. They stay English. */
 private val CODE_NAME = setOf("words")
-private val LOG = Regex("""(android\.util\.)?(Log|XLog|BootLog)\.\w+|addLog|postLog|log|logLine|onLine|println""")
+private val LOG = Regex("""(android\.util\.)?(Log|XLog|BootLog)\.\w+|addLog|postLog|log|logLine|onLog|onLine|println""")
 /** For the log and the reports. What a person reads is thrown as UserMessage. */
 private val THROWN = Regex("""\w*(Exception|Error)|error|PartGone""")
 private val ASSERT = Regex("""require|requireNotNull|check|checkNotNull|assert""")
