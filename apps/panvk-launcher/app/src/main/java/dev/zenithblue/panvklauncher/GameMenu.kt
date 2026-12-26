@@ -185,16 +185,16 @@ fun GameMenu(
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         val density = LocalDensity.current
         val width = with(density) { min(480.dp, screen.width.toDp() - 16.dp) }
-        val maxHeight = with(density) { min(560.dp, screen.height.toDp() - 16.dp) }
+        val height = with(density) { min(560.dp, screen.height.toDp() - 16.dp) }
         SideEffect {
             window?.attributes = window.attributes.apply {
                 with(density) {
-                    // As high as the page, but the top stays where it is: the tabs must not move under the finger.
+                    // The same for every page: nothing moves under the finger.
                     gravity = Gravity.TOP or if (wide) Gravity.RIGHT else Gravity.CENTER_HORIZONTAL
                     this@apply.width = width.roundToPx()
-                    height = WindowManager.LayoutParams.WRAP_CONTENT
+                    this@apply.height = height.roundToPx()
                     x = if (wide) 8.dp.roundToPx() else 0
-                    y = (screen.height.toDp() - maxHeight).let { if (wide) it / 2 else it - 8.dp }.roundToPx()
+                    y = (screen.height.toDp() - height).let { if (wide) it / 2 else it - 8.dp }.roundToPx()
                 }
             }
             window?.setDimAmount(DIM); window?.hideSystemBars()
@@ -213,8 +213,7 @@ fun GameMenu(
             color = Color.Transparent, // the glass is the background of the window
             contentColor = cs.onSurface,
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = maxHeight)
+                .fillMaxSize()
                 .onPreviewKeyEvent {
                     // B closes like Back (consume both edges so no BACK fallback fires twice).
                     val turn = when (it.key) { Key.ButtonB -> 0; Key.ButtonL1 -> -1; Key.ButtonR1 -> 1; else -> return@onPreviewKeyEvent false }
@@ -242,7 +241,7 @@ fun GameMenu(
                     HeadButton(Icons.Rounded.Stop, "Stop game", cs.surfaceContainerHighest, cs.error, text = if (width < 420.dp) null else "Stop") { onAskStop(true) }
                 }
                 HorizontalDivider(color = cs.outlineVariant)
-                Row(Modifier.weight(1f, fill = false).drawBehind { drawLine(cs.outlineVariant, Offset(TABS.toPx(), 0f), Offset(TABS.toPx(), size.height), 1.dp.toPx()) }) {
+                Row(Modifier.weight(1f).drawBehind { drawLine(cs.outlineVariant, Offset(TABS.toPx(), 0f), Offset(TABS.toPx(), size.height), 1.dp.toPx()) }) {
                     Column(Modifier.width(TABS).verticalScroll(rememberScrollState()).padding(4.dp).selectableGroup()) {
                         MenuPage.entries.forEach { p -> PageTab(p, p == page, Modifier.focusRequester(tabs[p.ordinal])) { page = p } }
                     }
