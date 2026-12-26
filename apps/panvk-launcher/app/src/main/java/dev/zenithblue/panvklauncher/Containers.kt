@@ -420,6 +420,10 @@ object ContainerManager {
             }
             // Setup always uses PanPlay's FEX. run() puts the chosen one in place.
             val fex = ComponentChoice.pick("FEXCore", emptyMap(), emptyMap(), installed).content
+            if (made) { // before the free space is measured
+                killPrefixProcesses(ctx)
+                if (ContainerCheck.of(dir).state == ContainerCheck.State.UNUSED) discard()
+            }
             // wineboot returns 0 with full storage
             ContainerRescue.spaceProblem(ctx.filesDir.usableSpace, damaged && fix == Fix.REPAIR, wine.dir, dir)?.let { why ->
                 if (!extra) ContainerProblem.report(why, found)
@@ -598,6 +602,16 @@ object ContainerManager {
             state = State.SETTING_UP
         }
         try { return block() } finally { synchronized(lifecycleLock) { state = State.IDLE } }
+    }
+
+    /** Deletes what a killed first setup left. Never a used container, nor an unfinished repair or new Windows files. */
+    fun clearHalfMade(ctx: Context) {
+        val dir = original(ctx)
+        fun halfMade() = !ContainerRescue.isPending(ctx.filesDir) && ContainerCheck.isHalfMade(dir)
+        if (halfMade()) claim {
+            killPrefixProcesses(ctx) // they could write there meanwhile
+            if (halfMade()) try { ContentManager.deleteTree(dir) } catch (_: Exception) {} // setup() deletes the rest, or says why not
+        }
     }
 
     /** Ends Wine processes that a killed launcher left. False while a Windows program or an update of this launcher runs. */

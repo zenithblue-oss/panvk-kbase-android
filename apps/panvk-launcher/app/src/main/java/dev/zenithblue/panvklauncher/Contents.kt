@@ -190,10 +190,13 @@ object ContentManager {
     fun toUnpack(context: Context, installed: List<InstalledContent> = list(context)): List<ComponentState> =
         CATALOG.map { stateFor(it, installed) }.filter { it.status != ComponentStatus.Installed && bundledAsset(context, it.entry) != null }
 
-    /** What unpacking [todo] still writes, and the first container after it if there is none. Not on the main thread. */
+    /** What unpacking [todo] still writes, and the first container after it if setup() will make one by itself. Not on the main thread. */
     fun space(context: Context, todo: List<ComponentState> = toUnpack(context)): Space {
-        staging(context.filesDir) // what a killed app left there is deleted first
-        return Space(todo.sumOf { it.entry.unpacked } + if (ContainerManager.isSetup(context)) 0 else ContainerRescue.SPACE, context.filesDir.usableSpace)
+        // What a killed app left is deleted first, or it would count as used.
+        staging(context.filesDir)
+        ContainerManager.clearHalfMade(context)
+        val container = if (ContainerManager.isSetup(context) || ContainerRescue.needsUser(context.filesDir)) 0 else ContainerRescue.SPACE
+        return Space(todo.sumOf { it.entry.unpacked } + container, context.filesDir.usableSpace)
     }
 
     /** Leading numeric part of a version ("11.0-2-arm64ec" -> [11,0,2]); empty if not numeric ("bionic"). */
