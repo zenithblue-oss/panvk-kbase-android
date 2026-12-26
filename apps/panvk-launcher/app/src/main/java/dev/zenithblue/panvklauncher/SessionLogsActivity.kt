@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,12 +49,14 @@ import java.util.Locale
 /** One recorded run. [perf]: its performance report, empty without one. */
 private class SavedSession(val dir: File, val json: JSONObject, val perf: JSONObject) {
     val game: String = json.optString("game").ifEmpty { dir.name }
-    val result = plainResult(json)
+    val result get() = plainResult(json) // in the language of the moment
     val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(json.optLong("time")))
-    val tone = if (result.ok) Tone.Ok else if (result.bad) Tone.Error else Tone.Neutral
+    val tone get() = if (result.ok) Tone.Ok else if (result.bad) Tone.Error else Tone.Neutral
 }
 
-private enum class LogTab(val title: String) { OVERVIEW("Overview"), PROBLEMS("Problems"), FILES("Files"), DETAILS("Details") }
+private enum class LogTab(@param:StringRes val title: Int) {
+    OVERVIEW(R.string.sessions_tab_overview), PROBLEMS(R.string.sessions_tab_problems), FILES(R.string.sessions_tab_files), DETAILS(R.string.sessions_tab_details)
+}
 
 /** The recorded runs, and the logs of each one. Follows the exit page of a game when logging is on. */
 class SessionLogsActivity : ComponentActivity() {
@@ -74,7 +78,7 @@ class SessionLogsActivity : ComponentActivity() {
         }
 
         fun share(ctx: Context, dir: File, onBusy: ((Boolean) -> Unit)? = null) {
-            Toast.makeText(ctx, "Preparing ZIP...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, Lang.s(R.string.common_preparing_zip), Toast.LENGTH_SHORT).show()
             onBusy?.invoke(true)
             CoroutineScope(Dispatchers.Main).launch {
                 try {
@@ -83,12 +87,12 @@ class SessionLogsActivity : ComponentActivity() {
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "application/zip"
                         putExtra(Intent.EXTRA_STREAM, uri)
-                        putExtra(Intent.EXTRA_SUBJECT, "PanPlay session logs: ${dir.name}")
+                        putExtra(Intent.EXTRA_SUBJECT, "PanPlay session logs: ${dir.name}") // English, like the logs
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    ctx.startActivity(Intent.createChooser(send, "Share session logs").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    ctx.startActivity(Intent.createChooser(send, Lang.s(R.string.sessions_share_title)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                 } catch (t: Throwable) {
-                    Toast.makeText(ctx, "Share failed: $t", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, Lang.s(R.string.common_share_failed, "$t"), Toast.LENGTH_LONG).show()
                 } finally {
                     onBusy?.invoke(false)
                 }
@@ -167,18 +171,17 @@ class SessionLogsActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun SessionList(all: List<SavedSession>, game: String, onGame: (String) -> Unit, onOpen: (SavedSession) -> Unit) = GlassPage(bar = {
-        TopAppBar(title = { Text("Session logs") }, navigationIcon = { BackButton { finish() } }, colors = glassBarColors())
+        TopAppBar(title = { Text(Lang.s(R.string.settings_sessions_title)) }, navigationIcon = { BackButton { finish() } }, colors = glassBarColors())
     }) {
         val games = (all.map { it.game } + game).filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }
         val shown = all.filter { game.isEmpty() || it.game == game }
         PageList {
             if (games.size > 1 || game.isNotEmpty()) item {
-                DropdownField("Game", listOf("" to "All games") + games.map { it to it }, game, onGame, Modifier.fillMaxWidth())
+                DropdownField(Lang.s(R.string.sessions_game), listOf("" to Lang.s(R.string.sessions_all_games)) + games.map { it to it }, game, onGame, Modifier.fillMaxWidth())
             }
             if (shown.isEmpty()) item {
                 EmptyState(
-                    Icons.Rounded.History, "No sessions recorded yet",
-                    "After a run its logs are here. Gaming mode in the settings turns this off, and runs with Steam are never recorded."
+                    Icons.Rounded.History, Lang.s(R.string.sessions_none_title), Lang.s(R.string.sessions_none_text, Words(R.string.recording_gaming))
                 )
             }
             items(shown, key = { it.dir.name }) { s ->
@@ -189,7 +192,7 @@ class SessionLogsActivity : ComponentActivity() {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(s.game, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         StatusPill(s.result.title, s.tone)
-                        Dim("${s.time}  ·  ${durationText(s.json.optLong("durationSec"))}")
+                        Dim(Lang.line(listOf(s.time, durationText(s.json.optLong("durationSec")))))
                     }
                 }
             }
@@ -210,15 +213,15 @@ class SessionLogsActivity : ComponentActivity() {
             TopAppBar(
                 title = { Text(s.game, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = { BackButton(onBack) },
                 actions = {
-                    if (onAll != null) IconButton(onClick = onAll, enabled = !busy) { Icon(Icons.Rounded.History, contentDescription = "All sessions") }
-                    IconButton(onClick = { deleting = true }, enabled = !busy) { Icon(Icons.Rounded.Delete, contentDescription = "Delete this session") }
+                    if (onAll != null) IconButton(onClick = onAll, enabled = !busy) { Icon(Icons.Rounded.History, contentDescription = Lang.s(R.string.sessions_all_spoken)) }
+                    IconButton(onClick = { deleting = true }, enabled = !busy) { Icon(Icons.Rounded.Delete, contentDescription = Lang.s(R.string.sessions_delete_spoken)) }
                 },
                 colors = glassBarColors()
             )
             PrimaryScrollableTabRow(tab.ordinal, edgePadding = 8.dp, containerColor = Color.Transparent, divider = {}, minTabWidth = 0.dp) {
                 LogTab.entries.forEach { t ->
                     Tab(tab == t, { onTab(t) }, Modifier.heightIn(min = 48.dp), unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant) {
-                        Text(t.title, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                        Text(Lang.s(t.title), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1)
                     }
                 }
             }
@@ -241,12 +244,12 @@ class SessionLogsActivity : ComponentActivity() {
                         LogTab.FILES -> LogGroup.entries.forEach { g ->
                             val own = files.filter { logGroup(it.name) == g }
                             if (own.isNotEmpty()) item(key = g.name) {
-                                SectionTitle(g.title)
+                                SectionTitle(Lang.s(g.title))
                                 SettingsCard { Column { own.forEach { f -> FileRow(f) { onOpen(f.name, -1) } } } }
                             }
                         }
                         LogTab.DETAILS -> items(parts) { (title, text) ->
-                            SectionTitle(title)
+                            SectionTitle(partTitle(title))
                             SettingsCard { SelectionContainer { Mono(text) } }
                         }
                     }
@@ -255,8 +258,8 @@ class SessionLogsActivity : ComponentActivity() {
         }
         if (deleting) AlertDialog(
             onDismissRequest = { deleting = false },
-            title = { Text("Delete this session?") },
-            text = { Text("The logs of ${s.game} from ${s.time} are removed from this device. This cannot be undone.") },
+            title = { Text(Lang.s(R.string.sessions_delete_title)) },
+            text = { Text(Lang.s(R.string.sessions_delete_text, s.game, s.time)) },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = false
@@ -264,9 +267,9 @@ class SessionLogsActivity : ComponentActivity() {
                         withContext(Dispatchers.IO) { SessionLogs.delete(this@SessionLogsActivity, s.dir) }
                         onDeleted()
                     }
-                }) { Text("Delete") }
+                }) { Text(Lang.s(R.string.common_delete)) }
             },
-            dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
 
@@ -274,40 +277,42 @@ class SessionLogsActivity : ComponentActivity() {
     private fun ResultCard(s: SavedSession, found: List<Problem>?, onProblems: () -> Unit) = SettingsCard {
         StatusPill(s.result.title, s.tone)
         if (s.result.detail.isNotEmpty()) Text(s.result.detail, style = MaterialTheme.typography.bodyMedium)
-        Dim(s.time)
+        Dim(Lang.line(listOf(s.time)))
         if (s.result.needs.isNotEmpty()) TextButton(
             onClick = { RequirementsView.show(id = s.result.needs, from = this@SessionLogsActivity) }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(0.dp)
-        ) { Text("Game requirements") }
+        ) { Text(Lang.s(R.string.settings_requirements_title)) }
         if (!found.isNullOrEmpty()) TextButton(onClick = onProblems, contentPadding = PaddingValues(0.dp)) { Text(counts(found)) }
     }
 
     private fun counts(found: List<Problem>): String {
-        fun n(count: Int, what: String) = if (count == 1) "1 $what" else "$count ${what}s"
         val errors = found.count { it.error }
-        return listOfNotNull(n(errors, "error").takeIf { errors > 0 }, n(found.size - errors, "warning").takeIf { found.size > errors }).joinToString(", ")
+        val warnings = found.size - errors
+        return Lang.line(listOfNotNull(
+            if (errors > 0) Lang.q(R.plurals.sessions_errors, errors, errors) else null, if (warnings > 0) Lang.q(R.plurals.sessions_warnings, warnings, warnings) else null
+        ), ", ")
     }
 
     @Composable
     private fun Actions(s: SavedSession, uploadState: CloudUploadState, busy: Boolean, onSharing: (Boolean) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val tall = Modifier.heightIn(min = 48.dp)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { uploadState.startFlow(s.dir) }, enabled = !busy, modifier = tall) { Text("Send to cloud") }
+            Button(onClick = { uploadState.startFlow(s.dir) }, enabled = !busy, modifier = tall) { Text(Lang.s(R.string.sessions_send)) }
             OutlinedButton(
-                onClick = { share(this@SessionLogsActivity, s.dir, onSharing) }, enabled = !busy, modifier = tall.semantics { contentDescription = "Share as ZIP" }
-            ) { Text("Share as ZIP") }
+                onClick = { share(this@SessionLogsActivity, s.dir, onSharing) }, enabled = !busy, modifier = tall.semantics { contentDescription = Lang.s(R.string.sessions_share) }
+            ) { Text(Lang.s(R.string.sessions_share)) }
             if (s.perf.length() > 0) OutlinedButton(
                 onClick = { PerfReportActivity.open(this@SessionLogsActivity, id = s.json.optString("perfId")) }, modifier = tall
-            ) { Text("Performance") }
+            ) { Text(Lang.s(R.string.sessions_performance)) }
         }
-        Dim("Send the ZIP or link to the PanVK Telegram group so we can check your results.")
+        Dim(Lang.s(R.string.sessions_send_about))
     }
 
     private fun LazyListScope.problemItems(found: List<Problem>?, onOpen: (String, Int) -> Unit) {
         if (found == null) return item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (found.isEmpty()) return item { EmptyState(Icons.Rounded.CheckCircle, "No problems found", "The logs of this run have no errors or warnings.") }
-        for ((title, own) in listOf("Errors" to found.filter { it.error }, "Warnings" to found.filter { !it.error })) {
+        if (found.isEmpty()) return item { EmptyState(Icons.Rounded.CheckCircle, Lang.s(R.string.sessions_no_problems_title), Lang.s(R.string.sessions_no_problems_text)) }
+        for ((title, own) in listOf(R.string.sessions_errors_title to found.filter { it.error }, R.string.sessions_warnings_title to found.filter { !it.error })) {
             if (own.isEmpty()) continue
-            item { SectionTitle("$title (${own.size})") }
+            item { SectionTitle(Lang.s(title, own.size)) }
             items(own) { p ->
                 Card(
                     { onOpen(p.file, p.line) }, Modifier.fillMaxWidth(),
@@ -315,7 +320,7 @@ class SessionLogsActivity : ComponentActivity() {
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Mono(p.text, if (p.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary, 4)
-                        Dim("${p.file}, line ${p.line + 1}" + if (p.count > 1) "  ·  ${p.count} times" else "")
+                        Dim(Lang.line(listOfNotNull(Lang.s(R.string.sessions_place, p.file, p.line + 1), if (p.count > 1) Lang.q(R.plurals.sessions_times, p.count, p.count) else null)))
                     }
                 }
             }
@@ -324,19 +329,20 @@ class SessionLogsActivity : ComponentActivity() {
 
     @Composable
     private fun FileRow(f: File, onOpen: () -> Unit) = Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${f.name}", onClick = onOpen).heightIn(min = 48.dp),
+        Modifier.fillMaxWidth().clickable(onClickLabel = Lang.s(R.string.sessions_open_file, f.name), onClick = onOpen).heightIn(min = 48.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically
     ) {
         Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Text(f.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        val size = remember(f) { f.length() }
-        Dim(if (size < 1 shl 20) "${(size + 1023) / 1024} KiB" else sizeText(size))
+        val bytes = remember(f) { f.length() }
+        Dim(if (bytes < 1 shl 20) Lang.s(R.string.unit_kib, (bytes + 1023) / 1024) else "${size(bytes)}")
     }
 
     @Composable
     private fun Dim(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+    /** Lines of a log: from left to right in every language. */
     @Composable
     private fun Mono(text: String, color: Color = Color.Unspecified, maxLines: Int = Int.MAX_VALUE) =
-        Text(text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        Text(text, style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr), fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
