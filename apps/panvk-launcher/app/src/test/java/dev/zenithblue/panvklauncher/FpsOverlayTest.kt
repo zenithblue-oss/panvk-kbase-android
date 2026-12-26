@@ -20,8 +20,20 @@ class FpsOverlayTest {
         assertEquals("not wider than its place", "RAM 10 GB", row(overlayValues(60.0, 0, 1.0, null, 10_470_000)).substringAfter("1%  "))
     }
 
+    @Test fun swapOfThePhone() {
+        val m = "MemTotal:        7495372 kB\nSwapCached:        42228 kB\nSwapTotal:       3747680 kB\nSwapFree:         706908 kB\n"
+        assertEquals(3_040_772L to 3_747_680L, swapKb(m))
+        assertNull("no swap", swapKb("SwapTotal:             0 kB\nSwapFree:              0 kB\n"))
+        assertNull("not readable", swapKb(""))
+        assertNull(swapKb("SwapTotal:       3747680 kB\n"))
+        assertEquals("FPS 60  CPU 1%  RAM 2.9 GB  SWAP 2.9/3.6 GB  BAT 34 °C", row(overlayValues(60.0, 340, 1.0, null, 3_040_772, swap = swapKb(m))))
+        assertEquals("SWAP 10/12 GB", row(overlayValues(60.0, 0, 1.0, null, 0, swap = 10_485_760L to 12_582_912L)).substringAfter("–  "))
+        val all = setOf(OverlayPart.FPS, OverlayPart.SWAP)
+        assertEquals(setOf(OverlayPart.FPS), fitting(all, 60f, 10f) { 50f })
+    }
+
     @Test fun aNarrowScreenLosesTheGraphFirst() {
-        val all = OverlayPart.entries.toSet() - OverlayPart.FG // 6 parts of 50 with 5 gaps of 10
+        val all = OverlayPart.entries.toSet() - OverlayPart.FG - OverlayPart.SWAP // 6 parts of 50 with 5 gaps of 10
         fun lost(max: Float) = all - fitting(all, max, 10f) { 50f }
         assertEquals(emptySet<OverlayPart>(), lost(350f))
         assertEquals(setOf(OverlayPart.GRAPH), lost(349f))

@@ -44,20 +44,24 @@ object FpsOverlayPrefs {
 
 /** The parts of the row in their order. [widest]: the place for the value, so that the row does not jump. */
 internal enum class OverlayPart(val label: String, val widest: String) {
-    FPS("FPS", "888"), FG("FG", "888"), CPU("CPU", "888%"), GPU("GPU", "888%"), RAM("RAM", "8.8 GB"), BATTERY("BAT", "88 °C"), GRAPH("", "")
+    FPS("FPS", "888"), FG("FG", "888"), CPU("CPU", "888%"), GPU("GPU", "888%"), RAM("RAM", "8.8 GB"), SWAP("SWAP", "8.8/8.8 GB"), BATTERY("BAT", "88 °C"), GRAPH("", "")
 }
+
+private fun gb(kb: Long) = (kb / 1048576.0).let { String.format(Locale.US, if (it < 9.95) "%.1f" else "%.0f", it) }
 
 /**
  * [fps]: null while no picture comes. [tenths]: battery temperature in 0.1 °C, 0 if unknown. [cpu]: percent of all cores, NaN if not
  * known yet. [gpu]: from [gpuLoad], null: not in the row. [ramKb]: 0 if unknown. [fg]: pictures on the screen with frame generation, NaN: none
- * comes, null: it is off.
+ * comes, null: it is off. [swap]: from [swapKb], null: not in the row.
  */
-internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?, ramKb: Long, fg: Double? = null): Map<OverlayPart, String> = listOfNotNull(
+internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?, ramKb: Long, fg: Double? = null,
+    swap: Pair<Long, Long>? = null): Map<OverlayPart, String> = listOfNotNull(
     OverlayPart.FPS to (fps?.roundToInt()?.toString() ?: "–"),
     fg?.let { OverlayPart.FG to if (it.isNaN()) "–" else "${it.roundToInt()}" },
     OverlayPart.CPU to if (cpu.isNaN()) "–" else "${cpu.roundToInt().coerceAtMost(100)}%",
     gpu?.let { OverlayPart.GPU to it },
-    OverlayPart.RAM to (ramKb / 1048576.0).let { if (ramKb == 0L) "–" else String.format(Locale.US, if (it < 9.95) "%.1f GB" else "%.0f GB", it) },
+    OverlayPart.RAM to if (ramKb == 0L) "–" else "${gb(ramKb)} GB",
+    swap?.let { (used, total) -> OverlayPart.SWAP to "${gb(used)}/${gb(total)} GB" },
     if (tenths > 0) OverlayPart.BATTERY to "${(tenths / 10f).roundToInt()} °C" else null,
     OverlayPart.GRAPH to ""
 ).toMap()
@@ -66,10 +70,10 @@ internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?,
 internal fun shownFps(now: Long = System.nanoTime()): Double? =
     if (FrameGen.on()) PerfMath.frames(FrameGen.shown.times(now - 1_000_000_000L))?.avgFps ?: Double.NaN else null
 
-/** What of [parts] fits into [max], each with [gap] after it: the graph goes first, then the temperature. */
+/** What of [parts] fits into [max], each with [gap] after it: the graph goes first, then the temperature, then the swap. */
 internal fun fitting(parts: Set<OverlayPart>, max: Float, gap: Float, width: (OverlayPart) -> Float): Set<OverlayPart> {
     var row = parts
-    for (p in listOf(OverlayPart.GRAPH, OverlayPart.BATTERY)) if (row.sumOf { (width(it) + gap).toDouble() } - gap > max) row = row - p
+    for (p in listOf(OverlayPart.GRAPH, OverlayPart.BATTERY, OverlayPart.SWAP)) if (row.sumOf { (width(it) + gap).toDouble() } - gap > max) row = row - p
     return row
 }
 
@@ -118,7 +122,7 @@ internal fun overlayPlace(spot: OverlaySpot, w: Float, h: Float, area: Box, cont
 
 /**
  * One low row over the game: the FPS that the menu shows too ([FramePacer]), the CPU of the game with Wine, the GPU load, the RAM of the
- * game with Wine, the battery temperature and a graph of the FPS. Takes no touches, and the game is not drawn again for it. While it is
+ * game with Wine, the swap of the phone, the battery temperature and a graph of the FPS. Takes no touches, and the game is not drawn again for it. While it is
  * off, it has no thread and no receiver. [controls]: the touch controls on screen, px.
  */
 @SuppressLint("ViewConstructor")
@@ -173,7 +177,8 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
                 }
                 val fps = PerfMath.frames(FramePacer.frameTimes(System.nanoTime() - 1_000_000_000L))?.avgFps
                 val fg = shownFps()
-                post { if (reader === own) show(fps, overlayValues(fps, tenths, load.cores / cores * 100, gpu, load.rssKb, fg)) }
+                val swap = swapKb(meminfo())
+                post { if (reader === own) show(fps, overlayValues(fps, tenths, load.cores / cores * 100, gpu, load.rssKb, fg, swap)) }
                 Thread.sleep(1000)
             }
         } catch (_: InterruptedException) {}

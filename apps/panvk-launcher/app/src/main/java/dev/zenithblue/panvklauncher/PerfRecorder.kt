@@ -20,7 +20,7 @@ import java.util.zip.ZipOutputStream
  * Everything is best effort: unreadable sources (SELinux) leave empty cells and are skipped in the summary.
  */
 object PerfRecorder {
-    const val SYS_HEADER = "epoch_ms,procs,game_cpu_pct,game_cpu_cores,sys_cpu_pct,game_rss_mb,mem_avail_mb," +
+    const val SYS_HEADER = "epoch_ms,procs,game_cpu_pct,game_cpu_cores,sys_cpu_pct,game_rss_mb,mem_avail_mb,swap_used_mb," +
         "batt_temp_c,batt_current_ma,batt_power_mw,cpu_freq_max_mhz,gpu_freq_mhz,gpu_util_pct,cpu_freqs_mhz"
     private const val KEEP = 30
 
@@ -152,6 +152,7 @@ object PerfRecorder {
             avgMax("batt_temp_c", "battTempAvgC", "battTempMaxC"); avgMax("gpu_freq_mhz", "gpuFreqAvgMhz", "gpuFreqMaxMhz")
             avgMax("cpu_freq_max_mhz", "cpuFreqAvgMhz", "cpuFreqMaxMhz"); avgMax("gpu_util_pct", "gpuUtilSysfsAvg", "gpuUtilSysfsMax")
             col("batt_power_mw").let { if (it.isNotEmpty()) j.put("powerAvgMw", it.average()).put("powerMaxMw", it.max()) }
+            col("swap_used_mb").let { if (it.isNotEmpty()) j.put("swapPeakMb", it.max()) }
             col("mem_avail_mb").let { if (it.isNotEmpty()) j.put("memAvailMinMb", it.min()) }
         }
         return j
@@ -180,6 +181,7 @@ object PerfRecorder {
                     } catch (_: Throwable) {} // restricted on Android 8+
 
                     val avail = try { File("/proc/meminfo").useLines { l -> l.first { it.startsWith("MemAvailable:") } }.filter(Char::isDigit).toLong() / 1024.0 } catch (_: Throwable) { Double.NaN }
+                    val swap = swapKb(meminfo())?.let { it.first / 1024.0 }
                     val bat = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                     val temp = bat?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }?.let { it / 10.0 }
                     val volt = bat?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
@@ -197,7 +199,7 @@ object PerfRecorder {
                     w.write(listOf(
                         System.currentTimeMillis().toString(), load.procs.toString(),
                         d(load.cores / cores * 100), d(load.cores), d(sysCpu),
-                        d(load.rssKb / 1024.0), d(avail), d(temp), d(ua?.let { it / 1000.0 }), d(power),
+                        d(load.rssKb / 1024.0), d(avail), d(swap), d(temp), d(ua?.let { it / 1000.0 }), d(power),
                         d(freqs.maxOrNull()), d(gpuFreq), d(gpuUtil), freqs.joinToString("|") { it.toLong().toString() }
                     ).joinToString(","))
                     w.newLine(); w.flush()
@@ -209,6 +211,15 @@ object PerfRecorder {
     /** First number in a small sysfs file, or null (missing / permission denied). */
     private fun num(f: File): Double? = try { Regex("-?\\d+(\\.\\d+)?").find(f.readText())?.value?.toDouble() } catch (_: Throwable) { null }
     private fun toMhz(v: Double) = if (v > 1e8) v / 1e6 else if (v > 1e5) v / 1e3 else v
+}
+
+internal fun meminfo() = try { File("/proc/meminfo").readText() } catch (_: java.io.IOException) { "" }
+
+/** Used and total swap of the phone in kB, from the text of /proc/meminfo. Null: unknown, or the phone has none. */
+internal fun swapKb(meminfo: String): Pair<Long, Long>? {
+    fun kb(name: String) = Regex("(?m)^$name:\\s+(\\d+) kB").find(meminfo)?.groupValues?.get(1)?.toLongOrNull()
+    val total = kb("SwapTotal")?.takeIf { it > 0 } ?: return null
+    return total - (kb("SwapFree") ?: return null) to total
 }
 
 /** What the game and Wine use, from their entries in /proc; Android hides the load of the whole device. Each reader has its own. */
