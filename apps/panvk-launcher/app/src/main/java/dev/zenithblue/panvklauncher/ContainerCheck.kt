@@ -43,7 +43,11 @@ object ContainerCheck {
     private fun attributes(f: File): BasicFileAttributes? =
         try { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java) } catch (_: NoSuchFileException) { null }
 
-    private const val REGISTRY = "the registry (system.reg)"
+    private enum class Part(val text: String) {
+        SYSTEM32("the Windows system folder (system32)"), REGISTRY("the registry (system.reg)"), MARK("the sign that the setup was finished ($DONE)"),
+        WINE("Wine's own files in system32 (such as kernel32.dll)")
+    }
+
     /** Wine writes it at the start of every registry file and reads no file without it. */
     const val REGISTRY_HEADER = "WINE REGISTRY"
 
@@ -53,17 +57,17 @@ object ContainerCheck {
     }
 
     /** What Wine cannot start without. An empty folder and a registry file that Wine cannot read count as missing. */
-    private fun missingFiles(c: File): List<String> = listOfNotNull(
-        "the Windows system folder (system32)".takeIf {
+    private fun missingFiles(c: File): List<Part> = listOfNotNull(
+        Part.SYSTEM32.takeIf {
             val dir = File(c, ".wine/drive_c/windows/system32")
             attributes(dir)?.isDirectory != true || Files.newDirectoryStream(dir.toPath()).use { !it.iterator().hasNext() }
         },
-        REGISTRY.takeIf { File(c, ".wine/system.reg").let { attributes(it)?.isRegularFile != true || !isRegistry(it) } }
+        Part.REGISTRY.takeIf { File(c, ".wine/system.reg").let { attributes(it)?.isRegularFile != true || !isRegistry(it) } }
     )
 
-    private fun missing(c: File): List<String> = missingFiles(c) +
-        listOfNotNull("the sign that the setup was finished ($DONE)".takeIf { attributes(File(c, DONE))?.isRegularFile != true },
-            "Wine's own files in system32 (such as kernel32.dll)".takeIf { cannotStart(c) })
+    private fun missing(c: File): List<Part> = missingFiles(c) +
+        listOfNotNull(Part.MARK.takeIf { attributes(File(c, DONE))?.isRegularFile != true },
+            Part.WINE.takeIf { cannotStart(c) })
 
     /** Without these three no Wine process starts. While an update is not finished they can be missing: it writes them itself. */
     internal fun cannotStart(c: File): Boolean {
@@ -95,7 +99,7 @@ object ContainerCheck {
             "Your data is untouched. PanPlay has not changed or deleted anything. Restart the device and try again.\n\n$KEEP\n\n${e.message ?: e}")
     }
 
-    private fun damaged(missing: List<String>, tried: Boolean, unfinished: Boolean, noWine: Boolean) = when {
+    private fun damaged(missing: List<Part>, tried: Boolean, unfinished: Boolean, noWine: Boolean) = when {
         unfinished -> "PanPlay's Windows files are not complete. Maybe their first setup was interrupted.\n\n" +
             "PanPlay found no games or saves in them. \"Set up again\" adds what is missing and deletes nothing."
         noWine -> "PanPlay's Windows files are not there: the folder \".wine\" of the Wine container is missing.\n\n" +
@@ -103,10 +107,10 @@ object ContainerCheck {
             "its name \".wine\" back.\n\nA repair makes a new, empty folder \".wine\". It does not use the files of the old one, and does not delete them.\n\n$KEEP"
         else -> (if (tried) "The repair of PanPlay's Windows files did not finish. " +
             "If \"Try again\" does not help, choose \"Make new Windows files\": your saves are kept.\n\n"
-            else "PanPlay's Windows files are damaged or incomplete. Missing: ${missing.joinToString(" and ")}.\n\n") +
+            else "PanPlay's Windows files are damaged or incomplete. Missing: ${missing.joinToString(" and ") { it.text }}.\n\n") +
             "Your saves, settings and installed games are still in the Wine container. Games do not start in this state.\n\n" +
             "PanPlay can repair the Windows files in place: it adds what is missing and keeps your files." +
-            (if (REGISTRY in missing) " The registry starts again, so some installed games may have to be installed again." else "") +
+            (if (Part.REGISTRY in missing) " The registry starts again, so some installed games may have to be installed again." else "") +
             "\n\n$KEEP If you want a copy first: in Settings you can open the Wine container in the Files app."
     } + "\n\nThis can take some minutes and needs up to 1.2 GB of free storage."
 
