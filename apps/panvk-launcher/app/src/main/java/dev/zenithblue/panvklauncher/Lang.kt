@@ -22,6 +22,8 @@ class Language(val tag: String, val name: String)
  */
 class Words(@param:StringRes val id: Int, vararg val args: Any?) {
     val english get() = Lang.en(id, *args)
+    /** On its own. As a string it is a part of another text. */
+    val text get() = Lang.s(id, *args)
     override fun toString() = Lang.s(this)
 }
 
@@ -97,6 +99,9 @@ object Lang {
     val dates: Locale get() = shown.format.let { own ->
         Locale.Builder().setLocale(Locale.getDefault().takeIf { it.language == own.language } ?: own).setUnicodeLocaleKeyword("nu", "latn").build()
     }
+
+    /** Several facts in one line, with dots between them. */
+    fun line(parts: List<String>) = parts.joinToString("  ·  ") { shown.isolate(it) }
 
     /** Isolated in a language from right to left: else "5.7 GiB" shows as "GiB 5.7". */
     private fun Shown.text(words: Words) = isolate(text(words.id, null, words.args))
