@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.os.Build
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -109,6 +110,19 @@ class LangScreenTest {
         assertEquals("v2 (a) (not installed)", Lang.en(R.string.component_not_installed, "v2 (a)"))
         for (t in listOf("ar", "hi", "de")) { Lang.set(t); assertEquals(t, if (t == "de") "1,5" else "1.5", Lang.number("%.1f", 1.5).replace('\u066b', '.')) }
         assertEquals("Latin digits", "26", java.text.SimpleDateFormat("dd", Lang.dates).format(java.util.Date(1798282800000)))
+    }
+
+    @Test fun timeSinceARun() {
+        val now = 1798282800000 // 26 December 2026
+        fun android(ms: Long) = "${DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)}"
+        val hour = 3_600_000L
+        val times = listOf(60_000L, 5 * 60_000, hour, 23 * hour, 25 * hour, 50 * hour, 6 * 24 * hour, 8 * 24 * hour, 400 * 24 * hour, -5 * 60_000).map { now - it }
+        Lang.set("en")
+        assertEquals("the same as Android, which has only the language of the phone", times.map(::android), times.map { ago(it, now) })
+        Lang.set("de")
+        assertTrue(ago(times[1], now), ago(times[1], now).startsWith("Vor 5 Min"))
+        Lang.set("ar")
+        assertTrue("Latin digits: ${ago(times[1], now)}", '5' in ago(times[1], now))
     }
 
     @Test fun followsThePhone() {
