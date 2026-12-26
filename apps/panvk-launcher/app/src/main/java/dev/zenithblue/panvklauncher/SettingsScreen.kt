@@ -60,7 +60,7 @@ private fun openContainerInFileManager(ctx: android.content.Context) {
     val ok = listOf("com.google.android.documentsui", "com.android.documentsui", null).any { pkg ->
         runCatching { ctx.startActivity(android.content.Intent(base).also { if (pkg != null) it.setPackage(pkg) }) }.isSuccess
     }
-    if (!ok) android.widget.Toast.makeText(ctx, "Open Files app → sidebar → PanPlay Wine container", android.widget.Toast.LENGTH_LONG).show()
+    if (!ok) android.widget.Toast.makeText(ctx, Lang.s(R.string.container_open_by_hand), android.widget.Toast.LENGTH_LONG).show()
 }
 
 /** A page with one group of settings. The settings in it are listed in [SETTINGS]. */
@@ -69,13 +69,13 @@ private fun Group(content: @Composable androidx.compose.foundation.layout.Column
 
 @Composable
 fun ContainerFiles(enabled: Boolean) = Group {
-    Text("Browse drive_c in the Files app (enable Show hidden files for .wine)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(Lang.s(R.string.container_browse), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Button(onClick = { openContainerInFileManager(ctx) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp)); Text("Open Wine container in file manager")
+        Spacer(Modifier.width(8.dp)); Text(Lang.s(R.string.container_open))
     }
-    Text("To copy a save back, first rename the old file there. Else the copy gets a new name, like \"save (1).dat\", and the game does not find it.",
+    Text(Lang.s(R.string.container_copy_back),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     OldContainerList(enabled = enabled)
 }
@@ -92,43 +92,43 @@ fun WineEnvironment(
 ) {
     val verCtx = androidx.compose.ui.platform.LocalContext.current
     fun ver(type: String) = ContentManager.current(verCtx, type, emptyMap(), installedComponents)?.versionName
-        ?.let { versionLabel(it) } ?: "not installed"
+        ?.let { versionLabel(it) } ?: Lang.s(R.string.component_none)
     val stop = askToStop(runningName, onStop)
     Group {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
                     when {
-                        isSettingUp -> "Setting up container..."
-                        isSetup -> "Container ready"
-                        else -> "Container not set up"
+                        isSettingUp -> Lang.s(R.string.wine_setting_up)
+                        isSetup -> Lang.s(R.string.wine_ready)
+                        else -> Lang.s(R.string.wine_not_set_up)
                     },
                     style = MaterialTheme.typography.titleMedium
                 )
                 if (!isSetup && !isSettingUp) {
                     Text(
-                        ContainerProblem.text ?: "Install a rootfs and Wine on the Components tab, setup then runs automatically.",
+                        ContainerProblem.text ?: Lang.s(R.string.wine_install_first),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
             when {
-                isRunning -> StatusPill("Running", Tone.Accent)
-                isSetup -> StatusPill("Ready", Tone.Ok)
-                isSettingUp -> StatusPill("Setting up", Tone.Warn)
-                else -> StatusPill("Not set up", Tone.Error)
+                isRunning -> StatusPill(Lang.s(R.string.common_running), Tone.Accent)
+                isSetup -> StatusPill(Lang.s(R.string.wine_pill_ready), Tone.Ok)
+                isSettingUp -> StatusPill(Lang.s(R.string.wine_pill_setting_up), Tone.Warn)
+                else -> StatusPill(Lang.s(R.string.wine_pill_not_set_up), Tone.Error)
             }
         }
         if (isSettingUp) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
         Column {
-            InfoRow("Rootfs", ver("imagefs"))
+            InfoRow(Lang.s(R.string.component_rootfs), ver("imagefs"))
             InfoRow("Wine", ver("Proton"))
             InfoRow("FEX", ver("FEXCore"))
             InfoRow("DXVK", ver("DXVK"))
             InfoRow("vkd3d-proton", ver("VKD3D"))
             InfoRow("Box64", ver("Box64"))
-            InfoRow("PanVK driver", selectedDriver.label)
+            InfoRow(Lang.s(R.string.component_driver), selectedDriver.label)
         }
         if (isRunning) {
             Button(
@@ -138,7 +138,7 @@ fun WineEnvironment(
             ) {
                 Icon(Icons.Rounded.Stop, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Stop Wine")
+                Text(Lang.s(R.string.wine_stop))
             }
         }
     }
@@ -158,28 +158,28 @@ fun DisplaySettings(
     onOpenScreen: () -> Unit
 ) = Group {
     Text(displayStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    SwitchRow("Built-in X server", "Off uses Termux:X11", builtinDisplay, onToggleBuiltin, enabled = !isRunning)
+    SwitchRow(Lang.s(R.string.display_builtin), Lang.s(R.string.display_builtin_about), builtinDisplay, onToggleBuiltin, enabled = !isRunning)
     if (builtinDisplay) {
-        SwitchRow("MIT-SHM present", "Shared-memory frame transfer", displayShm, onToggleShm, enabled = !isRunning)
+        SwitchRow(Lang.s(R.string.display_shm), Lang.s(R.string.display_shm_about), displayShm, onToggleShm, enabled = !isRunning)
         val ctx = androidx.compose.ui.platform.LocalContext.current
         var present by remember { mutableStateOf(DisplayServer.present(ctx)) }
         DropdownField(
-            label = "Present path",
+            label = Lang.s(R.string.display_path),
             options = DisplayServer.presentOptions,
             selected = present,
             onSelect = { present = it; DisplayServer.setPresent(ctx, it) },
             enabled = !isRunning
         )
-        Text("EGL: game frames go into AHardwareBuffers the display samples directly (no per-frame GL upload). Games can override it.",
+        Text(Lang.s(R.string.display_path_about),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ResolutionField("Default resolution", displayRes, onSetRes, enabled = !isRunning)
+        ResolutionField(Lang.s(R.string.display_resolution), displayRes, onSetRes, enabled = !isRunning)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilledTonalButton(onClick = onOpenDisplay, modifier = Modifier.heightIn(min = 48.dp)) {
             Icon(Icons.Rounded.Monitor, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp)); Text("Open Termux:X11")
+            Spacer(Modifier.width(8.dp)); Text(Lang.s(R.string.display_open_termux))
         }
-        OutlinedButton(onClick = onOpenScreen, modifier = Modifier.heightIn(min = 48.dp)) { Text("Framebuffer view") }
+        OutlinedButton(onClick = onOpenScreen, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.display_framebuffer)) }
     }
 }
 
@@ -193,24 +193,24 @@ fun OverlaySettings() = Group {
     var haptics by remember { mutableStateOf(OverlayPrefs.haptics(ctx)) }
     var rumble by remember { mutableStateOf(OverlayPrefs.gameRumble(ctx)) }
     Column {
-        Row { Text("Opacity", Modifier.weight(1f)); Text("${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
+        Row { Text(Lang.s(R.string.controls_opacity), Modifier.weight(1f)); Text(Lang.s(R.string.unit_percent, (opacity * 100).toInt()), style = MaterialTheme.typography.labelLarge) }
         androidx.compose.material3.Slider(
             opacity, { opacity = it; OverlayPrefs.setOpacity(ctx, it) }, valueRange = 0.2f..1f,
-            modifier = Modifier.semantics { contentDescription = "Overlay opacity ${(opacity * 100).toInt()} percent" }
+            modifier = Modifier.semantics { contentDescription = Lang.s(R.string.controls_opacity_spoken, (opacity * 100).toInt()) }
         )
     }
     Column {
-        Row { Text("Button size", Modifier.weight(1f)); Text("${(size * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
+        Row { Text(Lang.s(R.string.controls_size), Modifier.weight(1f)); Text(Lang.s(R.string.unit_percent, (size * 100).toInt()), style = MaterialTheme.typography.labelLarge) }
         androidx.compose.material3.Slider(
             size, { size = it; OverlayPrefs.setSize(ctx, it) }, valueRange = OverlayPrefs.SIZE_MIN..OverlayPrefs.SIZE_MAX,
-            modifier = Modifier.semantics { contentDescription = "Overlay button size ${(size * 100).toInt()} percent" }
+            modifier = Modifier.semantics { contentDescription = Lang.s(R.string.controls_size_spoken, (size * 100).toInt()) }
         )
         Text(
-            "Scales with screen size, so phones and tablets look alike. If controls would overlap at a size, the largest size that fits is used.",
+            Lang.s(R.string.controls_size_about),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-    Text("Haptic feedback", style = MaterialTheme.typography.bodyLarge)
+    Text(Lang.s(R.string.controls_haptics), style = MaterialTheme.typography.bodyLarge)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         val opts = OverlayPrefs.hapticLevels
         opts.forEachIndexed { i, (v, label) ->
@@ -222,16 +222,16 @@ fun OverlaySettings() = Group {
             ) { Text(label) }
         }
     }
-    SwitchRow("Game vibration", "Controllers, or the phone for the touch controls, vibrate when the game rumbles its Xbox pad. For one player: Settings, Controller.", rumble,
+    SwitchRow(Lang.s(R.string.controls_rumble), Lang.s(R.string.controls_rumble_about), rumble,
         { rumble = it; OverlayPrefs.setGameRumble(ctx, it) })
 }
 
 @Composable
 fun Direct3dSettings(isDxvkEnabled: Boolean, onToggleDxvk: (Boolean) -> Unit, isVkd3dEnabled: Boolean, onToggleVkd3d: (Boolean) -> Unit) = Group {
-    SwitchRow("DXVK", "Direct3D 8/9/10/11 to Vulkan", isDxvkEnabled, onToggleDxvk)
-    SwitchRow("vkd3d-proton", "Direct3D 12 to Vulkan (needs DXVK on)", isVkd3dEnabled, onToggleVkd3d)
+    SwitchRow("DXVK", Lang.s(R.string.direct3d_dxvk_about), isDxvkEnabled, onToggleDxvk)
+    SwitchRow("vkd3d-proton", Lang.s(R.string.direct3d_vkd3d_about), isVkd3dEnabled, onToggleVkd3d)
     Text(
-        "Enabling DXVK is not a game compatibility result. ARM64EC smoke tests do not validate x86/i686 WOW64 games; 32-bit staging can fail on Mali kbase SAME_VA.",
+        Lang.s(R.string.direct3d_note),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -242,14 +242,14 @@ fun DxvkHudSettings() = Group {
     val hctx = androidx.compose.ui.platform.LocalContext.current
     var hudOn by remember { mutableStateOf(DxvkHud.enabled(hctx)) }
     var hudParams by remember { mutableStateOf(DxvkHud.params(hctx)) }
-    SwitchRow("DXVK HUD", "Overlay drawn by DXVK (top-left). A game's own DXVK_HUD line wins.", hudOn, { hudOn = it; DxvkHud.set(hctx, it, hudParams) })
+    SwitchRow(Lang.s(R.string.settings_hud_title), Lang.s(R.string.hud_about), hudOn, { hudOn = it; DxvkHud.set(hctx, it, hudParams) })
     OutlinedTextField(
         value = hudParams,
         onValueChange = { hudParams = it; DxvkHud.set(hctx, hudOn, it) },
         enabled = hudOn,
-        label = { Text("DXVK HUD items") },
+        label = { Text(Lang.s(R.string.hud_items)) },
         placeholder = { Text(DxvkHud.DEFAULT) },
-        supportingText = { Text("full, or a list such as fps,frametimes,gpuload,memory,devinfo,version,api,compiler,scale=1.2. Empty = full.") },
+        supportingText = { Text(Lang.s(R.string.hud_items_about)) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
@@ -269,25 +269,25 @@ fun WineTools(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = onLaunchExplorer, enabled = actionEnabled, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp)); Text("Explorer")
+                Spacer(Modifier.width(8.dp)); Text(Lang.s(R.string.tools_explorer))
             }
             FilledTonalButton(onClick = onRunCmdVer, enabled = actionEnabled, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp)); Text("wine cmd /c ver")
             }
             FilledTonalButton(onClick = onPickExe, enabled = actionEnabled, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Pick .exe")
+                Text(Lang.s(R.string.tools_pick))
             }
             FilledTonalButton(onClick = onImportReg, enabled = actionEnabled, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Import registry file (.reg)")
+                Text(Lang.s(R.string.tools_reg))
             }
         }
-        Text("A registry file goes into the Windows files of the Proton for all games. Other Protons have their own registry.",
+        Text(Lang.s(R.string.tools_reg_about),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             value = manualPath,
             onValueChange = { manualPath = it },
-            label = { Text("Run executable by path") },
+            label = { Text(Lang.s(R.string.tools_path)) },
             placeholder = { Text("/storage/emulated/0/Download/app.exe") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -298,7 +298,7 @@ fun WineTools(
             modifier = Modifier.heightIn(min = 48.dp)
         ) {
             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-            Spacer(Modifier.width(8.dp)); Text("Run")
+            Spacer(Modifier.width(8.dp)); Text(Lang.s(R.string.tools_run))
         }
     }
 }
@@ -307,14 +307,14 @@ fun WineTools(
 fun RecentExes(recentExes: List<String>, actionEnabled: Boolean, onRunRecentExe: (String) -> Unit) = PageList {
     if (recentExes.isEmpty()) {
         item {
-            EmptyState(Icons.Rounded.History, "No recent executables", "Executables you run by path or pick will show up here.")
+            EmptyState(Icons.Rounded.History, Lang.s(R.string.recent_none), Lang.s(R.string.recent_none_about))
         }
     } else {
         items(recentExes) { exePath ->
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = actionEnabled, onClickLabel = "Run ${File(exePath).name}") { onRunRecentExe(exePath) },
+                    .clickable(enabled = actionEnabled, onClickLabel = Lang.s(R.string.recent_run_spoken, File(exePath).name)) { onRunRecentExe(exePath) },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
             ) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -337,16 +337,16 @@ fun RecordingSettings() = Group {
     val rctx = androidx.compose.ui.platform.LocalContext.current
     var rec by remember { mutableStateOf(PerfRecorder.enabled(rctx)) }
     var gaming by remember { mutableStateOf(PerfRecorder.gamingMode(rctx)) }
-    SwitchRow("Gaming mode", "Off: a log is kept and shown after each game. On: no logs page opens, there is less logging during play, and performance is not recorded.", gaming, { gaming = it; PerfRecorder.setGamingMode(rctx, it) })
-    SwitchRow("Record performance", "FPS, frame times, CPU, RAM, GPU, temps per session (low overhead)", rec, { rec = it; PerfRecorder.setEnabled(rctx, it) }, enabled = !gaming)
+    SwitchRow(Lang.s(R.string.recording_gaming), Lang.s(R.string.recording_gaming_about), gaming, { gaming = it; PerfRecorder.setGamingMode(rctx, it) })
+    SwitchRow(Lang.s(R.string.recording_perf), Lang.s(R.string.recording_perf_about), rec, { rec = it; PerfRecorder.setEnabled(rctx, it) }, enabled = !gaming)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppearanceSettings(themeMode: String, onThemeMode: (String) -> Unit, dynamicColor: Boolean, onDynamicColor: (Boolean) -> Unit) = Group {
-    Text("Theme", style = MaterialTheme.typography.bodyLarge)
+    Text(Lang.s(R.string.appearance_theme), style = MaterialTheme.typography.bodyLarge)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        val opts = listOf("system" to "System", "light" to "Light", "dark" to "Dark")
+        val opts = listOf("system" to Lang.s(R.string.appearance_system), "light" to Lang.s(R.string.appearance_light), "dark" to Lang.s(R.string.appearance_dark))
         opts.forEachIndexed { i, (v, label) ->
             SegmentedButton(
                 selected = themeMode == v,
@@ -357,7 +357,7 @@ fun AppearanceSettings(themeMode: String, onThemeMode: (String) -> Unit, dynamic
         }
     }
     if (Build.VERSION.SDK_INT >= 31) {
-        SwitchRow("Dynamic color (Material You)", "Use the wallpaper's colors", dynamicColor, onDynamicColor)
+        SwitchRow(Lang.s(R.string.appearance_dynamic), Lang.s(R.string.appearance_dynamic_about), dynamicColor, onDynamicColor)
     }
 }
 

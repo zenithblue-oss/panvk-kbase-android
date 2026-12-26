@@ -85,6 +85,12 @@ class LangScreenTest {
         assertEquals("Video problem", Lang.both(text))
     }
 
+    @Test fun searchOfTheSettingsKnowsEnglish() {
+        Lang.set("ar")
+        for ((typed, id) in listOf("on-screen controls" to "overlay", "vibration" to "overlay", "dxvk hud" to "hud", "directx 12" to COMPONENT + "VKD3D"))
+            assertTrue(typed, searchSettings(typed).any { it.id == id })
+    }
+
     @Test fun pluralsAndDigits() {
         val attempts = app.resources.getIdentifier("pinpuk_attempts", "plurals", "android")
         Lang.set("ru")
@@ -99,6 +105,8 @@ class LangScreenTest {
         assertEquals("the log stays English", "Video problem", two().english)
         Lang.set("ar")
         assertEquals("isolated", "\u2068${Lang.s(text)}\u2069", "${two()}")
+        assertTrue("\u2068v2 (a)\u2069" in Lang.s(R.string.component_not_installed, "v2 (a)"))
+        assertEquals("v2 (a) (not installed)", Lang.en(R.string.component_not_installed, "v2 (a)"))
         for (t in listOf("ar", "hi", "de")) { Lang.set(t); assertEquals(t, if (t == "de") "1,5" else "1.5", Lang.number("%.1f", 1.5).replace('\u066b', '.')) }
         assertEquals("Latin digits", "26", java.text.SimpleDateFormat("dd", Lang.dates).format(java.util.Date(1798282800000)))
     }
@@ -168,6 +176,14 @@ class LangScreenTest {
         for (tag in listOf("en", "ar")) for (mode in listOf("light", "dark")) {
             Lang.set(tag)
             picture("downloads-$tag-$mode", mode) { DownloadsPage(false, {}, {}, {}) }
+            SettingsView.show(SettingsTab.GRAPHICS)
+            picture("settings-$tag-$mode", mode) { SettingsPages(true, { null }, emptyMap(), emptyMap(), {}) {} }
+            picture("drivers-$tag-$mode", mode) {
+                val d = Driver("x", "Mesa PanVK", "", "", "27.0.0", "/x.so", true, "Mesa 34a57998", "0123456789abcdef")
+                DriversScreen(listOf(d, d.copy(id = "y", bundled = false, version = Driver.UNKNOWN)), d, null, false, false, {}, {}, {}, {}, false, "my-driver")
+            }
+            picture("controls-$tag-$mode", mode) { Column { OverlaySettings(); } }
+            picture("fps-$tag-$mode", mode) { Column(Modifier.padding(16.dp)) { FpsLimitField(60) {}; Text("${size(6_120_000_000)}"); Text("${duration(7520)}") } }
             picture("languages-$tag-$mode", mode) {
                 Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
                     NotificationNotice()
