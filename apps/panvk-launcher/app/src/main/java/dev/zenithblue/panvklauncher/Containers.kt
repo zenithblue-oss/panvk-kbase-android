@@ -1327,21 +1327,21 @@ object ContainerManager {
      * Runs [steps] as the only user of the Windows files of Proton [use]. It gets their folder and a function that runs one Windows program
      * until it and what it started have ended. Returns what [steps] says, or why it could not run or finish. [BUSY]: something else runs.
      */
-    fun install(ctx: Context, use: String, overrides: String, onLine: (String) -> Unit, steps: (File, (List<String>) -> Int) -> String?): String? {
+    fun install(ctx: Context, use: String, overrides: String, onLine: (String) -> Unit, steps: (File, (List<String>) -> Int) -> UserMessage?): UserMessage? {
         var last = ""
         var ran = false
-        var why: String? = null
+        var why: UserMessage? = null
         at(prefixOf(ctx, mapOf("Proton" to use))) {
             launchOpts.set(LaunchOptions(env = mapOf(EXTRA_DLL_OVERRIDES to overrides)))
             try {
                 val code = runHere(ctx, emptyList(), null, { last = it; onLine(it) }, false) { run -> ran = true; why = steps(prefixDir(ctx), run) }
-                if (ran && why != null) why = if (userStopped) "The installation was stopped. Nothing is marked as installed."
-                    else if (code != 0) "The installer took more than 20 minutes and was stopped. Nothing is marked as installed." else why
+                if (ran && why != null) why = if (userStopped) UserMessage("The installation was stopped. Nothing is marked as installed.")
+                    else if (code != 0) UserMessage("The installer took more than 20 minutes and was stopped. Nothing is marked as installed.") else why
             } finally { launchOpts.remove() }
         }
-        return if (ran) why else if (isRunning()) BUSY else last.ifEmpty { "Wine did not start." }
+        return if (ran) why else if (isRunning()) BUSY else UserMessage(last.ifEmpty { "Wine did not start." })
     }
-    const val BUSY = "busy"
+    val BUSY = UserMessage("busy")
 
     private fun runSteps(ctx: Context, dir: File, onLine: (String) -> Unit, steps: ((List<String>) -> Int) -> Unit): Int {
         wineserver(ctx, "-k", 10) // else it writes system.reg again, over the next change

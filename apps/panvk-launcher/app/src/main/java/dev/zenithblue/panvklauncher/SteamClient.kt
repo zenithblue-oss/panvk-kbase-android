@@ -108,9 +108,9 @@ object SteamClient {
                 if (!ContainerManager.isRunning()) {
                     task.progress = LOADING to null
                     installing = true
-                    val why = try { ContainerManager.install(ctx, "", QUIET, {}) { prefix, run -> install(prefix, setup(ctx), run) { ContainerManager.endPrograms(ctx) } } } finally { installing = false }
+                    val why = try { ContainerManager.install(ctx, "", QUIET, {}) { prefix, run -> install(prefix, setup(ctx), run) { ContainerManager.endPrograms(ctx) }?.let { UserMessage(it) } } } finally { installing = false }
                     if (why == null) break
-                    if (why != ContainerManager.BUSY) throw UserMessage(why)
+                    if (why !== ContainerManager.BUSY) throw why
                 }
                 task.progress = "Steam's files wait until the running game has ended…" to null
                 delay(2000)

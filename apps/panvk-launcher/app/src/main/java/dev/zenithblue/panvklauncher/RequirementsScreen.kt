@@ -75,7 +75,7 @@ fun RequirementsScreen() {
     var changes by remember { mutableIntStateOf(0) }
     val c = containers ?: return
     if (c.all.isEmpty()) return PageList {
-        item { EmptyState(Icons.Rounded.Extension, "No Windows files yet", "PanPlay creates them at the first start. Then you can install requirements here.") }
+        item { EmptyState(Icons.Rounded.Extension, Lang.s(R.string.req_no_windows_title), Lang.s(R.string.req_no_windows_text)) }
     }
     val (use, prefix) = c.all.firstOrNull { it.first == chosen } ?: c.all.firstOrNull { it.first == c.game } ?: c.all[0]
     // Reads files, so not in the composition.
@@ -86,10 +86,10 @@ fun RequirementsScreen() {
     PageList {
         item {
             SettingsCard {
-                Text("Some games need parts of Windows that Proton does not have. Install them only when a game needs one.", style = MaterialTheme.typography.bodyMedium)
-                DropdownField("Install into the Windows files of", c.all.map { it.first to prefixTitle(it.first) }, use, { chosen = it }, enabled = task.progress == null)
+                Text(Lang.s(R.string.req_about), style = MaterialTheme.typography.bodyMedium)
+                DropdownField(Lang.s(R.string.req_into), c.all.map { it.first to prefixTitle(it.first) }, use, { chosen = it }, enabled = task.progress == null)
                 if (game != null && c.all.none { it.first == c.game }) Text(
-                    "This game uses ${prefixTitle(c.game.orEmpty())}. Its Windows files are created at the first start of the game: start it once, then come back.",
+                    Lang.s(R.string.req_game_not_started, prefixTitle(c.game.orEmpty())),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
                 )
             }
@@ -109,9 +109,9 @@ fun RequirementsScreen() {
             }
         }
         val (first, rest) = Requirements.ALL.partition { it.id == RequirementsView.id }
-        group("game", "For this game", null, first)
-        group("missing", "Not in Proton", null, rest.filter { !it.hasOwn })
-        group("own", "Proton has its own", "Proton's own versions are enough for most games. Install one of these when a game asks for it, or ends with a message about one of its files.", rest.filter { it.hasOwn })
+        group("game", Lang.s(R.string.req_group_game), null, first)
+        group("missing", Lang.s(R.string.req_group_missing), null, rest.filter { !it.hasOwn })
+        group("own", Lang.s(R.string.req_group_own), Lang.s(R.string.req_group_own_about), rest.filter { it.hasOwn })
     }
 }
 
@@ -131,48 +131,47 @@ private fun RequirementCard(r: Requirement, use: String, state: Requirements.Sta
     val small = MaterialTheme.typography.bodySmall
     fun openTerms() { if (runCatching { uri.openUri(r.terms) }.isFailure) Toast.makeText(ctx, r.terms, Toast.LENGTH_LONG).show() }
 
-    Text(r.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    Text(Lang.line(listOf("${r.title}")), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
-            busy != null -> StatusPill(if (Requirements.running) "Installing" else "Downloading", Tone.Accent)
-            state == Requirements.State.INSTALLED -> StatusPill("Installed", Tone.Ok)
-            error != null -> StatusPill("Failed", Tone.Error)
-            state == Requirements.State.INTERRUPTED -> StatusPill("Interrupted", Tone.Warn)
-            else -> StatusPill("Not installed")
+            busy != null -> StatusPill(Lang.s(if (Requirements.running) R.string.req_state_installing else R.string.req_state_downloading), Tone.Accent)
+            state == Requirements.State.INSTALLED -> StatusPill(Lang.s(R.string.common_installed), Tone.Ok)
+            error != null -> StatusPill(Lang.s(R.string.req_state_failed), Tone.Error)
+            state == Requirements.State.INTERRUPTED -> StatusPill(Lang.s(R.string.req_state_interrupted), Tone.Warn)
+            else -> StatusPill(Lang.s(R.string.common_not_installed))
         }
-        if (!r.tested) StatusPill("Not tested yet")
+        if (!r.tested) StatusPill(Lang.s(R.string.req_not_tested))
     }
-    Text(r.about, style = MaterialTheme.typography.bodyMedium)
-    if (r.note.isNotEmpty()) Text(r.note, style = small, color = dim)
-    Text("Version ${r.version}, ${mib(r.size)}, from ${r.maker} (${URL(r.files[0].url).host})", style = small, color = dim)
+    Text(r.about.text, style = MaterialTheme.typography.bodyMedium)
+    r.note?.let { Text(it.text, style = small, color = dim) }
+    Text(Lang.s(R.string.req_version, r.version, size(r.size, mib = true), r.maker, URL(r.files[0].url).host), style = small, color = dim)
     if (busy != null) BusyCard(busy.first, busy.second)
     if (error != null) ErrorBanner(error, onDismiss = { task.error = null })
     if (state == Requirements.State.INTERRUPTED && busy == null && error == null)
-        Text("The last installation did not finish. Nothing of it is used. You can install it again.", style = small, color = dim)
+        Text(Lang.s(R.string.req_interrupted_text), style = small, color = dim)
     if (state == Requirements.State.INSTALLED && r.hasSwitch) SwitchRow(
-        "Use it in games", if (on) "Active for all games with these Windows files. Switch it off if a game runs worse: the files stay." else "Off. Games run as before the installation.",
+        Lang.s(R.string.req_use), Lang.s(if (on) R.string.req_use_on else R.string.req_use_off),
         on, onSwitch, enabled = task.progress == null
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val tall = Modifier.heightIn(min = 48.dp)
-        if (busy != null) OutlinedButton(onClick = { Requirements.cancel(ctx) }, modifier = tall) { Text(if (Requirements.running) "Stop" else "Cancel") }
+        if (busy != null) OutlinedButton(onClick = { Requirements.cancel(ctx) }, modifier = tall) { Text(Lang.s(if (Requirements.running) R.string.common_stop else R.string.common_cancel)) }
         else if (state != Requirements.State.INSTALLED) {
             val part = remember(task.revision, task.progress != null) { HttpLoad.parts(ctx.cacheDir).any { p -> r.files.any { it.url == p.url } } }
             Button(
                 onClick = { if (prefs.getBoolean(accepted, false)) Requirements.start(ctx, use, r) else asking = true }, enabled = task.progress == null, modifier = tall
-            ) { Text(if (part) "Continue" else "Install") }
+            ) { Text(Lang.s(if (part) R.string.common_continue else R.string.req_install)) }
         }
-        TextButton(onClick = { openTerms() }, modifier = tall) { Text(if (r.licence) "License" else "Page of ${r.maker}") }
+        TextButton(onClick = { openTerms() }, modifier = tall) { Text(if (r.licence) Lang.s(R.string.req_license) else Lang.s(R.string.req_page_of, r.maker)) }
     }
     if (asking) AlertDialog(
         onDismissRequest = { asking = false },
-        title = { Text("Install ${r.title}?") },
+        title = { Text(Lang.s(R.string.req_ask_title, r.title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("PanPlay loads ${mib(r.size)} from ${r.maker} and runs the installer in the Windows files of ${prefixTitle(use)}. It asks nothing more.")
-                Text("${r.title} belongs to ${r.maker} and has a license of its own. " +
-                    if (r.licence) "Read it before you accept." else "Its text is in the installer, which does not show it here. The page of ${r.maker} is linked below.")
-                TextButton(onClick = { openTerms() }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (r.licence) "Open the license" else "Open the page of ${r.maker}") }
+                Text(Lang.s(R.string.req_ask_text, size(r.size, mib = true), r.maker, prefixTitle(use)))
+                Text(Lang.s(if (r.licence) R.string.req_ask_license else R.string.req_ask_license_inside, r.title, r.maker))
+                TextButton(onClick = { openTerms() }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (r.licence) Lang.s(R.string.req_open_license) else Lang.s(R.string.req_open_page_of, r.maker)) }
             }
         },
         confirmButton = {
@@ -180,8 +179,8 @@ private fun RequirementCard(r: Requirement, use: String, state: Requirements.Sta
                 asking = false
                 prefs.edit().putBoolean(accepted, true).apply()
                 Requirements.start(ctx, use, r)
-            }) { Text("Accept and install") }
+            }) { Text(Lang.s(R.string.req_accept)) }
         },
-        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = { asking = false }) { Text(Lang.s(R.string.common_cancel)) } }
     )
 }
