@@ -9,6 +9,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 
 class RenderApiTest {
+    init { englishTexts() }
+
     /** Smallest PE32+ with one section holding an import table for [dlls] (and [extra] bytes appended, e.g. engine markers). */
     private fun pe(dlls: List<String>, extra: ByteArray = ByteArray(0)): File {
         val b = ByteBuffer.allocate(0x400 + 0x1000).order(ByteOrder.LITTLE_ENDIAN)

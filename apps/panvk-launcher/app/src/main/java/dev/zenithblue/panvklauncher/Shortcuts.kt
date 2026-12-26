@@ -3,6 +3,7 @@ package dev.zenithblue.panvklauncher
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import androidx.annotation.StringRes
 import androidx.compose.runtime.mutableStateOf
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -75,12 +76,12 @@ object FexPresets {
     fun resolve(m: String) = if (m in modes) m else DEFAULT
 
     fun hint(m: String) = when (resolve(m)) {
-        "Stability" -> "Full TSO, no multiblock. Slowest, safest."
-        "Compatibility" -> "Full TSO with multiblock."
-        "Intermediate" -> "Default. Partial TSO; good for most games."
-        "Performance" -> "TSO off. Fast; multithreaded games can crash."
-        "Extreme" -> "TSO off plus fast timing. Best for old single-threaded games; multithreaded games can crash."
-        else -> "Extreme plus full SMC checks and hidden hypervisor bit. For DRM titles; slower."
+        "Stability" -> Lang.s(R.string.preset_stability_about)
+        "Compatibility" -> Lang.s(R.string.preset_compatibility_about)
+        "Intermediate" -> Lang.s(R.string.preset_intermediate_about)
+        "Performance" -> Lang.s(R.string.preset_performance_about)
+        "Extreme" -> Lang.s(R.string.preset_extreme_about)
+        else -> Lang.s(R.string.preset_denuvo_about)
     }
 
     // TSO, VECTORTSO, MEMCPYSETTSO, HALFBARRIERTSO, X87REDUCEDPRECISION, MULTIBLOCK
@@ -115,14 +116,24 @@ object Box64Presets {
     /** Mode shown/saved for a shortcut's [Shortcut.fex] value. */
     fun resolve(m: String) = if (isBox(m)) m else FexPresets.resolve(m)
     /** One of [modes] or of [FexPresets.modes] for the user. */
-    fun label(m: String) = m
+    fun label(m: String) = when (m) {
+        "Stability" -> Lang.s(R.string.preset_stability)
+        "Compatibility" -> Lang.s(R.string.preset_compatibility)
+        "Intermediate" -> Lang.s(R.string.preset_intermediate)
+        "Performance" -> Lang.s(R.string.preset_performance)
+        "Extreme" -> Lang.s(R.string.preset_extreme)
+        "Box64 Default" -> Lang.s(R.string.preset_box64_default)
+        "Box64 Stability" -> Lang.s(R.string.preset_box64_stability)
+        "Box64 Performance" -> Lang.s(R.string.preset_box64_performance)
+        else -> m // "Denuvo" is a name
+    }
     /** "emulator" of a performance report, for the user. */
     fun emulatorText(stored: String) = if (stored.startsWith("FEX ")) "FEX " + label(stored.removePrefix("FEX ")) else label(stored)
 
     fun hint(m: String) = when (m) {
-        "Box64 Stability" -> "Strong memory model, no big blocks, safe flags. Slowest, safest."
-        "Box64 Performance" -> "Big blocks, fast NaN/rounding, relaxed flags. Fast; may crash or glitch."
-        else -> "Box64 defaults. Good starting point; 32-bit games only."
+        "Box64 Stability" -> Lang.s(R.string.preset_box64_stability_about)
+        "Box64 Performance" -> Lang.s(R.string.preset_box64_performance_about)
+        else -> Lang.s(R.string.preset_box64_default_about)
     }
 
     fun env(m: String): Map<String, String> = when (m) {
@@ -227,9 +238,9 @@ object ShortcutStore {
         TouchLayouts.assign(ctx, s.id, "")
     }
 
-    /** Without the store: the copy belongs to the user, so uninstalling the game does not delete it. */
+    /** The name goes into a file, so it is put in without the marks that [Lang] adds in Arabic. Without the store: the copy belongs to the user, so uninstalling the game does not delete it. */
     internal fun copyOf(s: Shortcut, id: String, icon: String) = s.copy(
-        id = id, name = s.name + " (copy)", icon = icon, created = System.currentTimeMillis(), lastPlayed = 0, playSec = 0, store = "", storeId = ""
+        id = id, name = Lang.s(R.string.game_copy_name).replace("%1\$s", s.name), icon = icon, created = System.currentTimeMillis(), lastPlayed = 0, playSec = 0, store = "", storeId = ""
     )
 
     fun duplicate(ctx: Context, s: Shortcut): Shortcut {
@@ -495,7 +506,7 @@ class BuiltinTest(
     /** [label] is the name of the shortcut: in session folders, reports and for finding it. The same in every language. */
     val api: String, val dx: Int, val label: String, val exe: String, val arg: String,
     /** One sentence for the folder. */
-    val about: String,
+    @param:StringRes val about: Int,
     /** First Mesa version whose PanVK has what the test needs (feature levels 12_0 and 12_1), 0 = any. */
     val needsMesa: Int = 0
 ) {
@@ -514,27 +525,27 @@ object BuiltinTests {
     // Feature levels (tests/dfl, own code): D3D12 11_0-12_2 and D3D11 10_0-11_1, every level by default
     // (D3DFL_LEVEL picks one); they print "D3DFL: feature ...", "D3DFL: level ...", "D3DFL: PASS|FAIL|UNSUPPORTED|DONE".
     val TESTS = listOf(
-        BuiltinTest("d3d8", 8, "Cube · D3D8", "dxcube8", "", "Four turning blocks drawn with Direct3D 8, as a quick check that a picture appears."),
-        BuiltinTest("d3d8scene", 8, "D3D8 · 3D scene", "d3d8scene", "", "Checks 36 features of Direct3D 8, from fixed lighting to pixel shader 1.4. \"Known\" is a known limit of the driver."),
-        BuiltinTest("d3d9", 9, "Cube · D3D9", "dxcube", "d3d9", "Four turning blocks drawn with Direct3D 9, as a quick check that a picture appears."),
-        BuiltinTest("d3d9scene", 9, "D3D9 · 3D scene", "d3d9scene", "", "Checks 37 features of Direct3D 9, with shader models 2 and 3. \"Known\" is a known limit of the driver."),
-        BuiltinTest("d3d10", 10, "Cube · D3D10", "dxcube", "d3d10", "Four turning blocks drawn with Direct3D 10, as a quick check that a picture appears."),
-        BuiltinTest("d3d10scene", 10, "D3D10 · 3D scene", "d3d10scene", "", "Checks 46 features of Direct3D 10 and 10.1, with geometry shaders and stream output. \"Known\" is a known limit of the driver."),
-        BuiltinTest("d3d11", 11, "Cube · D3D11", "dxcube", "d3d11", "Four turning blocks drawn with Direct3D 11, as a quick check that a picture appears."),
-        BuiltinTest("d3d11scene", 11, "D3D11 · 3D scene", "d3d11scene", "", "Checks 50 features of Direct3D 11 and 11.1, with tessellation and compute shaders. \"Known\" is a known limit of the driver."),
-        BuiltinTest("d3d11fl", 11, "D3D11 · Feature levels", "d3d11fl", "", "Checks the features of Direct3D 11 levels 10_0 to 11_1, one level after the other."),
-        BuiltinTest("d3d12", 12, "D3D12 · SquidRoom", "d3d12-multithreading", "", "Microsoft's sample of a room with textures and shadows, drawn by several CPU threads."),
-        BuiltinTest("d3d12gears", 12, "D3D12 · Gears", "vkd3d-gears", "", "Three turning gears. Starts fast, so it is a good first check of Direct3D 12."),
-        BuiltinTest("d3d12fl", 12, "D3D12 · Feature levels", "d3d12fl", "", "Checks the features of Direct3D 12 levels 11_0 to 12_2, one level after the other."),
-        BuiltinTest("d3d12tiled", 12, "D3D12 · Reserved resources (12_0)", "d3d12-reserved-resources", "", "Microsoft's sample of a texture that is only partly in memory.", 27),
-        BuiltinTest("vkd3dtiled", 12, "D3D12 · Tiled tests (12_0)", "vkd3d-tests", "tiled", "vkd3d-proton's own checks of tiled resources. Shows no picture.", 27),
-        BuiltinTest("fl12_0", 12, "D3D12 · 3D island, tiled (12_0)", "fl12-3d", "12_0", "An island with one very large texture, loaded in tiles as the camera moves.", 27),
+        BuiltinTest("d3d8", 8, "Cube · D3D8", "dxcube8", "", R.string.test_d3d8_about),
+        BuiltinTest("d3d8scene", 8, "D3D8 · 3D scene", "d3d8scene", "", R.string.test_d3d8scene_about),
+        BuiltinTest("d3d9", 9, "Cube · D3D9", "dxcube", "d3d9", R.string.test_d3d9_about),
+        BuiltinTest("d3d9scene", 9, "D3D9 · 3D scene", "d3d9scene", "", R.string.test_d3d9scene_about),
+        BuiltinTest("d3d10", 10, "Cube · D3D10", "dxcube", "d3d10", R.string.test_d3d10_about),
+        BuiltinTest("d3d10scene", 10, "D3D10 · 3D scene", "d3d10scene", "", R.string.test_d3d10scene_about),
+        BuiltinTest("d3d11", 11, "Cube · D3D11", "dxcube", "d3d11", R.string.test_d3d11_about),
+        BuiltinTest("d3d11scene", 11, "D3D11 · 3D scene", "d3d11scene", "", R.string.test_d3d11scene_about),
+        BuiltinTest("d3d11fl", 11, "D3D11 · Feature levels", "d3d11fl", "", R.string.test_d3d11fl_about),
+        BuiltinTest("d3d12", 12, "D3D12 · SquidRoom", "d3d12-multithreading", "", R.string.test_d3d12_about),
+        BuiltinTest("d3d12gears", 12, "D3D12 · Gears", "vkd3d-gears", "", R.string.test_d3d12gears_about),
+        BuiltinTest("d3d12fl", 12, "D3D12 · Feature levels", "d3d12fl", "", R.string.test_d3d12fl_about),
+        BuiltinTest("d3d12tiled", 12, "D3D12 · Reserved resources (12_0)", "d3d12-reserved-resources", "", R.string.test_d3d12tiled_about, 27),
+        BuiltinTest("vkd3dtiled", 12, "D3D12 · Tiled tests (12_0)", "vkd3d-tests", "tiled", R.string.test_vkd3dtiled_about, 27),
+        BuiltinTest("fl12_0", 12, "D3D12 · 3D island, tiled (12_0)", "fl12-3d", "12_0", R.string.test_fl12_0_about, 27),
         // Its exe is a download, see BindlessTest.shortcut.
-        BuiltinTest(BINDLESS, 12, BindlessTest.NAME, "", "", "The Sponza scene with bindless textures. An optional download.", 27),
-        BuiltinTest("vkd3drov", 12, "D3D12 · ROV tests (12_1)", "vkd3d-tests", "rov", "vkd3d-proton's own checks of rasterizer ordered views. Shows no picture.", 27),
-        BuiltinTest("vkd3dcons", 12, "D3D12 · Conservative raster tests (12_1)", "vkd3d-tests", "conservative", "vkd3d-proton's own checks of conservative rasterization. Shows no picture.", 27),
-        BuiltinTest("fl12_1", 12, "D3D12 · 3D glass and voxels (12_1)", "fl12-3d", "12_1", "Overlapping glass with rasterizer ordered views, and a knot made of voxels with conservative rasterization.", 27),
-        BuiltinTest("fl12_2", 12, "D3D12 · 3D Ultimate test (12_2)", "fl12-3d", "12_2", "Mesh shaders, ray tracing, variable rate shading and sampler feedback in one scene.")
+        BuiltinTest(BINDLESS, 12, BindlessTest.NAME, "", "", R.string.test_bindless_about, 27),
+        BuiltinTest("vkd3drov", 12, "D3D12 · ROV tests (12_1)", "vkd3d-tests", "rov", R.string.test_vkd3drov_about, 27),
+        BuiltinTest("vkd3dcons", 12, "D3D12 · Conservative raster tests (12_1)", "vkd3d-tests", "conservative", R.string.test_vkd3dcons_about, 27),
+        BuiltinTest("fl12_1", 12, "D3D12 · 3D glass and voxels (12_1)", "fl12-3d", "12_1", R.string.test_fl12_1_about, 27),
+        BuiltinTest("fl12_2", 12, "D3D12 · 3D Ultimate test (12_2)", "fl12-3d", "12_2", R.string.test_fl12_2_about)
     )
     const val BINDLESS = "bindless"
 
@@ -549,7 +560,7 @@ object BuiltinTests {
     fun versions(all: List<Shortcut>) = folders(all).groupBy { it.first.dx }
 
     /** Name of a variant inside its folder. */
-    fun variantName(s: Shortcut) = when (s.arch) { "i386" -> "32-bit"; "x86_64" -> "64-bit (x86-64)"; else -> "ARM64EC" }
+    fun variantName(s: Shortcut) = when (s.arch) { "i386" -> Lang.s(R.string.test_32bit); "x86_64" -> Lang.s(R.string.test_64bit); else -> "ARM64EC" }
 
     private val RESULT = Regex("^\\w+: (?:PASS|FAIL) .*", RegexOption.MULTILINE)
 
@@ -578,11 +589,11 @@ object BuiltinTests {
     private val CHECK = Regex("(\\d+) (passed|failed|known|not offered)")
     /** [checks] for the user. They are stored in English, like the exit reason. */
     fun checksText(checks: String): String =
-        if (checks.startsWith("Failed: ")) "Failed: ${checks.removePrefix("Failed: ")}"
+        if (checks.startsWith("Failed: ")) Lang.s(R.string.test_broke_off, checks.removePrefix("Failed: "))
         else if (!CHECKS.matches(checks)) checks
         else CHECK.findAll(checks).joinToString { c ->
-            val n = c.groupValues[1]
-            when (c.groupValues[2]) { "passed" -> "$n passed"; "failed" -> "$n failed"; "known" -> "$n known"; else -> "$n not offered" }
+            val n = c.groupValues[1].toInt()
+            Lang.q(when (c.groupValues[2]) { "passed" -> R.plurals.test_passed; "failed" -> R.plurals.test_failed; "known" -> R.plurals.test_known; else -> R.plurals.test_not_offered }, n, n)
         }
 
     private const val LOST = " + driver failure: VK_ERROR_DEVICE_LOST seen in logs"
@@ -593,17 +604,18 @@ object BuiltinTests {
     fun reasonText(reason: String): String {
         val r = reason.removeSuffix(LOST)
         fun of(form: Regex) = form.matchEntire(r)?.groupValues
-        return when (r) {
-            "No Wine run recorded" -> "No Wine run recorded"
-            "Launch failed before Wine started" -> "Launch failed before Wine started"
-            "User exit (overlay EXIT or Stop)" -> "User exit (overlay EXIT or Stop)"
-            "Game exited normally (exit 0)" -> "Game exited normally (exit 0)"
-            "Run aborted (no exit code)" -> "Run aborted (no exit code)"
-            else -> of(FINISHED)?.let { (_, n) -> "Finished, $n ${if (n == "1") "check" else "checks"} failed" }
-                ?: of(KILLED)?.let { (_, signal, code) -> "Crash: Wine killed by $signal (exit $code)" }
-                ?: of(ABNORMAL)?.let { (_, code) -> "Abnormal exit (code $code)" }
-                ?: if (r.startsWith("Crash: ")) "Crash: ${r.removePrefix("Crash: ")}" else r
-        } + if (r != reason) " + driver failure: VK_ERROR_DEVICE_LOST seen in logs" else ""
+        val end = when (r) {
+            "No Wine run recorded" -> Lang.s(R.string.end_no_run)
+            "Launch failed before Wine started" -> Lang.s(R.string.end_launch_failed)
+            "User exit (overlay EXIT or Stop)" -> Lang.s(R.string.end_by_user)
+            "Game exited normally (exit 0)" -> Lang.s(R.string.end_normal)
+            "Run aborted (no exit code)" -> Lang.s(R.string.end_aborted)
+            else -> of(FINISHED)?.let { (_, n) -> Lang.q(R.plurals.end_checks_failed, n.toInt(), n.toInt()) }
+                ?: of(KILLED)?.let { (_, signal, code) -> Lang.s(R.string.end_killed, signal, code) }
+                ?: of(ABNORMAL)?.let { (_, code) -> Lang.s(R.string.end_abnormal, code) }
+                ?: if (r.startsWith("Crash: ")) Lang.s(R.string.end_crash, r.removePrefix("Crash: ")) else r
+        }
+        return if (r != reason) Lang.s(R.string.end_driver_failure, end) else end
     }
 
     /** The result of a stored session. The exit reason stays unless the checks explain it: these tests exit with 1 when a check failed. */
@@ -611,7 +623,7 @@ object BuiltinTests {
         val checks = session.optString("checks"); val reason = session.optString("reason")
         val exit = if (session.isNull("exit")) -1 else session.optInt("exit", -1)
         val explained = !session.optBoolean("deviceLost") && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true))
-        return if (checks.isEmpty()) reasonText(reason) else if (explained) checksText(checks) else "${checksText(checks)}. ${reasonText(reason)}"
+        return if (checks.isEmpty()) reasonText(reason) else if (explained) checksText(checks) else Lang.s(R.string.test_result_and_end, checksText(checks), reasonText(reason))
     }
 
     fun isBuiltin(s: Shortcut) = s.id.startsWith("builtin-")
@@ -662,10 +674,10 @@ object BuiltinTests {
     }
 
     /** Text when [driver] is too old for the built-in test [s], else null. */
-    fun driverWarning(s: Shortcut, driver: Driver): String? {
+    fun driverWarning(s: Shortcut, driver: Driver): Words? {
         val mesa = Regex("(\\d+)\\.\\d+").find(driver.driverVersion.ifEmpty { driver.version }) ?: return null
         // Below 20 it is not a Mesa version but a package's own number.
         return if (mesa.groupValues[1].toInt() !in 20 until s.needsMesa) null
-        else "This test needs a driver with Mesa ${s.needsMesa} or newer. The chosen driver has Mesa ${mesa.value}, so the test will fail."
+        else Words(R.string.test_driver_old, s.needsMesa, mesa.value)
     }
 }

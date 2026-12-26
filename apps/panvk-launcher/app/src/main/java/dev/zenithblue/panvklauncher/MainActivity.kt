@@ -369,7 +369,7 @@ fun LauncherApp(
             if (id != null && !SessionFlow.holds(id)) return@launch // cancelled
             if (problems.isNotEmpty() || notice != null) SessionFlow.drop()
             if (problems.isNotEmpty()) {
-                problems.forEach { addLog(it.text) }
+                problems.forEach { addLog(it.english) }
                 blocked = BlockedStart(sc, problems, retry)
             } else if (notice != null) question = StartQuestion("First start with another Proton", notice, "Continue", onYes = { if (wineIdle()) start() })
             else if (wineIdle()) start() else SessionFlow.drop() // asked again: something else may have started meanwhile
@@ -422,8 +422,8 @@ fun LauncherApp(
     /** [window]: a game that needs Steam starts through Steam's normal window. */
     fun startWineExe(exePath: String, sc: Shortcut?, signIn: Boolean = true, window: Boolean = false) {
         sc?.let { BuiltinTests.driverWarning(it, DriverManager.chosen(context, drivers, it.driver) ?: selectedDriver) }?.let {
-            addLog(it)
-            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+            addLog(it.english)
+            android.widget.Toast.makeText(context, it.text, android.widget.Toast.LENGTH_LONG).show()
         }
         isWineRunning = true
         question = null // of an earlier start
@@ -1116,7 +1116,7 @@ fun LauncherApp(
         "overlay" -> "Opacity ${(OverlayPrefs.opacity(context) * 100).toInt()}%, size ${(OverlayPrefs.size(context) * 100).toInt()}%, haptics ${OverlayPrefs.haptics(context)}"
         "layouts" -> remember { TouchLayouts.options(context, null).toMap()[TouchLayouts.assignment(context, null)] }?.let { "For all games: $it" }
         "configs" -> remember { ControllerLibrary.user(context).size }.let { if (it == 0) "Templates only" else "$it of your own" }
-        "display" -> displayRev.let { DisplayServer.describe(context) }.removePrefix("Display: ").replaceFirstChar { it.uppercase() }
+        "display" -> displayRev.let { DisplayServer.status(context) }.replaceFirstChar { it.uppercase() }
         "gpu" -> ShownGpu.choice(ShownGpu.card(context), ShownGpu.memory(context)).text
         "direct3d" -> "DXVK ${if (isDxvkEnabled) "on" else "off"}, vkd3d-proton ${if (isVkd3dEnabled) "on" else "off"}"
         "hud" -> if (DxvkHud.enabled(context)) "On: ${DxvkHud.params(context)}" else "Off"
@@ -1244,7 +1244,7 @@ fun LauncherApp(
                     isRunning = isWineRunning,
                     onOpenDisplay = {
                         val err = DisplayServer.open(context)
-                        if (err != null) addLog(err) else addLog("Opened display")
+                        if (err != null) addLog(err.english) else addLog("Opened display")
                     },
                     onOpenScreen = { openScreen() }
                 )

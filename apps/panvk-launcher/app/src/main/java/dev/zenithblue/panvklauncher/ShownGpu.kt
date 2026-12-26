@@ -35,8 +35,9 @@ object ShownGpu {
         Card("rx460", "AMD Radeon RX 460", "Radeon(TM) RX 460 Graphics", AMD, "67ef", 4),
         Card("uhd630", "Intel UHD Graphics 630", "Intel(R) UHD Graphics 630", "8086", "3e9b", 3)
     )
-    val cardOptions = cards.map { it.id to "${it.label}, ${it.gb} GB" } + (OWN to "This device's own GPU")
-    val memoryOptions = listOf(AS_CARD to "As the card has") + listOf(1, 2, 3, 4, 6).map { "$it" to "$it GB" }
+    val cardOptions get() = cards.map { it.id to "${it.label}, ${gb(it.gb)}" } + (OWN to Lang.s(R.string.gpu_own))
+    val memoryOptions get() = listOf(AS_CARD to Lang.s(R.string.gpu_as_card)) + listOf(1, 2, 3, 4, 6).map { "$it" to "${gb(it)}" }
+    private fun gb(n: Int) = Words(R.string.unit_gb, n)
 
     /** [s] if it is one of [options], else "": the global setting. */
     fun norm(options: List<Pair<String, String>>, s: String) = if (options.any { it.first == s }) s else ""
@@ -49,7 +50,10 @@ object ShownGpu {
 
     /** [card] null: the device's own. [gb] null: as the card has. [forGame]: chosen for this game, so the rules for some games do not apply. */
     data class Choice(val card: Card?, val gb: Int?, val forGame: Boolean) {
-        val text get() = (card?.label ?: "This device's own GPU") + ((gb ?: card?.gb)?.let { ", $it GB" } ?: "")
+        private val parts get() = listOfNotNull(card?.label ?: Words(R.string.gpu_own), (gb ?: card?.gb)?.let(::gb))
+        val text get() = parts.joinToString()
+        /** For the log. */
+        val english get() = parts.joinToString { if (it is Words) it.english else "$it" }
     }
 
     /** [gameCard], [gameMemory]: "" = the global setting. */
@@ -139,8 +143,10 @@ object ShownGpu {
 
     /** What the page of a game says, or null without a choice of its own. */
     fun line(gameCard: String, gameMemory: String): String? {
-        val parts = listOfNotNull(if (gameCard == OWN) "own GPU" else cards.firstOrNull { it.id == gameCard }?.label, gameMemory.toIntOrNull()?.let { "$it GB" })
-        return if (parts.isEmpty()) null else "shows " + parts.joinToString(", ")
+        val memory = gameMemory.toIntOrNull()?.let(::gb)
+        if (gameCard == OWN) return if (memory == null) Lang.s(R.string.gpu_line_own) else Lang.s(R.string.gpu_line_own_memory, memory)
+        val parts = listOfNotNull(cards.firstOrNull { it.id == gameCard }?.label, memory)
+        return if (parts.isEmpty()) null else Lang.s(R.string.gpu_line, parts)
     }
 }
 
@@ -155,13 +161,13 @@ fun ShownGpuSettings() = PageList {
             val ctx = LocalContext.current
             var card by remember { mutableStateOf(ShownGpu.card(ctx)) }
             var memory by remember { mutableStateOf(ShownGpu.memory(ctx)) }
-            DropdownField("Graphics card", ShownGpu.cardOptions, card, { card = it; ShownGpu.setCard(ctx, it) })
-            DropdownField("Memory shown to games", ShownGpu.memoryOptions, memory, { memory = it; ShownGpu.setMemory(ctx, it) })
-            Hint("This changes what games are told, not how fast they run. Many games then choose lower settings by themselves. It counts from the next start on.")
-            Hint("A game that has already saved its settings keeps them until you change or reset them in the game.")
-            Hint("A game says that there is too little graphics memory: choose 4 GB or 6 GB. Direct3D 10 to 12 games never see more than the device has.")
-            Hint("A game crashes or draws wrong with an NVIDIA card: choose an AMD card.")
-            Hint("For Direct3D and OpenGL. Vulkan games, and games that ask Windows itself, still see this device's own GPU. Built-in tests always do.")
+            DropdownField(Lang.s(R.string.gpu_card), ShownGpu.cardOptions, card, { card = it; ShownGpu.setCard(ctx, it) })
+            DropdownField(Lang.s(R.string.gpu_memory), ShownGpu.memoryOptions, memory, { memory = it; ShownGpu.setMemory(ctx, it) })
+            Hint(Lang.s(R.string.gpu_about))
+            Hint(Lang.s(R.string.gpu_about_saved))
+            Hint(Lang.s(R.string.gpu_about_memory))
+            Hint(Lang.s(R.string.gpu_about_amd))
+            Hint(Lang.s(R.string.gpu_about_vulkan))
         }
     }
 }
@@ -170,8 +176,8 @@ fun ShownGpuSettings() = PageList {
 @Composable
 fun ShownGpuFields(g: Shortcut, edit: ((Shortcut) -> Shortcut) -> Unit) {
     val ctx = LocalContext.current
-    fun global(options: List<Pair<String, String>>, id: String) = listOf("" to "Global setting (${options.first { it.first == id }.second})") + options
-    DropdownField("GPU shown to the game", global(ShownGpu.cardOptions, ShownGpu.card(ctx)), g.gpu, { v -> edit { it.copy(gpu = v) } })
-    DropdownField("Memory shown to the game", global(ShownGpu.memoryOptions, ShownGpu.memory(ctx)), g.gpuMemory, { v -> edit { it.copy(gpuMemory = v) } })
-    Hint("Changes what the game is told, not its speed. If it says that there is too little graphics memory, choose 4 GB or 6 GB.")
+    fun global(options: List<Pair<String, String>>, id: String) = listOf("" to Lang.s(R.string.gpu_global, options.first { it.first == id }.second)) + options
+    DropdownField(Lang.s(R.string.gpu_game_card), global(ShownGpu.cardOptions, ShownGpu.card(ctx)), g.gpu, { v -> edit { it.copy(gpu = v) } })
+    DropdownField(Lang.s(R.string.gpu_game_memory), global(ShownGpu.memoryOptions, ShownGpu.memory(ctx)), g.gpuMemory, { v -> edit { it.copy(gpuMemory = v) } })
+    Hint(Lang.s(R.string.gpu_game_about))
 }

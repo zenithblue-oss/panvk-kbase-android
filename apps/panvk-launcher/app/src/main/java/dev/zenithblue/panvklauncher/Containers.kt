@@ -133,7 +133,7 @@ object ContainerManager {
     /** Moves that folder into the original container, where the Files app shows it. */
     fun moveOwnUsers(ctx: Context, game: Map<String, String>) {
         val dir = prefixOf(ctx, game).dir
-        if (!endLeftovers(ctx) || claim { ProtonPrefix.moveOwnUsers(ctx.filesDir, dir); true } == null) throw UserMessage(BUSY_TEXT)
+        if (!endLeftovers(ctx) || claim { ProtonPrefix.moveOwnUsers(ctx.filesDir, dir); true } == null) throw UserMessage(R.string.common_busy)
     }
 
     /** The Windows files that are there: whose Proton they belong to, and their folder. */
@@ -1412,7 +1412,7 @@ object ContainerManager {
             val opts = launchOpts.get() ?: LaunchOptions()
             if (graphics) {
                 val problems = ComponentChoice.problems(ctx, opts)
-                problems.forEach { onLine(it.text) }
+                problems.forEach { onLine(it.english) }
                 if (problems.isNotEmpty()) return -1
             }
             syncComponents(ctx)?.let { onLine(it); return -1 }
@@ -1559,8 +1559,8 @@ object ContainerManager {
         lastComponents = emptyMap()
         val mesa = ContentManager.current(ctx, RenderApi.MESA_TYPE, chosen)?.takeIf { File(it.dir, "lib/libEGL.so.1").isFile }
         val gl = RenderApi.wantsGl(api, det) && mesa != null
-        RenderApi.warning(api, det, mesa != null, ContentManager.current(ctx, "VKD3D", chosen) != null)?.let { onLine("Render API: $it") }
-        onLine("Render API: ${RenderApi.label(api)}; detected ${det.text}" + (if (gl) "; OpenGL via Zink ${mesa?.versionName}" else ""))
+        RenderApi.warning(api, det, mesa != null, ContentManager.current(ctx, "VKD3D", chosen) != null)?.let { onLine("Render API: ${it.english}") }
+        onLine("Render API: $api; detected ${det.english}" + (if (gl) "; OpenGL via Zink ${mesa?.versionName}" else ""))
         // Unity D3D11 games size their texture budget from the DXGI VRAM they see (5+ GB shared on this SoC) while the
         // device heap is ~2.4 GB: Silksong then exhausts it and dies in Mono ("Crash!!!") with a black screen.
         // Cap what DXGI reports unless the shortcut sets its own DXVK_CONFIG.
@@ -1619,7 +1619,7 @@ object ContainerManager {
         val game = exe?.let { gameExe(ctx, o, it) }
         val conf = ShownGpu.conf(game?.parentFile, o.env["DXVK_CONFIG_FILE"].orEmpty(), File(prefixDir(ctx), ".wine/dosdevices"))
         val add = ShownGpu.env(choice, o.env, conf, game?.let { ShownGpu.exes(it) } ?: emptyList(), gl, capMb, more)
-        if (choice.card != null || choice.gb != null) onLine("GPU shown to the game: ${choice.text}")
+        if (choice.card != null || choice.gb != null) onLine("GPU shown to the game: ${choice.english}")
         val settings = add["DXVK_CONFIG"] ?: return o.copy(env = o.env + add)
         // A DXVK_CONFIG of the user stays a variable, which wins over the file.
         // shortcut: a dxvk.conf in another folder than the game's is not read, look for it if a game ships one there.

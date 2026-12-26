@@ -8,6 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BuiltinTestsTest {
+    init { englishTexts() }
+
     private val withX86 = listOf("i686", "x86_64", "arm64ec")
     private val only64 = listOf("x86_64", "arm64ec")
     private val exes = mapOf(
