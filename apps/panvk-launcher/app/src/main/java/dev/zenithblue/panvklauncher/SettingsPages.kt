@@ -107,6 +107,7 @@ val SETTINGS: List<SettingsEntry> = listOf(
     SettingsEntry(SettingsTab.ABOUT, "github", "PanPlay on GitHub", Icons.Rounded.Public, "github.com/$APP_REPO", "releases download website link"),
     SettingsEntry(SettingsTab.ABOUT, "source", "Source code", Icons.Rounded.Code, "github.com/${DriverUpdate.REPO}", "github repository website link"),
     SettingsEntry(SettingsTab.ABOUT, "issues", "Known issues", Icons.Rounded.BugReport, "The list on GitHub", "bug problem error help link"),
+    SettingsEntry(SettingsTab.ABOUT, "support", "Support PanPlay", Icons.Rounded.Favorite, "ko-fi.com/zenithblue", "donate donation kofi ko-fi coffee support tip"),
 
     SettingsEntry(SettingsTab.LICENSE, "license", "License", Icons.Rounded.Gavel, "PanPlay's license and the notices of the bundled components",
         "licence mit gpl lgpl copyright notice open source legal", direct = true)
@@ -115,7 +116,8 @@ val SETTINGS: List<SettingsEntry> = listOf(
 private const val APP_REPO = "zenithblue-oss/panplay"
 /** Cards of the About tab that open the browser. */
 val SETTINGS_LINKS = mapOf(
-    "github" to "https://github.com/$APP_REPO", "source" to "https://github.com/${DriverUpdate.REPO}", "issues" to "https://github.com/${DriverUpdate.REPO}#known-issues"
+    "github" to "https://github.com/$APP_REPO", "source" to "https://github.com/${DriverUpdate.REPO}", "issues" to "https://github.com/${DriverUpdate.REPO}#known-issues",
+    "support" to "https://ko-fi.com/zenithblue"
 )
 
 internal fun searchSettings(search: String) = SETTINGS.filter { found(search, "${it.title} ${it.tab.title} ${it.about} ${it.words}") }
