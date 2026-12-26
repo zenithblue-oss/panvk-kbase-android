@@ -201,7 +201,7 @@ private fun TargetPicker(binding: String, same: String, readOnly: Boolean, desc:
     TargetPicker(binding, readOnly, desc, ControllerKeys.TYPES, ControllerKeys.type(binding), ControllerKeys::defaultFor, ControllerKeys::options,
         { ControllerKeys.describe(it, same) }, onChange = onChange)
 
-/** The same with other binding [types] (id, name); [type] = the one [binding] has. [stacked]: one below the other, for a narrow panel. */
+/** The same with other binding [types] (id, name); [type] = the one [binding] has. [stacked]: always one below the other, else only where it is narrow. */
 @Composable
 internal fun TargetPicker(
     binding: String, readOnly: Boolean, desc: String, types: List<Pair<String, String>>, type: String,
@@ -225,12 +225,14 @@ internal fun TargetPicker(
             }
         }
     }
-    if (stacked) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        typeField(Modifier.fillMaxWidth())
-        if (type != "none") keyField(Modifier.fillMaxWidth())
-    } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        typeField(Modifier.weight(0.42f))
-        if (type == "none") Spacer(Modifier.weight(0.58f)) else keyField(Modifier.weight(0.58f))
+    BoxWithConstraints {
+        if (stacked || maxWidth < 440.dp) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { // side by side, the type has room for 14 characters from there on
+            typeField(Modifier.fillMaxWidth())
+            if (type != "none") keyField(Modifier.fillMaxWidth())
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            typeField(Modifier.weight(0.42f))
+            if (type == "none") Spacer(Modifier.weight(0.58f)) else keyField(Modifier.weight(0.58f))
+        }
     }
 }
 
