@@ -31,14 +31,12 @@ object ProtonPrefix {
         val owner = users(original(filesDir))
         val link = users(folder)
         if (link == owner) return
-        if (!owner.isDirectory) throw UserMessage("The original Windows folder with your saves is missing. Start a game with the original Proton first.")
+        if (!owner.isDirectory) throw UserMessage(R.string.prefix_no_saves_folder)
         val path = link.toPath()
         if (Files.isSymbolicLink(path)) {
             if (link.canonicalPath == owner.canonicalPath) return
             Files.delete(path) // only the link itself
-        } else if (link.exists()) throw UserMessage(
-            "This Proton has its own folder with user files, so PanPlay cannot use the shared saves. Nothing was changed. " +
-                "Start a game with this Proton in PanPlay: it then offers to move the folder.")
+        } else if (link.exists()) throw UserMessage(R.string.prefix_own_users)
         link.parentFile!!.mkdirs()
         // Relative, so that it still fits when Android moves the app data to another path.
         Files.createSymbolicLink(path, path.parent.relativize(owner.toPath()))
@@ -51,7 +49,7 @@ object ProtonPrefix {
     fun moveOwnUsers(filesDir: File, folder: File): File? {
         val own = ownUsers(folder)
         if (own == null || folder == original(filesDir)) return null
-        if (!original(filesDir).isDirectory) throw UserMessage("The original Windows folder is missing. Start a game with the original Proton first.")
+        if (!original(filesDir).isDirectory) throw UserMessage(R.string.prefix_no_folder)
         val to = generateSequence(1) { it + 1 }
             .map { File(original(filesDir), USERS_FROM + folder.name + if (it == 1) "" else "-$it") }.first { !it.exists() }
         Files.move(own.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -62,8 +60,7 @@ object ProtonPrefix {
     fun delete(filesDir: File, folder: File) {
         require(folder.parentFile == File(filesDir, "containers") && NAME.matches(folder.name)) { "not an extra prefix: ${folder.path}" }
         val users = users(folder)
-        if (users.exists() && !Files.isSymbolicLink(users.toPath())) throw UserMessage(
-            "This Proton has its own folder with user files, maybe also saves. Nothing was deleted.")
+        if (users.exists() && !Files.isSymbolicLink(users.toPath())) throw UserMessage(R.string.prefix_not_deleted)
         ContentManager.deleteTree(folder)
     }
 }

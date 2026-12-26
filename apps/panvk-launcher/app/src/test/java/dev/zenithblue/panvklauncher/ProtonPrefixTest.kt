@@ -13,6 +13,7 @@ import java.io.File
 import java.nio.file.Files
 
 class ProtonPrefixTest {
+    init { englishTexts() }
     @get:Rule val tmp = TemporaryFolder()
 
     private val files get() = tmp.root
