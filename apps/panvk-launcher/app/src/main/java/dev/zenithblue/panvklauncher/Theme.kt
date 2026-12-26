@@ -11,9 +11,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 /** User-selectable appearance, persisted in the "launcher" prefs. */
@@ -114,6 +117,7 @@ private fun Color.luminanceApprox(): Float = 0.2126f * red + 0.7152f * green + 0
 @Composable
 fun PanvkTheme(mode: String, dynamic: Boolean, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
+    Lang.init(ctx) // while Android makes a backup, it starts an app without its providers
     val dark = when (mode) {
         "dark" -> true
         "light" -> false
@@ -122,5 +126,7 @@ fun PanvkTheme(mode: String, dynamic: Boolean, content: @Composable () -> Unit) 
     val scheme: ColorScheme = if (dynamic && Build.VERSION.SDK_INT >= 31) {
         if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
     } else if (dark) DarkScheme else LightScheme
-    MaterialTheme(colorScheme = scheme, shapes = AppShapes, content = content)
+    CompositionLocalProvider(LocalLayoutDirection provides if (Lang.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        MaterialTheme(colorScheme = scheme, shapes = AppShapes, content = content)
+    }
 }

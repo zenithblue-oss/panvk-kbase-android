@@ -89,7 +89,10 @@ class ContainerDocumentsProvider : DocumentsProvider() {
     private fun mime(f: File) =
         MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"
 
-    override fun onCreate() = true
+    override fun onCreate(): Boolean {
+        Lang.init(context!!)
+        return true
+    }
 
     override fun queryRoots(projection: Array<out String>?): Cursor =
         MatrixCursor(projection ?: arrayOf(Root.COLUMN_ROOT_ID, Root.COLUMN_TITLE, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_FLAGS, Root.COLUMN_ICON)).apply {
@@ -120,8 +123,9 @@ class ContainerDocumentsProvider : DocumentsProvider() {
     override fun isChildDocument(parentDocumentId: String, documentId: String) =
         runCatching { file(documentId).path.startsWith(file(parentDocumentId).path) }.getOrDefault(false)
 
-    private companion object {
-        val DOC_COLS = arrayOf(
+    companion object {
+        const val AUTHORITY = "dev.zenithblue.panvklauncher.documents" // as in the manifest
+        private val DOC_COLS = arrayOf(
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE,
             Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS, Document.COLUMN_MIME_TYPE
         )

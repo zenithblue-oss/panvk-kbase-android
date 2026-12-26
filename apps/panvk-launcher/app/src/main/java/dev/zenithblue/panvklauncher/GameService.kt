@@ -27,6 +27,8 @@ class GameService : Service() {
         private const val ID = 3 // 1 and 2: StoreDownloadService
         /** Of the running session. */
         @Volatile private var note: Notification? = null
+        private lateinit var opts: LaunchOptions
+        private var since = 0L
         /** The user swiped the app away, and that ended the last session: nothing may open after it. */
         @Volatile var swiped = false; private set
 
@@ -38,18 +40,31 @@ class GameService : Service() {
         )
 
         /** From the thread that runs the session. startService and not startForegroundService: that one ends the app if [stop] comes first. */
-        fun start(ctx: Context, opts: LaunchOptions) {
+        @Synchronized fun start(ctx: Context, opts: LaunchOptions) {
             swiped = false
             try {
                 val m = manager(ctx)
                 if (wouldAsk(Build.VERSION.SDK_INT, m.areNotificationsEnabled(), m.notificationChannels.size)) return
-                channel(ctx)
-                note = notification(ctx, opts)
-                ctx.startService(Intent(ctx, GameService::class.java))
+                this.opts = opts
+                since = System.currentTimeMillis()
+                show(ctx)
             } catch (e: RuntimeException) { Log.w("PanPlay", "no game service", e) } // Android refuses it in the background
         }
 
-        fun stop(ctx: Context) {
+        private fun show(ctx: Context) {
+            channel(ctx)
+            note = notification(ctx, opts)
+            ctx.startService(Intent(ctx, GameService::class.java))
+        }
+
+        /** The channel, if there is one, and the notification of a running game in the language of the app. */
+        @Synchronized fun renew(ctx: Context) {
+            try {
+                if (note != null) show(ctx) else if (manager(ctx).getNotificationChannel(CHANNEL) != null) channel(ctx)
+            } catch (e: RuntimeException) { Log.w("PanPlay", "game notification not renewed", e) }
+        }
+
+        @Synchronized fun stop(ctx: Context) {
             note = null
             ctx.stopService(Intent(ctx, GameService::class.java))
         }
@@ -67,7 +82,7 @@ class GameService : Service() {
                 .setContentTitle(GameSession.name).setContentText(lines.joinToString(", "))
                 .setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n")))
                 .setSubText(if (game != null && BuiltinTests.isBuiltin(game)) "Built-in test" else null)
-                .setWhen(System.currentTimeMillis()).setShowWhen(true).setUsesChronometer(true).setOngoing(true)
+                .setWhen(since).setShowWhen(true).setUsesChronometer(true).setOngoing(true)
                 .setContentIntent(back)
                 .addAction(Notification.Action.Builder(null as Icon?, "Return to game", back).build())
                 .addAction(Notification.Action.Builder(null as Icon?, "Stop game", stop).build()) // the game screen asks first

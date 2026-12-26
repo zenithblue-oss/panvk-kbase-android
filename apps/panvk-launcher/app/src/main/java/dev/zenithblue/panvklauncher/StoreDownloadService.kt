@@ -42,6 +42,9 @@ class StoreDownloadService : Service() {
 
         fun channel(ctx: Context) = manager(ctx).createNotificationChannel(NotificationChannel(CHANNEL, "Game downloads", NotificationManager.IMPORTANCE_LOW))
 
+        /** The name of the channel, if there is one, in the language of the app. */
+        fun renew(ctx: Context) { if (manager(ctx).getNotificationChannel(CHANNEL) != null) channel(ctx) }
+
         /** The files of a stopped download are gone: nothing to continue. */
         fun forgetEnded(ctx: Context) = manager(ctx).cancel(ENDED)
 
