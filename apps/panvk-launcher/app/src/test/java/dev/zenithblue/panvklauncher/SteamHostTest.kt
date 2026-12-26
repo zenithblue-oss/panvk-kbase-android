@@ -13,6 +13,8 @@ import java.io.File
 
 /** All accounts and tokens here are invented. */
 class SteamHostTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
     private val id = "76561190000000042"
     private val name = "invented_name"

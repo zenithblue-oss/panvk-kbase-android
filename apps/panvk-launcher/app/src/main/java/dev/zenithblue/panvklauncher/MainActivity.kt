@@ -491,7 +491,7 @@ fun LauncherApp(
                 refused = true
                 mainHandler.post {
                     question = StartQuestion("Epic did not sign the game in",
-                        "${e.message}\n\nEpic signs this game in at every start. Without that it may not start, or run without its online functions.",
+                        "${e.text}\n\nEpic signs this game in at every start. Without that it may not start, or run without its online functions.",
                         if (e.signedOut) "Sign in" else "Try again",
                         onYes = { if (e.signedOut) context.startActivity(Intent(context, EpicApi.signInPage)) else if (wineIdle()) startWineExe(exePath, sc) },
                         onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
@@ -501,14 +501,14 @@ fun LauncherApp(
                 mainHandler.post {
                     val again = { if (wineIdle()) startWineExe(exePath, sc) }
                     question = when (e.need) {
-                        SteamNeeded.Need.ANSWER -> StartQuestion(SteamHost.TITLE, SteamHost.QUESTION, "Allow and continue",
-                            onYes = { SteamHost.answer(context, true); again() }, skip = "Not now", onSkip = { SteamHost.answer(context, false); again() })
-                        SteamNeeded.Need.SIGN_IN -> StartQuestion("This game needs Steam", e.message.orEmpty(), "Sign in",
+                        SteamNeeded.Need.ANSWER -> StartQuestion(SteamHost.TITLE, SteamHost.QUESTION, Lang.s(R.string.steam_host_allow),
+                            onYes = { SteamHost.answer(context, true); again() }, skip = Lang.s(R.string.common_not_now), onSkip = { SteamHost.answer(context, false); again() })
+                        SteamNeeded.Need.SIGN_IN -> StartQuestion("This game needs Steam", e.text, "Sign in",
                             onYes = { context.startActivity(Intent(context, SteamApi.signInPage)) })
-                        SteamNeeded.Need.ONLINE -> StartQuestion("No internet connection", e.message.orEmpty(), "Try again", onYes = again)
-                        SteamNeeded.Need.INSTALL -> StartQuestion("This game needs Steam", e.message.orEmpty(), "Continue",
+                        SteamNeeded.Need.ONLINE -> StartQuestion("No internet connection", e.text, "Try again", onYes = again)
+                        SteamNeeded.Need.INSTALL -> StartQuestion("This game needs Steam", e.text, "Continue",
                             onYes = { SteamClient.load(context); afterSteam = again })
-                        SteamNeeded.Need.START -> StartQuestion("This game needs Steam", e.message.orEmpty(), "Start Steam", onYes = {
+                        SteamNeeded.Need.START -> StartQuestion("This game needs Steam", e.text, "Start Steam", onYes = {
                             scope.launch { withContext(Dispatchers.IO) { SteamClient.entry(context) }?.let { if (wineIdle()) startWineExe(it.exe, it) } }
                         }, onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
                     }

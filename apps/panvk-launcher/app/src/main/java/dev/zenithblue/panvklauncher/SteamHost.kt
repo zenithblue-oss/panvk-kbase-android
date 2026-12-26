@@ -2,6 +2,7 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import androidx.annotation.StringRes
 import `in`.dragonbra.javasteam.types.KeyValue
 import java.io.File
 import java.io.IOException
@@ -18,20 +19,20 @@ object SteamHost {
     /** Preferences "launcher": what the user has answered to [QUESTION]. Absent: not asked yet. */
     const val ALLOWED = "steam_token_allowed"
 
-    const val TITLE = "Start games without Steam's window?"
-    const val QUESTION = "Many Steam games need Steam to run. PanPlay can start them without Steam's window, which is faster and uses less memory.\n\n" +
-        "For that, PanPlay gives the sign-in key of your Steam account to Valve's own Steam files on this device. It goes nowhere else. " +
-        "Steam then keeps its own copy in PanPlay's private storage. That copy is only weakly encrypted.\n\n" +
-        "Valve does not support this way and could limit your account. A Steam update can break it. " +
-        "Online games with anti-cheat may refuse to run and could ban you. PanPlay is not made or approved by Valve.\n\n" +
-        "Cloud saves are not synchronized in such a start. Steam's normal window does that.\n\n" +
-        "To undo it, sign out on the Steam page, or choose \"Stop giving Steam the sign-in\" there under \"Advanced\". Both also delete Steam's copy."
+    /** The question about the consent. Its text names two entries of the menu on the Steam page. */
+    val TITLE get() = Lang.s(R.string.steam_host_title)
+    val QUESTION get() = question().text
+    fun question() = UserMessage(R.string.steam_host_question, Words(R.string.steam_revoke), Words(R.string.stores_advanced))
 
+    /** [word]: what [EXE] prints, the same in every language. */
     enum class State(val word: String) {
         STARTING("starting"), SIGNING_IN("signing-in"), READY("ready"), ENDED("ended"), SIGN_IN("sign-in"), OFFLINE("offline"), FAILED("failed")
     }
     /** What the button under a [Problem] does. */
-    enum class Repair(val label: String) { SIGN_IN("Sign in again"), AGAIN("Try again"), WINDOW("Use Steam's normal window") }
+    enum class Repair(@param:StringRes private val id: Int) {
+        SIGN_IN(R.string.steam_sign_in_again), AGAIN(R.string.common_try_again), WINDOW(R.string.steam_use_window);
+        val label get() = Lang.s(id)
+    }
     class Problem(val text: String, val repair: Repair)
 
     private val LINE = Regex("STEAMHOST: ([a-z-]+)(?: ([A-Za-z0-9_-]+))?")
@@ -46,14 +47,14 @@ object SteamHost {
         val why = last?.second.orEmpty()
         return when (last?.first) {
             State.READY, State.ENDED -> null
-            State.SIGN_IN -> Problem("Steam did not accept the sign-in.", Repair.SIGN_IN)
-            State.OFFLINE -> Problem("Steam did not answer. Check your internet connection.", Repair.AGAIN)
+            State.SIGN_IN -> Problem(Lang.s(R.string.steam_sign_in_refused), Repair.SIGN_IN)
+            State.OFFLINE -> Problem(Lang.s(R.string.steam_no_answer), Repair.AGAIN)
             State.FAILED -> when {
-                why == "timeout" -> Problem("Steam took too long to start.", Repair.AGAIN)
-                why.startsWith("game-") -> Problem("Windows could not start the game ($why).", Repair.AGAIN)
-                else -> Problem("The installed version of Steam does not work without its window ($why).", Repair.WINDOW)
+                why == "timeout" -> Problem(Lang.s(R.string.steam_too_slow), Repair.AGAIN)
+                why.startsWith("game-") -> Problem(Lang.s(R.string.steam_game_failed, why), Repair.AGAIN)
+                else -> Problem(Lang.s(R.string.steam_not_without_window, why), Repair.WINDOW)
             }
-            null, State.STARTING, State.SIGNING_IN -> Problem("Steam closed before the game started.", Repair.WINDOW)
+            null, State.STARTING, State.SIGNING_IN -> Problem(Lang.s(R.string.steam_closed_early), Repair.WINDOW)
         }
     }
 
@@ -88,7 +89,7 @@ object SteamHost {
 
     internal fun input(id: String, name: String, token: String): SecretArgs {
         val lines = listOf(id, name, token)
-        if (lines.any { l -> l.any { it.isISOControl() } }) throw UserMessage("The sign-in of Steam is damaged. Sign in again.")
+        if (lines.any { l -> l.any { it.isISOControl() } }) throw UserMessage(R.string.steam_damaged_sign_in)
         return SecretArgs(emptyList(), lines, lines.joinToString("") { it + "\n" }.toByteArray())
     }
 
@@ -115,7 +116,7 @@ object SteamHost {
 
     /** What the user must know after [revoke], or null. */
     fun left(ctx: Context): String? = if (copies(prefixes(ctx)).isEmpty() && !ContainerManager.isRunning()) null
-        else "Steam can still have a copy of the sign-in on this device. Stop all games, then sign in and out again."
+        else Lang.s(R.string.steam_copy_left)
 
     /**
      * Deletes the sign-ins that Valve's library has kept in the Windows files, for all accounts because they are in one file, and account

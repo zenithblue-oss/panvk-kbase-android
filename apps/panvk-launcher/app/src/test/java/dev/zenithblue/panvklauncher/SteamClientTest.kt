@@ -12,6 +12,8 @@ import java.io.File
 import java.net.URL
 
 class SteamClientTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     @Test fun onlyValveHostsAreTrusted() {
@@ -47,7 +49,7 @@ class SteamClientTest {
             else if (online) for (f in listOf("steamclient64.dll", "package/steam_client_win32.installed")) File(steam, f).run { parentFile!!.mkdirs(); writeText("x") }
             0
         }) {}
-        assertTrue("not all files", "internet" in run(online = false)!!)
+        assertTrue("not all files", "internet" in run(online = false)!!.text)
         assertFalse(SteamClient.complete(steam))
         assertNull(run(online = true))
         assertTrue(SteamClient.complete(steam))

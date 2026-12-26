@@ -8,7 +8,7 @@ import java.io.RandomAccessFile
 import java.nio.file.Files
 
 /** The game needs Valve's client, and the user has to do something first. */
-class SteamNeeded(message: String, val need: Need) : IOException(message) {
+class SteamNeeded(message: UserMessage, val need: Need) : UserMessage(listOf(message)) {
     /** [INSTALL] Valve's program, [START] it once, [ANSWER] the question about the sign-in, [SIGN_IN] on PanPlay's page, or go [ONLINE]. */
     enum class Need { INSTALL, START, ANSWER, SIGN_IN, ONLINE }
 }
@@ -53,17 +53,17 @@ object SteamStart {
         val client = SteamClient.installed(ctx)?.parentFile
         val entry = SteamClient.entry(ctx, save = false)
         if (client == null || entry == null || !SteamClient.complete(client))
-            throw SteamNeeded("This game needs Steam. PanPlay loads Valve's own files for it, about 250 MB, and then starts the game.", SteamNeeded.Need.INSTALL)
+            throw SteamNeeded(UserMessage(R.string.steam_needs_files), SteamNeeded.Need.INSTALL)
         val allowed = SteamHost.allowed(ctx)
         val host = if (allowed != false && SteamHost.wanted(opts.env)) SteamHost.program(ctx) else null
         need(host != null, allowed, StoreTokens.load(ctx, SteamApi.STORE) != null, signedIn(client))?.let {
             throw SteamNeeded(when (it) {
-                SteamNeeded.Need.ANSWER -> SteamHost.QUESTION
-                SteamNeeded.Need.SIGN_IN -> "Sign in to Steam to start this game."
-                else -> "This game needs Valve's Steam program. Start Steam and sign in there once, then start the game again."
+                SteamNeeded.Need.ANSWER -> SteamHost.question()
+                SteamNeeded.Need.SIGN_IN -> UserMessage(R.string.steam_needs_sign_in)
+                else -> UserMessage(R.string.steam_needs_start)
             }, it)
         }
-        if (host != null && !StoreInstall.online(ctx)) throw SteamNeeded("Steam needs the internet to start this game. Check your connection.", SteamNeeded.Need.ONLINE)
+        if (host != null && !StoreInstall.online(ctx)) throw SteamNeeded(UserMessage(R.string.steam_needs_internet), SteamNeeded.Need.ONLINE)
         val game = StoreInstall.read(root)
         val files = SteamApi.saved(root)
         if (game != null && files != null) handOver(client, root, game, files, StoreTokens.load(ctx, SteamApi.STORE)?.userId.orEmpty())
@@ -94,7 +94,7 @@ object SteamStart {
 
     /** Null, or why Steam's window has ended after [sec] seconds without a stop by the user. */
     internal fun closed(sec: Long): String? = if (sec >= 60) null
-        else "Steam closed by itself after $sec s. If you did not close it, start it again. If that does not help, choose another start mode on the Steam page, under \"Advanced\"."
+        else Lang.s(R.string.steam_closed, duration(sec, seconds = true), Words(R.string.stores_advanced))
 
     /** Valve's client writes the number of each account that stays signed in to this file. Nothing of it goes to a log. */
     internal fun signedIn(client: File): Boolean = child(child(client, "config"), "loginusers.vdf").let { it.isFile && it.length() < MAX && ACCOUNT.containsMatchIn(it.readText()) }
