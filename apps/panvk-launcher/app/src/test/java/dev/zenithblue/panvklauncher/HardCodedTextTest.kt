@@ -73,14 +73,14 @@ class HardCodedTextTest {
             "ContainerCheck.kt", "ContainerDocumentsProvider.kt", "ContainerProblem.kt",
             "ContainerRescue.kt", "Containers.kt", "ControllerConfig.kt", "ControllerEditor.kt", "ControllerSlots.kt", "ControlsScreen.kt",
             "DownloadQueue.kt", "DownloadsPage.kt", "EpicApi.kt",
-            "EpicManifest.kt", "EpicPage.kt", "EpicStart.kt", "FrameGen.java", "GameLoop.kt", "GameMenu.kt",
+            "EpicManifest.kt", "EpicPage.kt", "EpicStart.kt",
             "GogApi.kt", "MainActivity.kt",
             "MangoHud.kt", "OldContainers.kt", "PerfReportActivity.kt", "PlayersCard.kt", "ProtonPrefix.kt", "Requirements.kt",
-            "RequirementsScreen.kt", "SessionFlow.kt", "SessionLogs.kt", "SessionLogsActivity.kt", "SessionScreens.kt", "SessionSummary.kt", 
+            "RequirementsScreen.kt", "SessionLogs.kt", "SessionLogsActivity.kt", "SessionSummary.kt", 
             "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamHost.kt", "SteamLink.kt",
             "SteamSignInActivity.kt", "SteamStart.kt", "StoreApi.kt", "StoreDownloadService.kt", "StoreInstall.kt", "StorePage.kt", "StoreSignInActivity.kt",
             "StoresScreen.kt", "TouchControls.kt", "TouchLayout.kt", "TouchLayoutEditor.kt", "TouchLayouts.kt", 
-            "UploadLogs.kt", "WhatsNew.kt", "XServerActivity.kt"
+            "UploadLogs.kt", "WhatsNew.kt"
         )
     }
 }
