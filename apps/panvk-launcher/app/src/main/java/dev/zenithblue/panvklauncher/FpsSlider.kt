@@ -14,12 +14,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -65,17 +67,18 @@ private val THUMB = 4.dp
 internal fun FpsSlider(value: Int, onValue: (Int) -> Unit, modifier: Modifier = Modifier, header: @Composable (String) -> Unit) = Column {
     var moving by remember { mutableStateOf<Float?>(null) }
     fun now() = moving?.let(::fpsAt) ?: value
-    val text = if (now() == 0) "Off" else "${now()}"
+    val text = if (now() == 0) Lang.s(R.string.common_off) else "${now()}"
+    val way = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1 // the slider turns around, the keys must follow it
     header(text)
     Box(modifier) {
         LowSlider(
             moving ?: fpsPlace(value), { moving = it }, 1f..FPS_OFF,
             Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
-                val way = when (e.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> return@onPreviewKeyEvent false }
-                if (e.type == KeyEventType.KeyDown) moving = fpsPlace(fpsStep(now(), if (e.nativeKeyEvent.repeatCount > 0) 5 * way else way))
+                val by = when (e.key) { Key.DirectionLeft -> -way; Key.DirectionRight -> way; else -> return@onPreviewKeyEvent false }
+                if (e.type == KeyEventType.KeyDown) moving = fpsPlace(fpsStep(now(), if (e.nativeKeyEvent.repeatCount > 0) 5 * by else by))
                 else if (moving != null) { onValue(now()); moving = null }
                 true
-            }.semantics { contentDescription = "FPS limit"; stateDescription = if (now() == 0) text else "$text FPS" },
+            }.semantics { contentDescription = Lang.s(R.string.fps_limit); stateDescription = if (now() == 0) text else Lang.s(R.string.fps_value, now()) },
             onDone = { if (moving != null) { onValue(fpsSnap(now())); moving = null } }
         )
         FpsMarks(Modifier.padding(top = 34.dp))
@@ -87,9 +90,10 @@ internal fun FpsSlider(value: Int, onValue: (Int) -> Unit, modifier: Modifier = 
 private fun FpsMarks(modifier: Modifier) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant
     // The middle of the thumb cannot reach the edge.
-    fun x(fps: Int, width: Float, thumb: Float) = thumb / 2 + (fpsPlace(fps) - 1) / (FPS_OFF - 1) * (width - thumb)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    fun x(fps: Int, width: Float, thumb: Float) = (thumb / 2 + (fpsPlace(fps) - 1) / (FPS_OFF - 1) * (width - thumb)).let { if (rtl) width - it else it }
     Layout(
-        { FPS_MARKS.forEach { Text(if (it == 0) "Off" else "$it", style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1) } },
+        { FPS_MARKS.forEach { Text(if (it == 0) Lang.s(R.string.common_off) else "$it", style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1) } },
         modifier.fillMaxWidth().clearAndSetSemantics {}.drawBehind {
             FPS_MARKS.forEach { val at = x(it, size.width, THUMB.toPx()); drawLine(color, Offset(at, 0f), Offset(at, 4.dp.toPx()), 1.5.dp.toPx()) }
         }
@@ -107,5 +111,5 @@ private fun FpsMarks(modifier: Modifier) {
 /** [FpsSlider] for a page of settings. */
 @Composable
 fun FpsLimitField(value: Int, onValue: (Int) -> Unit) = FpsSlider(value, onValue) {
-    Row { Text("FPS limit", Modifier.weight(1f)); Text(it, style = MaterialTheme.typography.labelLarge) }
+    Row { Text(Lang.s(R.string.fps_limit), Modifier.weight(1f)); Text(it, style = MaterialTheme.typography.labelLarge) }
 }

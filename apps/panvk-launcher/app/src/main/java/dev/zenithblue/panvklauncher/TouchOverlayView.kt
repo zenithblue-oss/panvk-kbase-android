@@ -33,7 +33,7 @@ object OverlayPrefs {
     /** off | light | strong */
     fun haptics(c: Context) = p(c).getString("overlay_haptics", "light") ?: "light"
     /** The stored values with their texts. */
-    val hapticLevels get() = listOf("off" to "Off", "light" to "Light", "strong" to "Strong")
+    val hapticLevels get() = listOf("off" to Lang.s(R.string.common_off), "light" to Lang.s(R.string.controls_haptics_light), "strong" to Lang.s(R.string.controls_haptics_strong))
     fun setHaptics(c: Context, v: String) = p(c).edit().putString("overlay_haptics", v).apply()
     /** Vibration the game asks for (XInput rumble). */
     fun gameRumble(c: Context) = p(c).getBoolean("game_rumble", true)

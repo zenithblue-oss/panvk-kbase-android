@@ -14,6 +14,7 @@ import android.os.BatteryManager
 import android.os.Process
 import android.util.TypedValue
 import android.view.View
+import androidx.annotation.StringRes
 import com.winlator.renderer.FrameGen
 import com.winlator.xserver.FramePacer
 import java.io.IOException
@@ -26,9 +27,11 @@ import kotlin.math.roundToInt
 private const val GRAPH = 40
 
 /** [side]: 0 left, 0.5 middle, 1 right. */
-enum class OverlaySpot(val label: String, val side: Float, val bottom: Boolean) {
-    TOP_LEFT("Top left", 0f, false), TOP("Top center", 0.5f, false), TOP_RIGHT("Top right", 1f, false),
-    BOTTOM_RIGHT("Bottom right", 1f, true), BOTTOM("Bottom center", 0.5f, true), BOTTOM_LEFT("Bottom left", 0f, true)
+enum class OverlaySpot(@param:StringRes private val text: Int, val side: Float, val bottom: Boolean) {
+    TOP_LEFT(R.string.overlay_top_left, 0f, false), TOP(R.string.overlay_top, 0.5f, false), TOP_RIGHT(R.string.overlay_top_right, 1f, false),
+    BOTTOM_RIGHT(R.string.overlay_bottom_right, 1f, true), BOTTOM(R.string.overlay_bottom, 0.5f, true), BOTTOM_LEFT(R.string.overlay_bottom_left, 0f, true);
+
+    val label get() = Lang.s(text)
 }
 
 /** The performance overlay of the app, for all games; "launcher" prefs. The overlay follows a change at once. */
@@ -43,11 +46,18 @@ object FpsOverlayPrefs {
 }
 
 /** The parts of the row in their order. [widest]: the place for the value, so that the row does not jump. */
-internal enum class OverlayPart(val label: String, val widest: String) {
-    FPS("FPS", "888"), FG("FG", "888"), CPU("CPU", "888%"), GPU("GPU", "888%"), RAM("RAM", "8.8 GB"), SWAP("SWAP", "8.8 GB"), BATTERY("BAT", "88 °C"), GRAPH("", "")
+internal enum class OverlayPart(@param:StringRes private val text: Int?, private val wide: () -> String) {
+    FPS(R.string.overlay_fps, { "888" }), FG(R.string.overlay_fg, { "888" }), CPU(R.string.overlay_cpu, { percent(888) }), GPU(R.string.overlay_gpu, { percent(888) }),
+    RAM(R.string.overlay_ram, { gb(8.8) }), SWAP(R.string.overlay_swap, { gb(8.8) }), BATTERY(R.string.overlay_battery, { celsius(88) }), GRAPH(null, { "" });
+
+    val label get() = text?.let { Lang.s(it) }.orEmpty()
+    val widest get() = wide()
 }
 
-private fun gb(kb: Long) = (kb / 1048576.0).let { String.format(Locale.US, if (it < 9.95) "%.1f" else "%.0f", it) }
+private fun percent(n: Int) = Lang.s(R.string.unit_percent, n)
+private fun celsius(n: Int) = Lang.s(R.string.unit_celsius, n)
+private fun gb(n: Double) = Lang.s(R.string.unit_gb, Lang.number(if (n < 9.95) "%.1f" else "%.0f", n))
+private fun gb(kb: Long) = gb(kb / 1048576.0)
 
 /**
  * [fps]: null while no picture comes. [tenths]: battery temperature in 0.1 °C, 0 if unknown. [cpu]: percent of all cores, NaN if not
@@ -58,11 +68,11 @@ internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?,
     swap: Pair<Long, Long>? = null): Map<OverlayPart, String> = listOfNotNull(
     OverlayPart.FPS to (fps?.roundToInt()?.toString() ?: "–"),
     fg?.let { OverlayPart.FG to if (it.isNaN()) "–" else "${it.roundToInt()}" },
-    OverlayPart.CPU to if (cpu.isNaN()) "–" else "${cpu.roundToInt().coerceAtMost(100)}%",
+    OverlayPart.CPU to if (cpu.isNaN()) "–" else percent(cpu.roundToInt().coerceAtMost(100)),
     gpu?.let { OverlayPart.GPU to it },
-    OverlayPart.RAM to if (ramKb == 0L) "–" else "${gb(ramKb)} GB",
-    swap?.let { OverlayPart.SWAP to "${gb(it.first)} GB" },
-    if (tenths > 0) OverlayPart.BATTERY to "${(tenths / 10f).roundToInt()} °C" else null,
+    OverlayPart.RAM to if (ramKb == 0L) "–" else gb(ramKb),
+    swap?.let { OverlayPart.SWAP to gb(it.first) },
+    if (tenths > 0) OverlayPart.BATTERY to celsius((tenths / 10f).roundToInt()) else null,
     OverlayPart.GRAPH to ""
 ).toMap()
 
@@ -82,7 +92,7 @@ private val LOAD = Regex("load=(\\d+)")
 /** [stats]: what the driver wrote [age] ms ago, about twice a second while the game draws. Null: this driver does not tell the load. */
 internal fun gpuLoad(stats: String?, age: Long): String? {
     val load = LOAD.find(stats ?: return null)?.groupValues?.get(1)?.toIntOrNull() ?: return null
-    return if (age > 3000) "–" else "${load.coerceAtMost(100)}%"
+    return if (age > 3000) "–" else percent(load.coerceAtMost(100))
 }
 
 /** Seconds in the graph. */

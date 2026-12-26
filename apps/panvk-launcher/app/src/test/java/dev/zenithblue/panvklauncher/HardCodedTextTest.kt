@@ -73,13 +73,13 @@ class HardCodedTextTest {
             "ComponentVersionsScreen.kt", "ComponentsScreen.kt", "ContainerCheck.kt", "ContainerDocumentsProvider.kt", "ContainerProblem.kt",
             "ContainerRescue.kt", "Containers.kt", "Contents.kt", "ControllerConfig.kt", "ControllerEditor.kt", "ControllerSlots.kt", "ControlsScreen.kt",
             "DisplayServer.kt", "DownloadQueue.kt", "Downloads.kt", "DownloadsPage.kt", "DriverUpdate.kt", "Drivers.kt", "DriversScreen.kt", "EpicApi.kt",
-            "EpicManifest.kt", "EpicPage.kt", "EpicStart.kt", "FpsOverlay.kt", "FpsSlider.kt", "FrameGen.java", "GameAudio.kt", "GameLoop.kt", "GameMenu.kt",
-            "GamePages.kt", "GameService.kt", "GameTile.kt", "GamesScreen.kt", "GogApi.kt", "LaunchInfo.kt", "LogViewer.kt", "LogsScreen.kt", "MainActivity.kt",
+            "EpicManifest.kt", "EpicPage.kt", "EpicStart.kt", "FrameGen.java", "GameAudio.kt", "GameLoop.kt", "GameMenu.kt",
+            "GamePages.kt", "GameService.kt", "GamesScreen.kt", "GogApi.kt", "LaunchInfo.kt", "MainActivity.kt",
             "MangoHud.kt", "OldContainers.kt", "PerfReportActivity.kt", "PlayersCard.kt", "ProtonPrefix.kt", "RenderApi.kt", "Requirements.kt",
             "RequirementsScreen.kt", "SessionFlow.kt", "SessionLogs.kt", "SessionLogsActivity.kt", "SessionScreens.kt", "SessionSummary.kt", "SettingsPages.kt",
             "SettingsScreen.kt", "Shortcuts.kt", "ShownGpu.kt", "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamLink.kt",
             "SteamSignInActivity.kt", "SteamStart.kt", "StoreApi.kt", "StoreDownloadService.kt", "StoreInstall.kt", "StorePage.kt", "StoreSignInActivity.kt",
-            "StoresScreen.kt", "TouchControls.kt", "TouchLayout.kt", "TouchLayoutEditor.kt", "TouchLayouts.kt", "TouchOverlayView.kt", "UiKit.kt",
+            "StoresScreen.kt", "TouchControls.kt", "TouchLayout.kt", "TouchLayoutEditor.kt", "TouchLayouts.kt", 
             "UploadLogs.kt", "WhatsNew.kt", "XServerActivity.kt"
         )
     }
