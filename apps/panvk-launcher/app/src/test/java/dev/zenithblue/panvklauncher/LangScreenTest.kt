@@ -130,6 +130,10 @@ class LangScreenTest {
         for (t in listOf("ar", "hi")) { Lang.set(t); assertTrue(t, "11" in Lang.q(attempts, 11, 11)) }
     }
 
+    @Test fun formsOfThePlurals() {
+        for ((tag, forms) in PLURAL_FORMS) assertEquals(tag, forms.toSet(), android.icu.text.PluralRules.forLocale(java.util.Locale.forLanguageTag(tag)).keywords)
+    }
+
     /** The list in Settings: a tap changes the language at once, and TalkBack reads which one is chosen. */
     @Config(qualifiers = "w400dp-h1400dp-xhdpi")
     @Test fun choiceOfTheLanguage() {
