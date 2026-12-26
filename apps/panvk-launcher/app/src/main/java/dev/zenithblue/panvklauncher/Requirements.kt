@@ -78,7 +78,7 @@ object Requirements {
             listOf(ReqFile("https://dl.winehq.org/wine/wine-mono/10.4.1/wine-mono-10.4.1-x86.msi", 85504000, "071f4b2887e1c97a11d791ff3d65be9429eed6dec4c2708888bfd546ba358e23",
                 listOf("msiexec", "/i", C + "wine-mono-10.4.1-x86.msi", "/qn"))),
             listOf("windows/mono/mono-2.0/bin/libmono-2.0-x86.dll", "windows/mono/mono-2.0/bin/libmono-2.0-x86_64.dll"), more = listOf("mscoree"), on = ";mscoree=b",
-            note = "Programs that .NET calls \"any CPU\" probably do not start with it on this device, because it has no part for ARM processors. Those made only for x86 or x64 should."
+            note = "Programs made for x86 or x64 can start with it. Those that .NET calls \"any CPU\" do not, because it has no part for ARM processors."
         ),
         Requirement(
             "openal", "OpenAL", "1.1", "Sound of some older games. Helps when a game names OpenAL32.dll.", "Creative", "https://www.openal.org/downloads/", false,
