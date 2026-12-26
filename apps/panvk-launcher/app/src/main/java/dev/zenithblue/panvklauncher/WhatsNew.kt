@@ -21,60 +21,61 @@ import androidx.compose.ui.unit.dp
 
 /** Release notes shown once per versionCode. Update these lists each release. What the driver fixes goes in [driver], not in [fixed]. */
 object WhatsNew {
+    const val DRIVER = "git-521d5e60aa"
     val added = listOf(
-        "Performance overlay: also shows how much swap the phone uses",
-        "Fallout 4 on Mali-G615 and G715: small textures need less memory",
-        "GOG, Steam and Epic: a page for each store. Sign in, see your Windows games, download them and start them from the Games page",
-        "Downloads from the stores in a queue that you can pause and continue. An interrupted download goes on where it stopped",
-        "Valve's own Steam program can be installed too, for the games that need it",
-        "The stores have not approved PanPlay and could limit your account: you use them at your own risk. Older GOG games cannot be installed yet, games with anti-cheat may not start, and some Epic games need your approval in the browser",
-        "Choose the versions of DXVK, vkd3d-proton, FEX, Box64 and Proton, for all games or for one game. Download other versions in Settings, Components",
-        "Damaged Windows files can be repaired, or made new. Your saves are kept",
-        "Game requirements: install .NET (Wine Mono), OpenAL, PhysX, Visual C++ and DirectX files from their makers, for games that need them. New, and not tested with many games yet. In Settings, Wine",
-        "When a game ends because a Windows file is missing, PanPlay names the file",
-        "Newer FEX 2611.1 and Box64 0.4.5-2",
-        "New touch controls: edit, import and export layouts, for all games or for one game",
-        "Changed how the picture reaches the screen, to prevent shifted lines on some phones",
-        "A page while a game starts and one while it ends, with the art of store games, and session logs with a summary, a list of the problems and a search",
-        "A compact menu beside the game, with an FPS slider that works at once, and vibration of the phone for game rumble",
-        "Frame generation (experimental): 2x to 4x as many pictures, with FG quality Fast, Balanced or High. Off by default, in the menu of the game",
-        "Up to four players, each with a controller and a vibration of their own",
-        "Performance overlay in the menu of the game: FPS with a graph, battery temperature, GPU load, and the CPU and RAM that the game uses",
-        "Comes with the driver Mesa PanVK 27.0.0-devel (git-521d5e60aa)",
-        "DXVK HUD and MangoHud are now off by default. Switch them on in Settings, Graphics",
-        "Games are told that the graphics card is a GeForce GT 1030 with 2 GB, so that they do not choose settings that are too high. Change it in Settings, Graphics, or for one game",
-        "Render API Auto now picks OpenGL for Ren'Py games",
-        "Search and a list view on the Games page",
-        "A clean page for each game with Play and its statistics. The settings of the game are on pages of their own",
-        "The bar at the bottom is gone: everything but the games is in Settings, in tabs with a search. New there: About and License",
-        "New 3D tests for Direct3D 8, 9, 10 and 11, and folders for the built-in tests",
-        "More built-in tests for Direct3D 12 feature levels 12_0, 12_1 and 12_2",
+        Words(R.string.news_added_swap),
+        Words(R.string.news_added_small_textures),
+        Words(R.string.news_added_stores),
+        Words(R.string.news_added_queue),
+        Words(R.string.news_added_steam),
+        Words(R.string.news_added_stores_risk),
+        Words(R.string.news_added_versions, Words(R.string.settings_title), Words(R.string.settings_tab_components)),
+        Words(R.string.news_added_repair),
+        Words(R.string.news_added_requirements, Words(R.string.settings_title), Words(R.string.settings_tab_wine)),
+        Words(R.string.news_added_missing_file),
+        Words(R.string.news_added_emulators),
+        Words(R.string.news_added_touch),
+        Words(R.string.news_added_shifted_lines),
+        Words(R.string.news_added_session_pages),
+        Words(R.string.news_added_menu),
+        Words(R.string.news_added_frame_generation, Words(R.string.framegen_quality), Words(R.string.framegen_fast), Words(R.string.framegen_balanced), Words(R.string.framegen_high)),
+        Words(R.string.news_added_players),
+        Words(R.string.news_added_overlay),
+        Words(R.string.news_added_driver, "Mesa PanVK 27.0.0-devel ($DRIVER)"),
+        Words(R.string.news_added_huds_off, Words(R.string.settings_title), Words(R.string.settings_tab_graphics)),
+        Words(R.string.news_added_shown_gpu, Words(R.string.settings_title), Words(R.string.settings_tab_graphics)),
+        Words(R.string.news_added_render_api),
+        Words(R.string.news_added_search),
+        Words(R.string.news_added_game_page, Words(R.string.common_play)),
+        Words(R.string.news_added_settings, Words(R.string.settings_title), Words(R.string.settings_tab_about), Words(R.string.settings_tab_license)),
+        Words(R.string.news_added_tests_3d),
+        Words(R.string.news_added_tests_12)
     )
     val fixed = listOf(
-        "When Windows files were damaged, PanPlay could delete the Wine container with its saves",
-        "Games with the Xbox pad layout sometimes did not start",
-        "Clicks and keys were lost in some games",
-        "The picture went black when Android opened the game screen again, for example after a font size change",
-        "Deleting a Wine folder in the Files app could also delete files in Download",
-        "PanPlay's log recorded the keys pressed in games, and session reports included it. Keys are no longer recorded, and the old logs are deleted",
-        "PanPlay crashed when the options of Fallout 4's launcher were opened",
-        "\"Keyboard\" in the menu of the game: the keyboard closed again at once",
-        "A game that crashed behind its launcher was shown as ended normally",
-        "Explorer in the Wine tools closed by itself after a few seconds",
+        Words(R.string.news_fixed_container),
+        Words(R.string.news_fixed_xbox),
+        Words(R.string.news_fixed_clicks),
+        Words(R.string.news_fixed_black),
+        Words(R.string.news_fixed_files_app),
+        Words(R.string.news_fixed_keys),
+        Words(R.string.news_fixed_fallout),
+        Words(R.string.news_fixed_keyboard, Words(R.string.menu_keyboard)),
+        Words(R.string.news_fixed_launcher),
+        Words(R.string.news_fixed_explorer)
     )
     val driver = listOf(
-        "Mali v7, v9 and v11 to v14: compressed textures in Direct3D 12 games need less memory",
-        "Mali v7 and v9: a draw that reads what the draw before has written now waits for it. Without this, pictures could be wrong",
-        "Mali v9, for example G57: some compute work runs several times as fast",
-        "Mali v6 (G71 and G72): draws that write only memory and no color no longer lose these writes. Hair, transparency or lighting could be missing in some games",
-        "Mali v11 to v13 with an older kernel interface, for example G615: a GPU hang in games with nearly full memory is much less likely (seen in Fallout 4). It can still happen when the phone has no memory left",
-        "32-bit Direct3D 8 and 9 programs no longer crash at the start on phones with an old memory interface of the kernel, for example the Galaxy A05",
-        "Mali v6 and v7: geometry shaders run much faster in draws whose size only the GPU knows",
-        "Mali v6 and v7: a query for the texture detail level respects the levels of the view",
-        "Games should now start on Pixel phones with a Mali-G715, where there was no usable Vulkan driver",
-        "Mali v9, for example G57: point sprites have the right size, and layered geometry shaders run faster",
-        "Mali v9: a multisampled image that is resolved without a draw is no longer empty",
-        "Mali v9 and later: a sampler's mip level limits count with explicit gradients. On v12 and later its LOD bias counts too",
+        Words(R.string.news_driver_small_textures),
+        Words(R.string.news_driver_draw_waits),
+        Words(R.string.news_driver_compute),
+        Words(R.string.news_driver_lost_writes),
+        Words(R.string.news_driver_gpu_hang),
+        Words(R.string.news_driver_start_32),
+        Words(R.string.news_driver_geometry),
+        Words(R.string.news_driver_texture_levels),
+        Words(R.string.news_driver_pixel),
+        Words(R.string.news_driver_points),
+        Words(R.string.news_driver_resolve),
+        Words(R.string.news_driver_gradients)
     )
 
     private const val KEY = "changelog_seen"
@@ -84,9 +85,9 @@ object WhatsNew {
 }
 
 fun LazyListScope.whatsNew() {
-    for ((head, lines) in listOf("Added" to WhatsNew.added, "Fixed" to WhatsNew.fixed, "Driver git-521d5e60aa" to WhatsNew.driver)) {
-        item { SectionTitle(head) }
-        items(lines) { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+    for ((head, lines) in listOf(Words(R.string.news_added) to WhatsNew.added, Words(R.string.news_fixed) to WhatsNew.fixed, Words(R.string.news_driver, WhatsNew.DRIVER) to WhatsNew.driver)) {
+        item { SectionTitle(head.text) }
+        items(lines) { Text("• ${it.text}", style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -99,12 +100,12 @@ fun WhatsNewDialog(enabled: Boolean = true) {
     val close = { WhatsNew.markSeen(context); show = false }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("What's new in ${getAppVersion(context)}") },
+        title = { Text(Lang.s(R.string.news_title, getAppVersion(context))) },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 whatsNew()
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("OK") } }
+        confirmButton = { TextButton(onClick = close) { Text(Lang.s(R.string.common_ok)) } }
     )
 }

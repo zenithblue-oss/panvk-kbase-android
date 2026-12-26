@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Batch 12: the page "What's new" and the dialog after an update. One line for each change, without a full stop at its end. -->
+<resources>
+    <!-- Title of the dialog. %1$s is the version of PanPlay. -->
+    <string name="news_title">What\'s new in %1$s</string>
+    <!-- Heading above a list of changes. -->
+    <string name="news_added">Added</string>
+    <!-- Heading above a list of repaired faults. -->
+    <string name="news_fixed">Fixed</string>
+    <!-- Heading above what the graphics driver does better. %1$s is its version, such as git-521d5e60aa. -->
+    <string name="news_driver">Driver %1$s</string>
+
+    <!-- New things -->
+    <!-- Swap: memory that Android keeps on the storage. -->
+    <string name="news_added_swap">Performance overlay: also shows how much swap the phone uses</string>
+    <string name="news_added_small_textures">Fallout 4 on Mali-G615 and G715: small textures need less memory</string>
+    <!-- "Games page": the first page of the app. -->
+    <string name="news_added_stores">GOG, Steam and Epic: a page for each store. Sign in, see your Windows games, download them and start them from the Games page</string>
+    <string name="news_added_queue">Downloads from the stores in a queue that you can pause and continue. An interrupted download goes on where it stopped</string>
+    <string name="news_added_steam">Valve\'s own Steam program can be installed too, for the games that need it</string>
+    <!-- A WARNING: translate it precisely and completely, soften nothing. "Limit": lock the account or a part of it. -->
+    <string name="news_added_stores_risk">The stores have not approved PanPlay and could limit your account: you use them at your own risk. Older GOG games cannot be installed yet, games with anti-cheat may not start, and some Epic games need your approval in the browser</string>
+    <!-- %1$s and %2$s are settings_title and settings_tab_components. -->
+    <string name="news_added_versions">Choose the versions of DXVK, vkd3d-proton, FEX, Box64 and Proton, for all games or for one game. Download other versions in %1$s, %2$s</string>
+    <string name="news_added_repair">Damaged Windows files can be repaired, or made new. Your saves are kept</string>
+    <!-- "Game requirements" is settings_requirements_title. %1$s and %2$s are settings_title and settings_tab_wine. -->
+    <string name="news_added_requirements">Game requirements: install .NET (Wine Mono), OpenAL, PhysX, Visual C++ and DirectX files from their makers, for games that need them. New, and not tested with many games yet. In %1$s, %2$s</string>
+    <string name="news_added_missing_file">When a game ends because a Windows file is missing, PanPlay names the file</string>
+    <string name="news_added_emulators">Newer FEX 2611.1 and Box64 0.4.5-2</string>
+    <string name="news_added_touch">New touch controls: edit, import and export layouts, for all games or for one game</string>
+    <!-- "Shifted lines": a fault in the picture. -->
+    <string name="news_added_shifted_lines">Changed how the picture reaches the screen, to prevent shifted lines on some phones</string>
+    <string name="news_added_session_pages">A page while a game starts and one while it ends, with the art of store games, and session logs with a summary, a list of the problems and a search</string>
+    <!-- "Beside the game": it does not cover the game. -->
+    <string name="news_added_menu">A compact menu beside the game, with an FPS slider that works at once, and vibration of the phone for game rumble</string>
+    <!-- %1$s is framegen_quality, %2$s, %3$s and %4$s are its choices. -->
+    <string name="news_added_frame_generation">Frame generation (experimental): 2x to 4x as many pictures, with %1$s %2$s, %3$s or %4$s. Off by default, in the menu of the game</string>
+    <string name="news_added_players">Up to four players, each with a controller and a vibration of their own</string>
+    <string name="news_added_overlay">Performance overlay in the menu of the game: FPS with a graph, battery temperature, GPU load, and the CPU and RAM that the game uses</string>
+    <!-- %1$s is the name and version of a graphics driver. -->
+    <string name="news_added_driver">Comes with the driver %1$s</string>
+    <!-- %1$s and %2$s are settings_title and settings_tab_graphics. -->
+    <string name="news_added_huds_off">DXVK HUD and MangoHud are now off by default. Switch them on in %1$s, %2$s</string>
+    <!-- %1$s and %2$s are settings_title and settings_tab_graphics. -->
+    <string name="news_added_shown_gpu">Games are told that the graphics card is a GeForce GT 1030 with 2 GB, so that they do not choose settings that are too high. Change it in %1$s, %2$s, or for one game</string>
+    <!-- "Render API Auto" is the choice api_auto of game_render_api. -->
+    <string name="news_added_render_api">Render API Auto now picks OpenGL for Ren\'Py games</string>
+    <string name="news_added_search">Search and a list view on the Games page</string>
+    <!-- %1$s is the button common_play. -->
+    <string name="news_added_game_page">A clean page for each game with %1$s and its statistics. The settings of the game are on pages of their own</string>
+    <!-- %1$s is settings_title, %2$s and %3$s are settings_tab_about and settings_tab_license. "The bar": the row of tabs of the old version. -->
+    <string name="news_added_settings">The bar at the bottom is gone: everything but the games is in %1$s, in tabs with a search. New there: %2$s and %3$s</string>
+    <string name="news_added_tests_3d">New 3D tests for Direct3D 8, 9, 10 and 11, and folders for the built-in tests</string>
+    <string name="news_added_tests_12">More built-in tests for Direct3D 12 feature levels 12_0, 12_1 and 12_2</string>
+
+    <!-- Repaired faults: what went wrong before -->
+    <!-- About lost saved games: translate it exactly. -->
+    <string name="news_fixed_container">When Windows files were damaged, PanPlay could delete the Wine container with its saves</string>
+    <string name="news_fixed_xbox">Games with the Xbox pad layout sometimes did not start</string>
+    <string name="news_fixed_clicks">Clicks and keys were lost in some games</string>
+    <string name="news_fixed_black">The picture went black when Android opened the game screen again, for example after a font size change</string>
+    <!-- About deleted files: translate it exactly. "Files" is Android's app for files, Download a folder. -->
+    <string name="news_fixed_files_app">Deleting a Wine folder in the Files app could also delete files in Download</string>
+    <!-- About privacy: translate it exactly. "Keys pressed": what somebody typed on a keyboard. -->
+    <string name="news_fixed_keys">PanPlay\'s log recorded the keys pressed in games, and session reports included it. Keys are no longer recorded, and the old logs are deleted</string>
+    <string name="news_fixed_fallout">PanPlay crashed when the options of Fallout 4\'s launcher were opened</string>
+    <!-- %1$s is the button menu_keyboard. -->
+    <string name="news_fixed_keyboard">\"%1$s\" in the menu of the game: the keyboard closed again at once</string>
+    <!-- "Launcher": a small program that starts the game. -->
+    <string name="news_fixed_launcher">A game that crashed behind its launcher was shown as ended normally</string>
+    <!-- "Wine tools" is settings_tools_title. -->
+    <string name="news_fixed_explorer">Explorer in the Wine tools closed by itself after a few seconds</string>
+
+    <!-- The graphics driver. Technical: short and exact, names of GPUs and of APIs stay -->
+    <!-- "Mali v7" and so on are generations of the GPU, G57 and others are GPUs. -->
+    <string name="news_driver_small_textures">Mali v7, v9 and v11 to v14: compressed textures in Direct3D 12 games need less memory</string>
+    <!-- "Draw": one step in which the GPU paints a part of the picture. -->
+    <string name="news_driver_draw_waits">Mali v7 and v9: a draw that reads what the draw before has written now waits for it. Without this, pictures could be wrong</string>
+    <!-- "Compute work": what the GPU calculates without painting. -->
+    <string name="news_driver_compute">Mali v9, for example G57: some compute work runs several times as fast</string>
+    <string name="news_driver_lost_writes">Mali v6 (G71 and G72): draws that write only memory and no color no longer lose these writes. Hair, transparency or lighting could be missing in some games</string>
+    <!-- "GPU hang": the GPU stops and does not answer. "Kernel interface": how the driver talks to Android. -->
+    <string name="news_driver_gpu_hang">Mali v11 to v13 with an older kernel interface, for example G615: a GPU hang in games with nearly full memory is much less likely (seen in Fallout 4). It can still happen when the phone has no memory left</string>
+    <string name="news_driver_start_32">32-bit Direct3D 8 and 9 programs no longer crash at the start on phones with an old memory interface of the kernel, for example the Galaxy A05</string>
+    <!-- "Geometry shaders": small programs on the GPU. Leave "shader" if your language has no word for it. -->
+    <string name="news_driver_geometry">Mali v6 and v7: geometry shaders run much faster in draws whose size only the GPU knows</string>
+    <!-- "Texture detail level", also "mip level": textures are stored in several sizes. "View": the part of a texture that a game uses. -->
+    <string name="news_driver_texture_levels">Mali v6 and v7: a query for the texture detail level respects the levels of the view</string>
+    <!-- "Pixel" are the phones of Google. -->
+    <string name="news_driver_pixel">Games should now start on Pixel phones with a Mali-G715, where there was no usable Vulkan driver</string>
+    <!-- "Point sprites": small pictures that are placed by one point. -->
+    <string name="news_driver_points">Mali v9, for example G57: point sprites have the right size, and layered geometry shaders run faster</string>
+    <!-- "Multisampled": with several samples for each pixel, for smooth edges. "Resolved": made into a normal picture. -->
+    <string name="news_driver_resolve">Mali v9: a multisampled image that is resolved without a draw is no longer empty</string>
+    <!-- "Sampler": how the GPU reads a texture. "LOD bias": shifts the choice of the detail level. -->
+    <string name="news_driver_gradients">Mali v9 and later: a sampler\'s mip level limits count with explicit gradients. On v12 and later its LOD bias counts too</string>
+</resources>
