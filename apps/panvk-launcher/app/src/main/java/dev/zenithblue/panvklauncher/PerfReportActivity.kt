@@ -182,7 +182,8 @@ class PerfReportActivity : ComponentActivity() {
             Column(Modifier.padding(10.dp)) {
                 Text(
                     Lang.line(listOf(
-                        Lang.s(title), Lang.s(R.string.perf_chart_avg, Lang.number("%.1f", v.average())), Lang.s(R.string.perf_chart_max, Lang.number("%.1f", v.max()))
+                        Lang.s(title),
+                        Lang.line(listOf(Lang.s(R.string.perf_chart_avg, Lang.number("%.1f", v.average())), Lang.s(R.string.perf_chart_max, Lang.number("%.1f", v.max()))), "  ")
                     ), "   "),
                     style = MaterialTheme.typography.labelMedium
                 )
