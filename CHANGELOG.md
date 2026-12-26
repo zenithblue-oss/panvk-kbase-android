@@ -78,6 +78,7 @@
 - Fixed: "Keyboard" (Show keyboard) in the in-game menu opened the keyboard, but it closed again at once.
 - Fixed: "Explorer" in the Wine tools closed by itself after a few seconds. It now opens a window with the files of drive C and stays open.
 - Fixed: the Direct3D 11 test scene showed `BC6H_AND_BC7` as failed on Mali GPUs, where the driver stores these textures smaller on purpose. It now counts as known.
+- Fixed: a large download on weak Wi-Fi gave up after five interruptions, although it moved on between them.
 - **Picture:** the EGL present path uses three buffers per window and a GPU fence, to prevent shifted lines on some phones.
 
 ### PanProbe 1.4.0 (versionCode 22)
