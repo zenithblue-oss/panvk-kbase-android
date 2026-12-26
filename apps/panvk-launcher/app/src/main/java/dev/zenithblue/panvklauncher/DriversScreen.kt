@@ -72,13 +72,13 @@ fun DriversScreen(
     PageList {
         item {
             Text(
-                "The Vulkan driver is used for every game unless a game picks its own.",
+                Lang.s(R.string.drivers_about),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         if (missingDriver != null) item {
-            ErrorBanner("The driver for all games, $missingDriver, is not installed. Choose one of the drivers below.")
+            ErrorBanner(Lang.s(R.string.drivers_missing, missingDriver))
         }
         item { updateCard() }
         item {
@@ -90,18 +90,18 @@ fun DriversScreen(
                 FilledTonalButton(onClick = onImportClick, enabled = !importing) {
                     Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Import driver (.adpkg.zip)")
+                    Text(Lang.s(R.string.drivers_import))
                 }
                 OutlinedButton(onClick = onProbeClick, enabled = !isProbing) {
                     Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isProbing) "Probing..." else "Probe active driver")
+                    Text(Lang.s(if (isProbing) R.string.drivers_probing else R.string.drivers_probe))
                 }
-                OutlinedButton(onClick = { showVersions = true }) { Text("Other versions…") }
+                OutlinedButton(onClick = { showVersions = true }) { Text(Lang.s(R.string.component_other_versions)) }
             }
         }
-        if (importing) item { BusyCard("Importing driver package...") }
-        if (isProbing) item { BusyCard("Probing ${selectedDriver.name}...") }
+        if (importing) item { BusyCard(Lang.s(R.string.drivers_importing)) }
+        if (isProbing) item { BusyCard(Lang.s(R.string.drivers_probing_name, selectedDriver.name)) }
 
         if (probeResult != null) {
             item {
@@ -112,11 +112,11 @@ fun DriversScreen(
                 ) {
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Probe result", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            Text(Lang.s(R.string.drivers_result), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             IconButton(onClick = { expanded = !expanded }) {
                                 Icon(
                                     if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = if (expanded) "Collapse probe result" else "Expand probe result"
+                                    contentDescription = Lang.s(if (expanded) R.string.drivers_result_close else R.string.drivers_result_open)
                                 )
                             }
                         }
@@ -135,15 +135,15 @@ fun DriversScreen(
             }
         }
 
-        item { SectionTitle("Installed drivers") }
+        item { SectionTitle(Lang.s(R.string.drivers_installed)) }
 
         if (drivers.isEmpty()) {
             item {
                 EmptyState(
                     icon = Icons.Rounded.Memory,
-                    title = "No drivers found",
-                    body = "Import a PanVK driver package to get started.",
-                    action = { Button(onClick = onImportClick) { Text("Import driver") } }
+                    title = Lang.s(R.string.drivers_none),
+                    body = Lang.s(R.string.drivers_none_about),
+                    action = { Button(onClick = onImportClick) { Text(Lang.s(R.string.drivers_import_short)) } }
                 )
             }
         }
@@ -161,15 +161,15 @@ fun DriversScreen(
     confirmDelete?.let { d ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("Delete driver?") },
+            title = { Text(Lang.s(R.string.drivers_delete_title)) },
             text = {
                 val users = remember(d) { ComponentChoice.usedBy(context, ComponentChoice.DRIVER, d.id) }
-                Text("${d.name} (${d.version}): " + deleteText(users) + if (d.id == selectedDriver.id) " PanPlay's driver becomes the driver for all games." else "")
+                Text("${d.name} (${d.shownVersion}): " + deleteText(users) + if (d.id == selectedDriver.id) " " + Lang.s(R.string.drivers_delete_default) else "")
             },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = null; onDeleteDriver(d) }) { Text("Delete") }
+                TextButton(onClick = { confirmDelete = null; onDeleteDriver(d) }) { Text(Lang.s(R.string.common_delete)) }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
     if (showVersions) ComponentVersionsPage(ComponentChoice.DRIVER, running) { showVersions = false }
@@ -193,25 +193,25 @@ private fun DriverCard(driver: Driver, selected: Boolean, onSelect: () -> Unit, 
                 Column(Modifier.weight(1f).padding(top = 10.dp)) {
                     Text(driver.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        driver.version,
+                        driver.shownVersion,
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant
                     )
                     if (driver.buildId.isNotEmpty()) {
-                        Text("Build ${driver.buildId}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant)
+                        Text(Lang.s(R.string.drivers_build, driver.buildId), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant)
                     }
                     if (driver.bundled && driver.sha256.isNotEmpty()) {
                         Text("SHA-256 ${driver.sha256.take(12)}…", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (selected) StatusPill("Default for games", Tone.Accent)
+                        if (selected) StatusPill(Lang.s(R.string.drivers_default), Tone.Accent)
                         StatusPill(
                             when {
-                                driver.bundled -> "Bundled with app"
-                                driver.source == null -> "Imported"
-                                driver.source.repo == DriverUpdate.REPO -> "PanPlay release"
-                                else -> "Third party, ${driver.source.repo}"
+                                driver.bundled -> Lang.s(R.string.drivers_bundled)
+                                driver.source == null -> Lang.s(R.string.drivers_imported)
+                                driver.source.repo == DriverUpdate.REPO -> Lang.s(R.string.drivers_ours)
+                                else -> Lang.s(R.string.drivers_third_party, driver.source.repo)
                             },
                             if (driver.bundled) Tone.Ok else Tone.Neutral
                         )
@@ -221,7 +221,7 @@ private fun DriverCard(driver: Driver, selected: Boolean, onSelect: () -> Unit, 
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { details = !details }) {
-                    Text(if (details) "Hide details" else "Details")
+                    Text(Lang.s(if (details) R.string.drivers_details_hide else R.string.drivers_details))
                     Icon(
                         if (details) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = null,
@@ -231,7 +231,7 @@ private fun DriverCard(driver: Driver, selected: Boolean, onSelect: () -> Unit, 
                 Spacer(Modifier.weight(1f))
                 if (!driver.bundled) {
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete driver ${driver.name}")
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = Lang.s(R.string.drivers_delete_spoken, driver.name))
                     }
                 }
             }
@@ -241,13 +241,13 @@ private fun DriverCard(driver: Driver, selected: Boolean, onSelect: () -> Unit, 
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (driver.driverVersion.isNotEmpty()) LabeledValue("Mesa", withoutBuildDate(driver.driverVersion))
-                    if (driver.description.isNotEmpty()) LabeledValue("Description", driver.description, maxLines = 4)
-                    LabeledValue("Author", driver.author)
+                    if (driver.description.isNotEmpty()) LabeledValue(Lang.s(R.string.drivers_description), driver.description, maxLines = 4)
+                    LabeledValue(Lang.s(R.string.drivers_author), driver.author.ifEmpty { Lang.s(R.string.drivers_author_unknown) })
                     driver.source?.let {
-                        LabeledValue("Source", "github.com/${it.repo}, ${it.tag}" + if (it.verified) "" else " (not verified)", maxLines = 3)
+                        LabeledValue(Lang.s(R.string.drivers_source), "github.com/${it.repo}, ${it.tag}".let { s -> if (it.verified) s else Lang.s(R.string.drivers_source_unverified, s) }, maxLines = 3)
                     }
                     if (driver.sha256.isNotEmpty()) LabeledValue("SHA-256", driver.sha256, mono = true, maxLines = 3)
-                    LabeledValue("Library", driver.libPath, mono = true, maxLines = 3)
+                    LabeledValue(Lang.s(R.string.drivers_library), driver.libPath, mono = true, maxLines = 3)
                 }
             }
         }
