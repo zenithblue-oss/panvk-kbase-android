@@ -138,7 +138,7 @@ private object TouchTargets {
         (VECTORS.firstOrNull { it.second == c.bind }?.first ?: c.bind.joinToString(" + ", transform = ::describe).ifEmpty { "nothing" }) +
         (if (c.label.isEmpty()) "" else ", ${c.label}")
 
-    /** What a stick or d-pad can send at once, by the value of its dropdown. */
+    /** What a stick or d-pad can send at once. The value of the dropdown is the place in this list. */
     val VECTORS = listOf(
         "Left stick" to listOf("in:LS"), "Right stick" to listOf("in:RS"), "D-pad" to listOf("in:DPAD"),
         "WASD keys" to listOf("w", "s", "a", "d"), "Arrow keys" to listOf("Up", "Down", "Left", "Right"),
@@ -445,11 +445,11 @@ class TouchLayoutActivity : ComponentActivity() {
 
     @Composable
     private fun VectorBinding(c: TouchControl, onChange: (List<String>) -> Unit) {
-        val known = TouchTargets.VECTORS.firstOrNull { it.second == c.bind }?.first ?: "custom"
-        DropdownField("Sends", TouchTargets.VECTORS.map { it.first to it.first } + ("custom" to "Four separate inputs"), known, { v ->
-            if (v != known) onChange(TouchTargets.VECTORS.firstOrNull { it.first == v }?.second ?: List(4) { "none" })
+        val known = TouchTargets.VECTORS.indexOfFirst { it.second == c.bind } // -1: four separate inputs
+        DropdownField("Sends", TouchTargets.VECTORS.mapIndexed { n, (title, _) -> "$n" to title } + ("-1" to "Four separate inputs"), "$known", { v ->
+            if (v != "$known") onChange(TouchTargets.VECTORS.getOrNull(v.toInt())?.second ?: List(4) { "none" })
         })
-        if (known == "custom") listOf("Up", "Down", "Left", "Right").forEachIndexed { n, dir ->
+        if (known < 0) listOf("Up", "Down", "Left", "Right").forEachIndexed { n, dir ->
             Text(dir, style = MaterialTheme.typography.labelLarge)
             TargetPicker(c.bind[n], false, dir, TouchTargets.TYPES, TouchTargets.type(c.bind[n]), TouchTargets::defaultFor, TouchTargets::options, TouchTargets::describe, stacked = true) { v ->
                 onChange(c.bind.toMutableList().also { it[n] = v })
