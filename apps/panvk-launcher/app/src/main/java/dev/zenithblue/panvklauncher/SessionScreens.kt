@@ -242,7 +242,7 @@ private fun ColumnScope.State(v: SessionView) {
     // The update of the Windows files is part of a start, and it can take minutes: it says so itself.
     val update by produceState(ContainerManager.updateText) { while (true) { value = ContainerManager.updateText; delay(500) } }
     Text(
-        update?.takeIf { v.phase == SessionPhase.LOADING } ?: v.step, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        update?.takeIf { v.phase == SessionPhase.LOADING }?.text ?: v.step, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         style = type.bodyLarge, color = dim, textAlign = TextAlign.Center
     )
     if (v.phase == SessionPhase.LOADING) {

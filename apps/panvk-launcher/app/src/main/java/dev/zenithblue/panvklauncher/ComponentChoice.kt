@@ -42,7 +42,7 @@ object ComponentChoice {
     fun title(type: String) = titleIn(type).toString()
 
     /** [title] as an argument of a sentence. */
-    private fun titleIn(type: String): Any = when (type) {
+    fun titleIn(type: String): Any = when (type) {
         DRIVER -> R.string.component_driver
         "FEXCore" -> R.string.component_fex_translator
         "Box64" -> R.string.component_box64_translator
@@ -108,7 +108,7 @@ object ComponentChoice {
         ShortcutStore.list(ctx) + BuiltinTests.list(ctx)
     )
 
-    data class Problem(val type: String, val perGame: Boolean, private val words: Words) {
+    data class Problem(val type: String, val perGame: Boolean, val words: Words) {
         val text get() = words.toString()
         /** For logs, and for the results of the game loop. */
         val english get() = words.english

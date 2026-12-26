@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Batch 13: questions and messages when the app opens and before a game starts -->
+<resources>
+    <!-- A permission that PanPlay asks for when the app opens -->
+    <!-- CONSENT TEXT. Title: use the words that Android has for this permission. -->
+    <string name="start_storage_title">Allow access to all files</string>
+    <!-- CONSENT TEXT: why PanPlay asks for it. Translate it precisely and completely. "All files access" is the name of the permission in Android, Download is a folder, DLLs are files of a game. -->
+    <string name="start_storage_text">Games stored on your phone (Download, Games, SD card) need All files access so Wine can read the game\'s DLLs and data. Without it launching fails with exit code 53.</string>
+    <!-- Button: opens the page of Android with this permission. The other button is common_not_now. max 16 characters. -->
+    <string name="start_storage_grant">Grant</string>
+
+    <!-- A short message at the bottom of the screen that goes away by itself -->
+    <string name="start_components_busy">PanPlay is installing components. Try again when it is done.</string>
+    <!-- "Mali" is a kind of GPU, /dev/mali0 a file of Android, Vulkan the way to use the GPU. -->
+    <string name="start_no_mali">Warning: no Mali GPU device (/dev/mali0). PanVK needs a Mali GPU; Vulkan will likely fail on this device.</string>
+
+    <!-- Questions before a start -->
+    <!-- Button: goes on with the start of the game. max 16 characters. -->
+    <string name="start_continue">Continue</string>
+    <!-- Title. The text is windows_update_failed. -->
+    <string name="start_not_updated_title">Windows files are not up to date</string>
+    <!-- Title. The text are the windows_notice paragraphs. -->
+    <string name="start_new_proton_title">First start with another Proton</string>
+    <!-- Title. -->
+    <string name="start_own_users_title">This Proton has its own user files</string>
+    <!-- About saved games: translate it exactly. %1$s is the first part of the name of a folder, users-from-, %2$s is settings_title. "Wine container" is settings_container_title. C:\\users stays as it is. -->
+    <string name="start_own_users_text">Its Windows files have a users folder of their own, maybe also with saves, so PanPlay cannot use the shared one.\n\nPanPlay can move that folder into the Wine container, as \"%1$s\" and the Proton version, and then use the shared folder C:\\users. Nothing is deleted. In %2$s you can open the Wine container in the file manager.</string>
+    <!-- Button: moves the folder and goes on with the start. max 28 characters. -->
+    <string name="start_own_users_move">Move and continue</string>
+    <!-- %1$s is a sentence, or a reason in English. -->
+    <string name="start_not_moved">The folder was not moved: %1$s</string>
+    <!-- Title. -->
+    <string name="start_no_wine_title">Wine is missing or damaged</string>
+    <!-- %1$s and %2$s are settings_title and settings_tab_components. The button is req_install. -->
+    <string name="start_no_wine_text">Games need Wine (Proton). PanPlay can install it again. Your games, saves and settings stay. If you have another Proton, you can choose it in %1$s, %2$s instead.</string>
+    <!-- Title. Below it stands why the game was not started. -->
+    <string name="start_not_started">Not started</string>
+
+    <!-- Games of Epic and Steam -->
+    <!-- Title. Epic is the company Epic Games. -->
+    <string name="start_epic_title">Epic did not sign the game in</string>
+    <!-- After a sentence that says why. -->
+    <string name="start_epic_text">Epic signs this game in at every start. Without that it may not start, or run without its online functions.</string>
+    <!-- Title. -->
+    <string name="start_steam_title">This game needs Steam</string>
+    <!-- Title. -->
+    <string name="start_offline_title">No internet connection</string>
+    <!-- Button. max 20 characters. -->
+    <string name="start_steam_button">Start Steam</string>
+    <!-- Title. -->
+    <string name="start_steam_files_title">Steam\'s files are missing</string>
+    <!-- Title, while files of Steam are loaded. -->
+    <string name="start_steam_ready_title">Getting Steam ready</string>
+    <!-- Below a line about the download. -->
+    <string name="start_steam_ready_text">The game starts after that.</string>
+    <!-- Title. Below it stands why. -->
+    <string name="start_failed_title">The game did not start</string>
+    <!-- Title of the page after a game. The text is steam_closed. max 28 characters. -->
+    <string name="start_steam_closed_title">Steam has closed</string>
+    <!-- Last line on the page after a game. -->
+    <string name="start_steam_no_logs">There are no logs of a start with Steam, because they can name your account.</string>
+</resources>

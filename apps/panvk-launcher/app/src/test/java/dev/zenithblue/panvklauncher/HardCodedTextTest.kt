@@ -20,7 +20,7 @@ class HardCodedTextTest {
 
     @Test fun textsStandInTheResources() {
         val used = mutableSetOf<List<String>>()
-        val bad = sources.filter { it.name !in NOT_YET_MOVED }.flatMap { f ->
+        val bad = sources.flatMap { f ->
             hardCoded(f.readText()).filter { (_, text) ->
                 val line = allowed.firstOrNull { it[0] == f.name && (it[1] == "*" || it[1] == text.trim().lineSequence().first()) }
                 line?.let { used += it }
@@ -28,12 +28,11 @@ class HardCodedTextTest {
             }.map { (line, text) -> "${f.name}:$line \"$text\"" }
         }
         assertEquals("Move these to res/values (or into hard-coded-texts.txt with a reason)", "", bad.joinToString("\n"))
-        assertEquals("exceptions that nobody needs any more", emptyList<Any>(), allowed.filter { it[0] !in NOT_YET_MOVED } - used)
+        assertEquals("exceptions that nobody needs any more", emptyList<Any>(), allowed - used)
     }
 
     @Test fun listedFilesExist() {
         val names = sources.map { it.name }
-        assertEquals(emptyList<String>(), NOT_YET_MOVED.filter { it !in names })
         assertEquals(emptyList<String>(), allowed.map { it[0] }.filter { it !in names })
     }
 
@@ -64,13 +63,6 @@ class HardCodedTextTest {
             "json.put(\"name\", \"Mesa of us\")", "@Suppress(\"Some thing\")", "val a = \"Mesa-Zink\"", "Text(\"DXVK\")", "Text(\"\${a.name} \$b 12%\")", "val k = \"fpsLimit\"",
             "Text(\"\\n\\n\")", "SettingsEntry(id, words = \"gpu graphics card\" + when (x) { 1 -> \"two words\" })"
         )) assertEquals(code, emptyList<String>(), texts(code))
-    }
-
-    private companion object {
-        /** Files whose texts are still in the code. Each batch of the move takes its files out. Nothing comes in. */
-        val NOT_YET_MOVED = setOf(
-            "Containers.kt", "MainActivity.kt", "WhatsNew.kt"
-        )
     }
 }
 

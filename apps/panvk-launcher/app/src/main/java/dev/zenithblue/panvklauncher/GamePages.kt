@@ -209,11 +209,11 @@ fun GamePages(
         scroll.SaveableStateProvider(page?.name ?: "") {
             when (page) {
                 null -> {
-                    val problems = remember(info, g.components) {
+                    val problems = remember(info, g.components, Lang.tag) {
                         info.missing.map { Lang.s(R.string.game_component_missing, it.label) } +
                             listOfNotNull(
                                 if (!info.exeExists) Lang.s(R.string.game_exe_missing) else null,
-                                if (info.arch == "i386") ContainerManager.wow64Problem(ctx, g.components) else null
+                                if (info.arch == "i386") ContainerManager.wow64Problem(ctx, g.components)?.text else null
                             )
                     }
                     val touch = remember(ctlRev, page, Lang.tag) { TouchLayouts.options(ctx, g.id).toMap()[TouchLayouts.assignment(ctx, g.id)] }

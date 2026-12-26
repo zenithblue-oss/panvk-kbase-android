@@ -153,6 +153,8 @@
     <!-- In place of a version, after the name of a component: it is missing. -->
     <string name="component_none">not installed</string>
     <string name="wine_setting_up">Setting up container...</string>
+    <!-- As wine_setting_up, in place of the name of a running game. -->
+    <string name="wine_setting_up_name">Setting up container</string>
     <string name="wine_ready">Container ready</string>
     <string name="wine_not_set_up">Container not set up</string>
     <!-- Rootfs: the basic files of the system that Wine runs in, see component_rootfs. Components is the tab settings_tab_components. -->
@@ -362,4 +364,54 @@
     <string name="driver_update_checking">Checking...</string>
     <!-- In place of the version of a driver, after its name. -->
     <string name="drivers_version_unknown">unknown</string>
+
+    <!-- What a card on a tab of the settings says about its present state: one short line below the title of the card. -->
+    <!-- Card settings_overlay_title. The buttons on the screen: how opaque, how large, and whether the phone vibrates at a touch. %1$d and %2$d are numbers of percent. -->
+    <string name="settings_state_overlay_off">Opacity %1$d%%, size %2$d%%, haptics off</string>
+    <!-- As settings_state_overlay_off, with a weak vibration (controls_haptics_light). -->
+    <string name="settings_state_overlay_light">Opacity %1$d%%, size %2$d%%, haptics light</string>
+    <!-- As settings_state_overlay_off, with a strong vibration (controls_haptics_strong). -->
+    <string name="settings_state_overlay_strong">Opacity %1$d%%, size %2$d%%, haptics strong</string>
+    <!-- Card settings_layouts_title. %1$s is the name of a layout. -->
+    <string name="settings_state_layout">For all games: %1$s</string>
+    <!-- Card settings_configs_title: the user has made no config, there are only those that come with the app. -->
+    <string name="settings_state_configs_none">Templates only</string>
+    <!-- Card settings_configs_title: so many controller configs that the user has made. -->
+    <plurals name="settings_state_configs">
+        <item quantity="one">%1$d of your own</item>
+        <item quantity="other">%1$d of your own</item>
+    </plurals>
+    <!-- Card settings_direct3d_title: "DXVK on, vkd3d-proton off". %1$s is one of the two names. -->
+    <string name="settings_state_name_on">%1$s on</string>
+    <!-- As settings_state_name_on. -->
+    <string name="settings_state_name_off">%1$s off</string>
+    <!-- Cards settings_hud_title. %1$s is a list for DXVK, such as fps,frametimes. -->
+    <string name="settings_state_hud">On: %1$s</string>
+    <!-- Card settings_log_title: how long the log is. -->
+    <plurals name="settings_state_log">
+        <item quantity="one">%1$d line</item>
+        <item quantity="other">%1$d lines</item>
+    </plurals>
+    <!-- Card settings_recording_title: recording_gaming is on. -->
+    <string name="settings_state_gaming">Gaming mode on</string>
+    <!-- Card settings_recording_title: recording_perf is on. -->
+    <string name="settings_state_recording">Performance recording on</string>
+    <!-- Card of a component: files are missing. -->
+    <string name="settings_state_incomplete">Incomplete, reinstall to repair</string>
+    <!-- Card of a component. %1$s is the installed version, %2$s the newer one. -->
+    <string name="settings_state_update">%1$s, update to %2$s</string>
+
+    <!-- Result of tools_reg, in a short message at the bottom of the screen that goes away by itself -->
+    <!-- %1$s is a sentence, or a reason in English. -->
+    <string name="tools_reg_failed">Import failed: %1$s</string>
+    <string name="tools_reg_unreadable">Import failed: cannot read file</string>
+    <!-- "Header": the first line of the file. Keep it short, Android cuts off long ones: max 60 characters. -->
+    <string name="tools_reg_not_one">Not a .reg file (bad header)</string>
+    <string name="tools_reg_no_container">Container is not set up</string>
+    <!-- %1$s is prefix_panplay, or Proton with its version. -->
+    <string name="tools_reg_done">Registry file imported for %1$s</string>
+    <!-- %1$d is the exit code of the program, %2$s its last lines, in English. -->
+    <string name="tools_reg_wine_failed">Registry import failed (exit=%1$d): %2$s</string>
+
+    <!-- Language of the app: a card on the tab settings_tab_general, and the page behind it -->
 </resources>

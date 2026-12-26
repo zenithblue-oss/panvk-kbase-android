@@ -668,7 +668,7 @@ private fun ShortcutEditorSheet(
                     if (path != null) {
                         exe = path
                         if (name.isBlank()) name = File(path).nameWithoutExtension
-                    } else android.widget.Toast.makeText(ctx, ContainerManager.IMPORT_FAIL_MSG, android.widget.Toast.LENGTH_LONG).show()
+                    } else android.widget.Toast.makeText(ctx, ContainerManager.IMPORT_FAIL_MSG.text, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }
