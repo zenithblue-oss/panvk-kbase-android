@@ -15,11 +15,13 @@ class FpsOverlayTest {
         assertEquals("FPS 58  CPU 12%  GPU 88%  RAM 1.4 GB  BAT 34 °C", row(overlayValues(57.6, 341, 12.4, "88%", 1_468_006)))
         assertEquals("nothing is known yet", "FPS –  CPU –  RAM –", row(overlayValues(null, 0, Double.NaN, null, 0)))
         assertEquals("FPS 60  CPU 100%  RAM 12 GB", row(overlayValues(60.0, 0, 100.7, null, 12_400_000)))
+        assertEquals("real frames, and all pictures", "FPS 32  FG 64  CPU 50%  RAM –", row(overlayValues(32.4, 0, 50.0, null, 0, 63.8)))
+        assertEquals("FPS –  FG –  CPU –  RAM –", row(overlayValues(null, 0, Double.NaN, null, 0, Double.NaN)))
         assertEquals("not wider than its place", "RAM 10 GB", row(overlayValues(60.0, 0, 1.0, null, 10_470_000)).substringAfter("1%  "))
     }
 
     @Test fun aNarrowScreenLosesTheGraphFirst() {
-        val all = OverlayPart.entries.toSet() // 6 parts of 50 with 5 gaps of 10
+        val all = OverlayPart.entries.toSet() - OverlayPart.FG // 6 parts of 50 with 5 gaps of 10
         fun lost(max: Float) = all - fitting(all, max, 10f) { 50f }
         assertEquals(emptySet<OverlayPart>(), lost(350f))
         assertEquals(setOf(OverlayPart.GRAPH), lost(349f))

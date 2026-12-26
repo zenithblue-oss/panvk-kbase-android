@@ -26,6 +26,7 @@ data class Shortcut(
     val driver: String = "", // "" = launcher default, else Driver.id
     val fex: String = "", // "" = FexPresets.DEFAULT, else a FexPresets mode
     val fpsLimit: Int = 0, // 0 = off, else 1..1000 (FramePacer)
+    val frameGen: Int = 0, // 0 = off, else 2..4 pictures for each real frame (FrameGen)
     val audio: String = "", // "" = launcher default, else GameAudio.PULSE | ALSA | OFF
     val renderApi: String = RenderApi.AUTO, // RenderApi.AUTO | DXVK | VKD3D | WINED3D | OPENGL | VULKAN | CNC
     val present: String = "", // "" = global present path, else DisplayServer.PRESENT_DEFAULT | PRESENT_EGL
@@ -49,6 +50,7 @@ data class LaunchOptions(
     val driverId: String = "",
     val fexMode: String = "",
     val fpsLimit: Int = 0,
+    val frameGen: Int = 0,
     val audio: String = "",
     val renderApi: String = RenderApi.AUTO,
     val present: String = "",
@@ -158,7 +160,7 @@ object ShortcutStore {
     fun toJson(s: Shortcut, into: JSONObject = JSONObject()) = into.apply {
         put("id", s.id); put("name", s.name); put("exe", s.exe); put("args", s.args)
         put("env", JSONObject(s.env)); put("arch", s.arch); put("resolution", s.resolution)
-        put("driver", s.driver); put("fex", s.fex); put("fpsLimit", s.fpsLimit); put("audio", s.audio); put("renderApi", s.renderApi); put("present", s.present);put("lastApi", s.lastApi); put("icon", s.icon); put("created", s.created)
+        put("driver", s.driver); put("fex", s.fex); put("fpsLimit", s.fpsLimit); put("frameGen", s.frameGen); put("audio", s.audio); put("renderApi", s.renderApi); put("present", s.present);put("lastApi", s.lastApi); put("icon", s.icon); put("created", s.created)
         put("lastPlayed", s.lastPlayed); put("playSec", s.playSec); put("hudV", 1)
         put("gpu", s.gpu); put("gpuMemory", s.gpuMemory)
         if (s.components.isEmpty()) remove("components") else put("components", JSONObject(s.components))
@@ -177,6 +179,7 @@ object ShortcutStore {
             exe = j.getString("exe"), args = j.optString("args", ""), env = env,
             arch = j.optString("arch", "auto"), resolution = j.optString("resolution", ""),
             driver = j.optString("driver", ""), fex = j.optString("fex", ""), fpsLimit = j.optInt("fpsLimit", 0).takeIf { it in 1..1000 } ?: 0,
+            frameGen = j.optInt("frameGen", 0).takeIf { it in 2..4 } ?: 0,
             audio = j.optString("audio", "").takeIf { a -> GameAudio.drivers.any { it.first == a } } ?: "", renderApi = RenderApi.norm(j.optString("renderApi", RenderApi.AUTO)), present = j.optString("present", ""), lastApi = j.optString("lastApi", ""),
             gpu = ShownGpu.norm(ShownGpu.cardOptions, j.optString("gpu", "")), gpuMemory = ShownGpu.norm(ShownGpu.memoryOptions, j.optString("gpuMemory", "")),
             components = strings(j.optJSONObject("components")).filterValues { it.isNotEmpty() },
@@ -288,7 +291,7 @@ object ShortcutStore {
     }
 
     fun launchOptions(ctx: Context, s: Shortcut) = LaunchOptions(
-        args = splitArgs(s.args), env = s.env, driverId = s.driver, fexMode = Box64Presets.modeFor(s), fpsLimit = s.fpsLimit,
+        args = splitArgs(s.args), env = s.env, driverId = s.driver, fexMode = Box64Presets.modeFor(s), fpsLimit = s.fpsLimit, frameGen = s.frameGen,
         audio = s.audio, renderApi = RenderApi.norm(s.renderApi), present = s.present, gpu = s.gpu, gpuMemory = s.gpuMemory, gameId = s.id, components = s.components
     )
 

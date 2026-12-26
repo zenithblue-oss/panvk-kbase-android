@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
+import com.winlator.renderer.FrameGen
 import com.winlator.xserver.FramePacer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1409,6 +1410,7 @@ object ContainerManager {
             }
             if (graphics) {
                 FramePacer.start(opts.startLimit)
+                FrameGen.start(opts.frameGen)
                 MangoHudSettings.live = null // env() sets it when this session loads MangoHud
                 SessionFlow.step(LoadStep.WINE)
                 session = DisplayServer.prepare(ctx, onLine, launchOpts.get()?.let { it.env["PANPLAY_PRESENT"] ?: it.present } ?: "")

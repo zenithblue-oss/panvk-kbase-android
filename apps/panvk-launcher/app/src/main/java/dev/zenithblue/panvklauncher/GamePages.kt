@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.winlator.renderer.FrameGen
 import com.winlator.xserver.FramePacer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -241,6 +242,10 @@ fun GamePages(
                                 edit { it.copy(fpsLimit = v) }
                                 if (busy && GameSession.shortcutId == g.id) FramePacer.limit = v
                             }
+                            DropdownField("Frame generation", listOf("0" to "Off", "2" to "2x", "3" to "3x", "4" to "4x"), "${g.frameGen}", { v ->
+                                edit { it.copy(frameGen = v.toInt()) }
+                                if (busy && GameSession.shortcutId == g.id) FrameGen.factor = v.toInt()
+                            })
                             DropdownField(
                                 "PanVK driver", ComponentChoice.driverOptions("Default (${DriverManager.chosen(ctx, drivers, "")?.label ?: "not installed"})", drivers, driverId),
                                 driverId, { v -> edit { it.copy(driver = v) } }

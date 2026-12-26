@@ -132,4 +132,11 @@ class FramePacerTest {
         for (n in listOf(0, 30, 47, 144)) assertEquals(n, stored(n))
         assertEquals(0, stored(-5)); assertEquals(0, stored(5000))
     }
+
+    @Test fun soIsFrameGeneration() {
+        val s = Shortcut(id = "g1", name = "Game", exe = "/game.exe")
+        assertEquals("off by default", 0, ShortcutStore.fromJson(JSONObject("""{"id":"g1","exe":"/game.exe"}""")).frameGen)
+        fun stored(n: Int) = ShortcutStore.fromJson(JSONObject(ShortcutStore.toJson(s.copy(frameGen = n)).toString())).frameGen
+        assertEquals(listOf(0, 0, 2, 3, 4, 0), listOf(0, 1, 2, 3, 4, 5).map(::stored))
+    }
 }

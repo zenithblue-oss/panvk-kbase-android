@@ -14,6 +14,7 @@ import android.os.BatteryManager
 import android.os.Process
 import android.util.TypedValue
 import android.view.View
+import com.winlator.renderer.FrameGen
 import com.winlator.xserver.FramePacer
 import java.io.IOException
 import java.util.Locale
@@ -43,21 +44,27 @@ object FpsOverlayPrefs {
 
 /** The parts of the row in their order. [widest]: the place for the value, so that the row does not jump. */
 internal enum class OverlayPart(val label: String, val widest: String) {
-    FPS("FPS", "888"), CPU("CPU", "888%"), GPU("GPU", "888%"), RAM("RAM", "8.8 GB"), BATTERY("BAT", "88 °C"), GRAPH("", "")
+    FPS("FPS", "888"), FG("FG", "888"), CPU("CPU", "888%"), GPU("GPU", "888%"), RAM("RAM", "8.8 GB"), BATTERY("BAT", "88 °C"), GRAPH("", "")
 }
 
 /**
  * [fps]: null while no picture comes. [tenths]: battery temperature in 0.1 °C, 0 if unknown. [cpu]: percent of all cores, NaN if not
- * known yet. [gpu]: from [gpuLoad], null: not in the row. [ramKb]: 0 if unknown.
+ * known yet. [gpu]: from [gpuLoad], null: not in the row. [ramKb]: 0 if unknown. [fg]: pictures on the screen with frame generation, NaN: none
+ * comes, null: it is off.
  */
-internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?, ramKb: Long): Map<OverlayPart, String> = listOfNotNull(
+internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?, ramKb: Long, fg: Double? = null): Map<OverlayPart, String> = listOfNotNull(
     OverlayPart.FPS to (fps?.roundToInt()?.toString() ?: "–"),
+    fg?.let { OverlayPart.FG to if (it.isNaN()) "–" else "${it.roundToInt()}" },
     OverlayPart.CPU to if (cpu.isNaN()) "–" else "${cpu.roundToInt().coerceAtMost(100)}%",
     gpu?.let { OverlayPart.GPU to it },
     OverlayPart.RAM to (ramKb / 1048576.0).let { if (ramKb == 0L) "–" else String.format(Locale.US, if (it < 9.95) "%.1f GB" else "%.0f GB", it) },
     if (tenths > 0) OverlayPart.BATTERY to "${(tenths / 10f).roundToInt()} °C" else null,
     OverlayPart.GRAPH to ""
 ).toMap()
+
+/** The pictures of the last second with frame generation, real and generated. NaN: none, null: it is off. */
+internal fun shownFps(now: Long = System.nanoTime()): Double? =
+    if (FrameGen.on()) PerfMath.frames(FrameGen.shown.times(now - 1_000_000_000L))?.avgFps ?: Double.NaN else null
 
 /** What of [parts] fits into [max], each with [gap] after it: the graph goes first, then the temperature. */
 internal fun fitting(parts: Set<OverlayPart>, max: Float, gap: Float, width: (OverlayPart) -> Float): Set<OverlayPart> {
@@ -165,7 +172,8 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
                     gpuLoad(try { f.readText() } catch (_: IOException) { null }, System.currentTimeMillis() - f.lastModified())
                 }
                 val fps = PerfMath.frames(FramePacer.frameTimes(System.nanoTime() - 1_000_000_000L))?.avgFps
-                post { if (reader === own) show(fps, overlayValues(fps, tenths, load.cores / cores * 100, gpu, load.rssKb)) }
+                val fg = shownFps()
+                post { if (reader === own) show(fps, overlayValues(fps, tenths, load.cores / cores * 100, gpu, load.rssKb, fg)) }
                 Thread.sleep(1000)
             }
         } catch (_: InterruptedException) {}

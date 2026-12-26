@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
@@ -83,6 +84,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.winlator.renderer.FrameGen
+import com.winlator.xserver.Drawable
 import com.winlator.xserver.FramePacer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -121,6 +124,9 @@ private fun measured(now: Long = System.nanoTime()): Pair<PerfMath.Frames, PerfM
     val second = PerfMath.frames(FramePacer.frameTimes(now - 1_000_000_000L)) ?: return null
     return second to (PerfMath.frames(FramePacer.frameTimes(now - 10_000_000_000L)) ?: second)
 }
+
+/** Why there is no frame generation in this session, null: there can be. Off the main thread, see [FrameGen.missing]. */
+private fun noFrameGen(): String? = if (!Drawable.eglPresent) "Needs present path EGL" else FrameGen.missing() ?: FrameGen.stopped
 
 /**
  * The in-game menu: a panel over the running game, with a column of pages at its left. Resume and Stop are always there, Stop
@@ -161,7 +167,13 @@ fun GameMenu(
         FramePacer.limit = n
         if (stored) ShortcutStore.find(ctx, id!!)?.let { ShortcutStore.save(ctx, it.copy(fpsLimit = n)) }
     }
+    fun setFrameGen(n: Int) {
+        FrameGen.factor = n
+        if (stored) ShortcutStore.find(ctx, id!!)?.let { ShortcutStore.save(ctx, it.copy(frameGen = n)) }
+    }
     val perf by produceState(measured()) { while (true) { delay(500); value = measured() } }
+    val shown by produceState(shownFps()) { while (true) { delay(500); value = shownFps() } }
+    val fg = shown?.let { if (it.isNaN()) "–" else "${it.roundToInt()}" }
     var page by remember { mutableStateOf(MenuPage.QUICK) }
     val cs = MaterialTheme.colorScheme
 
@@ -222,7 +234,7 @@ fun GameMenu(
                     Column(Modifier.weight(1f)) {
                         Text(GameSession.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            listOfNotNull(perf?.let { "${it.first.avgFps.roundToInt()} FPS" }, if (fps > 0) "limit $fps" else null).joinToString("  ·  "),
+                            listOfNotNull(perf?.let { "${it.first.avgFps.roundToInt()} FPS" }, fg?.let { "FG $it" }, if (fps > 0) "limit $fps" else null).joinToString("  ·  "),
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -239,10 +251,10 @@ fun GameMenu(
                         key(page) { // each page starts at its top
                             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 when (page) {
-                                    MenuPage.QUICK -> QuickPage(hidden, onHide, onKeyboard) { FpsLimit(fps, ::setFps) }
+                                    MenuPage.QUICK -> QuickPage(hidden, onHide, onKeyboard) { FpsLimit(fps, ::setFps); FrameGenRow(::setFrameGen) }
                                     MenuPage.DISPLAY -> DisplayPage(onStretch) { FpsLimit(fps, ::setFps) }
                                     MenuPage.CONTROLS -> ControlsPage(id, rev, hidden, onHide, onEditLayout, onControlsChanged, ::reload) { editing = true }
-                                    MenuPage.PERFORMANCE -> PerformancePage(game, perf)
+                                    MenuPage.PERFORMANCE -> PerformancePage(game, perf, fg)
                                     MenuPage.SESSION -> SessionPage(game)
                                 }
                             }
@@ -296,8 +308,8 @@ internal fun GameQuestion(
 // ---- pages ---------------------------------------------------------------------------------------------------------
 
 @Composable
-private fun QuickPage(hidden: Boolean, onHide: (Boolean) -> Unit, onKeyboard: () -> Unit, fpsLimit: @Composable () -> Unit) = MenuCard {
-    fpsLimit()
+private fun QuickPage(hidden: Boolean, onHide: (Boolean) -> Unit, onKeyboard: () -> Unit, frames: @Composable () -> Unit) = MenuCard {
+    frames()
     MenuSwitch(Icons.Rounded.TouchApp, "Touch controls", !hidden) { onHide(!it) }
     MenuRow(Icons.Rounded.Keyboard, "Keyboard") { MenuButton("Show keyboard", onKeyboard) { Text("Show") } }
     OverlayRows(place = false)
@@ -368,11 +380,12 @@ private fun ControlsPage(
 }
 
 @Composable
-private fun PerformancePage(game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMath.Frames>?) {
+private fun PerformancePage(game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMath.Frames>?, fg: String?) {
     val ctx = LocalContext.current
     MenuCard {
         Row {
             Stat("FPS", perf?.first?.avgFps?.roundToInt()?.toString())
+            if (fg != null) Stat("FG", fg)
             Stat("1% low", perf?.second?.low1?.roundToInt()?.toString())
             Stat("Frame, ms", perf?.first?.p50Ms?.let { "%.1f".format(it) })
         }
@@ -437,6 +450,19 @@ private fun FpsLimit(fps: Int, onFps: (Int) -> Unit) = FpsSlider(fps, onFps, Mod
         RowName(Icons.Rounded.Speed, "FPS limit")
         Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End)
     }
+}
+
+/** For the running session; [onStore] also keeps it for the game. */
+@Composable
+private fun FrameGenRow(onStore: (Int) -> Unit) {
+    var factor by remember { mutableIntStateOf(FrameGen.factor) }
+    val no by produceState(FrameGen.stopped) { while (true) { value = withContext(Dispatchers.IO) { noFrameGen() }; delay(500) } }
+    no?.let {
+        return MenuRow(Icons.Rounded.Animation, "Frame generation") {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    ChoiceRow(Icons.Rounded.Animation, "Frame generation", listOf(0, 2, 3, 4), factor, { if (it == 0) "Off" else "${it}x" }) { factor = it; onStore(it) }
 }
 
 /** The performance overlay, with [place] also where it is. */
