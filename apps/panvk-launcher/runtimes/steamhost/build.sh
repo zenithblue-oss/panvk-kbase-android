@@ -9,5 +9,6 @@ mkdir -p "$1/Steam/package"
 CC="$MINGW/bin/x86_64-w64-mingw32-clang -O2 -Wall -Wextra -Werror -s"
 $CC -municode "$HERE/steamhost.c" -o "$1/steamhost-x86_64.exe" -ladvapi32
 $CC -shared "$HERE/fakeclient.c" -o "$1/Steam/steamclient64.dll"
+$CC -shared "$HERE/faketier0.c" -o "$1/Steam/tier0_s64.dll"
 $CC "$HERE/fakegame.c" -o "$1/fakegame.exe" -ladvapi32
 sha256sum "$1/steamhost-x86_64.exe"

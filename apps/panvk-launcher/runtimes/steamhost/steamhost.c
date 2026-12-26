@@ -9,7 +9,8 @@
  *
  * Valve does not document this way. Exported functions are used by name. The few entries that have no name come from
  * OpenSteamworks (MIT, Copyright (c) 2024 Onni Kukkonen, https://github.com/OpenSteamClient/OpenSteamworks), made for a client of
- * April 2025: each is tried with invented values before it gets a real one, and the program ends when an answer does not fit.
+ * April 2025; the list of m4dEngi/open-steamworks for one of September 2026 has the same positions. They are checked before the token
+ * is used, and the program ends when an answer does not fit.
  * Ownership is checked by Valve's library and servers; nothing here answers for them.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -20,17 +21,11 @@
 #include <string.h>
 
 enum { ENGINE_GET_USER = 8, ENGINE_RUN_FRAME = 19 };                                  /* IClientEngine, version 005 */
-enum { USER_HAS_KEPT = 50, USER_USE_KEPT = 51, USER_SET_TOKEN = 57, USER_TOKEN_ID = 58 }; /* IClientUser */
+enum { USER_HAS_KEPT = 49, USER_USE_KEPT = 50, USER_SET_TOKEN = 56, USER_TOKEN_ID = 57 }; /* IClientUser, counted from 0 */
 enum { CONNECTED = 101, CONNECT_FAILURE = 102 };                                      /* callbacks of the public ISteamUser */
-enum { START_MS = 90000, SIGN_IN_MS = 45000, END_MS = 8000 };
+enum { START_MS = 120000, SIGN_IN_MS = 75000, END_MS = 8000 };
 
-/* Invented: a token whose number is known, to see whether the entries for the token are the right ones. Its middle part is
- * {"iss":"steam","sub":"76561197960265729","aud":["client"],"exp":4102444800,"jti":"1234567890123456789"} */
-#define FAKE_ID 1234567890123456789ull
-static const char FAKE_TOKEN[] =
-    "eyJ0eXAiOiJKV1QiLCJhbGciOiJFZERTQSJ9."
-    "eyJpc3MiOiJzdGVhbSIsInN1YiI6Ijc2NTYxMTk3OTYwMjY1NzI5IiwiYXVkIjpbImNsaWVudCJdLCJleHAiOjQxMDI0NDQ4MDAsImp0aSI6IjEyMzQ1Njc4OTAxMjM0NTY3ODkifQ."
-    "aW52ZW50ZWQ";
+#define NO_TOKEN_ID UINT64_MAX
 static const char FAKE_NAME[] = "panplay_invented_name";
 
 typedef struct { void **vtable; } object;
@@ -117,17 +112,16 @@ static void *entry(void *o, int n)
 }
 
 /* The three lines of standard input. */
+static HANDLE input_pipe;
 static char input[8192], *line[3];
 static void read_input(void)
 {
-    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     DWORD have = 0, n;
     int lines = 0;
-    while (lines < 3 && have < sizeof input - 1 && ReadFile(in, input + have, sizeof input - 1 - have, &n, NULL) && n)
+    while (lines < 3 && have < sizeof input - 1 && ReadFile(input_pipe, input + have, sizeof input - 1 - have, &n, NULL) && n)
         for (DWORD end = have + n; have < end; have++)
             if (input[have] == '\n') lines++;
-    CloseHandle(in);
-    SetStdHandle(STD_INPUT_HANDLE, NULL); /* the game does not get it */
+    CloseHandle(input_pipe);
     char *p = input;
     for (int i = 0; i < 3; i++) {
         line[i] = p;
@@ -180,9 +174,9 @@ int wmain(int argc, wchar_t **argv)
     CloseHandle(CreateThread(NULL, 0, watch, &ended, 0, NULL));
     SetUnhandledExceptionFilter(crashed);
     state("starting", NULL, 0);
-    read_input();
-    uint64_t id = _strtoui64(line[0], NULL, 10);
-    if (!id || !*line[1]) quit("sign-in", NULL, 0);
+    input_pipe = GetStdHandle(STD_INPUT_HANDLE); /* nothing that starts from here on gets it */
+    SetHandleInformation(input_pipe, HANDLE_FLAG_INHERIT, 0);
+    SetStdHandle(STD_INPUT_HANDLE, NULL);
 
     snprintf(logs, sizeof logs, "%s\\logs", folder);
     version = installed();
@@ -191,6 +185,12 @@ int wmain(int argc, wchar_t **argv)
     SetCurrentDirectoryA(folder);
     SetDllDirectoryA(folder);
     char path[MAX_PATH + 32];
+    /* Valve's library writes a memory dump at each failed check and waits until it is uploaded: 10 to 25 s each, and a token could be in it. */
+    snprintf(path, sizeof path, "%s\\tier0_s64.dll", folder);
+    lib = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!lib) quit("failed", "library", (int)GetLastError());
+    unsigned char (*lock_dumps)(void) = name("BGetMiniDumpLock");
+    if (!lock_dumps()) quit("failed", "check", 5);
     snprintf(path, sizeof path, "%s\\steamclient64.dll", folder);
     lib = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!lib) quit("failed", "library", (int)GetLastError());
@@ -214,17 +214,17 @@ int wmain(int argc, wchar_t **argv)
     if (logged_on(user, pipe)) quit("failed", "check", 1);
     if (has_kept(me, FAKE_NAME)) quit("failed", "check", 2);
 
+    /* Only this entry answers so while there is no token: nothing has moved. Also without a token of ours, because the entry after
+     * USER_USE_KEPT deletes a kept sign-in. */
+    uint64_t (*token_id)(void *) = entry(me, USER_TOKEN_ID);
+    if (token_id(me) != NO_TOKEN_ID) quit("failed", "check", 3);
+    if (!lock_dumps()) quit("failed", "check", 4);
+    read_input(); /* only now: the first dump can come before the switch works */
+    uint64_t id = _strtoui64(line[0], NULL, 10);
+    if (!id || !*line[1]) quit("sign-in", NULL, 0);
     if (*line[2]) {
-        void (*set_token)(void *, const char *, const char *) = entry(me, USER_SET_TOKEN);
-        uint64_t (*token_id)(void *) = entry(me, USER_TOKEN_ID);
-        if (token_id(me) == FAKE_ID) quit("failed", "check", 3);
-        set_token(me, FAKE_TOKEN, FAKE_NAME);
-        if (token_id(me) != FAKE_ID) quit("failed", "check", 4);
-        set_token(me, line[2], line[1]);
-        SecureZeroMemory(line[2], strlen(line[2]));
-        if (token_id(me) == FAKE_ID) quit("failed", "check", 5);
+        ((void (*)(void *, const char *, const char *))entry(me, USER_SET_TOKEN))(me, line[2], line[1]);
     } else {
-        /* The entry that follows USER_USE_KEPT forgets a sign-in: only behind a check with both answers. */
         if (!has_kept(me, line[1])) quit("sign-in", NULL, 0);
         ((unsigned char (*)(void *, const char *, unsigned char))entry(me, USER_USE_KEPT))(me, line[1], 0);
     }

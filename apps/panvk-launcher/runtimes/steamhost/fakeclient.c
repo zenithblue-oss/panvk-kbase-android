@@ -10,7 +10,7 @@
 #define API __declspec(dllexport)
 static int number(const char *n) { const char *v = getenv(n); return v ? atoi(v) : 0; }
 static int on, told, kept;
-static uint64_t token_id;
+static uint64_t token_id = UINT64_MAX;
 static int32_t result;
 typedef struct { int32_t user, id; uint8_t *data; int32_t size; } callback;
 
@@ -21,7 +21,7 @@ static unsigned char use_kept(void *o, const char *n, unsigned char b) { (void)o
 static void set_token(void *o, const char *t, const char *n)
 {
     (void)o;
-    token_id = strncmp(t, "eyJ", 3) ? 7 : 1234567890123456789ull; /* the host's own invented token */
+    token_id = 7;
     kept = !strcmp(n, "test_account_1") && !strcmp(t, "INVENTED-TOKEN-0123456789");
 }
 static uint64_t get_token_id(void *o) { (void)o; return token_id; }
@@ -36,10 +36,10 @@ API void *CreateInterface(const char *n, int *r)
     for (int i = 0; i < 80; i++) user_table[i] = engine_table[i] = (void *)nothing;
     engine_table[8] = (void *)get_user;
     engine_table[19] = (void *)frame;
-    user_table[50 + s] = (void *)has_kept;
-    user_table[51 + s] = (void *)use_kept;
-    user_table[57 + s] = (void *)set_token;
-    user_table[58 + s] = (void *)get_token_id;
+    user_table[49 + s] = (void *)has_kept;
+    user_table[50 + s] = (void *)use_kept;
+    user_table[56 + s] = (void *)set_token;
+    user_table[57 + s] = (void *)get_token_id;
     return strcmp(n, "CLIENTENGINE_INTERFACE_VERSION005") ? NULL : &engine_object;
 }
 API int32_t Steam_CreateGlobalUser(int32_t *pipe)

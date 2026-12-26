@@ -9,7 +9,7 @@ win = lambda p: "Z:" + p.replace("/", "\\")
 
 def run(token=TOKEN, args=(), debug="-all", name=NAME, **env):
     p = subprocess.run(["wine", f"{OUT}/steamhost-x86_64.exe", win(OUT + "/Steam"), "3405340", win(OUT + "/fakegame.exe"), *args],
-        input=f"{ID}\n{name}\n{token}\n".encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=150, cwd="/",
+        input=f"{ID}\n{name}\n{token}\n".encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=200, cwd="/",
         env={**os.environ, "WINEDEBUG": debug, **{k: str(v) for k, v in env.items()}})
     text = p.stdout.decode(errors="replace")
     for secret in (TOKEN, NAME, ID): assert secret not in text, "a secret is in the output"
@@ -29,8 +29,9 @@ checks = {
     "refused": (run(FAKE_RESULT=5), bad("signing-in", "sign-in")),
     "other refusal": (run(FAKE_RESULT=50), bad("signing-in", "failed result-50")),
     "wrong token": (run(token="something-else"), bad("signing-in", "offline")),
-    "moved entries, token": (run(FAKE_SHIFT=1), bad("failed check-4")),
-    "moved entries, kept": (run(token="", FAKE_SHIFT=1), bad("sign-in")),
+    "moved entries, token": (run(FAKE_SHIFT=1), bad("failed check-3")),
+    "moved entries, kept": (run(token="", FAKE_SHIFT=1), bad("failed check-3")),
+    "memory dumps stay on": (run(FAKE_NO_LOCK=1), bad("failed check-5")),
     "library hangs": (run(FAKE_HANG=1), bad("failed timeout")),
 }
 for n, (got, want) in checks.items(): print("PASS" if got == want else "FAIL", n, "" if got == want else f"\n  got  {got}\n  want {want}")
