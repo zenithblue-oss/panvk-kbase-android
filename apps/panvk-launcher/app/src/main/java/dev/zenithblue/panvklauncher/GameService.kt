@@ -73,6 +73,7 @@ class GameService : Service() {
             val game = GameSession.shortcutId?.let { ShortcutStore.find(ctx, it) }
             val driver = DriverManager.chosen(ctx, DriverManager.getDrivers(ctx), opts.driverId)?.label.orEmpty()
             val lines = gameLines(ContainerManager.lastComponents, driver, RenderApi.norm(opts.env["PANPLAY_RENDER_API"] ?: opts.renderApi))
+                .map { (line, value) -> if (line == GameLine.API) value else "${line.title}: $value" } // the API has its name in the value
             // The other display server is another app: stopping is on PanPlay's own page then.
             val display = if (DisplayServer.mode(ctx) == DisplayServer.Mode.BUILTIN) Intent(ctx, XServerActivity::class.java) else null
             val app = Intent(ctx, MainActivity::class.java)
@@ -124,8 +125,11 @@ class GameService : Service() {
 /** True if a new channel would open Android's question about notifications, which must not be over a game or hold up a test. */
 internal fun wouldAsk(sdk: Int, enabled: Boolean, channels: Int) = sdk >= 33 && !enabled && channels == 0
 
-/** What the session uses, for the notification. [used]: component type to version. [api]: the choice of the game, see [RenderApi]. */
-internal fun gameLines(used: Map<String, String>, driver: String, api: String): List<String> {
+/** A line of [gameLines]. */
+internal enum class GameLine(val title: String) { DRIVER("Graphics driver"), API("Graphics API"), PROTON("Container") }
+
+/** What the session uses, for the notification and the game menu. [used]: component type to version. [api]: the choice of the game, see [RenderApi]. */
+internal fun gameLines(used: Map<String, String>, driver: String, api: String): List<Pair<GameLine, String>> {
     fun version(type: String) = used[type]?.takeIf { it != "none" }?.let(::versionLabel)
     // Mesa is in [used] only when the session got the OpenGL stack: the game or WineD3D draws with it then.
     val dx = version(RenderApi.MESA_TYPE)?.let { "OpenGL (Mesa Zink $it)" } ?: listOfNotNull(
@@ -133,5 +137,5 @@ internal fun gameLines(used: Map<String, String>, driver: String, api: String): 
         version("VKD3D")?.takeIf { api == RenderApi.AUTO || api == RenderApi.VKD3D }?.let { "vkd3d-proton $it" }
     ).joinToString(", ")
     // The driver first: the closed notification has room for about one of them.
-    return listOf(if (driver.isEmpty()) "" else "Graphics driver: $driver", dx, version("Proton")?.let { "Container: Proton $it" }.orEmpty()).filter { it.isNotEmpty() }
+    return listOf(GameLine.DRIVER to driver, GameLine.API to dx, GameLine.PROTON to version("Proton")?.let { "Proton $it" }.orEmpty()).filter { it.second.isNotEmpty() }
 }

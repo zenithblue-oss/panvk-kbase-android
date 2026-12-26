@@ -400,7 +400,7 @@ private fun PerformancePage(game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMat
     }
     MenuCard {
         InfoLine("DXVK HUD", remember { DxvkHud.resolve(ctx, game?.env?.get("DXVK_HUD")) } ?: "Off")
-        sessionLines(game).filter { !it.startsWith("Container") }.forEach { SessionLine(it) }
+        sessionLines(game).filter { it.first != GameLine.PROTON }.forEach { InfoLine(it.first.title, it.second) }
     }
 }
 
@@ -418,7 +418,7 @@ private fun SessionPage(game: Shortcut?) {
     MenuCard {
         InfoLine("Running for", time)
         InfoLine("Program", GameSession.exePath.substringAfterLast('/'))
-        sessionLines(game).filter { it.startsWith("Graphics driver") }.forEach { SessionLine(it) }
+        sessionLines(game).filter { it.first == GameLine.DRIVER }.forEach { InfoLine(it.first.title, it.second) }
         remember { ContainerManager.lastComponents - ComponentChoice.DRIVER }.forEach { (type, version) ->
             if (version != "none") InfoLine(ComponentChoice.title(type), versionLabel(version))
         }
@@ -427,18 +427,15 @@ private fun SessionPage(game: Shortcut?) {
 
 /** The lines of the notification of the running game. */
 @Composable
-private fun sessionLines(game: Shortcut?): List<String> {
+private fun sessionLines(game: Shortcut?): List<Pair<GameLine, String>> {
     val ctx = LocalContext.current
-    return produceState(emptyList<String>()) {
+    return produceState(emptyList<Pair<GameLine, String>>()) {
         value = withContext(Dispatchers.IO) {
             val driver = DriverManager.chosen(ctx, DriverManager.getDrivers(ctx), game?.driver ?: "")?.label.orEmpty()
             gameLines(ContainerManager.lastComponents, driver, RenderApi.norm(game?.renderApi ?: RenderApi.AUTO))
         }
     }.value
 }
-
-@Composable
-private fun SessionLine(line: String) = InfoLine(line.substringBefore(": ", "Graphics API"), line.substringAfter(": "))
 
 // ---- parts ---------------------------------------------------------------------------------------------------------
 
