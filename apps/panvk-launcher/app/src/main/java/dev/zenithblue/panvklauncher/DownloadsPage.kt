@@ -90,7 +90,7 @@ fun DownloadsPage(wineBusy: Boolean, onLaunch: (Shortcut) -> Unit, onStores: () 
             fun section(title: String, vararg states: LoadState) {
                 val some = all.filter { it.state in states }
                 if (some.isEmpty()) return
-                item(key = title) {
+                item(key = states.first().name) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SectionTitle(title, Modifier.weight(1f))
                         if (LoadState.DONE in states) TextButton(onClick = queue::forgetDone, modifier = Modifier.padding(top = 8.dp)) { // as SectionTitle

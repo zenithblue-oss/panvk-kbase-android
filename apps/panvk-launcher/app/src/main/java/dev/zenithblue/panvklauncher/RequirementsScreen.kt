@@ -94,9 +94,9 @@ fun RequirementsScreen() {
                 )
             }
         }
-        fun group(title: String, text: String?, list: List<Requirement>) {
+        fun group(key: String, title: String, text: String?, list: List<Requirement>) {
             if (list.isEmpty()) return
-            item(key = title) {
+            item(key = key) {
                 SectionTitle(title)
                 text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = dim) }
             }
@@ -109,9 +109,9 @@ fun RequirementsScreen() {
             }
         }
         val (first, rest) = Requirements.ALL.partition { it.id == RequirementsView.id }
-        group("For this game", null, first)
-        group("Not in Proton", null, rest.filter { !it.hasOwn })
-        group("Proton has its own", "Proton's own versions are enough for most games. Install one of these when a game asks for it, or ends with a message about one of its files.", rest.filter { it.hasOwn })
+        group("game", "For this game", null, first)
+        group("missing", "Not in Proton", null, rest.filter { !it.hasOwn })
+        group("own", "Proton has its own", "Proton's own versions are enough for most games. Install one of these when a game asks for it, or ends with a message about one of its files.", rest.filter { it.hasOwn })
     }
 }
 
