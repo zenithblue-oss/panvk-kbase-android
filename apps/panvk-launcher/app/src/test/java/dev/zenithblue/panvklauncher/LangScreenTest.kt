@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: MIT
+package dev.zenithblue.panvklauncher
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Build
+import android.os.Looper
+import android.provider.DocumentsContract
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+import java.io.File
+import java.time.Duration
+
+/** [Lang] with real Android resources, and pictures of pages. The languages come from Android's own texts, so this does not depend on our translations. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34]) // the image of targetSdk 28 is not on the PC, 33 and 34 are
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class LangScreenTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val manager get() = app.getSystemService(NotificationManager::class.java)
+    private val text = android.R.string.VideoView_error_title
+
+    /** As a new process: Android makes the providers of the manifest before anything else. */
+    @Before fun start() {
+        ReflectionHelpers.setStaticField(Lang::class.java, "english", ReflectionHelpers.getStaticField(Lang::class.java, "none"))
+        val info = app.packageManager.resolveContentProvider(ContainerDocumentsProvider.AUTHORITY, 0)!!
+        Robolectric.buildContentProvider(ContainerDocumentsProvider::class.java).create(info)
+    }
+
+    private fun phone(qualifiers: String) {
+        RuntimeEnvironment.setQualifiers("+$qualifiers")
+        app.onConfigurationChanged(app.resources.configuration)
+    }
+
+    private fun show(content: @Composable () -> Unit): ActivityController<ComponentActivity> =
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().also { it.get().setContent(content = content); idle() }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1)) // Compose draws with the next frame
+
+    private fun <T : Any> soon(what: String, value: () -> T?): T {
+        repeat(100) { value()?.let { return it }; Thread.sleep(50) }
+        throw AssertionError("not within 5 s: $what")
+    }
+
+    @Test fun textsOfEachLanguage() {
+        val seen = Lang.ALL.associate { Lang.set(it.tag); it.tag to Lang.s(text) }
+        assertEquals("Video problem", seen["en"])
+        assertEquals("视频问题", seen["zh-CN"])
+        assertEquals("not the text of Hong Kong", "影片發生問題", seen["zh-TW"])
+        assertEquals("Masalah video", seen["in"])
+        assertEquals("each is another one: $seen", Lang.ALL.size, seen.values.toSet().size)
+        assertEquals("Video problem", Lang.en(text))
+    }
+
+    @Test fun pluralsAndDigits() {
+        val attempts = app.resources.getIdentifier("pinpuk_attempts", "plurals", "android")
+        Lang.set("ru")
+        assertEquals("one, few and many", 3, listOf(1, 3, 5).map { n -> Lang.q(attempts, n, n).replace("$n", "") }.toSet().size)
+        for (t in listOf("ar", "hi")) { Lang.set(t); assertTrue(t, "11" in Lang.q(attempts, 11, 11)) }
+    }
+
+    @Test fun followsThePhone() {
+        for ((phone, tag) in listOf("zh-rHK" to "zh-TW", "b+zh+Hant" to "zh-TW", "zh-rSG" to "zh-CN", "in-rID" to "in", "pt-rPT" to "pt-BR", "nl" to "en")) {
+            phone(phone)
+            assertEquals(phone, tag, Lang.tag)
+        }
+        Lang.set("de")
+        phone("fr")
+        assertEquals("an own choice stays", "de", Lang.tag)
+        Lang.set("")
+        assertEquals("fr", Lang.tag)
+        assertEquals("the language of downloads is not ours to change", "fr", Resources.getSystem().configuration.locales[0].language)
+    }
+
+    @Test fun choiceIsKept() {
+        Lang.set("ko")
+        start()
+        assertEquals("ko", Lang.choice)
+        app.getSharedPreferences("launcher", 0).edit().putString("language", "xx").commit() // of a newer version
+        start()
+        assertEquals("", Lang.choice)
+        assertEquals("en", Lang.tag)
+    }
+
+    /** Sdk 33: classes of its own, because Compose watches for changes only in the first test of a process. */
+    @Config(sdk = [33]) @Test fun changeShowsAtOnce() {
+        val seen = mutableListOf<Pair<String, LayoutDirection>>()
+        val a = show { PanvkTheme("dark", false) { seen += Lang.s(text) to LocalLayoutDirection.current } }
+        Thread { Lang.set("ar") }.apply { start(); join() }
+        idle()
+        assertEquals(listOf(LayoutDirection.Ltr, LayoutDirection.Rtl), seen.map { it.second })
+        assertEquals("the same activity", 2, seen.map { it.first }.toSet().size)
+        a.pause().stop().destroy()
+    }
+
+    @Test fun textsThatAndroidKeeps() {
+        val roots = DocumentsContract.buildRootsUri(ContainerDocumentsProvider.AUTHORITY)
+        fun roots() = shadowOf(app.contentResolver).notifiedUris.count { it.uri == roots }
+        Lang.set("de")
+        soon("roots") { roots().takeIf { it == 1 } }
+        assertEquals("no channel, no question from Android", 0, manager.notificationChannels.size)
+        manager.createNotificationChannel(NotificationChannel(StoreDownloadService.CHANNEL, "old", NotificationManager.IMPORTANCE_LOW))
+        Lang.set("fr")
+        soon("name of the channel") { manager.getNotificationChannel(StoreDownloadService.CHANNEL).name.takeIf { it != "old" } }
+        soon("roots") { roots().takeIf { it == 2 } }
+        assertEquals("no other channel", 1, manager.notificationChannels.size)
+    }
+
+    @Test fun notificationOfARunningGame() {
+        GameService.start(app, LaunchOptions())
+        assertNotNull("started", shadowOf(app).nextStartedService)
+        Lang.set("de")
+        soon("again") { shadowOf(app).nextStartedService }
+        GameService.stop(app)
+        GameService.renew(app)
+        assertNull("not after the game", shadowOf(app).nextStartedService)
+    }
+
+    /** Look at them after a change of a page: build/outputs/pictures. A dialog is a window of its own and is not in the picture. */
+    @Config(qualifiers = "w400dp-h800dp-xhdpi")
+    @Test fun pictures() {
+        shadowOf(manager).setNotificationsEnabled(false)
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 30) // the glass of GlassPage needs a GPU
+        for (tag in listOf("en", "ar")) for (mode in listOf("light", "dark")) {
+            Lang.set(tag)
+            picture("downloads-$tag-$mode", mode) { DownloadsPage(false, {}, {}, {}) }
+            picture("languages-$tag-$mode", mode) {
+                Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                    NotificationNotice()
+                    for (l in Lang.ALL) Text("${l.name} 123")
+                }
+            }
+        }
+    }
+
+    private fun picture(name: String, mode: String, content: @Composable () -> Unit) {
+        val a = show { PanvkTheme(mode, false) { Surface(Modifier.fillMaxSize()) { content() } } }
+        val v = a.get().window.decorView
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(b))
+        assertTrue("$name is not empty", IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }.toSet().size > 10)
+        File("build/outputs/pictures/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        a.pause().stop().destroy()
+    }
+}

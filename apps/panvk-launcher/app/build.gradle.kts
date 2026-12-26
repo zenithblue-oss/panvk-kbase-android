@@ -224,6 +224,8 @@ android {
         disable += "ExpiredTargetSdkVersion"
     }
 
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -250,6 +252,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20180813") // real org.json for JVM tests (android.jar's is a stub); not in the APK
+    testImplementation("org.robolectric:robolectric:4.11.1") // Android resources and pictures of pages on the PC (LangScreenTest)
 }
 
 // Bundled components (rootfs, Proton, FEX, DXVK): pinned in bundled-components.json, copied from
