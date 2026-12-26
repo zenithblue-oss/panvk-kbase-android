@@ -228,8 +228,11 @@ object Requirements {
         val unfinished = json.keys().asSequence().any { json.optJSONObject(it)?.optString("state") == "installing" }
         try {
             for (d in ComponentPrefix.DIRS) for (f in File(stage, "wine/$d").listFiles().orEmpty()) {
-                val to = File(drive(prefix), "windows/$d/${f.name}")
-                if (unfinished || !to.exists()) move(f, to)
+                val there = find(drive(prefix), "windows/$d/${f.name}") // the maker's can be in capitals, and Windows knows only one of them
+                if (unfinished || there.isEmpty()) {
+                    there.forEach { it.delete() }
+                    move(f, File(drive(prefix), "windows/$d/${f.name}"))
+                }
             }
             ContentManager.deleteTree(stage)
         } catch (e: IOException) { Log.w("PanPlay", "requirements: clean up", e) } // the next start tries again

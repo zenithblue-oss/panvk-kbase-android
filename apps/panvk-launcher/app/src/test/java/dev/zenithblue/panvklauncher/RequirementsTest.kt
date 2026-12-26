@@ -72,6 +72,7 @@ class RequirementsTest {
         assertEquals(Requirements.State.INSTALLED, Requirements.state(prefix, vc))
         assertFalse(stage.exists())
         assertTrue(Requirements.isWines(File(prefix, ".wine/drive_c/windows/system32/atl120.dll"))) // the package has none
+        assertFalse(File(prefix, ".wine/drive_c/windows/system32/msvcp120.dll").exists()) // the maker's MSVCP120.dll is there
         assertEquals(";atl120,msvcp120,msvcr120,vcomp120=n,b", Requirements.overrides(prefix))
         Requirements.setOn(prefix, vc, false)
         assertEquals("", Requirements.overrides(prefix))
@@ -95,11 +96,12 @@ class RequirementsTest {
     @Test fun killedInstallationIsUndoneAtTheNextStart() {
         newPrefix()
         class Killed : RuntimeException()
-        runCatching { Requirements.install(prefix, vc, download()) { file("system32/msvcr120.dll", "maker's"); throw Killed() } }.let { assertTrue(it.exceptionOrNull() is Killed) }
+        runCatching { Requirements.install(prefix, vc, download()) { file("system32/MSVCR120.dll", "maker's"); throw Killed() } }.let { assertTrue(it.exceptionOrNull() is Killed) }
         assertTrue(stage.exists())
         Requirements.cleanUp(prefix)
         assertFalse(stage.exists())
         for (n in vc.dlls) assertTrue(n, Requirements.isWines(File(prefix, ".wine/drive_c/windows/system32/$n.dll")))
+        assertFalse(File(prefix, ".wine/drive_c/windows/system32/MSVCR120.dll").exists())
         assertEquals(Requirements.State.INTERRUPTED, Requirements.state(prefix, vc))
         assertEquals("", Requirements.overrides(prefix))
     }
@@ -115,6 +117,7 @@ class RequirementsTest {
     }
 
     @Test fun unpacksAZipAndNeedsNoOverride() {
+        newPrefix()
         val al = Requirements.find("openal")!!
         val zip = File(prefix, "oalinst.zip")
         java.util.zip.ZipOutputStream(zip.outputStream()).use { z -> z.putNextEntry(java.util.zip.ZipEntry("oalinst.exe")); z.write(1); z.closeEntry() }
