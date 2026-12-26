@@ -13,7 +13,7 @@ import java.io.File
 class HardCodedTextTest {
     private val sources = File("src/main/java").walkTopDown().filter { it.extension == "kt" || it.extension == "java" }.sortedBy { it.path }.toList()
 
-    /** Lines "file | text | reason". The text * stands for the whole file. */
+    /** Lines "file | text | reason". The text * stands for the whole file. Of a text with several lines, only the first one is there. */
     private val allowed = File("src/test/resources/hard-coded-texts.txt").readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { l ->
         l.split(" | ").also { assertTrue("file | text | reason: $l", it.size == 3 && it.all(String::isNotBlank)) }
     }
@@ -22,7 +22,7 @@ class HardCodedTextTest {
         val used = mutableSetOf<List<String>>()
         val bad = sources.filter { it.name !in NOT_YET_MOVED }.flatMap { f ->
             hardCoded(f.readText()).filter { (_, text) ->
-                val line = allowed.firstOrNull { it[0] == f.name && (it[1] == "*" || it[1] == text.trim()) }
+                val line = allowed.firstOrNull { it[0] == f.name && (it[1] == "*" || it[1] == text.trim().lineSequence().first()) }
                 line?.let { used += it }
                 line == null
             }.map { (line, text) -> "${f.name}:$line \"$text\"" }
@@ -69,15 +69,15 @@ class HardCodedTextTest {
     private companion object {
         /** Files whose texts are still in the code. Each batch of the move takes its files out. Nothing comes in. */
         val NOT_YET_MOVED = setOf(
-            "BindlessTest.kt", "BuiltinXServer.kt", "CloudUpload.kt", "CloudUploadUi.kt", 
+            "CloudUpload.kt", "CloudUploadUi.kt", 
             "ContainerCheck.kt", "ContainerDocumentsProvider.kt", "ContainerProblem.kt",
             "ContainerRescue.kt", "Containers.kt", "ControllerConfig.kt", "ControllerEditor.kt", "ControllerSlots.kt", "ControlsScreen.kt",
-            "DisplayServer.kt", "DownloadQueue.kt", "DownloadsPage.kt", "EpicApi.kt",
-            "EpicManifest.kt", "EpicPage.kt", "EpicStart.kt", "FrameGen.java", "GameAudio.kt", "GameLoop.kt", "GameMenu.kt",
-            "GamePages.kt", "GameService.kt", "GamesScreen.kt", "GogApi.kt", "LaunchInfo.kt", "MainActivity.kt",
-            "MangoHud.kt", "OldContainers.kt", "PerfReportActivity.kt", "PlayersCard.kt", "ProtonPrefix.kt", "RenderApi.kt", "Requirements.kt",
+            "DownloadQueue.kt", "DownloadsPage.kt", "EpicApi.kt",
+            "EpicManifest.kt", "EpicPage.kt", "EpicStart.kt", "FrameGen.java", "GameLoop.kt", "GameMenu.kt",
+            "GogApi.kt", "MainActivity.kt",
+            "MangoHud.kt", "OldContainers.kt", "PerfReportActivity.kt", "PlayersCard.kt", "ProtonPrefix.kt", "Requirements.kt",
             "RequirementsScreen.kt", "SessionFlow.kt", "SessionLogs.kt", "SessionLogsActivity.kt", "SessionScreens.kt", "SessionSummary.kt", 
-            "Shortcuts.kt", "ShownGpu.kt", "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamHost.kt", "SteamLink.kt",
+            "SteamApi.kt", "SteamClient.kt", "SteamDepots.kt", "SteamGames.kt", "SteamHost.kt", "SteamLink.kt",
             "SteamSignInActivity.kt", "SteamStart.kt", "StoreApi.kt", "StoreDownloadService.kt", "StoreInstall.kt", "StorePage.kt", "StoreSignInActivity.kt",
             "StoresScreen.kt", "TouchControls.kt", "TouchLayout.kt", "TouchLayoutEditor.kt", "TouchLayouts.kt", 
             "UploadLogs.kt", "WhatsNew.kt", "XServerActivity.kt"
