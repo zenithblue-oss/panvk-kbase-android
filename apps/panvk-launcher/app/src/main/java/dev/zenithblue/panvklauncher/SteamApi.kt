@@ -26,7 +26,7 @@ object SteamApi : StoreApi {
     override val signInPage get() = SteamSignInActivity::class.java
     override val ahead get() = 14 // parts of 1 MiB, as at Epic
 
-    private const val NOT_YOURS = "Steam does not give this game to your account."
+    private val NOT_YOURS get() = UserMessage(R.string.steam_not_yours)
     private val ENDED = setOf(
         ELicenseFlags.RenewalFailed, ELicenseFlags.Pending, ELicenseFlags.Expired, ELicenseFlags.CancelledByUser, ELicenseFlags.CancelledByAdmin,
         ELicenseFlags.RegionRestrictionExpired, ELicenseFlags.CancelledByFriendlyFraudLock, ELicenseFlags.NotActivated, ELicenseFlags.CancelledByPartner,
@@ -39,8 +39,8 @@ object SteamApi : StoreApi {
     internal fun tokens(name: String, token: String): Tokens = try {
         val j = JSONObject(String(Base64.getUrlDecoder().decode(token.split('.')[1])))
         Tokens("", token, j.getLong("exp") * 1000, j.getString("sub").also { it.toULong() }, name)
-    } catch (_: RuntimeException) { throw UserMessage("Steam did not send the expected answer. Try again.") }
-    catch (_: JSONException) { throw UserMessage("Steam did not send the expected answer. Try again.") }
+    } catch (_: RuntimeException) { throw UserMessage(R.string.stores_bad_answer, label) }
+    catch (_: JSONException) { throw UserMessage(R.string.stores_bad_answer, label) }
 
     /** Also without a connection: then the token stays valid at Valve until it ends, or until the user removes the device there. */
     override suspend fun signOut(ctx: Context) {
@@ -97,10 +97,10 @@ object SteamApi : StoreApi {
 
     override suspend fun newest(ctx: Context, game: StoreTitle, language: String): StoreGame = SteamNet.use(ctx) { link ->
         val id = number(game.id)
-        val app = info(link, listOf(id))[id] ?: throw UserMessage(NOT_YOURS)
+        val app = info(link, listOf(id))[id] ?: throw NOT_YOURS
         val mine = SteamDepots.language(language)
         val depots = SteamDepots.choose(id, app, mine, info(link, SteamDepots.others(app)))
-        if (depots.isEmpty()) throw UserMessage("Steam has no Windows version of this game.")
+        if (depots.isEmpty()) throw UserMessage(R.string.steam_no_windows)
         // The versions of the parts, not Valve's build number: that one also changes for other systems and languages.
         StoreGame(STORE, game.id, game.title, depots.joinToString(","), SteamDepots.build(app), "", mine, false, emptyList(), game.note)
     }
@@ -109,24 +109,22 @@ object SteamApi : StoreApi {
         val c = withContext(Dispatchers.IO) { saved(StoreInstall.root(ctx, STORE, game.id)) }
             ?.takeIf { it.buildId == game.buildId } ?: load(ctx, game)
         return withContext(Dispatchers.Default) {
-            StoreContent(SteamDepots.files(c.depots), if (c.shared.isEmpty()) emptyList() else listOf("Microsoft runtimes (Visual C++, DirectX or .NET)"), c.toBytes())
+            StoreContent(SteamDepots.files(c.depots), if (c.shared.isEmpty()) emptyList() else listOf(StoreNotes.RUNTIMES), c.toBytes())
         }
     }
 
     private suspend fun load(ctx: Context, game: StoreGame): SteamContents = SteamNet.use(ctx) { link ->
         val id = number(game.id)
-        val app = info(link, listOf(id))[id] ?: throw UserMessage(NOT_YOURS)
+        val app = info(link, listOf(id))[id] ?: throw NOT_YOURS
         val servers = link.servers(id)
         val depots = SteamDepot.list(game.buildId).mapNotNull { d ->
             val key = link.depotKey(d.id, d.app) ?: return@mapNotNull null // Valve's client leaves such a part out too
             val code = link.manifestCode(d)
-            if (code == 0L) throw UserMessage(
-                if (SteamDepots.build(app) == game.version) NOT_YOURS else "Steam has a newer version of this game. Delete this one and install the game again."
-            )
+            if (code == 0L) throw if (SteamDepots.build(app) == game.version) NOT_YOURS else UserMessage(R.string.stores_newer, label)
             d to SteamDepots.list(d, fileList(servers, "depot/${d.id}/manifest/${d.manifest.toULong()}/5/${code.toULong()}"), key)
         }
-        if (depots.isEmpty()) throw UserMessage(NOT_YOURS)
-        SteamContents(game.buildId, SteamDepots.installDir(app) ?: throw UserMessage("Steam sent a folder name that is not valid."), SteamDepots.play(app), SteamDepots.shared(app), depots)
+        if (depots.isEmpty()) throw NOT_YOURS
+        SteamContents(game.buildId, SteamDepots.installDir(app) ?: throw UserMessage(R.string.steam_bad_folder), SteamDepots.play(app), SteamDepots.shared(app), depots)
     }
 
     private suspend fun fileList(servers: List<String>, path: String): ByteArray {
@@ -140,7 +138,7 @@ object SteamApi : StoreApi {
         val owner = SteamDepot.list(game.buildId).associate { it.id to it.app }
         val parts = SteamParts(
             ask = { SteamNet.use(ctx) { it.servers(number(game.id)) }.map { "https://$it" to "" } },
-            key = { depot -> SteamNet.use(ctx) { it.depotKey(depot, owner.getValue(depot)) } ?: throw UserMessage(NOT_YOURS) },
+            key = { depot -> SteamNet.use(ctx) { it.depotKey(depot, owner.getValue(depot)) } ?: throw NOT_YOURS },
             load = { url, max -> EpicApi.request(url, "part of the game", max = max) }
         )
         return { parts.part(it as SteamChunk) }

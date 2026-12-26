@@ -50,6 +50,8 @@ import javax.crypto.spec.SecretKeySpec
 
 /** All data is made up. Nothing here talks to Valve. */
 class SteamApiTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val key = ByteArray(32) { (it * 7).toByte() }
@@ -389,7 +391,7 @@ class SteamApiTest {
         assertTrue("Wait" in (SteamLink.logOnError(EResult.RateLimitExceeded) as UserMessage).text)
         val other = SteamLink.logOnError(EResult.TryAnotherCM)!!
         assertFalse("the sign-in stays", other is UserMessage)
-        assertTrue("connection" in StoreInstall.errorText(other, SteamApi))
+        assertTrue("connection" in StoreInstall.errorText(other, SteamApi).text)
     }
 
     @Test fun tokenAndLinkStayOutOfLogs() {

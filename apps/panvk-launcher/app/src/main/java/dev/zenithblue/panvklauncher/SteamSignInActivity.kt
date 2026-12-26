@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -76,11 +77,14 @@ internal object SteamSignIn {
         /** Goes on without a code. */
         val waits = app || link
         val takesCode = device || EAuthSessionGuardType.k_EAuthSessionGuardType_EmailCode in by
-        val waitText get() = if (app) "Approve the sign-in in the Steam app on your phone." else "Steam sent an e-mail${to(EAuthSessionGuardType.k_EAuthSessionGuardType_EmailConfirmation)}. Open the link in it."
-        val codeText get() = if (device) "Enter the code from the Steam app: tap Steam Guard there." else "Steam sent an e-mail${to(EAuthSessionGuardType.k_EAuthSessionGuardType_EmailCode)}. Enter the code from it."
+        val waitText get() = if (app) Lang.s(R.string.signin_approve)
+            else mail(EAuthSessionGuardType.k_EAuthSessionGuardType_EmailConfirmation, R.string.signin_mail_link, R.string.signin_mail_link_to, R.string.signin_mail_link_at)
+        val codeText get() = if (device) Lang.s(R.string.signin_app_code)
+            else mail(EAuthSessionGuardType.k_EAuthSessionGuardType_EmailCode, R.string.signin_mail_code, R.string.signin_mail_code_to, R.string.signin_mail_code_at)
 
         /** Steam sends a masked address, or only the part after the "@", or nothing. */
-        private fun to(type: EAuthSessionGuardType) = by[type].orEmpty().let { if (it.isEmpty() || '@' in it) it else "your address at $it" }.let { if (it.isEmpty()) "" else " to $it" }
+        private fun mail(type: EAuthSessionGuardType, @StringRes nothing: Int, @StringRes to: Int, @StringRes at: Int) =
+            by[type].orEmpty().let { if (it.isEmpty()) Lang.s(nothing) else Lang.s(if ('@' in it) to else at, it) }
     }
     data object Done : State
     class Failed(val text: String) : State
@@ -115,7 +119,7 @@ internal object SteamSignIn {
                 Done
             } catch (e: CancellationException) { throw e }
             catch (e: UserMessage) { Failed(e.text) }
-            catch (e: IOException) { Failed("The connection to Steam failed. Check your internet connection and try again. (${e.message})") }
+            catch (e: IOException) { Failed(Lang.s(R.string.signin_failed_check, SteamApi.label, e.message)) }
         }.also { job = it }
     }
 
@@ -131,7 +135,7 @@ internal object SteamSignIn {
             val session = begin(link)
             if (session.url.isNotEmpty()) show(qr(session.url))
             else Guard(session.steps).let {
-                if (!it.none && !it.waits && !it.takesCode) throw UserMessage("Steam asks for a step that PanPlay does not know. Use the QR code.")
+                if (!it.none && !it.waits && !it.takesCode) throw UserMessage(R.string.signin_unknown_step)
                 if (!it.none) show(it)
             }
             var lost = 0
@@ -158,7 +162,7 @@ internal object SteamSignIn {
     }
 
     private fun qr(url: String): Code {
-        if (!url.startsWith("https://") || url.length > QrCode.MAX) throw UserMessage("Steam did not send the expected answer. Try again.")
+        if (!url.startsWith("https://") || url.length > QrCode.MAX) throw UserMessage(R.string.stores_bad_answer, SteamApi.label)
         return Code(url)
     }
 }
@@ -207,9 +211,9 @@ class SteamSignInActivity : ComponentActivity() {
     private fun openSteamApp(url: String) {
         hint = try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(STEAM_APP))
-            "Approve the sign-in in the Steam app, then come back."
+            Lang.s(R.string.signin_open_app_approve)
         } catch (_: ActivityNotFoundException) {
-            "The Steam app on this device did not open the code. Install or update it, or scan the code with the Steam app on another phone."
+            Lang.s(R.string.signin_open_app_failed)
         }
     }
 
@@ -220,13 +224,13 @@ class SteamSignInActivity : ComponentActivity() {
         LaunchedEffect(state) { if (state is SteamSignIn.Done) { setResult(RESULT_OK); finish() } }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Sign in to Steam", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { finish() }) { Text("Close") }
+                Text(Lang.s(R.string.stores_sign_in_to, SteamApi.label), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { finish() }) { Text(Lang.s(R.string.common_close)) }
             }
             if (accepted) {
                 SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
-                    listOf("QR code", "Password").forEachIndexed { i, label ->
-                        SegmentedButton(selected = byPassword == (i == 1), onClick = { choose(i == 1) }, shape = SegmentedButtonDefaults.itemShape(i, 2), modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
+                    listOf(R.string.signin_tab_qr, R.string.signin_tab_password).forEachIndexed { i, label ->
+                        SegmentedButton(selected = byPassword == (i == 1), onClick = { choose(i == 1) }, shape = SegmentedButtonDefaults.itemShape(i, 2), modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(label)) }
                     }
                 }
                 val busy = state is SteamSignIn.Connecting && !state.code
@@ -234,27 +238,27 @@ class SteamSignInActivity : ComponentActivity() {
                 when (state) {
                     is SteamSignIn.Idle -> {}
                     is SteamSignIn.Connecting -> {
-                        BusyCard("Connecting to Steam…")
-                        if (byPassword) TextButton(onClick = { SteamSignIn.stop() }) { Text("Cancel") }
+                        BusyCard(Lang.s(R.string.signin_connecting, SteamApi.label))
+                        if (byPassword) TextButton(onClick = { SteamSignIn.stop() }) { Text(Lang.s(R.string.common_cancel)) }
                     }
-                    is SteamSignIn.Done -> BusyCard("Signed in")
+                    is SteamSignIn.Done -> BusyCard(Lang.s(R.string.signin_done))
                     is SteamSignIn.Failed -> if (!byPassword) {
                         ErrorBanner(state.text)
-                        Button(onClick = { hint = ""; SteamSignIn.start(this@SteamSignInActivity) }) { Text("Try again") }
+                        Button(onClick = { hint = ""; SteamSignIn.start(this@SteamSignInActivity) }) { Text(Lang.s(R.string.common_try_again)) }
                     }
                     is SteamSignIn.Guard -> GuardStep(state)
                     is SteamSignIn.Code -> {
-                        Text("Scan this code in the Steam app on your phone: Steam Guard, Scan a QR code. Then approve the sign-in.")
+                        Text(Lang.s(R.string.signin_scan))
                         Code(state.url)
-                        Text("Is the Steam app on this device?")
-                        Button(onClick = { openSteamApp(state.url) }) { Text("Open in the Steam app") }
+                        Text(Lang.s(R.string.signin_app_here))
+                        Button(onClick = { openSteamApp(state.url) }) { Text(Lang.s(R.string.signin_open_app)) }
                         if (hint.isNotEmpty()) Text(hint)
-                        BusyCard("Waiting for your approval…")
+                        BusyCard(Lang.s(R.string.signin_waiting))
                     }
                 }
             }
         }
-        if (!accepted) SignInWarning("Steam", "You approve the sign-in in Valve's Steam app, or enter your name and password here. The password goes only to Steam, and PanPlay does not keep it.",
+        if (!accepted) SignInWarning(SteamApi.label, Lang.s(R.string.signin_consent_steam),
             onAccept = { accepted = true; SteamSignIn.start(this) }, onCancel = { finish() })
     }
 
@@ -276,23 +280,23 @@ class SteamSignInActivity : ComponentActivity() {
         val field = Modifier.widthIn(max = 480.dp).fillMaxWidth()
         if (error.isNotEmpty()) ErrorBanner(error)
         OutlinedTextField(
-            name, onName, field.semantics { contentType = ContentType.Username }, enabled = !busy, label = { Text("Steam account name") }, singleLine = true,
+            name, onName, field.semantics { contentType = ContentType.Username }, enabled = !busy, label = { Text(Lang.s(R.string.signin_name)) }, singleLine = true,
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next)
         )
         OutlinedSecureTextField(
-            secret, field.semantics { contentType = ContentType.Password }, enabled = !busy, label = { Text("Password") },
+            secret, field.semantics { contentType = ContentType.Password }, enabled = !busy, label = { Text(Lang.s(R.string.signin_tab_password)) },
             textObfuscationMode = if (shown) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
             trailingIcon = {
                 IconButton(onClick = { shown = !shown }) {
-                    Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = if (shown) "Hide the password" else "Show the password")
+                    Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = Lang.s(if (shown) R.string.signin_password_hide_spoken else R.string.signin_password_show_spoken))
                 }
             },
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             onKeyboardAction = { signIn() }
         )
-        Text("Your password goes only to Steam. PanPlay does not keep it.", style = MaterialTheme.typography.bodySmall)
+        Text(Lang.s(R.string.signin_password_about), style = MaterialTheme.typography.bodySmall)
         if (StoreDemo.on) Text(StoreDemo.SIGN_IN, style = MaterialTheme.typography.bodySmall)
-        Button(onClick = ::signIn, enabled = !busy && name.isNotBlank() && secret.text.isNotEmpty(), modifier = field.heightIn(min = 48.dp)) { Text("Sign in") }
+        Button(onClick = ::signIn, enabled = !busy && name.isNotBlank() && secret.text.isNotEmpty(), modifier = field.heightIn(min = 48.dp)) { Text(Lang.s(R.string.stores_sign_in)) }
     }
 
     @Composable
@@ -300,29 +304,29 @@ class SteamSignInActivity : ComponentActivity() {
         var typing by remember { mutableStateOf(!g.waits || g.wrong) }
         var code by remember { mutableStateOf("") }
         fun send() { if (code.isNotBlank()) SteamSignIn.send(code.trim().uppercase(Locale.ROOT)) }
-        if (g.wrong) ErrorBanner("The code is wrong or too old. Enter a new one.")
+        if (g.wrong) ErrorBanner(Lang.s(R.string.signin_code_wrong))
         if (g.waits) {
             Text(g.waitText)
-            BusyCard("Waiting for your approval…")
+            BusyCard(Lang.s(R.string.signin_waiting))
         }
         if (typing) {
             val field = Modifier.widthIn(max = 480.dp).fillMaxWidth()
             Text(g.codeText)
             OutlinedTextField(
-                code, { code = it }, field, label = { Text("Steam Guard code") }, singleLine = true,
+                code, { code = it }, field, label = { Text(Lang.s(R.string.signin_code)) }, singleLine = true,
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { send() })
             )
-            Button(onClick = ::send, enabled = code.isNotBlank(), modifier = field.heightIn(min = 48.dp)) { Text("Sign in") }
-        } else if (g.takesCode) OutlinedButton(onClick = { typing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Enter a code instead") }
-        TextButton(onClick = { SteamSignIn.stop() }) { Text("Cancel") }
+            Button(onClick = ::send, enabled = code.isNotBlank(), modifier = field.heightIn(min = 48.dp)) { Text(Lang.s(R.string.stores_sign_in)) }
+        } else if (g.takesCode) OutlinedButton(onClick = { typing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.signin_code_instead)) }
+        TextButton(onClick = { SteamSignIn.stop() }) { Text(Lang.s(R.string.common_cancel)) }
     }
 
     @Composable
     private fun Code(url: String) {
         val rows = remember(url) { QrCode.encode(url) }
         // Always dark on white with a white border, also in the dark theme: many readers need that.
-        Canvas(Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f).background(Color.White).semantics { contentDescription = "QR code for the Steam app" }) {
+        Canvas(Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f).background(Color.White).semantics { contentDescription = Lang.s(R.string.signin_qr_spoken) }) {
             val cell = size.width / (QrCode.SIZE + 8)
             for ((r, row) in rows.withIndex()) for ((c, dark) in row.withIndex())
                 if (dark) drawRect(Color.Black, Offset((c + 4) * cell, (r + 4) * cell), Size(cell + 0.5f, cell + 0.5f)) // no gaps between modules

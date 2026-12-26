@@ -264,20 +264,18 @@ internal class SteamLink private constructor() : SteamAuth {
                 val key = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(BigInteger(mod, 16), BigInteger(exp, 16)))
                 val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding").apply { init(Cipher.ENCRYPT_MODE, key) }
                 Base64.getEncoder().encodeToString(cipher.doFinal(plain.array(), 0, plain.limit()))
-            } catch (_: Exception) { throw UserMessage("Steam did not send the expected answer. Try again.") }
+            } catch (_: Exception) { throw UserMessage(R.string.stores_bad_answer, SteamApi.label) }
             finally { plain.array().fill(0); password.fill('\u0000') }
         }
-
-        private const val TOO_MANY = "Steam does not accept more sign-ins from this connection for now. Wait half an hour, then try again."
 
         /** Null: the sign-in goes on. */
         internal fun signInError(r: EResult): IOException? = when (r) {
             EResult.OK -> null
-            EResult.InvalidPassword, EResult.IllegalPassword, EResult.InvalidName, EResult.AccountNotFound -> UserMessage("The account name or the password is wrong.")
+            EResult.InvalidPassword, EResult.IllegalPassword, EResult.InvalidName, EResult.AccountNotFound -> UserMessage(R.string.signin_wrong_password)
             EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle, EResult.LimitExceeded, EResult.AccountLimitExceeded, EResult.AccountActivityLimitExceeded ->
-                UserMessage(TOO_MANY)
-            EResult.Expired, EResult.FileNotFound -> UserMessage("The sign-in has ended: it took too long or was refused. Try again.")
-            else -> UserMessage("Steam refused the sign-in ($r). Try again later.")
+                UserMessage(R.string.signin_too_many)
+            EResult.Expired, EResult.FileNotFound -> UserMessage(R.string.signin_ended)
+            else -> UserMessage(R.string.signin_refused, r)
         }
 
         internal fun codeAccepted(r: EResult): Boolean = when (r) {
@@ -291,7 +289,7 @@ internal class SteamLink private constructor() : SteamAuth {
             EResult.OK -> null
             EResult.InvalidPassword, EResult.AccessDenied, EResult.Expired, EResult.Revoked, EResult.InvalidSignature, EResult.LogonSessionReplaced ->
                 SignInAgain(SteamApi)
-            EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle -> UserMessage(TOO_MANY)
+            EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle -> UserMessage(R.string.signin_too_many)
             else -> SocketException("Steam refused the connection ($r)")
         }
     }
