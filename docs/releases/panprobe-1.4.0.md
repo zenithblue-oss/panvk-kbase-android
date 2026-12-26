@@ -17,21 +17,17 @@ Lenovo TB336FU, Mali-G57 (v9), test builds of 1.4.0 with earlier driver builds.
 
 ## What is new since 1.3.2
 
-- **49 tests** (1.3.2 had 41). New are tests for Direct3D 12 feature levels 12_0 and 12_1, sparse memory and wait times: `upstream_port`, `dx12_fl12_phase0`, `s0_gpu_sparse_gate`, `dx12_fl12_sparse_shadow`, `fl12_0_exec`, `fl12_1_exec`, `sparse_alias` and `wait_latency`.
-- **Quick run:** all tests in a short time. The results are marked as quick.
-- **Performance tests** also report CPU and GPU time per frame, the present thread, temperature and clocks.
-- **Driver version:** the app shows the version that the driver reports itself, and says when it is not the pinned release. The update check uses that version.
-- **Fixed:** `swapchain_lifecycle` kept the first driver when another one was chosen.
-- **Fixed:** the logs of finished tests were lost when a game loop run hung.
+- **49 tests** (1.3.2 had 41), new ones for Direct3D 12 feature levels 12_0 and 12_1, sparse memory and wait times.
+- **Quick run:** all tests in a short time.
+- **Performance tests** also report CPU and GPU time, temperature and clocks.
+- **Driver version** as the driver reports it, with a note when it is not the pinned release.
+- **Fixed:** a test that kept the first driver, and lost logs when a game loop run hung.
 
-[Complete changelog](https://github.com/zenithblue-oss/panvk-kbase-android/blob/main/CHANGELOG.md)
+**[All new things in detail](https://github.com/zenithblue-oss/panvk-kbase-android/blob/main/docs/releases/panprobe-1.4.0-details.md#what-is-new-in-detail)** · **[Complete changelog](https://github.com/zenithblue-oss/panvk-kbase-android/blob/main/CHANGELOG.md)**
 
-## Tested
+## Good to know
 
-- With driver `git-34a57998b5`, 49 of 49 tests pass on Mali v7 (G52), v12 (G720), v13 (G925) and v14 (G1-Ultra).
-- This release has `git-521d5e60aa`, the same code apart from the default settings for each GPU generation. PanProbe itself has not run with it yet.
-- With earlier 27.0.0 builds, 49 of 49 pass on v9 (G57), v10 (G710) and v11 (G615).
-- Mali v6 and v10 are not tested with this version.
+- **[Tested](https://github.com/zenithblue-oss/panvk-kbase-android/blob/main/docs/releases/panprobe-1.4.0-details.md#tested)** on Mali v7 and v9 to v14, partly with earlier 27.0.0 builds. **[Known issues](https://github.com/zenithblue-oss/panvk-kbase-android/blob/main/docs/releases/panprobe-1.4.0-details.md#known-issues)**
 
 ## Coming next
 
