@@ -1,0 +1,46 @@
+Subject: [PATCH] panvk/kbase: use dma-bufs in a Wayland session
+
+On kbase the dma-buf path of WSI is only on with PANVK_KBASE_DRI3 or
+WSI_X11_TERMUX set. Both are X11 switches. Without them wsi_device.sw is true,
+so Wayland presents with wl_shm and never tries linux-dmabuf.
+
+Turn the path on without a switch when WAYLAND_DISPLAY is set, in builds with
+Wayland WSI only. PANVK_KBASE_DRI3=0 still turns it off. The dma-heap check,
+kbase_kmod_supports_dmabuf(), is unchanged.
+
+sw is one flag per device: in such a session X11 swapchains of the same
+process (Xwayland) take the DRI3 path too, not MIT-SHM. Builds without
+Wayland WSI, such as Android, behave as before.
+
+Source reference: issue 64.
+Tested GPU: none. An older form of this change, without the WAYLAND_DISPLAY
+condition, was used on a Mali-G720 (POCO X7 Pro) on the 26.3 series together
+with other local patches.
+Validation test: none. Compiled on an x86-64 host with
+-Dplatforms=x11,wayland -Dpanfrost-kmds=kbase.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+index f7ff544..0d8564a 100644
+--- a/src/panfrost/vulkan/panvk_wsi.c
++++ b/src/panfrost/vulkan/panvk_wsi.c
+@@ -716,10 +716,17 @@ panvk_wsi_init(struct panvk_physical_device *physical_device)
+       termux_raw_dri3 ||
+       (uses_kbase && dri3_option &&
+        (!strcmp(dri3_option, "raw") || !strcmp(dri3_option, "termux")));
++   /* A Wayland session needs dma-bufs but has no use for the DRI3 switch.
++    * Only builds with Wayland WSI, and PANVK_KBASE_DRI3=0 still turns it off.
++    */
++   bool wayland_session = false;
++#ifdef VK_USE_PLATFORM_WAYLAND_KHR
++   wayland_session = !dri3_option && getenv("WAYLAND_DISPLAY") != NULL;
++#endif
+    const bool kbase_dmabuf =
+ #if defined(HAVE_PAN_KMOD_KBASE)
+       uses_kbase &&
+-      ((!dri3_option && termux_raw_dri3) ||
++      ((!dri3_option && (termux_raw_dri3 || wayland_session)) ||
+        (dri3_option && strcmp(dri3_option, "0") != 0)) &&
+       kbase_kmod_supports_dmabuf(physical_device->kmod.dev);
+ #else
