@@ -1,0 +1,63 @@
+# Driver git-521d5e60aa on v9, Lenovo TB336FU, own tablet over USB, 2026-12-26
+
+Verdict: PASS. No crash, no lost device, no wrong picture, no new failing check.
+
+Driver `work/fl12/driver/drv-27-521d5e60aa.so`, sha256 96529f74c4e7d2eb0200c557e50c887157823b50ef68b264abf36a5c70f63388.
+PanPlay 1.4.0 dcf22c8b, APK sha256 a97a1b1d. No frame generation variable in the environment of the runs. The driver was in a temporary driver folder of the app; the user's driver choice was not changed.
+
+| Test | Setting | Result |
+|---|---|---|
+| jmsync_exec | no variable | 33 of 33, 0 wrong |
+| bc_alias K1, K9, bc_alias10 K10 | no PANVK_BC_ALIAS, and PANVK_BC_ALIAS=keep | 0 fails, six runs |
+| bc_alias E1, E2 | exact | 0 fails |
+| fl12_0_exec, fl12_1_exec | no variable | 50 of 50, 46 of 46 |
+| wls_exec, by case prefix | no variable | 29 of 29; twice.simultaneous not run (known lost device) |
+| Placed BC program | no variable | PASS, failed_checks=0, heap 30272 KB |
+| Placed BC program | PANVK_BC_ALIAS=keep | PASS, 30272 KB, sizes and pictures equal to no variable |
+| Placed BC program | keep and PANVK_BC_BC6H=astc | PASS, 25920 KB, pictures equal to the saved keep pictures of git-34a57998b5 |
+| Placed BC program | PANVK_BC_ALIAS=exact | PASS, 49728 KB, pictures equal to the saved exact pictures of git-34a57998b5 |
+| 12_0 scene | no variable | PASS, 22.6 fps |
+| 12_1 scene | no variable | PASS, 17.6 fps |
+| SquidRoom | no variable | PASS, 34.9 fps |
+| D3D11 scene | no variable | 42 pass, 1 fail (SECOND_SO_STREAM), 3 known, 4 not offered, 77.1 fps |
+| D3D11 scene | PANVK_BC_BC6H_DECODE=fragment | the same, 78.5 fps; BC6H 0 of 128 different (84 of 128 without the variable) |
+
+- "Equal" for pictures means 0 of 255 difference in scene-030.bmp and scene-090.bmp.
+- 30272 KB and not 25920 KB: BC6H stays exact on v9 without PANVK_BC_BC6H=astc. The saved keep run had that variable.
+- D3D11 scene: the same check list as with git-0fd4d9ddda on v9 (`/var/tmp/panvk/rc-build/tablet/results-v9-0fd4/d3d11scene`). It was not run on v9 with git-34a57998b5.
+- bc-default ran twice. The first run also passed; the script stopped after it because it looked in the wrong folder.
+- PanProbe not run: an imported driver overwrites the saved driver choice of the user.
+- Restored: 193 files of sessions, logs and recordings with equal sums, shortcuts, drivers and driver choice the same. One setting differs: `bundledInstalledFor` in components.xml. PanPlay wrote the time of its last update there at its first start.
+
+## Log of the runs
+
+- 12:41:44 saved sessions, logs, recordings and settings to the PC, sums compared
+- 12:42:25 jmsync: ok, 10 s, driver ['git-521d5e60aa'], PASS lines 33, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:42:38 K1-novar: ok, 13 s, driver ['git-521d5e60aa'], PASS lines 0, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final PANVK_BC_RAW_DIR=/data/local/tmp/v9final MESA_LOG=file PANVK_MEM_LOG=/data/local/tmp/v9final/mem.log PANVK_MEM_LOG_MS=1000` | BC_alias_FAILS=0 | MESA: info: panvk: BC raw store spills to /data/local/tmp/v9final
+- 12:42:50 K1: ok, 11 s, driver ['git-521d5e60aa'], PASS lines 0, FAIL lines 0, `PANVK_BC_ALIAS=keep MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final PANVK_BC_RAW_DIR=/data/local/tmp/v9final MESA_LOG=file PANVK_MEM_LOG=/data/local/tmp/v9final/mem.log PANVK_MEM_LOG_MS=1000` | BC_alias_FAILS=0 | MESA: info: panvk: BC raw store spills to /data/local/tmp/v9final
+- 12:43:03 K9-novar: ok, 13 s, driver ['git-521d5e60aa'], PASS lines 0, FAIL lines 0, `PANVK_BC_BC6H=astc MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final PANVK_BC_RAW_DIR=/data/local/tmp/v9final MESA_LOG=file PANVK_MEM_LOG=/data/local/tmp/v9final/mem.log PANVK_MEM_LOG_MS=1000` | BC_alias_FAILS=0 | MESA: info: panvk: BC raw store spills to /data/local/tmp/v9final
+- 12:43:16 K9: ok, 12 s, driver ['git-521d5e60aa'], PASS lines 0, FAIL lines 0, `PANVK_BC_ALIAS=keep PANVK_BC_BC6H=astc MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final PANVK_BC_RAW_DIR=/data/local/tmp/v9final MESA_LOG=file PANVK_MEM_LOG=/data/local/tmp/v9final/mem.log PANVK_MEM_LOG_MS=1000` | BC_alias_FAILS=0 | MESA: info: panvk: BC raw store spills to /data/local/tmp/v9final
+- 12:43:19 K10-novar: ok, 3 s, driver ['git-521d5e60aa'], PASS lines 0, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final PANVK_BC_RAW_DIR=/data/local/tmp/v9final MESA_LOG=file PANVK_MEM_LOG=/data/local/tmp/v9final/mem.log PANVK_MEM_LOG_MS=1000` | BC_alias-mutable_FAILS=0 | MESA: warning: panvk: first view of the other sign: VK_FORMAT_BC4_SNORM_BLOCK of a VK_FORMAT_BC4_UNORM_BLOCK image, 508x380, texels wrong, PANVK_BC_SIGN_VIEWS=1 repairs it
+- 12:43:23 K10: ok, 3 s, driver ['git-521d5e60aa'], PASS lines 0, FAIL lines 0, `PANVK_BC_ALIAS=keep MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final PANVK_BC_RAW_DIR=/data/local/tmp/v9final MESA_LOG=file PANVK_MEM_LOG=/data/local/tmp/v9final/mem.log PANVK_MEM_LOG_MS=1000` | BC_alias-mutable_FAILS=0 | MESA: warning: panvk: first view of the other sign: VK_FORMAT_BC4_SNORM_BLOCK of a VK_FORMAT_BC4_UNORM_BLOCK image, 508x380, texels wrong, PANVK_BC_SIGN_VIEWS=1 repairs it
+- 12:43:41 E1: ok, 12 s, driver ['git-521d5e60aa'], PASS lines 0, FAIL lines 0, `PANVK_BC_ALIAS=exact PANVK_BC_BC6H=exact MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final PANVK_BC_RAW_DIR=/data/local/tmp/v9final MESA_LOG=file PANVK_MEM_LOG=/data/local/tmp/v9final/mem.log PANVK_MEM_LOG_MS=1000` | BC_alias_FAILS=0 | MESA: info: panvk: BC raw store spills to /data/local/tmp/v9final
+- 12:43:46 E2: ok, 5 s, driver ['git-521d5e60aa'], PASS lines 0, FAIL lines 0, `PANVK_BC_ALIAS=exact PANVK_BC_BC6H=exact PANVK_BC_MODE=lowmem MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final PANVK_BC_RAW_DIR=/data/local/tmp/v9final MESA_LOG=file PANVK_MEM_LOG=/data/local/tmp/v9final/mem.log PANVK_MEM_LOG_MS=1000` | BC_stale_FAILS=0 | MESA: info: kbase: mem_alloc via ALLOC
+- 12:43:59 fl12_0_exec: ok, 13 s, driver ['git-521d5e60aa'], PASS lines 50, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:44:04 fl12_1_exec: ok, 4 s, driver ['git-521d5e60aa'], PASS lines 46, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:44:08 wls-order: ok, 4 s, driver ['git-521d5e60aa'], PASS lines 4, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:44:22 wls-free: ok, 13 s, driver ['git-521d5e60aa'], PASS lines 12, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:44:29 wls-barrier: ok, 8 s, driver ['git-521d5e60aa'], PASS lines 7, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:44:31 wls-event: ok, 1 s, driver ['git-521d5e60aa'], PASS lines 1, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:44:33 wls-indirect: ok, 2 s, driver ['git-521d5e60aa'], PASS lines 2, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:44:35 wls-secondary: ok, 1 s, driver ['git-521d5e60aa'], PASS lines 1, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:44:36 wls-render_between: ok, 1 s, driver ['git-521d5e60aa'], PASS lines 1, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:44:37 wls-twice.fence: ok, 1 s, driver ['git-521d5e60aa'], PASS lines 1, FAIL lines 0, ` MESA_SHADER_CACHE_DIR=/data/local/tmp/v9final` | RESULT PASS | WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+- 12:46:35 PanPlay bc-default: ok  fps 178.51605758582502 driver ['git-521d5e60aa'] | BCPLACED: start placed secs=25 PANVK_BC_ALIAS=(unset) PANVK_BC_BC6H=(unset) PANVK_BC_RAW=(unset) | BCPLACED: heap total=30998528 on_a_pc=10027008 ratio=3.09 | BCPLACED: PASS placed failed_checks=0 frames=3631 adapter="Mali-G57 MC2"
+- 12:47:16 PanPlay bc-exact: ok  fps 176.37289636846768 driver ['git-521d5e60aa'] | BCPLACED: start placed secs=25 PANVK_BC_ALIAS=exact PANVK_BC_BC6H=(unset) PANVK_BC_RAW=(unset) | BCPLACED: heap total=50921472 on_a_pc=10027008 ratio=5.08 | BCPLACED: PASS placed failed_checks=0 frames=3841 adapter="Mali-G57 MC2"
+- 12:48:06 PanPlay bc-keep: ok  fps 181.05263157894737 driver ['git-521d5e60aa'] | BCPLACED: start placed secs=25 PANVK_BC_ALIAS=keep PANVK_BC_BC6H=(unset) PANVK_BC_RAW=(unset) | BCPLACED: heap total=30998528 on_a_pc=10027008 ratio=3.09 | BCPLACED: PASS placed failed_checks=0 frames=3955 adapter="Mali-G57 MC2"
+- 12:48:47 PanPlay bc-keepastc: ok  fps 179.40493308262361 driver ['git-521d5e60aa'] | BCPLACED: start placed secs=25 PANVK_BC_ALIAS=keep PANVK_BC_BC6H=astc PANVK_BC_RAW=(unset) | BCPLACED: heap total=26542080 on_a_pc=10027008 ratio=2.65 | BCPLACED: PASS placed failed_checks=0 frames=3672 adapter="Mali-G57 MC2"
+- 12:49:27 PanPlay fl12_0: ok  fps 22.17052141781853 driver ['git-521d5e60aa'] | FL12: PASS level=12_0 checks=6 frames=511 secs=23.1 fps=22.6 low1=13.1 gpu_ms=30.64 startup=1.5 adapter="Mali-G57 MC2"
+- 12:50:00 PanPlay fl12_1: ok  fps 17.05136202952797 driver ['git-521d5e60aa'] | FL12: PASS level=12_1 checks=6 frames=398 secs=23.2 fps=17.6 low1=14.9 gpu_ms=55.27 startup=1.7 rov_control=race adapter="Mali-G57 MC2"
+- 12:50:35 PanPlay squid: ok  fps 34.92309863129674 driver ['git-521d5e60aa'] | DX12: PASS test=d3d12-multithreading frames=805 secs=23.0 fps=34.9 startup=1.3
+- 12:51:48 PanPlay d3d11: fail test failed: DXSCENE: FAIL api=d3d11 level=11_1 reason=SECOND_SO_STREAM features=50 pass=42 fail=1 known=3 not_offered=4 checks=157 frames=4269 secs=59.1 fps=77.1 low1=44.8 gpu_ms=6.44 startup=4.0 driver="35.0.65535.65535" adapter="Mali-G57 MC2" fps 75.43424317617865 driver ['git-521d5e60aa'] | DXSCENE: FAIL api=d3d11 level=11_1 reason=SECOND_SO_STREAM features=50 pass=42 fail=1 known=3 not_offered=4 checks=157 frames=4269 secs=59.1 fps=77.1 low1=44.8 gpu_ms=6.44 startup=4.0 driver="35.0.65535.65535" adapter="Mali-G57 MC2" | DXSCENE: check SECOND_SO_STREAM FAIL stream 1: got 0, want 3 (round 1) | DXSCENE: check BC6H_AND_BC7 DEVIATION textures compressed to save memory. Steps of 255: BC7 soft 869/1408 mean 0.734 max 2 block 0.812, BC7 hard 1408/1408 mean 4.72 max 10 block 5.28, BC6H 84/128 mean 0.269 % max 1.14 % (got 0.00219727, want 0.00217247), BC6H  | DXSCENE: check SECOND_SO_STREAM FAIL stream 1: got 0, want 3 (round 4) | DXSCENE: check BC6H_AND_BC7 DEVIATION textures compressed to save memory. Steps of 255: BC7 soft 869/1408 mean 0.734 max 2 block 0.812, BC7 hard 1408/1408 mean 4.72 max 10 block 5.28, BC6H 84/128 mean 0.269 % max 1.14 % (got 0.00219727, want 0.00217247), BC6H 
+- 12:53:02 PanPlay d3d11-fragment: fail test failed: DXSCENE: FAIL api=d3d11 level=11_1 reason=SECOND_SO_STREAM features=50 pass=42 fail=1 known=3 not_offered=4 checks=157 frames=4346 secs=59.2 fps=78.5 low1=49.0 gpu_ms=6.32 startup=3.3 driver="35.0.65535.65535" adapter="Mali-G57 MC2" fps 75.74376398442033 driver ['git-521d5e60aa'] | DXSCENE: FAIL api=d3d11 level=11_1 reason=SECOND_SO_STREAM features=50 pass=42 fail=1 known=3 not_offered=4 checks=157 frames=4346 secs=59.2 fps=78.5 low1=49.0 gpu_ms=6.32 startup=3.3 driver="35.0.65535.65535" adapter="Mali-G57 MC2" | DXSCENE: check SECOND_SO_STREAM FAIL stream 1: got 0, want 3 (round 1) | DXSCENE: check BC6H_AND_BC7 DEVIATION textures compressed to save memory. Steps of 255: BC7 soft 869/1408 mean 0.734 max 2 block 0.812, BC7 hard 1408/1408 mean 4.72 max 10 block 5.28, BC6H 0/128 mean 0 % max 0 %, BC6H signed 0/128 mean 0 % max 0 % (round 1) | DXSCENE: check SECOND_SO_STREAM FAIL stream 1: got 0, want 3 (round 4) | DXSCENE: check BC6H_AND_BC7 DEVIATION textures compressed to save memory. Steps of 255: BC7 soft 869/1408 mean 0.734 max 2 block 0.812, BC7 hard 1408/1408 mean 4.72 max 10 block 5.28, BC6H 0/128 mean 0 % max 0 %, BC6H signed 0/128 mean 0 % max 0 % (round 3)
+- 12:53:46 PanProbe left out: an imported driver overwrites the saved driver choice of the user
