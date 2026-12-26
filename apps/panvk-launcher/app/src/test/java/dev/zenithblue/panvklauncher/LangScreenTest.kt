@@ -3,6 +3,7 @@ package dev.zenithblue.panvklauncher
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Intent
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -24,11 +25,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.winlator.xserver.Drawable
+import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -49,6 +52,7 @@ import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.time.Duration
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** The menu over a game asks the class for the present path. The class loads libwinlator.so, which is not on the PC. */
 @Implements(Drawable::class)
@@ -153,6 +157,50 @@ class LangScreenTest {
         val copy = ControllerLibrary.load(app, ControllerLibrary.save(app, null, ControllerConfig.default(app).with(name = ControllerLibrary.copyName(app, "Moon Garden"))))!!
         assertTrue(copy.name, "Moon Garden" in copy.name && copy.name.none { it in '\u2066'..'\u2069' })
         assertEquals("the user's name stays", copy.name, Lang.run { set("de"); ControllerLibrary.user(app).single().config.name })
+    }
+
+    /** Each text is its number, apart from the English ones for logs. So this finds a visible text in a report also before there are translations. */
+    private fun anotherLanguage() {
+        val name = Lang::class.java.name + "\$Shown"
+        val shown = ReflectionHelpers.callConstructor(Class.forName(name), ClassParameter.from(String::class.java, "ar"), ClassParameter.from(String::class.java, "ar"), ClassParameter.from(Resources::class.java, null))
+        ReflectionHelpers.getStaticField<MutableState<Any>>(Lang::class.java, "shown\$delegate").value = shown
+        Lang.raw = { id, _ -> "\u27e6$id\u27e7" }
+        assertTrue(Lang.s(R.string.common_cancel).startsWith("\u27e6"))
+        assertEquals("Cancel", Lang.en(R.string.common_cancel))
+    }
+
+    /** The logs of a session, the ZIP for the upload with its manifest, and the record for the server. Without numbers: times and sizes differ. */
+    private fun report(): List<String> {
+        ControllerInput.config = ControllerConfig.asset(app, "wasd.json")!!
+        val dir = SessionLogs.collect(app, Shortcut("game-1", "Moon Garden", "/data/none/moon.exe"), "/data/none/moon.exe", System.currentTimeMillis() - 60_000, "a line\n", false)
+        val zip = SessionLogs.buildCloudZip(app, dir)
+        val a = UploadPathState("catbox / gofile", url = "https://files.catbox.moe/x.zip").verified(null)
+        val b = UploadPathState(Words(R.string.upload_storage), url = "https://example.org/x.zip").verified(friendlyUploadError(java.net.SocketTimeoutException()))
+        val record = buildUploadRecord(app, zip, "00", a, b)
+        assertEquals("true false", "${record["verified_a"]} ${record["verified_b"]}")
+        val files = ZipFile(zip).use { z -> z.entries().toList().sortedBy { it.name }.map { e -> e.name + "\n" + z.getInputStream(e).bufferedReader().readText() } }
+        dir.deleteRecursively()
+        return (files + "$record").map { it.replace(Regex("[0-9a-f]{64}|[0-9]+"), "#") }
+    }
+
+    @Test fun reportsHaveNoLanguage() {
+        Lang.set("en")
+        val english = report()
+        for (name in listOf("session.json", "summary.txt", "config.txt", "device.txt", "manifest.json")) assertTrue(name, english.any { name in it.lineSequence().first() })
+        assertTrue("the name of the config that comes with PanPlay", english.any { "\"name\": \"Keyboard + mouse (WASD)\"" in it })
+        anotherLanguage()
+        assertEquals(english, report())
+    }
+
+    @Test fun reasonsOfAFailedUpload() {
+        Lang.set("en")
+        assertEquals("Timed out", friendlyUploadError(java.net.SocketTimeoutException("x")))
+        assertEquals("Host not reachable", friendlyUploadError(java.net.UnknownHostException("catbox.moe")))
+        assertEquals("Network error: connection lost", friendlyUploadError(java.io.IOException("okhttp3.internal.x@1f")))
+        assertEquals("HTTP 502: busy", friendlyUploadError(java.io.IOException("HTTP 502: busy")))
+        assertEquals("rate limited", friendlyUploadError(UserMessage(R.string.upload_error_rate)))
+        anotherLanguage()
+        assertTrue(friendlyUploadError(java.net.SocketTimeoutException("x")).startsWith("\u27e6"))
     }
 
     @Test fun timeSinceARun() {
@@ -264,6 +312,7 @@ class LangScreenTest {
             for (touch in listOf(true, false)) picture("library-${if (touch) "touch" else "config"}-$tag-$mode", mode) { ControlsScreen(touch) {} }
             picture("config-$tag-$mode", mode, dialog = true) { ControllerEditorScreen(ControllerConfig.WASD.with(name = "Moon Garden"), false, Lang.s(R.string.library_saved), {}, {}) }
             picture("mangohud-$tag-$mode", mode, dialog = true) { MangoHudPage("game-1", "Moon Garden") {} }
+            picturesOfTheLogs(tag, mode)
             picture("languages-$tag-$mode", mode) {
                 Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
                     NotificationNotice()
@@ -272,6 +321,54 @@ class LangScreenTest {
             }
         }
         picturesOfTheLayoutEditor()
+    }
+
+    /** The pages of a recorded session and of its performance, and the dialogs of the upload. */
+    private fun picturesOfTheLogs(tag: String, mode: String) {
+        UiPrefs.setTheme(app, mode)
+        val dir = File(SessionLogs.root(app), "20261226-213000_Moon_Garden").apply { mkdirs() }
+        File(dir, "wine-run.log").writeText("0024:err:module:load failed\n0024:warn:heap:low 5\n0030:warn:heap:low 7\n(done) wine: ready.\n")
+        File(dir, "config.txt").writeText("== Shortcut ==\n{\"name\": \"Moon Garden\"}\n\n== Wine command ==\nwine C:\\moon.exe\n")
+        File(dir, "device.txt").writeText("Device: Xiaomi POCO X6 Pro\n")
+        File(dir, "session.json").writeText("""{"time":1798282800000,"game":"Moon Garden","exit":53,"missingDll":"msvcp140.dll","durationSec":3725,"api":"DXVK (D3D11)","perfId":"20261226-213000_Moon",
+            "manifestInfo":{"driver":{"name":"PanVK","version":"27.0.0"},"components":{"DXVK":"3.1.1-5"},"resolution":"1280x720"}}""")
+        val perf = PerfRecorder.dir(app)
+        File(perf, "20261226-213000_Moon.json").writeText("""{"game":"Moon Garden","dxvkStats":true,"durationSec":3725.4,"avgFps":57.3,"low1Fps":41.2,"low01Fps":33,"minFps":28.4,"maxFps":60.1,
+            "frametimeP50Ms":16.7,"frametimeP95Ms":21,"frametimeP99Ms":30.2,"stutters":12,"gpuLoadAvg":81,"gpuLoadMax":99,"gameCpuAvg":32.1,"gameCpuMax":60,"gameCoresAvg":2.6,"ramPeakMb":2210,"fileReadsMb":0,
+            "battTempAvgC":38.1,"battTempMaxC":41.5,"powerAvgMw":5120,"cpuFreqAvgMhz":2100,"driver":"PanVK","driverVersion":"27.0.0","emulator":"FEX Compatibility","resolution":"1280x720","dxvk":"3.1.1-5"}""")
+        File(perf, "20261226-213000_Moon-sys.csv").writeText("t_ms,procs,game_cpu_pct,game_rss_mb,batt_temp_c\n" + (1..60).joinToString("\n") { "${it * 1000},1,${it % 9 + it / 2},${1000 + it * 20},${36 + it / 12}" })
+        val open = { i: Intent -> i.putExtra("dir", dir.name).putExtra("id", "20261226-213000_Moon") }
+        fun page(name: String, c: Class<out ComponentActivity>, i: Intent, tapAt: Pair<Float, Float>? = null) {
+            val a = Robolectric.buildActivity(c, i).setup()
+            repeat(20) { Thread.sleep(25); idle() } // it reads the files
+            val v = a.get().window.decorView
+            tapAt?.let { (x, y) -> tap(v, if (Lang.rtl) v.width / app.resources.displayMetrics.density - x else x, y); repeat(10) { Thread.sleep(25); idle() } }
+            draw("$name-$tag-$mode", v)
+            a.pause().stop().destroy()
+        }
+        page("sessions", SessionLogsActivity::class.java, Intent(app, SessionLogsActivity::class.java))
+        page("session", SessionLogsActivity::class.java, open(Intent(app, SessionLogsActivity::class.java)))
+        page("session-problems", SessionLogsActivity::class.java, open(Intent(app, SessionLogsActivity::class.java)), 150f to 88f)
+        page("session-details", SessionLogsActivity::class.java, open(Intent(app, SessionLogsActivity::class.java)), 278f to 88f)
+        page("performance", PerfReportActivity::class.java, open(Intent(app, PerfReportActivity::class.java)))
+        picture("log-$tag-$mode", mode) { LogViewer(File(dir, "wine-run.log"), -1) {} }
+        val upload = CloudUploadState().apply { startFlow(dir) }
+        picture("upload-$tag-$mode", mode, dialog = true) { CloudUploadFlow(upload) }
+        upload.dismissConfirm()
+        upload.isUploading = true
+        upload.pathAState = upload.pathAState.copy(bytesSent = 1_310_720, totalBytes = 5_242_880)
+        upload.pathBState = upload.pathBState.copy(step = UploadStep.TOO_BIG)
+        picture("upload-running-$tag-$mode", mode, dialog = true) { CloudUploadFlow(upload) }
+        upload.isUploading = false
+        upload.uploadSha256 = "0123456789abcdef".repeat(4)
+        upload.recordStatus = R.string.upload_recorded
+        upload.pathAState = UploadPathState("catbox / gofile", url = "https://files.catbox.moe/abc123.zip", directUrl = "https://files.catbox.moe/abc123.zip").verified("x")
+        upload.showLinkDialog = true
+        picture("upload-done-$tag-$mode", mode, dialog = true) { CloudUploadFlow(upload) }
+        upload.showLinkDialog = false
+        upload.showErrorDialog = true
+        upload.pathAState = UploadPathState("catbox / gofile", step = UploadStep.FAILED, error = UserMessage(R.string.upload_both_failed, Words(R.string.upload_error_timeout), "HTTP 502").text)
+        picture("upload-failed-$tag-$mode", mode, dialog = true) { CloudUploadFlow(upload) }
     }
 
     /** The editor of a touch layout is an activity of its own. Not a test of its own: only in the first one of a process Compose sees a change, and a dialog its direction. */
