@@ -36,7 +36,7 @@ public final class FramePlan {
     private long lead; // how long a generated frame takes, rather too much than too little
 
     private long windowStart, cost;
-    private int made, late, badWindows;
+    private int real, made, late, badWindows;
 
     /** Steps from one real frame to the next, 1: nothing between them. The display shows no more than its refresh rate. */
     static int steps(int wanted, long period, long refresh) {
@@ -147,22 +147,24 @@ public final class FramePlan {
 
     /**
      * Whether it costs more than it brings, asked at every real frame. In two windows of 3 s one after the other either more than
-     * a third of the generated frames were not ready in time, or they took more than a third of the GPU's time. The second does
-     * not count while the FPS [limit] holds the game: then the GPU has that time to spare.
+     * a third of the generated frames were not ready in time, or they took more than a quarter of the GPU's time: a game that
+     * needs all of it loses as much in real frames. The second does not count while the game reaches its FPS [limit], short
+     * breaks aside: then the GPU has that time to spare.
      */
     public boolean tooSlow(long now, int limit) {
         if (windowStart == 0) windowStart = now + WARM_UP;
+        real++;
         if (now - windowStart >= WINDOW) {
-            final boolean held = limit > 0 && period * limit <= 1_050_000_000L;
-            final boolean bad = made >= 10 && (late * 3 > made || (!held && cost * 3 > now - windowStart));
+            final boolean held = limit > 0 && real * 1_000_000_000L >= (now - windowStart) * limit * 4 / 5;
+            final boolean bad = made >= 10 && (late * 3 > made || (!held && cost * 4 > now - windowStart));
             badWindows = bad ? badWindows + 1 : 0;
-            report = made + " generated, " + late + " late, GPU " + cost * 100 / (now - windowStart) + " %, " + lead / 100_000 / 10f + " ms each, real frame " + period / 100_000 / 10f + " ms";
+            report = real + " real, " + made + " generated, " + late + " late, GPU " + cost * 100 / (now - windowStart) + " %, " + lead / 100_000 / 10f + " ms each";
             windowStart = now;
-            made = late = 0;
+            real = made = late = 0;
             cost = 0;
         }
         else if (now < windowStart) {
-            made = late = 0;
+            real = made = late = 0;
             cost = 0;
         }
         return badWindows >= 2;

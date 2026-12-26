@@ -98,6 +98,7 @@ class FramePlanTest {
     @Test fun tooMuchOfTheGpuEndsItUnlessTheLimitHoldsTheGame() {
         assertTrue("the tablet, GPU full", Run(90, 2, 18 * ms) { 40 * ms }.go(12).slowAt > 0)
         assertEquals("held at 30", 0L, Run(90, 2, 18 * ms, 30) { 33_333_333L }.go(12).slowAt)
+        assertEquals("with a break now and then", 0L, Run(90, 2, 18 * ms, 30) { if (it % 45 == 0) 200 * ms else 33_333_333L }.go(16).slowAt)
         assertTrue("below its limit of 60", Run(90, 2, 18 * ms, 60) { 40 * ms }.go(12).slowAt > 0)
         assertEquals("the X6 Pro", 0L, Run(120, 4, 2 * ms) { 33_333_333L }.go(12).slowAt)
     }
