@@ -131,7 +131,7 @@ internal fun gameStats(played: String, playSec: Long, report: JSONObject?, bytes
 
 /** The line of a report about the switch with the same name. No value: it was off, or the report is older. */
 internal fun fileReadsRow(report: JSONObject): Pair<String, String?> = Lang.s(R.string.game_file_reads) to
-    if (!report.has("fileReadsMb")) null else report.optLong("fileReadsMb").let { if (it > 0) Lang.s(R.string.unit_mb, it) else Lang.s(R.string.game_file_reads_unused) }
+    if (!report.has("fileReadsMb")) null else report.optLong("fileReadsMb").let { if (it > 0) "${Words(R.string.unit_mb, it)}" else Lang.s(R.string.game_file_reads_unused) }
 
 /** Whether a tap on "Play" starts the game: not for [wait] ms after the button was "Return to game", and not while a finger is still on it from then. */
 internal class PlayTap(private val wait: Long = 1000) {
