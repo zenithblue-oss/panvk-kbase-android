@@ -124,7 +124,7 @@ fun ControllerEditorScreen(
                         )
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !readOnly) { output = if (output == "both") "keyboard" else "both" },
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Text(Lang.s(R.string.config_also_pad), Modifier.weight(1f))
                             Switch(checked = output == "both", onCheckedChange = null, enabled = !readOnly)
@@ -328,7 +328,7 @@ private fun StickRow(title: String, prefix: String, s: StickConfig, expanded: Bo
 @Composable
 internal fun Toggle(label: String, on: Boolean, readOnly: Boolean, set: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !readOnly) { set(!on) },
-    verticalAlignment = Alignment.CenterVertically
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)
 ) {
     Text(label, Modifier.weight(1f))
     Switch(checked = on, onCheckedChange = null, enabled = !readOnly)
