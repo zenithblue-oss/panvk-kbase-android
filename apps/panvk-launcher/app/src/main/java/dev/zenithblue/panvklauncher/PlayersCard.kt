@@ -18,15 +18,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** The four players of [ControllerSlots]. */
 @Composable
 fun PlayersCard() {
     val ctx = LocalContext.current
     remember { ControllerSlots.init(ctx) }
-    var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { delay(5000); tick++ } } // Android does not report a change of the battery
     var editing by remember { mutableStateOf<Int?>(null) }
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     SettingsCard {
@@ -42,7 +42,7 @@ fun PlayersCard() {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 (0 until PLAYERS).chunked(columns).forEach { row ->
                     Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { s -> SlotTile(s, tick, Modifier.weight(1f).fillMaxHeight()) { editing = s } }
+                        row.forEach { s -> SlotTile(s, Modifier.weight(1f).fillMaxHeight()) { editing = s } }
                     }
                 }
             }
@@ -60,11 +60,15 @@ fun PlayersCard() {
 }
 
 @Composable
-private fun SlotTile(s: Int, tick: Int, modifier: Modifier, onClick: () -> Unit) {
+private fun SlotTile(s: Int, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val slot = ControllerSlots.slot(s)
     val id = ControllerSlots.liveId(s)
-    val about = remember(id, tick) { id?.let { ControllerSlots.about(it) } ?: "" }
+    val about by produceState("", id) {
+        value = ""
+        // Android does not report a change of the battery. Not on the main thread: a Bluetooth controller that does not answer blocks this for 10 s.
+        if (id != null) while (true) { value = withContext(Dispatchers.IO) { ControllerSlots.about(id) }; delay(5000) }
+    }
     var lit by remember { mutableStateOf(false) }
     val press = id?.let { ControllerSlots.presses[it] }
     LaunchedEffect(press) {
