@@ -13,6 +13,7 @@ import java.io.FileNotFoundException
 import java.nio.file.Files
 
 class ContainerCheckTest {
+    init { englishTexts() }
     @get:Rule val tmp = TemporaryFolder()
     private val c get() = File(tmp.root, "container")
     private val drive = ".wine/drive_c"
@@ -50,7 +51,7 @@ class ContainerCheckTest {
             val r = ContainerCheck.of(c)
             assertEquals("$gone, $file", State.DAMAGED, r.state)
             assertEquals("$gone, $file", gone == ContainerCheck.DONE && file.isEmpty(), r.unfinished)
-            if (!r.unfinished) assertTrue(r.text, File(gone).name in r.text && "Do not uninstall" in r.text)
+            if (!r.unfinished) assertTrue(r.message.text, File(gone).name in r.message.text && "Do not uninstall" in r.message.text)
             assertFalse(ContainerCheck.isReady(c))
             if (file.isNotEmpty()) assertEquals("mine", File(c, file).readText())
         }
@@ -118,9 +119,9 @@ class ContainerCheckTest {
 
     @Test fun aMissingWineFolderIsNamed() {
         complete()
-        assertTrue("Missing: " in ContainerCheck.of(c.also { put(".wine/system.reg", "") }).text)
+        assertTrue("Missing: " in ContainerCheck.of(c.also { put(".wine/system.reg", "") }).message.text)
         assertTrue(File(c, ".wine").renameTo(File(c, "my wine")))
-        ContainerCheck.of(c).let { assertTrue(it.text, it.state == State.DAMAGED && "Not now" in it.text && "Do not uninstall" in it.text) }
+        ContainerCheck.of(c).let { assertTrue(it.message.text, it.state == State.DAMAGED && "Not now" in it.message.text && "Do not uninstall" in it.message.text) }
         assertTrue(File(c, "my wine").renameTo(File(c, ".wine")))
         put(".wine/system.reg", registry)
         assertEquals(State.READY, state())
@@ -167,7 +168,7 @@ class ContainerCheckTest {
     @Test fun anUnfinishedFirstSetupOfAnOlderVersionIsOffered() {
         halfMade()
         File(c, ContainerCheck.STARTED).delete()
-        ContainerCheck.of(c).let { assertTrue(it.state == State.DAMAGED && it.unfinished && !it.tried && "Set up again" in it.text) }
+        ContainerCheck.of(c).let { assertTrue(it.state == State.DAMAGED && it.unfinished && !it.tried && "Set up again" in it.message.text) }
         put(save)
         assertFalse(ContainerCheck.of(c).unfinished)
         halfMade()
@@ -195,7 +196,7 @@ class ContainerCheckTest {
             val path = "$drive/windows/system32/$dll"
             complete() // whole
             put(path, "")
-            ContainerCheck.of(c).let { assertTrue(dll, it.state == State.DAMAGED && !it.unfinished && "system32" in it.text) }
+            ContainerCheck.of(c).let { assertTrue(dll, it.state == State.DAMAGED && !it.unfinished && "system32" in it.message.text) }
             File(c, path).delete()
             assertEquals(dll, State.DAMAGED, state())
             put("container.json", """{"updating":true}""")

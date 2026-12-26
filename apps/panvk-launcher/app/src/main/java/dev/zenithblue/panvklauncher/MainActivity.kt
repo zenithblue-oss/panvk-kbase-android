@@ -309,8 +309,8 @@ fun LauncherApp(
                 if (id != null && !SessionFlow.holds(id)) return@post // cancelled
                 if (why == null) retry(!failed) else {
                     SessionFlow.drop()
-                    addLog(why)
-                    android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_LONG).show()
+                    addLog(why.message!!)
+                    android.widget.Toast.makeText(context, why.text, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }

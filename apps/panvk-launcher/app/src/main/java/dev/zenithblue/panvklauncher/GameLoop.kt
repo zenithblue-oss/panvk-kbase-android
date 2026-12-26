@@ -342,7 +342,7 @@ object GameLoop {
         val problems = ComponentChoice.problems(ctx, opts, exePath)
         if (problems.isNotEmpty()) return r.put("status", "fail").put("reason", problems.joinToString(" ") { it.english })
         // Here, not in the time of the pass: the first start with another Proton creates its Windows files.
-        ContainerManager.makeReady(ctx, sc.components) { line -> Log.i(TAG, "setup: $line") }?.let { return r.put("status", "fail").put("reason", it) }
+        ContainerManager.makeReady(ctx, sc.components) { line -> Log.i(TAG, "setup: $line") }?.let { return r.put("status", "fail").put("reason", it.message) }
 
         val lines = Collections.synchronizedList(ArrayList<String>())
         val launcherLog = StringBuffer()

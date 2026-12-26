@@ -18,8 +18,9 @@ enum class Fix { NONE, REPAIR, RENEW }
 
 /** Why setup() does not touch the container ([ContainerCheck.Result]), or did not finish. */
 object ContainerProblem {
-    var text by mutableStateOf<String?>(null)
-        private set
+    private var problem by mutableStateOf<UserMessage?>(null)
+    /** In the language of the app at the time of reading. */
+    val text get() = problem?.text
     var open by mutableStateOf(false)
     /** With [ContainerCheck.State.DAMAGED] there is something to choose. */
     var found by mutableStateOf<ContainerCheck.Result?>(null)
@@ -33,15 +34,15 @@ object ContainerProblem {
     var again by mutableStateOf(false)
         private set
 
-    fun report(problem: String, found: ContainerCheck.Result? = null, instead: Fix? = null, again: Boolean = false) {
-        text = problem
+    fun report(problem: UserMessage, found: ContainerCheck.Result? = null, instead: Fix? = null, again: Boolean = false) {
+        this.problem = problem
         this.found = found
         this.instead = instead
         this.again = again
         open = true
     }
 
-    fun solved() { text = null; open = false }
+    fun solved() { problem = null; open = false }
 }
 
 /** Stays until it is answered. Every start of the app and every attempt to run something shows it again. */
@@ -54,34 +55,31 @@ fun ContainerProblemDialog(onFix: (fix: Fix, ours: Boolean) -> Unit) {
     fun answer(fix: Fix) { ContainerProblem.open = false; if (fix != Fix.NONE) onFix(fix, false) }
     AlertDialog(
         onDismissRequest = {},
-        title = { Text(if (renew) "Make new Windows files?" else "Windows files cannot be used") },
+        title = { Text(Lang.s(if (renew) R.string.windows_renew_title else R.string.windows_problem_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(if (renew) RENEW_TEXT else ContainerProblem.text.orEmpty())
+                Text(if (renew) Lang.s(R.string.windows_renew_text) else ContainerProblem.text.orEmpty())
             }
         },
         confirmButton = {
             Column {
                 when {
-                    renew -> TextButton(onClick = { answer(Fix.RENEW) }) { Text("Make new Windows files") }
+                    renew -> TextButton(onClick = { answer(Fix.RENEW) }) { Text(Lang.s(R.string.windows_renew)) }
                     damaged != null -> {
-                        TextButton(onClick = { answer(Fix.REPAIR) }) { Text(if (damaged.tried) "Try again" else if (damaged.unfinished) "Set up again" else "Repair") }
-                        if (damaged.tried) TextButton(onClick = { renew = true }) { Text("Make new Windows files") }
+                        TextButton(onClick = { answer(Fix.REPAIR) }) {
+                            Text(Lang.s(if (damaged.tried) R.string.common_try_again else if (damaged.unfinished) R.string.windows_set_up_again else R.string.windows_repair))
+                        }
+                        if (damaged.tried) TextButton(onClick = { renew = true }) { Text(Lang.s(R.string.windows_renew)) }
                     }
-                    instead != null -> TextButton(onClick = { ContainerProblem.open = false; onFix(instead, true) }) { Text("Use PanPlay's Proton") }
-                    ContainerProblem.again -> TextButton(onClick = { ContainerProblem.open = false; onFix(Fix.NONE, false) }) { Text("Try again") }
-                    else -> TextButton(onClick = { answer(Fix.NONE) }) { Text("OK") }
+                    instead != null -> TextButton(onClick = { ContainerProblem.open = false; onFix(instead, true) }) { Text(Lang.s(R.string.windows_use_ours)) }
+                    ContainerProblem.again -> TextButton(onClick = { ContainerProblem.open = false; onFix(Fix.NONE, false) }) { Text(Lang.s(R.string.common_try_again)) }
+                    else -> TextButton(onClick = { answer(Fix.NONE) }) { Text(Lang.s(R.string.common_ok)) }
                 }
             }
         },
         dismissButton = {
-            if (renew) TextButton(onClick = { renew = false }) { Text("Back") }
-            else if (damaged != null || instead != null || ContainerProblem.again) TextButton(onClick = { answer(Fix.NONE) }) { Text("Not now") }
+            if (renew) TextButton(onClick = { renew = false }) { Text(Lang.s(R.string.common_back)) }
+            else if (damaged != null || instead != null || ContainerProblem.again) TextButton(onClick = { answer(Fix.NONE) }) { Text(Lang.s(R.string.common_not_now)) }
         }
     )
 }
-
-private const val RENEW_TEXT = "Your saves and settings in Documents and AppData come along.\n\n" +
-    "These do not come along: games and programs on C: with the saves in their own folders, saves in ProgramData, and registry settings. " +
-    "They stay in a folder \"old\" with a number in the Wine container. Games that were installed on C: have to be installed again.\n\n" +
-    "Nothing is deleted. PanPlay needs 1.2 GB of free storage."

@@ -35,17 +35,17 @@ import java.io.File
 object OldContainerNote {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("old_container", Context.MODE_PRIVATE)
     fun get(ctx: Context): String? = prefs(ctx).getString("note", null)?.let(::shown)
-    /** Keeps what was not shown yet: there can be more than one old container, and after a kill the same text comes again. */
-    fun add(ctx: Context, text: String) {
-        val before = prefs(ctx).getString("note", null)
-        if (before == null || text !in before) prefs(ctx).edit().putString("note", listOfNotNull(before, text).joinToString("\n\n")).commit()
-    }
+    /** Keeps what was not shown yet: there can be more than one old container, and after a kill the same note comes again. */
     fun add(ctx: Context, note: ContainerRescue.Note) { prefs(ctx).edit().putString("note", joined(prefs(ctx).getString("note", null), note)).commit() }
 
     /** A list of notes, or the sentences of PanPlay 1.4.0 and older. */
     private fun all(saved: String): List<String> = try { JSONArray(saved).let { a -> List(a.length()) { a.getString(it) } } } catch (_: JSONException) { listOf(saved) }
-    internal fun joined(saved: String?, note: ContainerRescue.Note): String =
-        JSONArray(((saved?.let(::all) ?: emptyList()) + note.toJson().toString()).distinct()).toString()
+    internal fun joined(saved: String?, note: ContainerRescue.Note): String {
+        val before = saved?.let(::all) ?: emptyList()
+        // PanPlay 1.4.0 wrote it as an English sentence before it was killed, some with a space at the end of a paragraph.
+        val there = before.any { note.message.message!! in it.replace(" \n", "\n") }
+        return JSONArray(if (there) before else (before + note.toJson().toString()).distinct()).toString()
+    }
     internal fun shown(saved: String) = all(saved).joinToString("\n\n", transform = ContainerRescue::noteText)
     fun clear(ctx: Context) { prefs(ctx).edit().remove("note").commit() }
 }
@@ -59,9 +59,9 @@ fun OldContainerDialog(ready: Boolean) {
     text?.let {
         AlertDialog(
             onDismissRequest = { close() },
-            title = { Text("New Windows files") },
+            title = { Text(Lang.s(R.string.windows_new_title)) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(it) } },
-            confirmButton = { TextButton(onClick = { close() }) { Text("OK") } }
+            confirmButton = { TextButton(onClick = { close() }) { Text(Lang.s(R.string.common_ok)) } }
         )
     }
 }
@@ -75,9 +75,9 @@ fun OldContainerList(enabled: Boolean) {
     var deleting by remember { mutableStateOf<File?>(null) }
     val old = remember(changes, enabled) { ContainerRescue.old(ctx.filesDir) }
     for (f in old) Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Old Windows files: ${f.name}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(Lang.s(R.string.windows_old, f.name), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         IconButton(onClick = { deleting = f }, enabled = enabled) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete the old Windows files ${f.name}")
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = Lang.s(R.string.windows_old_delete_spoken, f.name))
         }
     }
     deleting?.let { f ->
@@ -85,23 +85,21 @@ fun OldContainerList(enabled: Boolean) {
         val own by produceState<Boolean?>(null, f) { value = withContext(Dispatchers.IO) { ContainerRescue.hasOwnUserFiles(f) } }
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete old Windows files?") },
+            title = { Text(Lang.s(R.string.windows_old_delete_title)) },
             text = {
-                Text("This deletes everything in \"${f.name}\": games and programs on its C: drive, also saves inside their folders, saves in its ProgramData " +
-                    "folder, and its registry settings. It cannot be undone. The saves in Documents and AppData that PanPlay uses now stay." +
-                    if (own == true) "\n\nIt also has files in Documents or AppData that are only there. They would be deleted too." else "")
+                Text(Lang.s(R.string.windows_old_delete_text, f.name) + if (own == true) "\n\n${Lang.s(R.string.windows_old_delete_own)}" else "")
             },
             confirmButton = {
                 TextButton(enabled = own != null, onClick = {
                     deleting = null
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { runCatching { ContainerRescue.deleteOld(ctx.filesDir, f) }.isSuccess }
-                        if (!ok) android.widget.Toast.makeText(ctx, "Some files could not be deleted. Try again.", android.widget.Toast.LENGTH_LONG).show()
+                        if (!ok) android.widget.Toast.makeText(ctx, Lang.s(R.string.common_not_deleted), android.widget.Toast.LENGTH_LONG).show()
                         changes++
                     }
-                }) { Text("Delete") }
+                }) { Text(Lang.s(R.string.common_delete)) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
 }
