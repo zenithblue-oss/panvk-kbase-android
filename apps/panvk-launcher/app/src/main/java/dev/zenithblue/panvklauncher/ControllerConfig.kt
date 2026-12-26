@@ -66,8 +66,12 @@ class ControllerConfig(
     val bindings: Map<String, String>,
     val leftStick: StickConfig,
     val rightStick: StickConfig,
-    val exe: List<String> = emptyList()
+    val exe: List<String> = emptyList(),
+    private val english: String = name // of one that comes with PanPlay: [name] is translated
 ) {
+    /** For the reports: the same in every language. */
+    fun report(): JSONObject = toJson().put("name", english)
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name); put("output", output)
         if (exe.isNotEmpty()) put("exe", org.json.JSONArray(exe))
@@ -78,8 +82,8 @@ class ControllerConfig(
     fun with(
         bindings: Map<String, String> = this.bindings,
         leftStick: StickConfig = this.leftStick, rightStick: StickConfig = this.rightStick, output: String = this.output,
-        name: String = this.name, exe: List<String> = this.exe
-    ) = ControllerConfig(name, output, bindings, leftStick, rightStick, exe)
+        name: String = this.name, exe: List<String> = this.exe, english: String = if (name == this.name) this.english else name
+    ) = ControllerConfig(name, output, bindings, leftStick, rightStick, exe, english)
 
     /** The virtual Xbox pad is needed: "both" output, or any input / stick half-axis bound to the pad. */
     val usesPad get() = output != "keyboard" || bindings.values.any(ControllerKeys::isPad) || leftStick.usesPad || rightStick.usesPad
@@ -150,7 +154,8 @@ class ControllerConfig(
             val c = ControllerConfig(
                 j.optString("name").ifEmpty { Lang.s(R.string.config_unnamed) }, j.optString("output", d.output),
                 d.bindings + map(j.optJSONObject("bindings")),
-                stickFrom(j.optJSONObject("leftStick"), d.leftStick), stickFrom(j.optJSONObject("rightStick"), d.rightStick), exes
+                stickFrom(j.optJSONObject("leftStick"), d.leftStick), stickFrom(j.optJSONObject("rightStick"), d.rightStick), exes,
+                j.optString("name").ifEmpty { Lang.en(R.string.config_unnamed) }
             )
             // Old "Xbox pad" output = every input on the pad, keys ignored: same as all-"gamepad" bindings.
             return if (c.output == "gamepad") allPad(c) else c
@@ -171,7 +176,7 @@ class ControllerConfig(
         )
 
         internal fun asset(ctx: Context, n: String): ControllerConfig? = try {
-            fromJson(JSONObject(ctx.assets.open("$ASSETS/$n").bufferedReader().use { it.readText() })).let { c -> NAMES[n]?.let { c.with(name = Lang.s(it)) } ?: c }
+            fromJson(JSONObject(ctx.assets.open("$ASSETS/$n").bufferedReader().use { it.readText() })).let { c -> NAMES[n]?.let { c.with(name = Lang.s(it), english = c.name) } ?: c }
         } catch (_: Exception) { null }
 
         /** Asset file name of the preset whose "exe" list has this exe's file name. */
