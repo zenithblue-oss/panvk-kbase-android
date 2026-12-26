@@ -2,6 +2,8 @@
 package dev.zenithblue.panvklauncher
 
 import android.app.NotificationManager
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -125,9 +127,9 @@ class FirstStartScreenTest {
             assertEquals("follows the phone", "", Lang.choice)
             assertFalse(Lang.s(R.string.first_language_note) in words(a))
             press(a, "Continue")
-            assertTrue(words(a), "Found on this phone: Mali-G615 MC6" in words(a))
+            assertTrue(words(a), "Found on this device: Mali-G615 MC6" in words(a))
             press(a, "Continue")
-            assertTrue(words(a), "Needs 3.1 GB of free space. This phone has 45.2 GB." in words(a))
+            assertTrue(words(a), "Needs 3.1 GB of free space. This device has 45.2 GB." in words(a))
             press(a, "Set up now")
             assertTrue(first.running)
             first.part = Words(R.string.component_proton)
@@ -177,11 +179,11 @@ class FirstStartScreenTest {
     @Test fun phoneWithoutMali() {
         val first = FirstStart(FirstPage.WELCOME) {}
         page(first, Phone(mali = false, name = "Adreno (TM) 740")) { a ->
-            assertTrue(words(a), "Games will not run on this phone." in words(a))
+            assertTrue(words(a), "Games will not run on this device." in words(a))
             press(a, "Continue")
             assertEquals("may still go on", FirstPage.SETUP, first.page)
         }
-        page(FirstStart(FirstPage.WELCOME) {}, Phone(name = "")) { a -> assertTrue("without a name only what is known", "A Mali GPU was found on this phone." in words(a)) }
+        page(FirstStart(FirstPage.WELCOME) {}, Phone(name = "")) { a -> assertTrue("without a name only what is known", "A Mali GPU was found on this device." in words(a)) }
     }
 
     @Test fun access() {
@@ -256,6 +258,76 @@ class FirstStartScreenTest {
         }
     }
 
+    private fun put(path: String, text: String = "x") = File(app.filesDir, path).apply { parentFile!!.mkdirs(); writeText(text) }
+    private fun component(folder: String, type: String, version: String) = put("contents/$folder/$version/profile.json", """{"type":"$type","versionName":"$version"}""")
+    private fun halfMade() {
+        for (f in listOf(ContainerCheck.STARTED, "container.json", ".wine/drive_c/windows/system32/ntdll.dll")) put("container/$f")
+    }
+    /** Little space while a [leftover] is there, enough without it. */
+    private fun tight(vararg leftover: String) = object : ContextWrapper(app) {
+        override fun getFilesDir() = object : File(app.filesDir.path) {
+            override fun getUsableSpace() = if (leftover.any { File(this, it).exists() }) 100L else 9_000_000_000
+        }
+    }
+    private fun need(ctx: Context) = ContentManager.space(ctx).need
+    private val all get() = ContentManager.CATALOG.sumOf { it.unpacked }
+
+    @Test fun leftoversOfAKilledSetUpAreFree() {
+        halfMade()
+        put("staging/stage_1/half")
+        ContentManager.stagingClean = false // a new process
+        assertFalse("both are gone before it measures", ContentManager.space(tight("container", "staging/stage_1")).short)
+        component("imagefs", "imagefs", "bionic"); File(app.filesDir, "contents/imagefs/bionic/usr").mkdirs()
+        assertEquals("only what is missing", all - ContentManager.CATALOG.single { it.type == "imagefs" }.unpacked + ContainerRescue.SPACE, need(app))
+    }
+
+    @Test fun spaceCheckKeepsEveryOtherContainer() {
+        for ((what, make) in mapOf<String, () -> Unit>(
+            "finished" to { put("container/${ContainerCheck.DONE}") },
+            "repair" to { put("container/${ContainerCheck.REPAIRING}") },
+            "file of the user" to { put("container/.wine/drive_c/users/xuser/Documents/save.dat") },
+            "new Windows files" to { put("container.old-1/.wine/system.reg") },
+        )) {
+            halfMade(); make()
+            if (what == "new Windows files") assertTrue(ContainerRescue.isPending(app.filesDir))
+            assertEquals("$what: setup() asks first, so nothing is made now", all, need(app))
+            assertTrue(what, File(app.filesDir, "container/.wine/drive_c/windows/system32/ntdll.dll").exists())
+            app.filesDir.listFiles()!!.filter { it.name.startsWith("container") }.forEach { ContentManager.deleteTree(it) }
+        }
+        halfMade()
+        ContainerManager.claim { need(app) }
+        assertTrue("another one uses it", File(app.filesDir, "container").exists())
+    }
+
+    @Test fun spaceAfterAnUpdate() {
+        for (f in listOf(ContainerCheck.DONE, "container.json")) put("container/$f")
+        put("container/.wine/system.reg", ContainerCheck.REGISTRY_HEADER)
+        for (f in listOf("ntdll.dll", "kernel32.dll", "kernelbase.dll")) put("container/.wine/drive_c/windows/system32/$f")
+        assertTrue(ContainerManager.isSetup(app))
+        component("imagefs", "imagefs", "bionic"); File(app.filesDir, "contents/imagefs/bionic/usr").mkdirs()
+        val shipped = ContentManager.SHIPPED_PROTON
+        ContentManager.SHIPPED_PROTON = shipped + ("10.0-1-arm64ec" to emptySet())
+        try {
+            component("Proton", "Proton", "10.0-1-arm64ec")
+            for (f in listOf("wine", "wineserver")) put("contents/Proton/10.0-1-arm64ec/bin/$f")
+            assertEquals(ComponentStatus.UpdateAvailable, ContentManager.toUnpack(app).single { it.entry.type == "Proton" }.status)
+            assertEquals("the new Proton, no container", all - ContentManager.CATALOG.single { it.type == "imagefs" }.unpacked, need(app))
+        } finally { ContentManager.SHIPPED_PROTON = shipped }
+    }
+
+    /** The same without the pages: a later start makes the container by itself. */
+    @Test fun setupMeasuresWithoutTheLeftovers() {
+        component("imagefs", "imagefs", "bionic"); File(app.filesDir, "contents/imagefs/bionic/usr").mkdirs()
+        component("Proton", "Proton", "11.0-2-arm64ec")
+        for (f in listOf("wine", "wineserver")) put("contents/Proton/11.0-2-arm64ec/bin/$f")
+        halfMade()
+        val why = ContainerManager.setup(tight("container")).exceptionOrNull()!! // there is no Wine here
+        assertFalse(why.message, why.message == ContainerRescue.noSpace(ContainerRescue.SPACE).message)
+        halfMade()
+        put("full")
+        assertEquals("else it does say it", ContainerRescue.noSpace(ContainerRescue.SPACE).message, ContainerManager.setup(tight("full")).exceptionOrNull()!!.message)
+    }
+
     @Test fun turnedPhoneHasOneSetUp() {
         shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).lastUpdateTime = 5 // there is something to unpack
         File(app.noBackupFilesDir, "first-start").writeText("SETUP begun")
@@ -298,6 +370,7 @@ class FirstStartScreenTest {
         all("phone", "w400dp-h860dp-port-xhdpi")
         all("wide", "w860dp-h400dp-land-xhdpi")
         all("tablet", "w1280dp-h800dp-land-mdpi")
+        all("tall", "w800dp-h1280dp-port-mdpi")
         RuntimeEnvironment.setFontScale(2f)
         all("big", "w400dp-h860dp-port-xhdpi")
         all("bigwide", "w860dp-h400dp-land-xhdpi")
