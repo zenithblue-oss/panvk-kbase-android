@@ -76,14 +76,16 @@ open class UserMessage private constructor(english: String, private val shown: (
     constructor(text: String) : this(text, { text })
 }
 
+/** The server was not reached, or it stopped in the middle. Messages of exceptions are English in every language. */
+internal fun noConnection(t: Throwable) = t.message?.startsWith("The connection ended") == true ||
+    t is java.net.UnknownHostException || t is java.net.SocketException || t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException
+
 fun downloadError(t: Throwable): String = when {
     t is UserMessage -> t.text
     t is SecurityException -> "The downloaded file is not the expected one, so it was deleted. Try again later. (${t.message})"
     t.message?.contains("ENOSPC") == true -> "The device ran out of free space. Nothing was installed."
     t.message?.startsWith("HTTP error") == true -> "GitHub did not send the file. Try again later. (${t.message})"
-    t.message?.startsWith("The connection ended") == true ||
-    t is java.net.UnknownHostException || t is java.net.SocketException || t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException ->
-        "The connection to GitHub failed. Check your internet connection and try again."
+    noConnection(t) -> "The connection to GitHub failed. Check your internet connection and try again."
     else -> "The download could not be installed. (${t.message ?: t.javaClass.simpleName})"
 }
 

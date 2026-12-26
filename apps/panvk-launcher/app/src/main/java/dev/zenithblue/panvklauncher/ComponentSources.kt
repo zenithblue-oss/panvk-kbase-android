@@ -149,7 +149,7 @@ object ComponentSources {
                 else -> failed("GitHub did not send the list (HTTP $code). Try again later.")
             }
         } catch (e: IOException) {
-            failed(downloadError(e).takeIf { it.startsWith("The connection") } ?: "The list could not be loaded. (${e.message})")
+            failed(if (noConnection(e)) downloadError(e) else "The list could not be loaded. (${e.message})")
         } catch (_: org.json.JSONException) {
             failed("GitHub sent a list that PanPlay cannot read.")
         } finally { c?.disconnect() }
