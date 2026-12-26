@@ -24,6 +24,7 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_LOGICOP_FPK` | `1` | Logic-op forward pixel kill handling |
 | `PANVK_V9_JM_MERGE_WG` | `1` | Merge workgroups in v9 JM compute/dispatch jobs |
 | `PANVK_PRERAST_MERGE_WG` | `1` | Merge workgroups in `gpu_prerast` kernels |
+| `PANVK_NO_FS_COLOR_F16` | `0` | Mesa 27 (`0074`): `1` keeps `f32` FS color exports on `v10+` 8-bit UNORM/SRGB targets (`0` lowers to clamped `f16`) |
 
 ## Kbase, memory, sync, DVFS and timestamps
 
