@@ -55,7 +55,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,6 +63,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,6 +80,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -96,6 +98,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.winlator.renderer.FrameGen
@@ -145,13 +148,15 @@ fun FirstStartPages(first: FirstStart, phone: FirstPhone, logs: List<String>, on
                 (fadeIn(tween(220, 60)) + slideIntoContainer(way, tween(280)) { it / 8 }) togetherWith (fadeOut(tween(120)) + slideOutOfContainer(way, tween(280)) { it / 8 })
             }
         ) { page ->
-            when (page) {
+            val zoom = if (roomy()) 1.25f else 1f
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density * zoom, density.fontScale), LocalBarHeight provides LocalBarHeight.current / zoom) { when (page) {
                 FirstPage.LANGUAGE -> LanguagePage(phone) { first.go(FirstPage.WELCOME) }
                 FirstPage.WELCOME -> WelcomePage(phone) { first.go(FirstPage.SETUP) }
                 FirstPage.SETUP -> SetupPage(first, phone, logs)
                 FirstPage.ACCESS -> AccessPage(phone) { first.go(FirstPage.DONE) }
                 FirstPage.DONE -> Page({ Badge(Icons.Rounded.Check) }, Lang.s(R.string.first_done_title), Lang.s(R.string.first_done_text), Lang.s(R.string.first_open), onMain = onFinish)
-            }
+            } }
         }
     }
 }
@@ -170,11 +175,11 @@ private fun Dots(page: FirstPage, back: Boolean, onBack: () -> Unit) = Box(Modif
 
 /**
  * One page: picture, [title] and [text] above the [content], or beside it on a wide screen. All of it scrolls, the button [main] is always at the bottom.
- * No [main]: nothing to press now.
+ * No [main]: nothing to press now. [quiet]: other buttons of the page matter more.
  */
 @Composable
 private fun Page(
-    picture: @Composable () -> Unit, title: String, text: String, main: String?, enabled: Boolean = true, onMain: () -> Unit, content: (@Composable ColumnScope.() -> Unit)? = null
+    picture: @Composable () -> Unit, title: String, text: String, main: String?, enabled: Boolean = true, quiet: Boolean = false, onMain: () -> Unit, content: (@Composable ColumnScope.() -> Unit)? = null
 ) = BoxWithConstraints(Modifier.fillMaxSize().semantics { paneTitle = title }) {
     val head: @Composable () -> Unit = {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
@@ -183,40 +188,45 @@ private fun Page(
             if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }
+    val roomy = roomy()
     if (content != null && maxWidth > maxHeight && maxWidth >= 560.dp) Row(Modifier.fillMaxHeight().widthIn(max = 1080.dp).align(Alignment.Center).padding(horizontal = 24.dp), Arrangement.spacedBy(32.dp)) {
         Scrolling(Modifier.weight(0.8f)) { head() }
-        Column(Modifier.weight(1f)) {
-            Scrolling(Modifier.weight(1f)) { content() }
-            MainButton(main, enabled, onMain)
+        Column(Modifier.weight(1f).fillMaxHeight(), Arrangement.Center) {
+            Scrolling(Modifier.weight(1f, fill = !roomy), fill = !roomy) { content() }
+            MainButton(main, enabled, quiet, onMain)
         }
-    } else Column(Modifier.fillMaxHeight().widthIn(max = 560.dp).align(Alignment.Center).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Scrolling(Modifier.weight(1f)) {
+    } else Column(Modifier.fillMaxHeight().widthIn(max = 560.dp).align(Alignment.Center).padding(horizontal = 24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        Scrolling(Modifier.weight(1f, fill = !roomy), fill = !roomy) {
             head()
             if (content != null) { Spacer(Modifier.size(16.dp)); content() }
         }
-        MainButton(main, enabled, onMain)
+        MainButton(main, enabled, quiet, onMain)
     }
 }
 
-/** In the middle when there is room. The bar lies over it. */
+/** A tablet. There the pages are larger, and the button follows the content: at the bottom it would be far away. */
 @Composable
-private fun Scrolling(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) = BoxWithConstraints(modifier.fillMaxWidth()) {
+private fun roomy() = LocalConfiguration.current.run { minOf(screenWidthDp, screenHeightDp) >= 600 }
+
+/** In the middle when there is room. The bar lies over it. Without [fill] only as high as the content. */
+@Composable
+private fun Scrolling(modifier: Modifier, fill: Boolean = true, content: @Composable ColumnScope.() -> Unit) = BoxWithConstraints(modifier.fillMaxWidth()) {
     val scroll = rememberScrollState()
     Column(
-        Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = maxHeight).padding(top = LocalBarHeight.current + 8.dp, bottom = 16.dp),
+        Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = if (fill) maxHeight else 0.dp).padding(top = LocalBarHeight.current + 8.dp, bottom = 16.dp),
         Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally, content
     )
     if (scroll.canScrollForward && scroll.maxValue != Int.MAX_VALUE) HorizontalDivider(Modifier.align(Alignment.BottomCenter))
 }
 
 @Composable
-private fun MainButton(text: String?, enabled: Boolean, onClick: () -> Unit) {
+private fun MainButton(text: String?, enabled: Boolean, quiet: Boolean, onClick: () -> Unit) {
     if (text == null) return
     val focus = remember { FocusRequester() }
     val input = LocalInputModeManager.current
     LaunchedEffect(Unit) { if (GamepadBridge.physicalConnected()) input.requestInputMode(InputMode.Keyboard) } // shows the focus at once
     LaunchedEffect(input.inputMode, enabled) { runCatching { focus.requestFocus() } }
-    Button(onClick, Modifier.padding(vertical = 12.dp).fillMaxWidth().heightIn(min = 56.dp).focusRequester(focus).focusOutline(CircleShape), enabled) {
+    Button(onClick, Modifier.padding(vertical = 12.dp).fillMaxWidth().heightIn(min = 56.dp).focusRequester(focus).focusOutline(CircleShape), enabled, colors = if (quiet) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors()) {
         Text(text, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
     }
 }
@@ -290,7 +300,7 @@ private fun SetupPage(first: FirstStart, phone: FirstPhone, logs: List<String>) 
     val short = !first.running && s?.short == true
     val failed = first.failed
     val main = if (first.running) null else Lang.s(if (short) R.string.first_check_again else if (failed != null) R.string.common_try_again else R.string.first_setup_start)
-    Page({ Badge(Icons.Rounded.Inventory2) }, Lang.s(R.string.first_setup_title), Lang.s(R.string.first_setup_text), main, s != null, { if (short) checks++ else first.begin() }) {
+    Page({ Badge(Icons.Rounded.Inventory2) }, Lang.s(R.string.first_setup_title), Lang.s(R.string.first_setup_text), main, s != null, onMain = { if (short) checks++ else first.begin() }) {
         if (short) Info(Icons.Rounded.SdStorage, Lang.s(R.string.first_space_short_title), Lang.s(R.string.first_space_short_text, s!!.needText, s.freeText), warn = true) {
             OutlinedButton({ phone.openStorage() }, Modifier.heightIn(min = 48.dp).focusOutline(CircleShape), colors = ButtonDefaults.outlinedButtonColors(contentColor = statusColors().onWarn), border = BorderStroke(1.dp, statusColors().onWarn)) { Text(Lang.s(R.string.first_storage)) }
         } else if (failed != null) Info(Icons.Rounded.ErrorOutline, Lang.s(R.string.first_failed_title), failed() + "\n\n" + Lang.s(R.string.first_failed_text), warn = true) {
@@ -359,8 +369,8 @@ private fun AccessPage(phone: FirstPhone, onNext: () -> Unit) {
     val legacy = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { read() }
     val all = files && notes != false
     Page(
-        { Badge(Icons.Rounded.Tune) }, Lang.s(if (notes == null) R.string.first_access_title_one else R.string.first_access_title), Lang.s(R.string.first_access_text),
-        Lang.s(if (all) R.string.first_next else R.string.first_later), onMain = onNext
+        { Badge(Icons.Rounded.Tune) }, Lang.s(if (notes == null) R.string.first_access_title_one else R.string.first_access_title),
+        Lang.s(if (notes == null) R.string.first_access_text_one else R.string.first_access_text), Lang.s(if (all) R.string.first_next else R.string.first_later), quiet = !all, onMain = onNext
     ) {
         Info(Icons.Rounded.Folder, Lang.s(R.string.first_files_title), Lang.s(R.string.first_files_text)) { Allow(files) { phone.askFiles { legacy.launch(StorageAccess.legacyPerms) }; read() } }
         notes?.let { on -> Info(Icons.Rounded.Notifications, Lang.s(R.string.first_notes_title), Lang.s(R.string.first_notes_text)) { Allow(on) { phone.askNotifications(); read() } } }
@@ -370,5 +380,5 @@ private fun AccessPage(phone: FirstPhone, onNext: () -> Unit) {
 @Composable
 private fun Allow(allowed: Boolean, onAllow: () -> Unit) {
     if (allowed) StatusPill(Lang.s(R.string.first_allowed), Tone.Ok)
-    else FilledTonalButton(onAllow, Modifier.width(IntrinsicSize.Max).heightIn(min = 48.dp).focusOutline(CircleShape)) { Text(Lang.s(R.string.common_allow)) }
+    else Button(onAllow, Modifier.width(IntrinsicSize.Max).heightIn(min = 48.dp).focusOutline(CircleShape)) { Text(Lang.s(R.string.common_allow)) }
 }
