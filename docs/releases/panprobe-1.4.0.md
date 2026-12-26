@@ -1,3 +1,5 @@
+> **DRAFT NOTE:** the driver name is still from git-fd636af89c and gets replaced after the final build.
+
 # PanProbe 1.4.0
 
 Vulkan test app for the Mesa PanVK driver on Mali GPUs. It loads the bundled driver, the system driver or an imported `.so`, shows what the driver reports, and runs **49** tests on the device.
@@ -28,7 +30,13 @@ Lenovo TB336FU, Mali-G57 (v9), test builds of 1.4.0 with earlier driver builds.
 
 ## Tested
 
-49 of 49 tests pass on Mali v7 (G52), v9 (G57), v11 (G615), v12 (G720), v13 (G925) and v14 (G1-Ultra), with test builds of 1.4.0. The driver release says which driver build ran on which GPU.
+- With driver `git-34a57998b5`, 49 of 49 tests pass on Mali v7 (G52), v12 (G720), v13 (G925) and v14 (G1-Ultra).
+- With earlier 27.0.0 builds, 49 of 49 pass on v9 (G57), v10 (G710) and v11 (G615).
+- Mali v6 and v10 are not tested with this version.
+
+## Coming next
+
+Planned, without a date: Khronos' own Vulkan tests in PanProbe.
 
 ## Install
 
@@ -40,6 +48,6 @@ Install `PanProbe-v1.4.0.apk` over 1.3.2 (Android 10 or newer, arm64). Run "Run 
 
 ---
 
-Merry Christmas, and thank you for every result you send!
+Merry Christmas and a Happy New Year, and thank you to everyone who tests on their own devices!
 
-![Merry Christmas from PanVK](https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/merry-christmas.gif)
+![Merry Christmas and Happy New Year from PanVK](https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/merry-christmas.gif)
