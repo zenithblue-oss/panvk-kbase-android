@@ -10,6 +10,10 @@ fun englishTexts() {
     Lang.raw = { id, count -> texts.getValue(names.getValue(id) + when (count) { null -> ""; 1 -> " one"; else -> " other" }) }
 }
 
+/** The pictures of the pages are in English and Arabic, light and dark. PICTURES=zh-CN,ru in the environment draws these languages in their place, only light. */
+internal val PICTURE_TAGS = System.getenv("PICTURES")?.split(",") ?: listOf("en", "ar")
+internal val PICTURE_MODES = if (System.getenv("PICTURES") == null) listOf("light", "dark") else listOf("light")
+
 private val names: Map<Int, String> by lazy {
     listOf("string", "plurals").flatMap { type ->
         try { Class.forName("${R::class.java.name}\$$type").fields.map { it.getInt(null) to it.name } } catch (_: ClassNotFoundException) { emptyList() } // no plural yet

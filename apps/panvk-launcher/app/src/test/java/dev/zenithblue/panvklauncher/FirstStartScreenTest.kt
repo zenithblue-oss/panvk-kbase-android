@@ -362,7 +362,7 @@ class FirstStartScreenTest {
         )
         fun all(device: String, qualifiers: String) {
             RuntimeEnvironment.setQualifiers("+$qualifiers")
-            for (tag in listOf("en", "ar")) for (mode in listOf("light", "dark")) {
+            for (tag in PICTURE_TAGS) for (mode in PICTURE_MODES) {
                 Lang.set(tag)
                 for ((name, p) in pages) page(p.first(), p.second, mode) { draw("first-$device-$name-$tag-$mode", it.window.decorView) }
             }

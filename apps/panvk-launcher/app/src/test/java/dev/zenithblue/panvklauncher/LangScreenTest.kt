@@ -346,7 +346,7 @@ class LangScreenTest {
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 30) // the glass of GlassPage needs a GPU
         Lang.set("en")
         gamesOfTheStores() // before the first page that asks for the downloads
-        for (tag in listOf("en", "ar")) for (mode in listOf("light", "dark")) {
+        for (tag in PICTURE_TAGS) for (mode in PICTURE_MODES) {
             Lang.set(tag)
             picture("downloads-$tag-$mode", mode) { DownloadsPage(false, {}, {}, {}) }
             SettingsView.show(SettingsTab.GRAPHICS)
@@ -509,7 +509,7 @@ class LangScreenTest {
     /** The editor of a touch layout is an activity of its own. Not a test of its own: only in the first one of a process Compose sees a change, and a dialog its direction. */
     private fun picturesOfTheLayoutEditor() {
         RuntimeEnvironment.setQualifiers("w800dp-h400dp-land-xhdpi")
-        for (tag in listOf("en", "ar")) {
+        for (tag in PICTURE_TAGS) {
             Lang.set(tag)
             for ((name, at) in mapOf("all" to null, "stick" to (76f to 326f), "button" to (722f to 229f), "settings" to ((if (Lang.rtl) 256f else 544f) to 92f), "add" to ((if (Lang.rtl) 448f else 352f) to 92f))) {
                 val a = Robolectric.buildActivity(TouchLayoutActivity::class.java, TouchLayoutActivity.intent(app, "preset:pad.json")).setup(); idle()
