@@ -109,7 +109,7 @@ internal fun graphicsLine(g: Shortcut, detected: RenderApi.Detected?, defaultRes
 
 /** [mode]: see [Box64Presets]. */
 internal fun compatibilityLine(g: Shortcut, wine: LaunchItem, mode: String) = listOfNotNull(
-    if (Box64Presets.isBox(mode)) mode else "FEX $mode", wine.text(), "own arguments".takeIf { g.args.isNotEmpty() && !BuiltinTests.isBuiltin(g) },
+    if (Box64Presets.isBox(mode)) Box64Presets.label(mode) else "FEX ${Box64Presets.label(mode)}", wine.text(), "own arguments".takeIf { g.args.isNotEmpty() && !BuiltinTests.isBuiltin(g) },
     if (g.env.isEmpty()) null else if (g.env.size == 1) "1 variable" else "${g.env.size} variables"
 ).joinToString("  ·  ")
 
@@ -283,7 +283,7 @@ fun GamePages(
                             )
                             if (info.arch != "i386") Note("64-bit games always use FEX.")
                             DropdownField(
-                                if (box) "Box64 mode" else "FEX mode", (if (box) Box64Presets.modes else FexPresets.modes).map { it to it }, mode, { v -> edit { it.copy(fex = v) } }
+                                if (box) "Box64 mode" else "FEX mode", (if (box) Box64Presets.modes else FexPresets.modes).map { it to Box64Presets.label(it) }, mode, { v -> edit { it.copy(fex = v) } }
                             )
                             Note(if (box) Box64Presets.hint(mode) else FexPresets.hint(mode))
                             if (!builtin) DropdownField("Architecture", ARCHES.map { it to it }, g.arch, { v -> edit { ShortcutStore.ensureMeta(ctx, it.copy(arch = v)) } })

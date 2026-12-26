@@ -139,7 +139,7 @@ class PerfReportActivity : ComponentActivity() {
             "Power avg" to n("powerAvgMw", "%.0f", " mW"),
             "CPU freq avg / GPU freq avg" to if (s.has("cpuFreqAvgMhz")) n("cpuFreqAvgMhz", "%.0f") + " / " + (n("gpuFreqAvgMhz", "%.0f") ?: "n/a") + " MHz" else null,
             "Driver" to (s.optString("driver") + " " + s.optString("driverVersion")).trim(),
-            "Emulator" to s.optString("emulator"), "Resolution" to s.optString("resolution"),
+            "Emulator" to Box64Presets.emulatorText(s.optString("emulator")), "Resolution" to s.optString("resolution"),
             "FPS limit" to if (s.optInt("fpsLimit") > 0) s.optInt("fpsLimit").toString() else "off",
             "DXVK" to s.optString("dxvk"), "Device" to s.optString("device")
         )

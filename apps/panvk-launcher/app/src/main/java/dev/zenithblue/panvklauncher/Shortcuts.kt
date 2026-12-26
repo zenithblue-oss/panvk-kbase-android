@@ -66,7 +66,8 @@ data class LaunchOptions(
     val startLimit get() = fpsLimit.takeIf { it in 1..1000 && "DXVK_FRAME_RATE" !in env } ?: 0
 }
 
-/** FEX emulation presets, applied as FEX_* env on the Wine process (FEX also reads them in libwow64fex.dll). */
+/** FEX emulation presets, applied as FEX_* env on the Wine process (FEX also reads them in libwow64fex.dll). The names are stored in the
+ * files of the games: never change them. What the user sees is [Box64Presets.label]. */
 object FexPresets {
     const val DEFAULT = "Intermediate"
     val modes = listOf("Stability", "Compatibility", "Intermediate", "Performance", "Extreme", "Denuvo")
@@ -112,6 +113,10 @@ object Box64Presets {
     fun modeFor(s: Shortcut) = s.fex.ifEmpty { EXE_DEFAULT[java.io.File(s.exe).name.lowercase()] ?: "" }
     /** Mode shown/saved for a shortcut's [Shortcut.fex] value. */
     fun resolve(m: String) = if (isBox(m)) m else FexPresets.resolve(m)
+    /** One of [modes] or of [FexPresets.modes] for the user. */
+    fun label(m: String) = m
+    /** "emulator" of a performance report, for the user. */
+    fun emulatorText(stored: String) = if (stored.startsWith("FEX ")) "FEX " + label(stored.removePrefix("FEX ")) else label(stored)
 
     fun hint(m: String) = when (m) {
         "Box64 Stability" -> "Strong memory model, no big blocks, safe flags. Slowest, safest."
