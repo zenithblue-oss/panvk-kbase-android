@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** What a start is doing. Each one comes from what has really happened, in this order. */
 enum class LoadStep(val text: String) {
-    FILES("Preparing Windows files"), WINE("Starting Wine"), GAME("Starting the game"), PICTURE("Waiting for the first picture")
+    FILES("Preparing Windows files"), WINE("Starting Wine"), STEAM("Starting Steam"), SIGN_IN("Signing in"), GAME("Starting the game"), PICTURE("Waiting for the first picture")
 }
 
 enum class SessionPhase { LOADING, PLAYING, CLOSING, RESULT }

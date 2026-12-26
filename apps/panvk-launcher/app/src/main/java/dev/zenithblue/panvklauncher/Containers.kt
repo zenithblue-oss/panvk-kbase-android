@@ -1056,6 +1056,8 @@ object ContainerManager {
             "USER" to "xuser",
             // libandroid-sysvshm sysvshm_connect crashes on NULL getenv; /dev/null forces clean non-SHM fallback.
             "ANDROID_SYSVSHM_SERVER" to "/dev/null",
+            // Else Proton puts its bridge to a Steam client outside Wine in place of Valve's steamclient.dll, and steam.exe ends at once.
+            NO_LSTEAMCLIENT to "1",
             // Proton's winegstreamer registers protonaudioconverterbin for audio/x-wma at a higher rank than gst-libav's
             // WMA decoders. Without Steam's transcoded-media fozdb it fails (MEDIACONV_* unset) or plays blank audio, so
             // XAudio2 xWMA (Fallout 4 music, voices, effects) was silent. Rank the real decoders first.
@@ -1116,7 +1118,7 @@ object ContainerManager {
             envMap["HODLL"] = "wowbox64.dll"
         } else envMap.putAll(FexPresets.env(emuMode))
         // Per-game shortcut env wins over defaults (but not DISPLAY / display plumbing above).
-        launchOpts.get()?.env?.forEach { (k, v) -> if (k != "DISPLAY" && k != "DXVK_HUD") envMap[k] = v }
+        launchOpts.get()?.let { addGameEnv(envMap, it) }
         // Proton 11.0-3's winex11 unloads libXfixes when the X server has no XFIXES (ours has not), but SetCursorPos still
         // calls it. Preloaded it stays mapped, and without the extension its calls return at once.
         val xfixes = File(imagefs, "usr/lib/libXfixes.so.3")
@@ -1159,6 +1161,13 @@ object ContainerManager {
             envMap["DXVK_CONFIG"] = (envMap["DXVK_CONFIG"]?.let { "$it; " } ?: "") + "dxvk.maxFrameRate = $fps"
         }
         return envMap
+    }
+
+    internal const val NO_LSTEAMCLIENT = "PROTON_DISABLE_LSTEAMCLIENT"
+
+    internal fun addGameEnv(env: MutableMap<String, String>, o: LaunchOptions) {
+        o.env.forEach { (k, v) -> if (k != "DISPLAY" && k != "DXVK_HUD") env[k] = v }
+        if (o.game.isNotEmpty()) env["WINEDEBUG"] = SteamHost.quiet(env["WINEDEBUG"].orEmpty())
     }
 
     private fun pruneLogs(logsDir: File) {
@@ -1241,7 +1250,7 @@ object ContainerManager {
                 false
             }
         }
-        if (!aborted && args.firstOrNull() !in setOf("reg", "wineboot")) SessionFlow.step(LoadStep.GAME)
+        if (!aborted && args.firstOrNull() !in setOf("reg", "wineboot")) SessionFlow.step(if (File(args.firstOrNull().orEmpty()).name == SteamHost.EXE) LoadStep.STEAM else LoadStep.GAME)
         if (aborted) {
             try {
                 process.destroyForcibly()
@@ -1466,7 +1475,7 @@ object ContainerManager {
             setUserReg(ctx, onLine)
             audioEnv.set(GameAudio.start(ctx, GameAudio.resolve(ctx, launchOpts.get()?.audio),
                 File(containerDir, ".wine").absolutePath, onLine))
-            val secret = if (opts.signIn) EpicApi.startArgs(ctx, File(args.first()), onLine) else SecretArgs.NONE
+            val secret = SteamHost.signIn(ctx, args.first()) ?: if (opts.signIn) EpicApi.startArgs(ctx, File(args.first()), onLine) else SecretArgs.NONE
             val code = runInternal(ctx, args, workDir ?: containerDir, onLine, session?.env, secret, game = true)
             // The started exe can exit while the game it spawned keeps running (Fallout4Launcher, start.exe), and a
             // finished game can leave Wine processes behind that hold its memory into the next launch. Wait until
@@ -1535,12 +1544,14 @@ object ContainerManager {
         val fbFile = File(ctx.filesDir, "container/fb.bin")
         try { fbFile.delete() } catch (_: Exception) {}
         val workDir = exeFile.parentFile ?: File(ctx.filesDir, "container")
-        applyGamePrefs(ctx, exeFile.name)
+        // What starts can be Steam: the settings are for the game.
+        val game = opts?.game?.takeIf { it.isNotEmpty() }?.let(::File) ?: exeFile
+        applyGamePrefs(ctx, game.name)
         // Native-first override is what makes Wine load the swapped-in cnc-ddraw instead of its builtin.
         // env PANPLAY_RENDER_API: game-loop env sets A/B the render API without a shortcut change.
         val api = RenderApi.norm(opts?.env?.get("PANPLAY_RENDER_API") ?: opts?.renderApi ?: RenderApi.AUTO)
-        val det = RenderApi.detect(exeFile.path)
-        val ddraw = swapDdraw(ctx, exeFile.path, api)
+        val det = RenderApi.detect(game.path)
+        val ddraw = swapDdraw(ctx, game.path, api)
         val chosen = opts?.components ?: emptyMap()
         lastComponents = emptyMap()
         val mesa = ContentManager.current(ctx, RenderApi.MESA_TYPE, chosen)?.takeIf { File(it.dir, "lib/libEGL.so.1").isFile }
@@ -1550,15 +1561,15 @@ object ContainerManager {
         // Unity D3D11 games size their texture budget from the DXGI VRAM they see (5+ GB shared on this SoC) while the
         // device heap is ~2.4 GB: Silksong then exhausts it and dies in Mono ("Crash!!!") with a black screen.
         // Cap what DXGI reports unless the shortcut sets its own DXVK_CONFIG.
-        val unity = exeFile.parentFile?.list()?.any { it.equals("UnityPlayer.dll", true) } == true
+        val unity = game.parentFile?.list()?.any { it.equals("UnityPlayer.dll", true) } == true
         // Fallout 4 gets the same cap (it sizes its texture budget from DXGI too) plus 2 shader compiler threads.
-        val fo4 = exeFile.name.lowercase() in FO4_EXES
+        val fo4 = game.name.lowercase() in FO4_EXES
         val cap = (unity || fo4) && opts?.env?.containsKey("DXVK_CONFIG") != true
-        val opts = withShownGpu(ctx, opts ?: LaunchOptions(), exeFile, gl && api != RenderApi.WINED3D, if (cap) 2048 else null,
+        val opts = withShownGpu(ctx, opts ?: LaunchOptions(), game, gl && api != RenderApi.WINED3D, if (cap) 2048 else null,
             if (cap && fo4) listOf("dxvk.numCompilerThreads = 2") else emptyList(), onLine)
         // AoE2 (age2_x2 / empires2): the intro-video startup path ends in "undetectable problem in loading the specified
         // device driver" under Wine; its own "nostartup" switch skips it and the menu + games run.
-        val aoe = exeFile.name.lowercase() in setOf("age2_x2.exe", "empires2.exe", "age2_x1.exe")
+        val aoe = game.name.lowercase() in setOf("age2_x2.exe", "empires2.exe", "age2_x1.exe")
         val o = if (aoe && "nostartup" !in opts.args) opts.copy(args = opts.args + "nostartup") else opts
         // Burnout Paradise compiles its HLSL at runtime through d3dx9_37 -> d3dcompiler_43. Proton 11.0-2's bundled
         // vkd3d-shader 1.18 emits SM3 bytecode that renders the world black/garbage (same bytecode is wrong on desktop
@@ -1566,16 +1577,16 @@ object ContainerManager {
         // Any 32-bit exe importing d3dx9_*/d3dcompiler_* gets it too (only x86 copies are bundled, so never x64).
         // Native wined3d is only for Burnout (HLSL_FIX_EXES): for other games it can make Wine's wined3d (GL, absent
         // on Android) initialise instead of DXVK (NFS: Most Wanted on a fresh G925 container: wined3d_adapter_gl_init).
-        val hlsl = if (!needsHlslFix(ctx, exeFile)) ""
-            else if (exeFile.name.lowercase() in HLSL_FIX_EXES) ";d3dcompiler_43,wined3d=n" else ";d3dcompiler_43=n"
+        val hlsl = if (!needsHlslFix(ctx, game)) ""
+            else if (game.name.lowercase() in HLSL_FIX_EXES) ";d3dcompiler_43,wined3d=n" else ";d3dcompiler_43=n"
         // GOG Fallout 4's Galaxy64.dll calls OpenSCManagerW, which crashes in the arm64ec rpcrt4 unless services.exe is
         // disabled. Only then: without services.exe there is no winedevice/winebus, so no XInput pad (Steam builds
         // without Galaxy64 run fine with services). Appended to the defaults (keeps nsiproxy.sys=d).
-        if (fo4) ensureFo4Registry(ctx, exeFile, onLine)
+        if (fo4) ensureFo4Registry(ctx, game, onLine)
         // Only test versions: a few lines each 10 s, in a folder that adb can read.
         val memLog = if (fo4 && "-test" in getAppVersion(ctx)) ctx.getExternalFilesDir(null)?.let { "${it.path}/mem-%p.txt" } else null
         val fo4Env = if (fo4) fo4Env(com.winlator.renderer.FrameGen.gpu(), memLog) else emptyMap()
-        val galaxy = fo4 && exeFile.parentFile?.list()?.any { it.equals("Galaxy64.dll", true) } == true
+        val galaxy = fo4 && game.parentFile?.list()?.any { it.equals("Galaxy64.dll", true) } == true
         val extraOvr = (ddraw ?: "") + hlsl + (if (galaxy) ";services.exe=d" else "") + RenderApi.overrides(api)
         // Appended in env(), after syncComponents: reading defaultDllOverrides here on a fresh install (dxvk_enabled
         // not yet set) dropped d3d9=n, so wined3d loaded and crashed on first launch (NFS MW, G925/G720).
@@ -1599,7 +1610,7 @@ object ContainerManager {
         }
     }
 
-    /** [o] with the variables for "GPU shown to games", see [ShownGpu.env]. [exe]: what starts; for a game that starts through Steam its own program counts. */
+    /** [o] with the variables for "GPU shown to games", see [ShownGpu.env]. [exe]: the program of the game; if that is Steam, the one of the shortcut counts. */
     private fun withShownGpu(ctx: Context, o: LaunchOptions, exe: File?, gl: Boolean, capMb: Int?, more: List<String>, onLine: (String) -> Unit): LaunchOptions {
         val choice = ShownGpu.choice(ctx, o)
         val game = if (exe != null && o.gameId.isNotEmpty() && SteamClient.isSteam(exe.path))

@@ -138,6 +138,7 @@ fun StorePage(
             withContext(Dispatchers.IO) {
                 store?.signOut(ctx)
                 if (StoreDemo.on) return@withContext
+                if (brand == StoreBrand.STEAM) SteamHost.left(ctx)?.let { t -> withContext(Dispatchers.Main) { android.widget.Toast.makeText(ctx, t, android.widget.Toast.LENGTH_LONG).show() } }
                 prefs.edit().remove(countKey(brand.id)).apply()
                 Covers.forget(ctx, brand.id, gamesHere(ctx, brand.id).map { it.id }.toSet())
             }
@@ -242,7 +243,10 @@ fun StorePage(
     if (askSignOut) AlertDialog(
         onDismissRequest = { askSignOut = false },
         title = { Text("Sign out of ${brand.title}?") },
-        text = { Text("Installed games stay. Downloads pause, and you can continue them after you sign in again.") },
+        text = {
+            Text("Installed games stay. Downloads pause, and you can continue them after you sign in again." +
+                if (brand == StoreBrand.STEAM) "\n\nPanPlay also deletes the sign-ins that Steam itself has kept on this device. Saves stay." else "")
+        },
         confirmButton = { TextButton(onClick = { askSignOut = false; signOut() }) { Text("Sign out") } },
         dismissButton = { TextButton(onClick = { askSignOut = false }) { Text("Cancel") } }
     )

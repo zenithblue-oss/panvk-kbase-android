@@ -60,7 +60,8 @@ data class LaunchOptions(
     val gpuMemory: String = "",
     val gameId: String = "", // shortcut id: per-game MangoHud settings
     val components: Map<String, String> = emptyMap(), // see Shortcut.components
-    val signIn: Boolean = true // false: start a game of Epic without its sign-in, or one of Steam without Steam
+    val signIn: Boolean = true, // false: start a game of Epic without its sign-in, or one of Steam without Steam
+    val game: String = "" // the program of the game when another one starts it, see SteamStart: its settings are for this one
 ) {
     /** The FPS limit at the start, 0 = off: also for a game with a DXVK_FRAME_RATE of its own, whose user limits it that way. */
     val startLimit get() = fpsLimit.takeIf { it in 1..1000 && "DXVK_FRAME_RATE" !in env } ?: 0

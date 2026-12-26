@@ -205,6 +205,11 @@ fun SteamSection(busy: Boolean, onRun: (String) -> Unit, onStart: (Shortcut) -> 
                         if (mode == null) ModeItem("Your own arguments", e.args, selected = true, enabled = false) {}
                         HorizontalDivider()
                     }
+                    if (!StoreDemo.on && SteamHost.offered(getAppVersion(ctx)) && SteamHost.allowed(ctx) != null) DropdownMenuItem(
+                        text = { Text(if (SteamHost.allowed(ctx) == true) "Stop giving Steam the sign-in" else "Ask again about starts without the window") },
+                        onClick = { menu = false; scope.launch(Dispatchers.IO) { SteamHost.revoke(ctx, StoreTokens.load(ctx, SteamApi.STORE)?.userId.orEmpty()) } },
+                        enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)
+                    )
                     DropdownMenuItem(text = { Text(if (installed == true) "How to use Steam" else "About the download") }, onClick = { menu = false; help = true }, modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
