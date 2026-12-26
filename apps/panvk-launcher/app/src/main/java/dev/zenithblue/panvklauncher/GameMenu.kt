@@ -400,7 +400,7 @@ private fun PerformancePage(game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMat
     }
     MenuCard {
         InfoLine("DXVK HUD", remember { DxvkHud.resolve(ctx, game?.env?.get("DXVK_HUD")) } ?: "Off")
-        sessionLines(game).filter { it.first != GameLine.PROTON }.forEach { InfoLine(it.first.title, it.second) }
+        sessionLines(game).filter { it.first != GameLine.PROTON }.forEach { InfoLine(Lang.s(it.first.title), it.second) }
     }
 }
 
@@ -418,7 +418,7 @@ private fun SessionPage(game: Shortcut?) {
     MenuCard {
         InfoLine("Running for", time)
         InfoLine("Program", GameSession.exePath.substringAfterLast('/'))
-        sessionLines(game).filter { it.first == GameLine.DRIVER }.forEach { InfoLine(it.first.title, it.second) }
+        sessionLines(game).filter { it.first == GameLine.DRIVER }.forEach { InfoLine(Lang.s(it.first.title), it.second) }
         remember { ContainerManager.lastComponents - ComponentChoice.DRIVER }.forEach { (type, version) ->
             if (version != "none") InfoLine(ComponentChoice.title(type), versionLabel(version))
         }

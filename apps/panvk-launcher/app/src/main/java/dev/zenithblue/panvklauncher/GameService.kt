@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.Process
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.asAndroidBitmap
 
 /**
@@ -36,7 +37,7 @@ class GameService : Service() {
 
         /** The first channel of the app makes Android 13 and newer ask whether it may show notifications. */
         fun channel(ctx: Context) = manager(ctx).createNotificationChannel(
-            NotificationChannel(CHANNEL, "Running game", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }
+            NotificationChannel(CHANNEL, Lang.s(R.string.game_channel), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }
         )
 
         /** From the thread that runs the session. startService and not startForegroundService: that one ends the app if [stop] comes first. */
@@ -73,7 +74,7 @@ class GameService : Service() {
             val game = GameSession.shortcutId?.let { ShortcutStore.find(ctx, it) }
             val driver = DriverManager.chosen(ctx, DriverManager.getDrivers(ctx), opts.driverId)?.label.orEmpty()
             val lines = gameLines(ContainerManager.lastComponents, driver, RenderApi.norm(opts.env["PANPLAY_RENDER_API"] ?: opts.renderApi))
-                .map { (line, value) -> if (line == GameLine.API) value else "${line.title}: $value" } // the API has its name in the value
+                .map { (line, value) -> if (line == GameLine.API) value else Lang.s(R.string.common_label_value, Lang.s(line.title), value) } // the API has its name in the value
             // The other display server is another app: stopping is on PanPlay's own page then.
             val display = if (DisplayServer.mode(ctx) == DisplayServer.Mode.BUILTIN) Intent(ctx, XServerActivity::class.java) else null
             val app = Intent(ctx, MainActivity::class.java)
@@ -82,11 +83,11 @@ class GameService : Service() {
             return Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_notification).setLargeIcon(picture(ctx, game))
                 .setContentTitle(GameSession.name).setContentText(lines.joinToString(", "))
                 .setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n")))
-                .setSubText(if (game != null && BuiltinTests.isBuiltin(game)) "Built-in test" else null)
+                .setSubText(if (game != null && BuiltinTests.isBuiltin(game)) Lang.s(R.string.game_is_test) else null)
                 .setWhen(since).setShowWhen(true).setUsesChronometer(true).setOngoing(true)
                 .setContentIntent(back)
-                .addAction(Notification.Action.Builder(null as Icon?, "Return to game", back).build())
-                .addAction(Notification.Action.Builder(null as Icon?, "Stop game", stop).build()) // the game screen asks first
+                .addAction(Notification.Action.Builder(null as Icon?, Lang.s(R.string.game_return), back).build())
+                .addAction(Notification.Action.Builder(null as Icon?, Lang.s(R.string.game_stop), stop).build()) // the game screen asks first
                 .build()
         }
 
@@ -126,7 +127,7 @@ class GameService : Service() {
 internal fun wouldAsk(sdk: Int, enabled: Boolean, channels: Int) = sdk >= 33 && !enabled && channels == 0
 
 /** A line of [gameLines]. */
-internal enum class GameLine(val title: String) { DRIVER("Graphics driver"), API("Graphics API"), PROTON("Container") }
+internal enum class GameLine(@param:StringRes val title: Int) { DRIVER(R.string.session_driver), API(R.string.session_api), PROTON(R.string.session_proton) }
 
 /** What the session uses, for the notification and the game menu. [used]: component type to version. [api]: the choice of the game, see [RenderApi]. */
 internal fun gameLines(used: Map<String, String>, driver: String, api: String): List<Pair<GameLine, String>> {
