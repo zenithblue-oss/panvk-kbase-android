@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -53,12 +54,14 @@ class MainActivity : ComponentActivity() {
         ComponentChoice.migrate(this) // before any component update, also one by the game loop
         // Firebase Test Lab game loop: the harness screen instead of the launcher (GameLoop.kt).
         if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
+        if (debugPages(this, intent)) return
         handleUploadEndpointIntent(intent)
         val autoprobe = intent?.getBooleanExtra("autoprobe", false) ?: false
         // adb: am start -n dev.zenithblue.panvklauncher/.MainActivity --es run_exe /path/to/game.exe
         val autoRunExe = intent?.getStringExtra("run_exe")
         ShortcutRequests.fromIntent(this, intent) // --es dev.zenithblue.panvklauncher.LAUNCH_SHORTCUT <id|name>
         DownloadsView.fromIntent(intent)
+        val first = FirstStart.of(this, test = autoprobe || autoRunExe != null || ShortcutRequests.pending.value != null)
         setContent {
             var themeMode by remember { mutableStateOf(UiPrefs.theme(this@MainActivity)) }
             var dynamicColor by remember { mutableStateOf(UiPrefs.dynamic(this@MainActivity)) }
@@ -69,6 +72,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     LauncherApp(
+                        first = first,
                         autoprobe = autoprobe,
                         autoRunExe = autoRunExe,
                         themeMode = themeMode,
@@ -93,7 +97,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // Android's question about notifications comes with the first channel: here, not over a game and not in a start by adb.
-        if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true) GameService.channel(this)
+        if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true && !FirstStart.asks(this)) GameService.channel(this)
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -156,6 +160,7 @@ private class BlockedStart(val sc: Shortcut?, val problems: List<ComponentChoice
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LauncherApp(
+    first: FirstStart,
     autoprobe: Boolean,
     autoRunExe: String? = null,
     themeMode: String = "dark",
@@ -179,7 +184,7 @@ fun LauncherApp(
     var isProbing by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     val driverUpdate = remember { DriverUpdate(context) }
-    LaunchedEffect(Unit) { driverUpdate.check(manual = false) }
+    LaunchedEffect(first.open) { if (!first.open) driverUpdate.check(manual = false) }
     var installedComponents by remember { mutableStateOf(ContentManager.list(context)) }
     var isComponentBusy by remember { mutableStateOf(false) }
     var componentProgress by remember { mutableStateOf<(() -> String)?>(null) } // read at display, in the language of that moment
@@ -241,9 +246,9 @@ fun LauncherApp(
         }
     }
 
-    /** Makes the container, or does with a damaged one what the user has chosen. */
-    suspend fun setupContainer(fix: Fix, ours: Boolean = false) {
-        if (isSettingUp) return
+    /** Makes the container, or does with a damaged one what the user has chosen. Returns why it failed. */
+    suspend fun setupContainer(fix: Fix, ours: Boolean = false): Throwable? {
+        if (isSettingUp) return null
         isSettingUp = true
         try {
             // The app was closed and opened again meanwhile. A repair also needs components that are not just being replaced.
@@ -261,21 +266,25 @@ fun LauncherApp(
                     addLog("Container setup failed: ${result.exceptionOrNull()?.message}")
                 }
             }
+            return result.exceptionOrNull()
         } catch (t: Throwable) {
             if (t !is kotlinx.coroutines.CancellationException) {
                 addLog("Container setup failed: ${t.message}")
             }
+            return t
         } finally {
             isSettingUp = false
             isContainerSetup = ContainerManager.isSetup(context)
         }
     }
 
-    ContainerProblemDialog(onFix = { fix, ours -> scope.launch { setupContainer(fix, ours) } })
-    OldContainerDialog(ready = isContainerSetup && !isSettingUp)
+    // The pages of the first start show a failure themselves, unless there is something to choose.
+    if (!first.open || (ContainerProblem.found?.state == ContainerCheck.State.DAMAGED && !first.running))
+        ContainerProblemDialog(onFix = { fix, ours -> if (first.open) first.begin(fix, ours) else scope.launch { setupContainer(fix, ours) } })
+    OldContainerDialog(ready = isContainerSetup && !isSettingUp && !first.open)
 
     LaunchedEffect(hasProton, hasImagefs) {
-        if (hasProton && hasImagefs && !ContainerManager.isSetup(context)) setupContainer(Fix.NONE)
+        if (!first.open && hasProton && hasImagefs && !ContainerManager.isSetup(context)) setupContainer(Fix.NONE)
     }
 
     /** False, with the reason on screen, while Wine must not start and no component may be replaced or deleted. */
@@ -444,7 +453,7 @@ fun LauncherApp(
             val gaming = PerfRecorder.gamingMode(context) || noReport // skips session report; wine run log still written
             try {
                 // PanVK drives Mali kbase only; warn (not block, an imported driver may differ) when no Mali node exists.
-                if (!File("/dev/mali0").exists() && !File("/dev/mali").exists()) {
+                if (!hasMali()) {
                     val w = Lang.en(R.string.start_no_mali)
                     launcherLog.append(w).append('\n')
                     mainHandler.post { addLog(w); android.widget.Toast.makeText(context, Lang.s(R.string.start_no_mali), android.widget.Toast.LENGTH_LONG).show() }
@@ -718,7 +727,7 @@ fun LauncherApp(
 
     // Startup prompt (once per app open) + re-check when returning from Settings.
     LaunchedEffect(Unit) {
-        if (!StoragePromptState.askedThisProcess && !StorageAccess.granted(context)) {
+        if (!first.open && !StoragePromptState.askedThisProcess && !StorageAccess.granted(context) && !FirstStart.finished(context)) {
             StoragePromptState.askedThisProcess = true
             showStorageDialog = true
         }
@@ -750,7 +759,7 @@ fun LauncherApp(
             }
         )
     }
-    WhatsNewDialog(enabled = !showStorageDialog)
+    if (!first.open) WhatsNewDialog(enabled = !showStorageDialog)
 
     fun runExeWithPermission(path: String, sc: Shortcut? = null, anyway: Boolean = false) {
         val appFiles = context.filesDir.absolutePath
@@ -808,8 +817,8 @@ fun LauncherApp(
 
     // adb / script: LAUNCH_SHORTCUT intent extra (debug builds). Waits for container setup + idle Wine.
     val shortcutReq = ShortcutRequests.pending.value
-    LaunchedEffect(shortcutReq, isContainerSetup, isSettingUp, isComponentBusy) {
-        if (shortcutReq != null && isContainerSetup && !isSettingUp && !isComponentBusy) {
+    LaunchedEffect(shortcutReq, isContainerSetup, isSettingUp, isComponentBusy, first.open) {
+        if (!first.open && shortcutReq != null && isContainerSetup && !isSettingUp && !isComponentBusy) {
             ShortcutRequests.pending.value = null
             val sc = ShortcutStore.find(context, shortcutReq)
             if (sc == null) addLog("Shortcut not found: $shortcutReq")
@@ -894,8 +903,8 @@ fun LauncherApp(
         }
     }
 
-    /** Installs [st] from the APK when bundled, else downloads it. Caller holds isComponentBusy. */
-    suspend fun installEntry(st: ComponentState) {
+    /** Installs [st] from the APK when bundled, else downloads it. Caller holds isComponentBusy. [onPart]: percent of a bundled one. */
+    suspend fun installEntry(st: ComponentState, onPart: (Int) -> Unit = {}) {
         val entry = st.entry
         busyEntryType = entry.type
         componentError = null
@@ -906,6 +915,7 @@ fun LauncherApp(
             addLog("Installing bundled ${entry.name}...")
             componentProgress = { Lang.s(R.string.component_installing_bundled, Words(entry.titleId)) }
             ContentManager.installAsset(context, asset, rootfs = (entry.type == "imagefs")) { pct ->
+                onPart(pct)
                 mainHandler.post { componentProgress = { Lang.s(R.string.component_installing_bundled_part, Words(entry.titleId), pct) } }
             }
         } else {
@@ -970,26 +980,40 @@ fun LauncherApp(
         }
     }
 
-    // First start after each install/update: unpack bundled components that are missing, broken or older.
-    // Once per APK install, so a component the user removes stays removed until the next update.
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            ContentManager.staging(context.filesDir) // deletes what a killed app left there
-            HttpLoad.cleanUp(context.cacheDir)
-            ContentManager.list(context).forEach { ContentManager.ours(it) } // hashes files once, so that canStart need not
-        }
+    /**
+     * First start after each install/update: unpack bundled components that are missing, broken or older.
+     * Once per APK install, so a component the user removes stays removed until the next update.
+     */
+    suspend fun unpackBundled() {
         val prefs = context.getSharedPreferences("components", Context.MODE_PRIVATE)
         val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
-        if (prefs.getLong("bundledInstalledFor", 0L) == stamp || isComponentBusy) return@LaunchedEffect
+        if (prefs.getLong("bundledInstalledFor", 0L) == stamp || isComponentBusy) return
         // A game that an intent started keeps its components until it ends.
         while (isWineRunning || isSettingUp || ContainerManager.isRunning()) delay(500)
-        if (isComponentBusy) return@LaunchedEffect
-        val todo = ContentManager.CATALOG.map { ContentManager.stateFor(it, installedComponents) }
-            .filter { prefs.getLong("bundledInstalledFor", 0L) != -stamp && it.status != ComponentStatus.Installed && ContentManager.bundledAsset(context, it.entry) != null }
-        if (todo.isNotEmpty()) SettingsView.show(SettingsTab.COMPONENTS)
+        if (isComponentBusy) return
         isComponentBusy = true
+        var failed: (() -> String)? = null
         val clean = try {
-            todo.forEach { installEntry(it) }
+            FirstStart.unpacking.withLock { // the activity before this one may still unpack
+                val todo = if (prefs.getLong("bundledInstalledFor", 0L) == -stamp) emptyList() else withContext(Dispatchers.IO) { ContentManager.toUnpack(context) }
+                if (todo.isNotEmpty() && !first.open) SettingsView.show(SettingsTab.COMPONENTS)
+                val space = withContext(Dispatchers.IO) { ContentManager.space(context, todo) }
+                if (todo.isNotEmpty() && space.short) failed = { Lang.s(R.string.common_no_space_to_install, space.needText, space.freeText) }
+                else {
+                    val bytes = ContentManager.CATALOG.associateWith { ContentManager.bundledSize(context, it) }
+                    val all = bytes.values.sum().coerceAtLeast(1)
+                    var done = all - todo.sumOf { bytes.getValue(it.entry) }
+                    first.unpacked = done.toFloat() / all
+                    for (st in todo) {
+                        val size = bytes.getValue(st.entry)
+                        first.part = Words(st.entry.titleId)
+                        installEntry(st) { pct -> first.unpacked = (done + size * pct / 100f) / all }
+                        done += size
+                        failed = failed ?: componentError // the next component would clear it
+                        if (first.open && failed != null) break
+                    }
+                }
+            }
             // Also without anything to install: the app may have been killed before the old Proton was deleted.
             withContext(Dispatchers.IO) { ContainerManager.updateProton(context) { postLog(it) } }
         } finally {
@@ -999,8 +1023,29 @@ fun LauncherApp(
             componentProgress = null
         }
         installedComponents = ContentManager.list(context)
+        componentError = failed
         // Negative: all is installed, only the Proton update is not finished. Then nothing the user removed comes back.
-        if (componentError == null) prefs.edit().putLong("bundledInstalledFor", if (clean) stamp else -stamp).apply()
+        if (failed == null) prefs.edit().putLong("bundledInstalledFor", if (clean) stamp else -stamp).apply()
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            ContentManager.staging(context.filesDir) // deletes what a killed app left there
+            HttpLoad.cleanUp(context.cacheDir)
+            ContentManager.list(context).forEach { ContentManager.ours(it) } // hashes files once, so that canStart need not
+        }
+        if (!first.open) unpackBundled()
+    }
+
+    // The set-up of a new installation: first all components, then the container.
+    LaunchedEffect(first.running) {
+        if (!first.running) return@LaunchedEffect
+        unpackBundled()
+        componentError?.let { why -> componentError = null; addLog("First start: ${why()}"); first.fail(why); return@LaunchedEffect }
+        first.unpacked = 1f
+        val why = setupContainer(first.fix.first, first.fix.second)
+        if (ContainerManager.isSetup(context)) first.succeeded()
+        else first.fail { (why as? UserMessage)?.text ?: why?.message.orEmpty() }
     }
 
     fun deleteComponent(c: InstalledContent) {
@@ -1156,7 +1201,10 @@ fun LauncherApp(
 
     val pages = rememberSaveableStateHolder() // the games keep their scroll position
     val covered = SessionFlow.view.collectAsState().value?.let { it.phase != SessionPhase.PLAYING } == true
-    Crossfade(SettingsView.open, if (covered) Modifier.clearAndSetSemantics {} else Modifier, label = "page") { settings ->
+    if (first.open) FirstStartPages(first, remember { FirstPhone(context) }, logs) {
+        WhatsNew.markSeen(context)
+        first.finish()
+    } else Crossfade(SettingsView.open, if (covered) Modifier.clearAndSetSemantics {} else Modifier, label = "page") { settings ->
         if (!settings) pages.SaveableStateProvider("games") {
             GamesScreen(
                 drivers = drivers,
