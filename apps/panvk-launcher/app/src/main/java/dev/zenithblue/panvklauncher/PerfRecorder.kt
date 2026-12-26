@@ -17,6 +17,7 @@ import java.util.zip.ZipOutputStream
  *   <id>.csv      DXVK_STATS_FILE (frame + 500 ms summary rows, written by the patched DXVK HUD code)
  *   <id>-sys.csv  1 Hz procfs / sysfs / battery samples (this file)
  *   <id>.json     summary (frame stats, lows, averages, run metadata)
+ *   <id>.mapped   only while a game runs with filereads.c: the bytes that it mapped, a 64-bit number
  * Everything is best effort: unreadable sources (SELinux) leave empty cells and are skipped in the summary.
  */
 object PerfRecorder {
@@ -37,6 +38,7 @@ object PerfRecorder {
     class Session(val id: String, val dir: File, val meta: JSONObject, val startMs: Long) {
         val stats = File(dir, "$id.csv")
         val sys = File(dir, "$id-sys.csv")
+        val mapped = File(dir, "$id.mapped")
         @Volatile var stop = false
         var thread: Thread? = null
     }
@@ -47,6 +49,9 @@ object PerfRecorder {
 
     /** Env for the game process; DXVK writes here (Z: = unix root in the prefix, same as DXVK_LOG_PATH). */
     fun env(): Map<String, String> = cur?.let { mapOf("DXVK_STATS_FILE" to "Z:" + it.stats.absolutePath) } ?: emptyMap()
+
+    /** Where filereads.c counts, while a session is recording. Its report then has a line about it. */
+    fun fileReads(): File? = try { cur?.mapped?.also { if (!it.isFile) it.writeBytes(ByteArray(8)) } } catch (_: java.io.IOException) { null }
 
     fun start(ctx: Context, sc: Shortcut?, exePath: String) {
         lastId = null
@@ -129,6 +134,10 @@ object PerfRecorder {
         val d = if (s.stats.isFile) PerfMath.parseDxvk(s.stats.useLines { it.toList().asSequence() }) else null
         val f = d?.let { PerfMath.frames(it.frameUs) }
         j.put("dxvkStats", f != null)
+        if (s.mapped.isFile) {
+            mappedMb(s.mapped.readBytes())?.let { j.put("fileReadsMb", it) }
+            s.mapped.delete()
+        }
         if (d != null && f != null) {
             j.put("frames", f.count).put("durationSec", f.totalSec).put("avgFps", f.avgFps)
                 .put("low1Fps", f.low1).put("low01Fps", f.low01).put("minFps", f.minFps).put("maxFps", f.maxFps)
@@ -212,6 +221,9 @@ object PerfRecorder {
     private fun num(f: File): Double? = try { Regex("-?\\d+(\\.\\d+)?").find(f.readText())?.value?.toDouble() } catch (_: Throwable) { null }
     private fun toMhz(v: Double) = if (v > 1e8) v / 1e6 else if (v > 1e5) v / 1e3 else v
 }
+
+/** MB from the file of [PerfRecorder.fileReads]. */
+internal fun mappedMb(b: ByteArray): Long? = if (b.size < 8) null else java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).long shr 20
 
 internal fun meminfo() = try { File("/proc/meminfo").readText() } catch (_: java.io.IOException) { "" }
 
