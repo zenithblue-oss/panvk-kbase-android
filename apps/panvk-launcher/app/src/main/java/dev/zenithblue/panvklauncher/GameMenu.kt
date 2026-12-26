@@ -322,7 +322,7 @@ internal fun GameQuestion(
 private fun QuickPage(hidden: Boolean, onHide: (Boolean) -> Unit, onKeyboard: () -> Unit, frames: @Composable () -> Unit) = MenuCard {
     frames()
     MenuSwitch(Icons.Rounded.TouchApp, Lang.s(R.string.menu_touch), !hidden) { onHide(!it) }
-    MenuRow(Icons.Rounded.Keyboard, Lang.s(R.string.menu_keyboard)) { MenuButton(Lang.s(R.string.menu_keyboard_spoken), onKeyboard) { Text(Lang.s(R.string.menu_keyboard_show)) } }
+    MenuRow(Icons.Rounded.Keyboard, Lang.s(R.string.menu_keyboard), small = true) { MenuButton(Lang.s(R.string.menu_keyboard_spoken), onKeyboard) { Text(Lang.s(R.string.menu_keyboard_show)) } }
     OverlayRows(place = false)
     MangoHudRows(level = false)
 }
@@ -419,8 +419,8 @@ private fun SessionPage(game: Shortcut?) {
     }
     MenuCard {
         if (EpicPage.page.collectAsState().value != null)
-            MenuRow(Icons.Rounded.Info, Lang.s(R.string.menu_epic)) { MenuButton(Lang.s(R.string.menu_epic_spoken), { EpicPage.open(ctx) }) { Text(Lang.s(R.string.common_open)) } }
-        MenuRow(Icons.Rounded.History, Lang.s(R.string.settings_sessions_title)) { MenuButton(Lang.s(R.string.menu_logs_spoken), { SessionLogsActivity.open(ctx) }) { Text(Lang.s(R.string.common_open)) } }
+            MenuRow(Icons.Rounded.Info, Lang.s(R.string.menu_epic), small = true) { MenuButton(Lang.s(R.string.menu_epic_spoken), { EpicPage.open(ctx) }) { Text(Lang.s(R.string.common_open)) } }
+        MenuRow(Icons.Rounded.History, Lang.s(R.string.settings_sessions_title), small = true) { MenuButton(Lang.s(R.string.menu_logs_spoken), { SessionLogsActivity.open(ctx) }) { Text(Lang.s(R.string.common_open)) } }
     }
     MenuCard {
         InfoLine(Lang.s(R.string.menu_running_for), time)
@@ -511,29 +511,29 @@ private val SHAPE = RoundedCornerShape(12.dp)
 /** A finger has 48 dp, but the button or the choice looks 36 dp high. */
 private fun Modifier.look(color: Color) = padding(vertical = 6.dp).background(color, SHAPE)
 
-/** Every setting of the menu: icon, short name, control at the right edge. */
+/** Every setting of the menu: icon, short name, control at the right edge. [small]: a control that needs little room, so a long name gets the rest and a second line. */
 @Composable
-private fun MenuRow(icon: ImageVector, name: String, modifier: Modifier = Modifier, nameWidth: Dp = 0.dp, control: @Composable RowScope.() -> Unit) =
+private fun MenuRow(icon: ImageVector, name: String, modifier: Modifier = Modifier, nameWidth: Dp = 0.dp, small: Boolean = false, control: @Composable RowScope.() -> Unit) =
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        RowName(icon, name, nameWidth)
-        Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically, control)
+        RowName(icon, name, nameWidth, modifier = if (small) Modifier.weight(1f) else Modifier, lines = if (small) 2 else 1)
+        Row(if (small) Modifier else Modifier.weight(1f), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically, control)
     }
 
 @Composable
-private fun RowName(icon: ImageVector, name: String, width: Dp = 0.dp, note: String? = null) {
+private fun RowName(icon: ImageVector, name: String, width: Dp = 0.dp, note: String? = null, modifier: Modifier = Modifier, lines: Int = 1) {
     Icon(icon, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    Column {
-        Text(name, Modifier.widthIn(min = width), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(modifier) {
+        Text(name, Modifier.widthIn(min = width), style = MaterialTheme.typography.bodyMedium, maxLines = lines, overflow = TextOverflow.Ellipsis)
         if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 
 @Composable
 private fun MenuSwitch(icon: ImageVector, name: String, on: Boolean, onChange: (Boolean) -> Unit) =
-    MenuRow(icon, name, Modifier.focusOutline().clip(SHAPE).toggleable(on, role = Role.Switch, onValueChange = onChange)) { Switch(on, onCheckedChange = null) }
+    MenuRow(icon, name, Modifier.focusOutline().clip(SHAPE).toggleable(on, role = Role.Switch, onValueChange = onChange), small = true) { Switch(on, onCheckedChange = null) }
 
 /** [desc]: what it does, for the screen reader. */
 @Composable

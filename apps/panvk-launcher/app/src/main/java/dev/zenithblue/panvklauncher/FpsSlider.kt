@@ -91,18 +91,21 @@ private fun FpsMarks(modifier: Modifier) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant
     // The middle of the thumb cannot reach the edge.
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    fun x(fps: Int, width: Float, thumb: Float) = (thumb / 2 + (fpsPlace(fps) - 1) / (FPS_OFF - 1) * (width - thumb)).let { if (rtl) width - it else it }
+    fun x(fps: Int, width: Float, thumb: Float) = thumb / 2 + (fpsPlace(fps) - 1) / (FPS_OFF - 1) * (width - thumb)
     Layout(
         { FPS_MARKS.forEach { Text(if (it == 0) Lang.s(R.string.common_off) else "$it", style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1) } },
         modifier.fillMaxWidth().clearAndSetSemantics {}.drawBehind {
-            FPS_MARKS.forEach { val at = x(it, size.width, THUMB.toPx()); drawLine(color, Offset(at, 0f), Offset(at, 4.dp.toPx()), 1.5.dp.toPx()) }
+            FPS_MARKS.forEach { val at = x(it, size.width, THUMB.toPx()).let { x -> if (rtl) size.width - x else x }; drawLine(color, Offset(at, 0f), Offset(at, 4.dp.toPx()), 1.5.dp.toPx()) }
         }
     ) { texts, constraints ->
         val placed = texts.map { it.measure(Constraints()) }
         val width = constraints.maxWidth
         layout(width, 4.dp.roundToPx() + placed.maxOf { it.height }) {
-            placed.forEachIndexed { i, p ->
-                p.place((x(FPS_MARKS[i], width.toFloat(), THUMB.toPx()) - p.width / 2f).roundToInt().coerceIn(0, width - p.width), 4.dp.roundToPx())
+            var end = width
+            for (i in placed.indices.reversed()) { // from the end: a long word for "Off" pushes the 120 aside
+                val left = (x(FPS_MARKS[i], width.toFloat(), THUMB.toPx()) - placed[i].width / 2f).roundToInt().coerceAtMost(end - placed[i].width).coerceAtLeast(0)
+                placed[i].placeRelative(left, 4.dp.roundToPx())
+                end = left - 6.dp.roundToPx()
             }
         }
     }
