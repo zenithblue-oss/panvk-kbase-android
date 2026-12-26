@@ -5,6 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CloudUploadTest {
+    init { englishTexts() }
+
     /** The words on the page stay those of PanPlay 1.4.0. */
     @Test fun wordsOfTheSteps() {
         val p = UploadPathState("gofile")
@@ -16,5 +18,11 @@ class CloudUploadTest {
         assertEquals("Too big for project storage", p.copy(step = UploadStep.TOO_BIG).status)
         assertEquals("Failed: no network", p.copy(step = UploadStep.FAILED, error = "no network").status)
         assertEquals("Failed: another size", p.verified("another size").status)
+    }
+
+    @Test fun reasonsOfAFailure() {
+        assertEquals("Upload failed. Catbox: Timed out; Gofile: HTTP 502", UserMessage(R.string.upload_both_failed, Words(R.string.upload_error_timeout), "HTTP 502").text)
+        assertEquals("File size exceeds 200 MB limit (201 MiB)", UserMessage(R.string.upload_error_too_large, size(201L shl 20)).text)
+        assertEquals("the log line and the notice", UploadLogs.BIFROST_MSG, Lang.en(R.string.gpu_bifrost))
     }
 }
