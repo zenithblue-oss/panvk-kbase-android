@@ -22,12 +22,16 @@
  *
  * Output: one BENCH line per (variant, config), e.g.
  *   BENCH tess_perf opt=default gs=0 L=16 draws=256 patches=4096 ms=12.34 us_draw=48.2 frames=57
- * then "FPS <fps>" for the first variant's gs=0 L=mix frame.
+ * then "FPS <fps>" for the first variant's gs=0 L=mix frame. A SPLIT line
+ * after each BENCH line has the CPU time of the process per frame (the frame
+ * is recorded once, so recording is not in it), the GPU time of the frame
+ * from timestamps in extra frames, and the 1 % low of the timed frames.
  *
  * usage: tess-perf <libvulkan_panfrost.so>
  */
 #include "../tests/dxvk/vulkan/dx7_harness.h"
 #include "tess-perf-spv.h"
+#include "perf-stats.h"
 #ifdef __ANDROID__
 #include <android/log.h>
 #endif
@@ -319,11 +323,27 @@ main(int argc, char **argv)
       s = semi ? semi + 1 : NULL;
    }
 
+   const int quick = getenv("PT_QUICK") != NULL;
+   if (quick) {
+      nvar = 1;
+      printf("QUICK tess_perf skipped: all variants but opt=%s, and gs=1 with "
+             "L=16 and L=mix\n", variants[0]);
+   }
+
    uint32_t hashes[MAX_VARIANTS][2][NCFG] = {{{0}}};
    int ran[2][NCFG] = {{0}};
    double headline = 0;
    int fails = 0;
    dx7_device_hook = device_hook;
+   static struct ps_samples wall;
+   void *icd = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+   PFN_vkGetInstanceProcAddr gipa =
+      icd ? (PFN_vkGetInstanceProcAddr)dlsym(icd, "vk_icdGetInstanceProcAddr")
+          : NULL;
+   if (!gipa) {
+      printf("FAIL dlopen %s\n", argv[1]);
+      return 1;
+   }
 
    for (int v = 0; v < nvar; v++) {
       apply_env(variants[v]);
@@ -336,6 +356,8 @@ main(int argc, char **argv)
       printf("variant %d opt=%s device=%s gs=%d\n", v, variants[v],
              t.props.deviceName, t.feats.geometryShader);
       memlog("device");
+      struct ps_gpu gpu;
+      ps_gpu_init(&gpu, gipa, t.inst, t.phys, t.dev, t.queue);
 
       VkPushConstantRange pcr = {VK_SHADER_STAGE_ALL_GRAPHICS, 0, 16};
       VkPipelineLayoutCreateInfo plci = {
@@ -368,7 +390,7 @@ main(int argc, char **argv)
             continue;
          for (unsigned ci = 0; ci < NCFG; ci++) {
             const struct cfg *c = &cfgs[ci];
-            if (gs && c->ref)
+            if (gs && (c->ref || (quick && ci >= 3)))
                continue;
             VkPipeline pipe = make_pipe(&t, layout, c->ref, gs);
             record(&t, t.cmd, pipe, layout, vb, c);
@@ -387,18 +409,27 @@ main(int argc, char **argv)
             submit_wait(&t, t.cmd);
 
             long frames = 0;
+            wall.n = 0;
+            const double cpu0 = ps_clock_ms(CLOCK_PROCESS_CPUTIME_ID);
             double start = now_ms(), el = 0;
             do {
+               const double before = el;
                submit_wait(&t, t.cmd);
                frames++;
                el = now_ms() - start;
-            } while ((el < budget_ms || frames < 3) && !check_lowmem("frame"));
+               ps_add(&wall, el - before);
+            } while ((el < budget_ms || frames < (quick ? 1 : 3)) && !check_lowmem("frame"));
 
+            const double cpu_ms =
+               (ps_clock_ms(CLOCK_PROCESS_CPUTIME_ID) - cpu0) / frames;
             const double ms = el / frames;
             printf("BENCH tess_perf opt=%s gs=%d L=%s draws=%d patches=%d "
                    "ms=%.2f us_draw=%.1f frames=%ld hash=%08x\n",
                    variants[v], gs, c->name, DRAWS, DRAWS * PATCHES, ms,
                    ms * 1000.0 / DRAWS, frames, hashes[v][gs][ci]);
+            const double gpu_ms = lowmem ? -1 : ps_gpu_ms(&gpu, t.cmd, 100);
+            printf("SPLIT tess_perf opt=%s gs=%d L=%s", variants[v], gs, c->name);
+            ps_print_split(&wall, cpu_ms, gpu_ms, lowmem ? "low_memory" : gpu.why);
             {
                char what[96];
                snprintf(what, sizeof(what), "opt=%s gs=%d L=%s", variants[v],
@@ -422,7 +453,7 @@ main(int argc, char **argv)
          /* The TES colour depends on the level and the domain points, so
           * L=1, 4 and 16 must give three different images. Equal hashes
           * mean the level was not applied (cfgs[1..3]). */
-         for (unsigned ci = 2; ci <= 3; ci++) {
+         for (unsigned ci = 2; ci <= (quick && gs ? 2 : 3); ci++) {
             if (hashes[v][gs][ci] == hashes[v][gs][ci - 1]) {
                printf("LEVEL_IGNORED opt=%s gs=%d L=%s hash=%08x equals "
                       "L=%s\n",

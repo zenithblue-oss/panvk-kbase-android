@@ -1,0 +1,1571 @@
+diff --git a/src/vulkan/wsi/meson.build b/src/vulkan/wsi/meson.build
+index 403da70b7..744a8e1e5 100644
+--- a/src/vulkan/wsi/meson.build
++++ b/src/vulkan/wsi/meson.build
+@@ -11,6 +11,9 @@ endif
+ 
+ if with_platform_x11
+   files_vulkan_wsi += files('wsi_common_x11.c')
++  if with_platform_android
++    files_vulkan_wsi += files('wsi_x11_dlopen.c')
++  endif
+   links_vulkan_wsi += libloader_x11
+   links_vulkan_wsi += libloader
+ endif
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index 0a261f2a8..c80e9759f 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -24,7 +24,11 @@
+ #include "c11/time.h"
+ #include "wsi_common_private.h"
+ #include "wsi_common_entrypoints.h"
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++#include <android/native_window.h>
++#endif
+ #include "util/u_debug.h"
++#include "util/log.h"
+ #include "util/macros.h"
+ #include "util/os_file.h"
+ #include "util/os_time.h"
+@@ -236,6 +240,7 @@ wsi_device_init(struct wsi_device *wsi,
+    WSI_GET_CB(WaitForFences);
+    WSI_GET_CB(MapMemory);
+    WSI_GET_CB(UnmapMemory);
++   WSI_GET_CB(InvalidateMappedMemoryRanges);
+    if (wsi->has_present_wait)
+       WSI_GET_CB(WaitSemaphores);
+ #undef WSI_GET_CB
+@@ -391,6 +396,13 @@ wsi_DestroySurfaceKHR(VkInstance _instance,
+       return;
+    }
+ #endif
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++   if (surface->platform == VK_ICD_WSI_PLATFORM_ANDROID) {
++      VkIcdSurfaceAndroid *android_surface = (VkIcdSurfaceAndroid *)surface;
++      if (android_surface->window)
++         ANativeWindow_release(android_surface->window);
++   }
++#endif
+ 
+    vk_free2(&instance->alloc, pAllocator, surface);
+ }
+@@ -1486,9 +1498,30 @@ wsi_CreateSwapchainKHR(VkDevice _device,
+     * bool deferred_allocation = pCreateInfo->flags & VK_SWAPCHAIN_CREATE_DEFERRED_MEMORY_ALLOCATION_BIT_EXT;
+     */
+ 
++   /* MESA_VK_WSI_CREATE_LOG=1 (diagnostics): the create info and its pNext
++    * chain, before and after the platform's create_swapchain. */
++   const bool create_log = debug_get_bool_option("MESA_VK_WSI_CREATE_LOG", false);
++   if (create_log) {
++      char chain_str[256] = "";
++      int o = 0;
++      vk_foreach_struct_const(stype, ext, info.pNext) {
++         if (o < (int)sizeof(chain_str))
++            o += snprintf(chain_str + o, sizeof(chain_str) - o, " %d", stype);
++         (void)ext;
++      }
++      mesa_logi("wsi: CreateSwapchain enter platform=%d minImages=%u format=%d "
++                "extent=%ux%u usage=0x%x mode=%d flags=0x%x old=%p pNext:%s",
++                surface->platform, info.minImageCount, info.imageFormat,
++                info.imageExtent.width, info.imageExtent.height,
++                info.imageUsage, info.presentMode, info.flags,
++                (void *)(uintptr_t)info.oldSwapchain, chain_str);
++   }
++
+    VkResult result = iface->create_swapchain(surface, _device, wsi_device,
+                                              &info, alloc,
+                                              &swapchain);
++   if (create_log)
++      mesa_logi("wsi: CreateSwapchain platform create result=%d", result);
+    if (result != VK_SUCCESS)
+       return result;
+ 
+@@ -2911,7 +2944,7 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+ #endif
+       }
+ 
+-      if (wsi->sw) {
++      if (wsi->sw && !swapchain->sw_fence_wait_in_present_thread) {
+          wsi->WaitForFences(vk_device_to_handle(dev),
+                             1, &swapchain->fences[image_index], true, ~0ull);
+       }
+@@ -3114,6 +3147,178 @@ wsi_select_host_memory_type(const struct wsi_device *wsi,
+    return wsi_select_memory_type(wsi, req_props, 0 /* deny_props */, type_bits);
+ }
+ 
++/* Memory only this process reads, through wsi_image::cpu_map, after the
++ * blit fence (no alloc_shm: no other process maps it). */
++static uint32_t
++wsi_select_cpu_readback_memory_type_mode(const struct wsi_device *wsi,
++                                         uint32_t type_bits, bool cached_mode)
++{
++   if (wsi->sw && cached_mode) {
++      /* The CPU reads every frame back: a cached type that needs an
++       * invalidate beats an uncached coherent one, but a cached coherent
++       * type beats both. */
++      const VkMemoryPropertyFlags cached_coherent =
++         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
++         VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++      const VkMemoryPropertyFlags cached =
++         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++         VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++      u_foreach_bit(t, type_bits) {
++         const VkMemoryPropertyFlags flags =
++            wsi->memory_props.memoryTypes[t].propertyFlags;
++         if ((flags & cached_coherent) == cached_coherent)
++            return t;
++      }
++      u_foreach_bit(t, type_bits) {
++         const VkMemoryPropertyFlags flags =
++            wsi->memory_props.memoryTypes[t].propertyFlags;
++         if ((flags & cached) == cached)
++            return t;
++      }
++   }
++
++   return wsi_select_host_memory_type(wsi, type_bits);
++}
++
++static uint32_t
++wsi_select_cpu_readback_memory_type(const struct wsi_device *wsi,
++                                    uint32_t type_bits)
++{
++   return wsi_select_cpu_readback_memory_type_mode(wsi, type_bits,
++                                                   wsi->sw_cached_noncoherent);
++}
++
++static bool
++wsi_memory_type_is_noncoherent(const struct wsi_device *wsi, uint32_t type)
++{
++   return !(wsi->memory_props.memoryTypes[type].propertyFlags &
++            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
++}
++
++static void
++wsi_image_free_blit_cmd_buffers(const struct wsi_swapchain *chain,
++                                VkCommandBuffer *cmd_buffers)
++{
++   const struct wsi_device *wsi = chain->wsi;
++
++   if (!cmd_buffers)
++      return;
++   const int cmd_buffer_count =
++      chain->blit.queue != NULL ? 1 : wsi->queue_family_count;
++   for (int i = 0; i < cmd_buffer_count; i++) {
++      if (chain->cmd_pools[i] && cmd_buffers[i])
++         wsi->FreeCommandBuffers(chain->device, chain->cmd_pools[i], 1,
++                                 &cmd_buffers[i]);
++   }
++   vk_free(&chain->alloc, cmd_buffers);
++}
++
++/* 0171: move the CPU readback buffer of a buffer-blit CPU image (no
++ * alloc_shm) to the cached (cached = true) or the uncached readback memory
++ * type: a new buffer, memory, mapping and blit command buffers, then the
++ * old ones are freed. The image must be idle (blit done, no CPU read in
++ * flight, not acquired). On failure the image keeps its old buffer. */
++VkResult
++wsi_image_set_cpu_readback_cached(const struct wsi_swapchain *chain,
++                                  struct wsi_image *image, bool cached)
++{
++   const struct wsi_device *wsi = chain->wsi;
++   const struct wsi_image_info *info = &chain->image_info;
++
++   if (chain->blit.type != WSI_SWAPCHAIN_BUFFER_BLIT || info->alloc_shm ||
++       !image->cpu_map || image->blit.buffer == VK_NULL_HANDLE ||
++       (chain->create_flags & VK_SWAPCHAIN_CREATE_PROTECTED_BIT_KHR))
++      return VK_ERROR_FEATURE_NOT_PRESENT;
++
++   const VkBuffer old_buffer = image->blit.buffer;
++   const VkDeviceMemory old_memory = image->blit.memory;
++   VkCommandBuffer *const old_cmd_buffers = image->blit.cmd_buffers;
++   void *const old_map = image->cpu_map;
++   const bool old_noncoherent = image->cpu_map_noncoherent;
++
++   image->blit.buffer = VK_NULL_HANDLE;
++   image->blit.memory = VK_NULL_HANDLE;
++   image->blit.cmd_buffers = NULL;
++   image->cpu_map = NULL;
++
++   const VkBufferCreateInfo buffer_info = {
++      .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++      .size = info->linear_size,
++      .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
++      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++   };
++   VkResult result = wsi->CreateBuffer(chain->device, &buffer_info,
++                                       &chain->alloc, &image->blit.buffer);
++   if (result != VK_SUCCESS)
++      goto fail;
++
++   VkMemoryRequirements reqs;
++   wsi->GetBufferMemoryRequirements(chain->device, image->blit.buffer, &reqs);
++   const VkMemoryDedicatedAllocateInfo dedicated_info = {
++      .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
++      .buffer = image->blit.buffer,
++   };
++   const VkMemoryAllocateInfo mem_info = {
++      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++      .pNext = &dedicated_info,
++      .allocationSize = reqs.size,
++      .memoryTypeIndex = wsi_select_cpu_readback_memory_type_mode(
++         wsi, reqs.memoryTypeBits, cached),
++   };
++   result = wsi->AllocateMemory(chain->device, &mem_info, &chain->alloc,
++                                &image->blit.memory);
++   if (result != VK_SUCCESS)
++      goto fail;
++   image->cpu_map_noncoherent =
++      wsi_memory_type_is_noncoherent(wsi, mem_info.memoryTypeIndex);
++
++   result = wsi->BindBufferMemory(chain->device, image->blit.buffer,
++                                  image->blit.memory, 0);
++   if (result == VK_SUCCESS)
++      result = wsi->MapMemory(chain->device, image->blit.memory, 0,
++                              VK_WHOLE_SIZE, 0, &image->cpu_map);
++   if (result == VK_SUCCESS)
++      result = wsi_finish_create_blit_context(chain, info, image);
++   if (result != VK_SUCCESS)
++      goto fail;
++
++   wsi->UnmapMemory(chain->device, old_memory);
++   wsi_image_free_blit_cmd_buffers(chain, old_cmd_buffers);
++   wsi->DestroyBuffer(chain->device, old_buffer, &chain->alloc);
++   wsi->FreeMemory(chain->device, old_memory, &chain->alloc);
++   return VK_SUCCESS;
++
++fail:
++   wsi_image_free_blit_cmd_buffers(chain, image->blit.cmd_buffers);
++   if (image->cpu_map)
++      wsi->UnmapMemory(chain->device, image->blit.memory);
++   wsi->DestroyBuffer(chain->device, image->blit.buffer, &chain->alloc);
++   wsi->FreeMemory(chain->device, image->blit.memory, &chain->alloc);
++   image->blit.buffer = old_buffer;
++   image->blit.memory = old_memory;
++   image->blit.cmd_buffers = old_cmd_buffers;
++   image->cpu_map = old_map;
++   image->cpu_map_noncoherent = old_noncoherent;
++   return result;
++}
++
++void
++wsi_image_invalidate_cpu_map(const struct wsi_swapchain *chain,
++                             const struct wsi_image *image)
++{
++   if (!image->cpu_map || !image->cpu_map_noncoherent)
++      return;
++
++   const VkMappedMemoryRange range = {
++      .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
++      .memory = image->blit.buffer != VK_NULL_HANDLE ? image->blit.memory
++                                                     : image->memory,
++      .offset = 0,
++      .size = VK_WHOLE_SIZE,
++   };
++   chain->wsi->InvalidateMappedMemoryRanges(chain->device, 1, &range);
++}
++
+ VkResult
+ wsi_create_buffer_blit_context(const struct wsi_swapchain *chain,
+                                const struct wsi_image_info *info,
+@@ -3199,6 +3404,10 @@ wsi_create_buffer_blit_context(const struct wsi_swapchain *chain,
+    if (result != VK_SUCCESS)
+       return result;
+ 
++   /* Only consulted when the CPU image path maps the buffer (cpu_map). */
++   image->cpu_map_noncoherent =
++      wsi_memory_type_is_noncoherent(wsi, buf_mem_info.memoryTypeIndex);
++
+    result = wsi->BindBufferMemory(chain->device, image->blit.buffer,
+                                   image->blit.memory, 0);
+    if (result != VK_SUCCESS)
+@@ -3565,8 +3774,9 @@ wsi_create_cpu_linear_image_mem(const struct wsi_swapchain *chain,
+       .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+       .pNext = &memory_dedicated_info,
+       .allocationSize = reqs.size,
+-      .memoryTypeIndex =
+-         wsi_select_host_memory_type(wsi, reqs.memoryTypeBits),
++      .memoryTypeIndex = info->alloc_shm ?
++         wsi_select_host_memory_type(wsi, reqs.memoryTypeBits) :
++         wsi_select_cpu_readback_memory_type(wsi, reqs.memoryTypeBits),
+    };
+ 
+    void *sw_host_ptr = NULL;
+@@ -3588,6 +3798,9 @@ wsi_create_cpu_linear_image_mem(const struct wsi_swapchain *chain,
+    if (result != VK_SUCCESS)
+       return result;
+ 
++   image->cpu_map_noncoherent =
++      wsi_memory_type_is_noncoherent(wsi, memory_info.memoryTypeIndex);
++
+    result = wsi->MapMemory(chain->device, image->memory,
+                            0, VK_WHOLE_SIZE, 0, &image->cpu_map);
+    if (result != VK_SUCCESS)
+@@ -3658,7 +3871,8 @@ wsi_configure_cpu_image(const struct wsi_swapchain *chain,
+                                  1 /* size_align */,
+                                  info);
+ 
+-      info->select_blit_dst_memory_type = wsi_select_host_memory_type;
++      info->select_blit_dst_memory_type = params->alloc_shm ?
++         wsi_select_host_memory_type : wsi_select_cpu_readback_memory_type;
+       info->select_image_memory_type = wsi_select_device_memory_type;
+       info->create_mem = wsi_create_cpu_buffer_image_mem;
+    } else {
+diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
+index fef8aeef8..8d3d13062 100644
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -140,6 +140,11 @@ struct wsi_device {
+       /* Select and read Present events on a separate connection to the X
+        * server, so the WSI never reads from the application's connection. */
+       bool dedicated_event_connection;
++
++      /* sw MIT-SHM present: collect the GetGeometry reply of each put on
++       * the event thread instead of blocking the present thread on the
++       * round trip. */
++      bool sw_defer_reply;
+    } x11;
+ 
+    struct {
+@@ -169,6 +174,18 @@ struct wsi_device {
+ 
+    bool sw;
+ 
++   /* sw only: when no HOST_COHERENT|HOST_CACHED memory type exists, read
++    * the image back through a HOST_CACHED type that is not coherent
++    * instead of an uncached (write-combined) one.  Every CPU read of
++    * wsi_image::cpu_map is then preceded by wsi_image_invalidate_cpu_map().
++    */
++   bool sw_cached_noncoherent;
++
++   /* sw X11 MIT-SHM present only: sw_cached_noncoherent is the starting
++    * mode, and each swapchain measures its frame interval in both modes and
++    * keeps the faster (re-measured when the frame rate drifts). */
++   bool sw_cached_auto;
++
+    /* Set to true if the implementation is ok with linear WSI images. */
+    bool wants_linear;
+ 
+@@ -259,6 +276,7 @@ struct wsi_device {
+    WSI_CB(WaitForFences);
+    WSI_CB(MapMemory);
+    WSI_CB(UnmapMemory);
++   WSI_CB(InvalidateMappedMemoryRanges);
+    WSI_CB(WaitSemaphores);
+ #undef WSI_CB
+ 
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+index 58b592a48..bd12083c5 100644
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -191,6 +191,9 @@ struct wsi_image {
+    int dma_buf_fd;
+ #endif
+    void *cpu_map;
++   /* The memory behind cpu_map is not HOST_COHERENT: invalidate it before
++    * the CPU reads what the GPU wrote (wsi_image_invalidate_cpu_map()). */
++   bool cpu_map_noncoherent;
+ 
+    VkQueryPool query_pool;
+    VkCommandBuffer *timestamp_cmd_buffers;
+@@ -239,6 +242,10 @@ struct wsi_swapchain {
+    VkSemaphore present_id_timeline;
+    bool present_wait_enabled;
+ 
++   /* sw (CPU-presented) images: the platform's present thread waits for
++    * the per-image fence itself, so vkQueuePresentKHR need not block. */
++   bool sw_fence_wait_in_present_thread;
++
+    int signal_dma_buf_from_semaphore;
+    /**
+     * Optional semaphore for implicit-sync swapchains.  It will be signaled by
+@@ -458,6 +465,14 @@ void
+ wsi_destroy_image(const struct wsi_swapchain *chain,
+                   struct wsi_image *image);
+ 
++void
++wsi_image_invalidate_cpu_map(const struct wsi_swapchain *chain,
++                             const struct wsi_image *image);
++
++VkResult
++wsi_image_set_cpu_readback_cached(const struct wsi_swapchain *chain,
++                                  struct wsi_image *image, bool cached);
++
+ VkResult
+ wsi_swapchain_wait_for_present_semaphore(const struct wsi_swapchain *chain,
+                                          uint64_t present_id, uint64_t timeout);
+@@ -549,6 +564,11 @@ VkResult wsi_x11_init_wsi(struct wsi_device *wsi_device,
+                           const struct driOptionCache *dri_options);
+ void wsi_x11_finish_wsi(struct wsi_device *wsi_device,
+                         const VkAllocationCallbacks *alloc);
++#ifdef WSI_X11_DLOPEN
++bool wsi_x11_dlopen(void);
++#else
++static inline bool wsi_x11_dlopen(void) { return true; }
++#endif
+ VkResult wsi_wl_init_wsi(struct wsi_device *wsi_device,
+                          const VkAllocationCallbacks *alloc,
+                          VkPhysicalDevice physical_device);
+diff --git a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+index 1d69e0b55..6c9eb7ea9 100644
+--- a/src/vulkan/wsi/wsi_common_wayland.c
++++ b/src/vulkan/wsi/wsi_common_wayland.c
+@@ -3434,6 +3434,7 @@ wsi_wl_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+ 
+    if (chain->buffer_type == WSI_WL_BUFFER_SHM_MEMCPY) {
+       struct wsi_wl_image *image = &chain->images[image_index];
++      wsi_image_invalidate_cpu_map(&chain->base, &image->base);
+       memcpy(image->shm_ptr, image->base.cpu_map,
+              image->base.row_pitches[0] * chain->extent.height);
+    }
+diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
+index e33f6263a..fa4cfff29 100644
+--- a/src/vulkan/wsi/wsi_common_x11.c
++++ b/src/vulkan/wsi/wsi_common_x11.c
+@@ -48,12 +48,15 @@
+ #include <sys/un.h>
+ #include "drm-uapi/drm_fourcc.h"
+ #include "util/libdrm.h"
++#include "util/anon_file.h"
+ #include "util/cnd_monotonic.h"
+ #include "util/hash_table.h"
+ #include "util/mesa-blake3.h"
+ #include "util/os_file.h"
+ #include "util/os_time.h"
+ #include "util/u_debug.h"
++#include "util/u_atomic.h"
++#include "util/log.h"
+ #include "util/u_thread.h"
+ #include "util/xmlconfig.h"
+ #include "util/timespec.h"
+@@ -70,6 +73,8 @@
+ #include "wsi_common_queue.h"
+ #include "loader/loader_dri_helper_screen.h"
+ 
++#include <sys/mman.h>
++
+ #ifdef HAVE_SYS_SHM_H
+ #include <sys/ipc.h>
+ #include <sys/shm.h>
+@@ -99,6 +104,7 @@ struct wsi_x11_connection {
+    bool is_xwayland;
+    bool has_mit_shm;
+    bool has_xfixes;
++   bool has_randr;
+ 
+    struct list_head screen_resources_list;
+ 
+@@ -377,6 +383,7 @@ wsi_x11_connection_create(struct wsi_device *wsi_dev,
+ 
+    wsi_conn->is_xwayland = wsi_x11_detect_xwayland(conn, randr_reply,
+                                                    xwl_reply);
++   wsi_conn->has_randr = randr_reply && randr_reply->present;
+ 
+    wsi_conn->has_dri3_modifiers = has_dri3_v1_2 && has_present_v1_2;
+    wsi_conn->has_dri3_explicit_sync = has_dri3_v1_4 && has_present_v1_4;
+@@ -499,6 +506,13 @@ static struct wsi_x11_screen_resources *
+ wsi_x11_connection_find_screen_resources(struct wsi_device *wsi_dev, xcb_connection_t *conn, xcb_window_t window)
+ {
+    struct wsi_x11_connection *wsi_conn = wsi_x11_get_connection(wsi_dev, conn);
++
++   /* The refresh estimate uses RandR. libxcb shuts the connection down on a
++    * request to an extension the server lacks (EXT_NOTSUPPORTED), so a
++    * server without RANDR gets no screen resources and no estimate. */
++   if (!wsi_conn || !wsi_conn->has_randr)
++      return NULL;
++
+    xcb_get_geometry_cookie_t geometry_cookie = xcb_get_geometry_unchecked(conn, window);
+    xcb_get_geometry_reply_t *geometry_reply = xcb_get_geometry_reply(conn, geometry_cookie, NULL);
+ 
+@@ -668,6 +682,9 @@ wsi_GetPhysicalDeviceXcbPresentationSupportKHR(VkPhysicalDevice physicalDevice,
+    if (!(effective_queues & BITFIELD64_BIT(queueFamilyIndex)))
+       return false;
+ 
++   if (!wsi_x11_dlopen())
++      return false;
++
+    struct wsi_x11_connection *wsi_conn =
+       wsi_x11_get_connection(wsi_device, connection);
+ 
+@@ -694,7 +711,7 @@ wsi_GetPhysicalDeviceXlibPresentationSupportKHR(VkPhysicalDevice physicalDevice,
+    /* Our WSI implementation for X11 relies on threads.  Check Xlib is running
+     * in thread safe mode before advertising support.
+     */
+-   if (!x11_xlib_display_is_thread_safe(dpy))
++   if (!wsi_x11_dlopen() || !x11_xlib_display_is_thread_safe(dpy))
+       return false;
+ 
+    return wsi_GetPhysicalDeviceXcbPresentationSupportKHR(physicalDevice,
+@@ -818,8 +835,10 @@ x11_surface_get_capabilities(VkIcdSurfaceBase *icd_surface,
+    geom_cookie = xcb_get_geometry(conn, window);
+ 
+    geom = xcb_get_geometry_reply(conn, geom_cookie, &err);
+-   if (!geom)
++   if (!geom) {
++      free(err);
+       return VK_ERROR_SURFACE_LOST_KHR;
++   }
+    {
+       VkExtent2D extent = { geom->width, geom->height };
+       caps->surfaceCapabilities.currentExtent = extent;
+@@ -953,7 +972,10 @@ x11_surface_get_capabilities2(VkIcdSurfaceBase *icd_surface,
+          xcb_connection_t *conn = x11_surface_get_connection(icd_surface);
+          struct wsi_x11_connection *wsi_conn = wsi_x11_get_connection(wsi_device, conn);
+ 
+-         if (!wsi_device->has_host_query_reset && !wsi_conn->is_xwayland) {
++         /* The CPU copy present (x11_present_to_x11_sw) never reports a
++          * present stage, so timing requests would never complete. */
++         if ((!wsi_device->has_host_query_reset && !wsi_conn->is_xwayland) ||
++             (wsi_device->sw && !wsi_conn->has_mit_shm)) {
+             /* X11 can sometimes COMPLETE before the GPU is even done.
+              * In this case, we need to observe a reset timestamp when polling,
+              * which requires host query resets. On Xwayland, this cannot happen,
+@@ -1192,11 +1214,17 @@ wsi_CreateXcbSurfaceKHR(VkInstance _instance,
+ 
+    assert(pCreateInfo->sType == VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR);
+ 
++   if (!wsi_x11_dlopen())
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++
+    unsigned visual_depth;
+    xcb_visualtype_t *visual =
+       get_visualtype_for_window(pCreateInfo->connection, pCreateInfo->window, &visual_depth, NULL);
+-   if (!visual)
+-      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   /* No visual means the window is already gone (destroyed or never
++    * mapped by the X server): that is not an allocation failure, and
++    * vkCreate*SurfaceKHR has no SURFACE_LOST code. Create the surface
++    * anyway, opaque; its queries and swapchain creation then report
++    * VK_ERROR_SURFACE_LOST_KHR, which apps handle (DXVK retries). */
+ 
+    surface = vk_alloc2(&instance->alloc, pAllocator, sizeof(struct wsi_x11_vk_surface), 8,
+                        VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+@@ -1207,7 +1235,7 @@ wsi_CreateXcbSurfaceKHR(VkInstance _instance,
+    surface->xcb.connection = pCreateInfo->connection;
+    surface->xcb.window = pCreateInfo->window;
+ 
+-   surface->has_alpha = visual_has_alpha(visual, visual_depth);
++   surface->has_alpha = visual && visual_has_alpha(visual, visual_depth);
+    surface->event_wsi = NULL;
+    surface->event_wsi_conn = NULL;
+ 
+@@ -1226,11 +1254,17 @@ wsi_CreateXlibSurfaceKHR(VkInstance _instance,
+ 
+    assert(pCreateInfo->sType == VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR);
+ 
++   if (!wsi_x11_dlopen())
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++
+    unsigned visual_depth;
+    xcb_visualtype_t *visual =
+       get_visualtype_for_window(XGetXCBConnection(pCreateInfo->dpy), pCreateInfo->window, &visual_depth, NULL);
+-   if (!visual)
+-      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   /* No visual means the window is already gone (destroyed or never
++    * mapped by the X server): that is not an allocation failure, and
++    * vkCreate*SurfaceKHR has no SURFACE_LOST code. Create the surface
++    * anyway, opaque; its queries and swapchain creation then report
++    * VK_ERROR_SURFACE_LOST_KHR, which apps handle (DXVK retries). */
+ 
+    surface = vk_alloc2(&instance->alloc, pAllocator, sizeof(struct wsi_x11_vk_surface), 8,
+                        VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+@@ -1241,7 +1275,7 @@ wsi_CreateXlibSurfaceKHR(VkInstance _instance,
+    surface->xlib.dpy = pCreateInfo->dpy;
+    surface->xlib.window = pCreateInfo->window;
+ 
+-   surface->has_alpha = visual_has_alpha(visual, visual_depth);
++   surface->has_alpha = visual && visual_has_alpha(visual, visual_depth);
+    surface->event_wsi = NULL;
+    surface->event_wsi_conn = NULL;
+ 
+@@ -1265,6 +1299,21 @@ struct x11_image {
+    xcb_shm_seg_t                             shmseg;
+    int                                       shmid;
+    uint8_t *                                 shmaddr;
++   /* sw present via MIT-SHM AttachFd: memfd copy target for ShmPutImage */
++   void *                                    sw_shm_map;
++   size_t                                    sw_shm_size;
++   /* sw_defer_reply: the GetGeometry sent after this image's last put,
++    * not collected yet (the server may still read the segment), its
++    * submission order and the present ID it completes. */
++   bool                                      sw_reply_pending;
++   unsigned int                              sw_reply_sequence;
++   uint64_t                                  sw_reply_serial;
++   uint64_t                                  sw_reply_present_id;
++   /* MESA_VK_X11_SW_TIMING: when the app queued it, when its put went out */
++   uint64_t                                  sw_t_queued_ns;
++   uint64_t                                  sw_t_put_ns;
++   /* sw_ab: the readback buffer is in the cached memory type */
++   bool                                      sw_cached;
+    uint64_t                                  present_id;
+    VkPresentModeKHR                          present_mode;
+    xcb_rectangle_t                           rects[MAX_DAMAGE_RECTS];
+@@ -1300,6 +1349,35 @@ struct x11_swapchain {
+    bool                                         has_mit_shm;
+    bool                                         has_async_may_tear;
+    bool                                         msc_estimate_is_stable;
++   /* sw present: ShmPutImage from memfd segments instead of PutImage */
++   bool                                         sw_shm;
++   /* sw present: FIFO cadence (0 = unpaced) and next present deadline */
++   uint64_t                                     sw_fifo_interval_ns;
++   uint64_t                                     sw_next_present_ns;
++   /* sw MIT-SHM present: the event thread collects the GetGeometry
++    * replies (wsi_device::x11.sw_defer_reply); puts sent so far and
++    * replies outstanding.  Protected by thread_state_lock. */
++   bool                                         sw_defer_reply;
++   uint64_t                                     sw_reply_serial;
++   uint32_t                                     sw_replies_pending;
++   /* MESA_VK_X11_SW_TIMING=1 (diagnostics): per-stage time, see
++    * x11_sw_t_frame(). */
++   bool                                         sw_timing;
++   uint64_t                                     sw_t_start_ns, sw_t_frames;
++   uint64_t                                     sw_t_n[8], sw_t_sum[8], sw_t_max[8];
++   /* sw_defer_reply with wsi_device::sw_cached_auto: readback memory type
++    * chosen from this swapchain's frame interval, see x11_sw_ab_frame().
++    * Present thread only. */
++   bool                                         sw_ab;
++   bool                                         sw_cached;     /* target mode */
++   uint32_t                                     sw_ab_pending; /* images not in it */
++   uint32_t                                     sw_ab_phase;
++   bool                                         sw_ab_measuring;
++   uint32_t                                     sw_ab_n;
++   uint64_t                                     sw_ab_start_ns; /* first present */
++   uint64_t                                     sw_ab_t0;
++   uint64_t                                     sw_ab_ns[2];   /* [cached] */
++   uint32_t                                     sw_ab_tries;
+ 
+    xcb_connection_t *                           conn;
+    /* Connection Present events are selected and read on: our own connection
+@@ -1903,6 +1981,301 @@ x11_present_to_x11_dri3(struct x11_swapchain *chain, uint32_t image_index,
+    return x11_swapchain_result(chain, VK_SUCCESS);
+ }
+ #endif
++/* The swapchain status a sw present's GetGeometry reply implies. */
++static VkResult
++x11_sw_geometry_result(const struct x11_swapchain *chain,
++                       const xcb_get_geometry_reply_t *geom)
++{
++   if (!geom)
++      return VK_ERROR_SURFACE_LOST_KHR;
++
++   if (chain->extent.width != geom->width ||
++       chain->extent.height != geom->height)
++      return VK_ERROR_OUT_OF_DATE_KHR;
++
++   return VK_SUCCESS;
++}
++
++static void
++x11_sw_complete_present_id(struct x11_swapchain *chain, uint64_t present_id)
++{
++   if (!present_id)
++      return;
++
++   mtx_lock(&chain->present_progress_mutex);
++   if (present_id > chain->present_id) {
++      chain->present_id = present_id;
++      u_cnd_monotonic_broadcast(&chain->present_progress_cond);
++   }
++   mtx_unlock(&chain->present_progress_mutex);
++}
++
++/* MESA_VK_X11_SW_TIMING=1: sw present stages, in ms (mean/max per event),
++ * logged once a second by the present thread:
++ *   queue   vkQueuePresentKHR -> the present thread takes the image
++ *   fence   present thread waits for the image's blit fence (GPU done)
++ *   pace    FIFO sleep to the next refresh (MESA_VK_X11_SW_REFRESH_HZ)
++ *   slot    wait for the image's segment / a free reply slot
++ *   copy    memcpy into the MIT-SHM segment (plus the ShmPutImage requests)
++ *   put     GetGeometry + xcb_flush (the requests reach the server)
++ *   reply   put flushed -> GetGeometry reply back (server done with it)
++ *   acquire vkAcquireNextImageKHR wait for a free image (app thread) */
++enum x11_sw_stage {
++   X11_SW_T_QUEUE, X11_SW_T_FENCE, X11_SW_T_PACE, X11_SW_T_SLOT,
++   X11_SW_T_COPY, X11_SW_T_PUT, X11_SW_T_REPLY, X11_SW_T_ACQUIRE,
++};
++
++static void
++x11_sw_t_add(struct x11_swapchain *chain, enum x11_sw_stage s, uint64_t t0)
++{
++   const uint64_t d = os_time_get_nano() - t0;
++   p_atomic_inc(&chain->sw_t_n[s]);
++   p_atomic_add(&chain->sw_t_sum[s], d);
++   if (d > chain->sw_t_max[s])
++      chain->sw_t_max[s] = d; /* racy max: good enough for a diagnostic */
++}
++
++/* Present thread, after each present. */
++static void
++x11_sw_t_frame(struct x11_swapchain *chain)
++{
++   static const char *const names[] = {
++      "queue", "fence", "pace", "slot", "copy", "put", "reply", "acquire",
++   };
++   const uint64_t now = os_time_get_nano();
++   if (!chain->sw_t_start_ns)
++      chain->sw_t_start_ns = now;
++   chain->sw_t_frames++;
++   if (now - chain->sw_t_start_ns < 1000000000ull)
++      return;
++
++   char line[512];
++   int o = snprintf(line, sizeof(line), "wsi/x11 sw timing %ux%u: %.1f fps",
++                    chain->extent.width, chain->extent.height,
++                    chain->sw_t_frames * 1e9 / (now - chain->sw_t_start_ns));
++   for (unsigned s = 0; s < ARRAY_SIZE(names) && o < (int)sizeof(line); s++) {
++      const uint64_t n = p_atomic_xchg(&chain->sw_t_n[s], 0);
++      const uint64_t sum = p_atomic_xchg(&chain->sw_t_sum[s], 0);
++      const uint64_t max = p_atomic_xchg(&chain->sw_t_max[s], 0);
++      o += snprintf(line + o, sizeof(line) - o, " %s=%.2f/%.2f", names[s],
++                    n ? sum / 1e6 / n : 0.0, max / 1e6);
++   }
++   mesa_logi("%s", line);
++   chain->sw_t_start_ns = now;
++   chain->sw_t_frames = 0;
++}
++
++/* sw_defer_reply: in-flight puts, at most.  The server always has the next
++ * frame queued while it handles one, and the window lags at most one frame
++ * behind the present thread. */
++#define X11_SW_MAX_PENDING_REPLIES 2
++
++/* 0171: which readback memory type is faster depends on the device and on
++ * the workload, not on the frame size or the CPU read alone. On the X6 Pro
++ * (v11), with the same 640x360 swapchain, the cached type + full-frame
++ * invalidate gives the D3D11 cube 382 fps vs 271 uncached, but D3D11 FL
++ * 11_1 505 vs 708. A one-off timing of the invalidate + read at the first
++ * swapchain picked cached for both. So each swapchain measures its own
++ * mean frame interval: the starting mode, the other one, the starting one
++ * again (A, B, A cancels a linear drift), each window X11_SW_AB_WINDOW
++ * frames and at least X11_SW_AB_WINDOW_NS after X11_SW_AB_SETTLE frames /
++ * X11_SW_AB_SETTLE_NS in the mode, the first one X11_SW_AB_START_NS after
++ * the swapchain's first present. An image moves to the other type right
++ * after its CPU copy, while it is idle.
++ *
++ * 0173: the swapchain decides once (a resize makes a new swapchain, which
++ * measures again). B wins only when it is X11_SW_AB_MARGIN faster than the
++ * faster A window, and loses when it is not X11_SW_AB_MARGIN faster than the
++ * slower one; in between (noisy content, or a frame rate still ramping up)
++ * the probe runs again after X11_SW_AB_RETRY_NS, X11_SW_AB_TRIES times at
++ * most, then the starting mode stays. 0171 measured again on every 25 %
++ * frame rate drift: on v12 (SM-X920) D3D12 gears re-probed five times in
++ * one pass and flipped between the modes (1 s fps 174-593), and the D3D11
++ * cube averaged 603 fps against 745-762 cached. */
++#define X11_SW_AB_SETTLE 15
++#define X11_SW_AB_SETTLE_NS (100ull * 1000 * 1000)
++#define X11_SW_AB_WINDOW 60
++#define X11_SW_AB_WINDOW_NS (400ull * 1000 * 1000)
++#define X11_SW_AB_START_NS (1000ull * 1000 * 1000)
++#define X11_SW_AB_MARGIN 0.10
++#define X11_SW_AB_RETRY_NS (3000ull * 1000 * 1000)
++#define X11_SW_AB_TRIES 2
++/* 0175: the B window ends early, and the probe with it, once its first
++ * X11_SW_AB_ABORT_FRAMES frames run below X11_SW_AB_ABORT of the A rate.
++ * Pixel 7 (v10) D3D11 cube: cached 587/574 fps, uncached 130.6 for a whole
++ * window; the probe cost of such a window is what the early end saves. */
++#define X11_SW_AB_ABORT_FRAMES 8
++#define X11_SW_AB_ABORT 0.70
++
++static void
++x11_sw_ab_set_mode(struct x11_swapchain *chain, bool cached)
++{
++   chain->sw_cached = cached;
++   chain->sw_ab_n = 0;
++   chain->sw_ab_measuring = false;
++   chain->sw_ab_pending = 0;
++   for (uint32_t i = 0; i < chain->base.image_count; i++)
++      chain->sw_ab_pending += chain->images[i].sw_cached != cached;
++}
++
++/* Mean frame interval of a finished window, else 0. */
++static uint64_t
++x11_sw_ab_window(struct x11_swapchain *chain, uint64_t now)
++{
++   if (chain->sw_ab_n++ == 0)
++      chain->sw_ab_t0 = now; /* mode settled from here on, or not yet */
++   if (!chain->sw_ab_measuring) {
++      if (chain->sw_ab_n < X11_SW_AB_SETTLE ||
++          now - chain->sw_ab_t0 < X11_SW_AB_SETTLE_NS)
++         return 0;
++      chain->sw_ab_measuring = true;
++      chain->sw_ab_n = 1;
++      chain->sw_ab_t0 = now;
++      return 0;
++   }
++   if (chain->sw_ab_n <= X11_SW_AB_WINDOW ||
++       now - chain->sw_ab_t0 < X11_SW_AB_WINDOW_NS)
++      return 0;
++   const uint64_t ns = (now - chain->sw_ab_t0) / (chain->sw_ab_n - 1);
++   chain->sw_ab_n = 0;
++   chain->sw_ab_measuring = false;
++   return ns;
++}
++
++/* Present thread, after the CPU copy of image, before it is released. */
++static void
++x11_sw_ab_frame(struct x11_swapchain *chain, struct x11_image *image)
++{
++   if (image->sw_cached != chain->sw_cached) {
++      if (wsi_image_set_cpu_readback_cached(&chain->base, &image->base,
++                                            chain->sw_cached) != VK_SUCCESS) {
++         /* Keep what each image has; stop switching. */
++         mesa_logw("wsi/x11 sw readback: moving an image failed, mode stays");
++         chain->sw_ab = false;
++         return;
++      }
++      image->sw_cached = chain->sw_cached;
++      chain->sw_ab_pending--;
++      chain->sw_ab_n = 0;
++      chain->sw_ab_measuring = false;
++      return;
++   }
++
++   if (chain->sw_ab_phase == 3) {
++      if (!chain->sw_ab_pending)
++         chain->sw_ab = false; /* every image in the chosen type */
++      return;
++   }
++   const uint64_t now = os_time_get_nano();
++   if (!chain->sw_ab_start_ns)
++      chain->sw_ab_start_ns = now;
++   if (chain->sw_ab_pending || now < chain->sw_ab_start_ns + X11_SW_AB_START_NS)
++      return;
++   const uint64_t ns = x11_sw_ab_window(chain, now);
++   if (!ns) {
++      if (chain->sw_ab_phase == 1 && chain->sw_ab_measuring &&
++          chain->sw_ab_n > X11_SW_AB_ABORT_FRAMES) {
++         const uint64_t a = chain->sw_ab_ns[!chain->sw_cached];
++         const uint64_t b = (now - chain->sw_ab_t0) / (chain->sw_ab_n - 1);
++         if (b * X11_SW_AB_ABORT > a) {
++            mesa_logi("wsi/x11 sw readback %ux%u: %s %.1f fps, %s %.1f fps "
++                      "after %u frames -> %s (early)",
++                      chain->extent.width, chain->extent.height,
++                      chain->sw_cached ? "uncached" : "cached", 1e9 / a,
++                      chain->sw_cached ? "cached" : "uncached", 1e9 / b,
++                      chain->sw_ab_n - 1,
++                      chain->sw_cached ? "uncached" : "cached");
++            x11_sw_ab_set_mode(chain, !chain->sw_cached);
++            chain->sw_ab_phase = 3;
++         }
++      }
++      return;
++   }
++   const bool cur = chain->sw_cached;
++
++   switch (chain->sw_ab_phase) {
++   case 0: /* A measured: try B. */
++      chain->sw_ab_ns[cur] = ns;
++      chain->sw_ab_phase = 1;
++      x11_sw_ab_set_mode(chain, !cur);
++      break;
++   case 1: /* B measured: A again. */
++      chain->sw_ab_ns[cur] = ns;
++      chain->sw_ab_phase = 2;
++      x11_sw_ab_set_mode(chain, !cur);
++      break;
++   default: {
++      /* cur is A again: both of its windows against B. */
++      const uint64_t a1 = chain->sw_ab_ns[cur], a2 = ns;
++      const uint64_t b = chain->sw_ab_ns[!cur];
++      /* B against the better and the worse A window: a drift between the
++       * A windows cannot make a clear winner look like a loser. */
++      const bool flip = b < MIN2(a1, a2) * (1.0 - X11_SW_AB_MARGIN);
++      const bool keep = b > MAX2(a1, a2) * (1.0 - X11_SW_AB_MARGIN);
++      const bool retry = !flip && !keep &&
++                         ++chain->sw_ab_tries < X11_SW_AB_TRIES;
++      mesa_logi("wsi/x11 sw readback %ux%u: %s %.1f/%.1f fps, %s %.1f fps "
++                "-> %s%s",
++                chain->extent.width, chain->extent.height,
++                cur ? "cached" : "uncached", 1e9 / a1, 1e9 / a2,
++                cur ? "uncached" : "cached", 1e9 / b,
++                (flip ? !cur : cur) ? "cached" : "uncached",
++                flip || keep ? "" : retry ? " (unclear, again later)"
++                                          : " (unclear, kept)");
++      if (flip)
++         x11_sw_ab_set_mode(chain, !cur);
++      if (retry) {
++         /* Again later from the start, in the mode kept. */
++         chain->sw_ab_phase = 0;
++         chain->sw_ab_start_ns = now + X11_SW_AB_RETRY_NS - X11_SW_AB_START_NS;
++      } else {
++         chain->sw_ab_phase = 3; /* decided: images still to move, then idle */
++      }
++      break;
++   }
++   }
++}
++
++/* Event thread, thread_state_lock held: collect the oldest outstanding
++ * GetGeometry reply.  Returns false when none is outstanding. */
++static bool
++x11_sw_collect_reply(struct x11_swapchain *chain)
++{
++   struct x11_image *image = NULL;
++   for (uint32_t i = 0; i < chain->base.image_count; i++) {
++      struct x11_image *it = &chain->images[i];
++      if (it->sw_reply_pending &&
++          (!image || it->sw_reply_serial < image->sw_reply_serial))
++         image = it;
++   }
++   if (!image)
++      return false;
++
++   /* Only this thread clears sw_reply_pending, and the present thread
++    * leaves the image's reply state alone until then. */
++   xcb_get_geometry_cookie_t cookie = { image->sw_reply_sequence };
++   mtx_unlock(&chain->thread_state_lock);
++   xcb_generic_error_t *err = NULL;
++   xcb_get_geometry_reply_t *geom =
++      xcb_get_geometry_reply(chain->conn, cookie, &err);
++   mtx_lock(&chain->thread_state_lock);
++
++   VkResult result = x11_sw_geometry_result(chain, geom);
++   free(err);
++   free(geom);
++   if (chain->sw_timing)
++      x11_sw_t_add(chain, X11_SW_T_REPLY, image->sw_t_put_ns);
++
++   image->sw_reply_pending = false;
++   chain->sw_replies_pending--;
++   x11_sw_complete_present_id(chain, image->sw_reply_present_id);
++   x11_swapchain_result(chain, result);
++
++   /* Wake the present thread if it waits for this segment or a slot. */
++   u_cnd_monotonic_broadcast(&chain->thread_state_cond);
++   return true;
++}
++
+ /**
+  * Send image to X server unaccelerated (software drivers).
+  */
+@@ -1913,8 +2286,15 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
+    struct x11_image *image = &chain->images[image_index];
+ 
+    /* Begin querying this before submitting the frame for improved async performance.
+-    * In this _sw() mode we're expecting network round-trip delay, not just UNIX socket delay. */
+-   xcb_get_geometry_cookie_t geom_cookie = xcb_get_geometry(chain->conn, chain->window);
++    * In this _sw() mode we're expecting network round-trip delay, not just UNIX socket delay.
++    * With MIT-SHM it goes after the put instead: its reply then proves the server
++    * has read the segment, so the next copy into it cannot race. */
++   xcb_get_geometry_cookie_t geom_cookie = { 0 };
++   if (!chain->sw_shm)
++      geom_cookie = xcb_get_geometry(chain->conn, chain->window);
++
++   /* The blit fence has signalled (present thread or vkQueuePresentKHR). */
++   wsi_image_invalidate_cpu_map(&chain->base, &image->base);
+ 
+    xcb_void_cookie_t cookie;
+    void *myptr = image->base.cpu_map;
+@@ -1923,7 +2303,60 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
+    size_t size = (hdr_len + stride_b * chain->extent.height) >> 2;
+    uint64_t max_req_len = xcb_get_maximum_request_length(chain->conn);
+ 
+-   if (image->rectangle_count > 0) {
++   uint64_t t_stage = chain->sw_timing ? os_time_get_nano() : 0;
++   if (chain->sw_shm) {
++      if (chain->sw_defer_reply) {
++         /* The reply to this image's previous put proves the server has
++          * read the segment, so the copy below cannot race with it. */
++         while (chain->status >= 0 &&
++                (image->sw_reply_pending ||
++                 chain->sw_replies_pending >= X11_SW_MAX_PENDING_REPLIES))
++            u_cnd_monotonic_wait(&chain->thread_state_cond,
++                                 &chain->thread_state_lock);
++         if (chain->status < 0)
++            return chain->status;
++      }
++      if (chain->sw_timing) {
++         x11_sw_t_add(chain, X11_SW_T_SLOT, t_stage);
++         t_stage = os_time_get_nano();
++      }
++
++      /* One CPU copy into the memfd segment; the server reads it directly. */
++      int n = image->rectangle_count;
++      xcb_rectangle_t full = { 0, 0, chain->extent.width, chain->extent.height };
++      const xcb_rectangle_t *rects = n > 0 ? image->rects : &full;
++      for (int i = 0; i < MAX2(n, 1); i++) {
++         xcb_rectangle_t rect = rects[i];
++         /* clipped in x11_queue_present; re-checked to keep copies in the segment */
++         if (rect.x < 0 || rect.y < 0 ||
++             rect.x >= chain->extent.width || rect.y >= chain->extent.height)
++            continue;
++         rect.width = MIN2(rect.width, chain->extent.width - rect.x);
++         rect.height = MIN2(rect.height, chain->extent.height - rect.y);
++         size_t off = (size_t)rect.y * stride_b + (size_t)rect.x * 4;
++         if (rect.x == 0 && rect.width == chain->extent.width) {
++            memcpy((uint8_t *)image->sw_shm_map + off, (uint8_t *)myptr + off,
++                   (size_t)rect.height * stride_b);
++         } else {
++            for (int j = 0; j < rect.height; j++)
++               memcpy((uint8_t *)image->sw_shm_map + off + (size_t)j * stride_b,
++                      (uint8_t *)myptr + off + (size_t)j * stride_b,
++                      (size_t)rect.width * 4);
++         }
++         cookie = xcb_shm_put_image(chain->conn, chain->window, chain->gc,
++                                    stride_b / 4, chain->extent.height,
++                                    rect.x, rect.y, rect.width, rect.height,
++                                    rect.x, rect.y, chain->depth,
++                                    XCB_IMAGE_FORMAT_Z_PIXMAP, 0,
++                                    image->shmseg, 0);
++         xcb_discard_reply(chain->conn, cookie.sequence);
++      }
++      if (chain->sw_timing) {
++         x11_sw_t_add(chain, X11_SW_T_COPY, t_stage);
++         t_stage = os_time_get_nano();
++      }
++      geom_cookie = xcb_get_geometry(chain->conn, chain->window);
++   } else if (image->rectangle_count > 0) {
+       for (int i = 0; i < image->rectangle_count; i++) {
+          xcb_rectangle_t rect = chain->images[image_index].rects[i];
+          const uint8_t *data = (const uint8_t*)myptr + (rect.y * stride_b) + (rect.x * 4);
+@@ -1971,6 +2404,29 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
+    }
+ 
+    xcb_flush(chain->conn);
++   if (chain->sw_timing) {
++      x11_sw_t_add(chain, X11_SW_T_PUT, t_stage);
++      image->sw_t_put_ns = os_time_get_nano();
++   }
++
++   if (chain->sw_defer_reply) {
++      /* The server reads only the segment, so the image can be acquired
++       * again right away.  The event thread collects the reply, completes
++       * the present ID and reports OUT_OF_DATE (one present later than the
++       * synchronous path does). */
++      image->sw_reply_pending = true;
++      image->sw_reply_sequence = geom_cookie.sequence;
++      image->sw_reply_serial = ++chain->sw_reply_serial;
++      image->sw_reply_present_id = image->present_id;
++      chain->sw_replies_pending++;
++
++      /* The server reads only the segment: the readback buffer is idle. */
++      if (chain->sw_ab)
++         x11_sw_ab_frame(chain, image);
++
++      wsi_queue_push(&chain->acquire_queue, image_index);
++      return VK_SUCCESS;
++   }
+ 
+    /* We don't have queued present here.
+     * Immediately let application acquire again, but query geometry first so
+@@ -1978,16 +2434,13 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
+    xcb_generic_error_t *err;
+ 
+    xcb_get_geometry_reply_t *geom = xcb_get_geometry_reply(chain->conn, geom_cookie, &err);
+-   VkResult result = VK_SUCCESS;
+-   if (geom) {
+-      if (chain->extent.width != geom->width ||
+-          chain->extent.height != geom->height)
+-         result = VK_ERROR_OUT_OF_DATE_KHR;
+-   } else {
+-      result = VK_ERROR_SURFACE_LOST_KHR;
+-   }
++   VkResult result = x11_sw_geometry_result(chain, geom);
+    free(err);
+    free(geom);
++   if (chain->sw_timing)
++      x11_sw_t_add(chain, X11_SW_T_REPLY, image->sw_t_put_ns);
++
++   x11_sw_complete_present_id(chain, image->present_id);
+ 
+    wsi_queue_push(&chain->acquire_queue, image_index);
+    return result;
+@@ -2159,8 +2612,11 @@ x11_acquire_next_image(struct wsi_swapchain *wsi_chain,
+       result = x11_wait_for_explicit_sync_release_submission(chain, timeout,
+                                                              image_index);
+    } else {
++      const uint64_t t_acquire = chain->sw_timing ? os_time_get_nano() : 0;
+       result = wsi_queue_pull(&chain->acquire_queue,
+                               image_index, timeout);
++      if (chain->sw_timing && result >= 0)
++         x11_sw_t_add(chain, X11_SW_T_ACQUIRE, t_acquire);
+ 
+       /* x11_wait_for_explicit_sync_release_submission() is smart enough to do
+        * this for us but wsi_queue_pull() isn't.
+@@ -2219,17 +2675,34 @@ x11_queue_present(struct wsi_swapchain *wsi_chain,
+        damage->rectangleCount <= MAX_DAMAGE_RECTS) {
+       xcb_rectangle_t *rects = chain->images[image_index].rects;
+ 
+-      update_area = chain->images[image_index].update_region;
++      /* Clip to the image: VkRectLayerKHR offsets may be negative, and a
++       * rect only partly inside must still update its visible part. The
++       * SW present paths index the image with these rects. */
++      unsigned count = 0;
+       for (unsigned i = 0; i < damage->rectangleCount; i++) {
+          const VkRectLayerKHR *rect = &damage->pRectangles[i];
+          assert(rect->layer == 0);
+-         rects[i].x = rect->offset.x;
+-         rects[i].y = rect->offset.y;
+-         rects[i].width = rect->extent.width;
+-         rects[i].height = rect->extent.height;
++         const int64_t x0 = MAX2((int64_t)rect->offset.x, 0);
++         const int64_t y0 = MAX2((int64_t)rect->offset.y, 0);
++         const int64_t x1 = MIN2((int64_t)rect->offset.x + rect->extent.width,
++                                 (int64_t)chain->extent.width);
++         const int64_t y1 = MIN2((int64_t)rect->offset.y + rect->extent.height,
++                                 (int64_t)chain->extent.height);
++         if (x1 <= x0 || y1 <= y0)
++            continue;
++         rects[count].x = x0;
++         rects[count].y = y0;
++         rects[count].width = x1 - x0;
++         rects[count].height = y1 - y0;
++         count++;
+       }
+-      xcb_xfixes_set_region(chain->conn, update_area, damage->rectangleCount, rects);
+-      chain->images[image_index].rectangle_count = damage->rectangleCount;
++      if (count > 0) {
++         update_area = chain->images[image_index].update_region;
++         xcb_xfixes_set_region(chain->conn, update_area, count, rects);
++      }
++      /* Nothing left inside the image: present it whole, as without
++       * damage. */
++      chain->images[image_index].rectangle_count = count;
+    } else {
+       chain->images[image_index].rectangle_count = 0;
+    }
+@@ -2239,6 +2712,8 @@ x11_queue_present(struct wsi_swapchain *wsi_chain,
+    chain->images[image_index].present_mode = chain->base.present_mode;
+    chain->images[image_index].timing_request = chain->timing_request;
+    memset(&chain->timing_request, 0, sizeof(chain->timing_request));
++   if (chain->sw_timing)
++      chain->images[image_index].sw_t_queued_ns = os_time_get_nano();
+ 
+    wsi_queue_push(&chain->present_queue, image_index);
+    return x11_swapchain_read_status_atomic(chain);
+@@ -2283,6 +2758,15 @@ x11_manage_event_queue(void *state)
+    mtx_lock(&chain->thread_state_lock);
+ 
+    while (chain->status >= 0) {
++      /* sw present has no Present events: this thread only collects the
++       * deferred GetGeometry replies, or sleeps until a put is sent. */
++      if (chain->sw_defer_reply) {
++         if (!x11_sw_collect_reply(chain))
++            u_cnd_monotonic_wait(&chain->thread_state_cond,
++                                 &chain->thread_state_lock);
++         continue;
++      }
++
+       /* This thread should only go sleep waiting for X events when we know there are pending events.
+        * We expect COMPLETION events when there is at least one image marked as present_queued.
+        * We also expect IDLE events, but we only consider waiting for them when all images are busy,
+@@ -2514,15 +2998,23 @@ x11_manage_present_queue(void *state)
+       if (result < 0)
+          break;
+ 
++      uint64_t t_stage = 0;
++      if (chain->sw_timing) {
++         x11_sw_t_add(chain, X11_SW_T_QUEUE,
++                      chain->images[image_index].sw_t_queued_ns);
++         t_stage = os_time_get_nano();
++      }
++
+       VkPresentModeKHR present_mode = chain->images[image_index].present_mode;
+ 
+       /* Not necessary to block when we have explicit sync. Otherwise, block
+-       * for MAILBOX present mode on Xorg (the latest image in the queue might
+-       * not be fully rendered at present time).
++       * for sw images (read by CPU) or MAILBOX present mode on Xorg (the latest
++       * image in the queue might not be fully rendered at present time).
+        */
+       bool need_fence_wait = !chain->base.image_info.explicit_sync &&
+-                             !wsi_conn->is_xwayland &&
+-                             present_mode == VK_PRESENT_MODE_MAILBOX_KHR;
++                             (chain->base.wsi->sw ||
++                              (!wsi_conn->is_xwayland &&
++                               present_mode == VK_PRESENT_MODE_MAILBOX_KHR));
+ 
+       bool need_timing_fence_wait = x11_swapchain_present_timing_is_out_of_order_completion(
+             chain, wsi_conn, &chain->images[image_index].timing_request);
+@@ -2537,6 +3029,28 @@ x11_manage_present_queue(void *state)
+             break;
+          }
+       }
++      if (chain->sw_timing) {
++         x11_sw_t_add(chain, X11_SW_T_FENCE, t_stage);
++         t_stage = os_time_get_nano();
++      }
++
++      /* sw present has no vblank feedback (the X server completes at once),
++       * so pace FIFO by the display refresh interval. A late frame goes out
++       * immediately; a full missed interval restarts the cadence. */
++      if (chain->sw_fifo_interval_ns &&
++          (present_mode == VK_PRESENT_MODE_FIFO_KHR ||
++           present_mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR)) {
++         MESA_TRACE_SCOPE("sw fifo pace");
++         uint64_t now = os_time_get_nano();
++         if (now < chain->sw_next_present_ns) {
++            os_time_nanosleep_until(chain->sw_next_present_ns);
++            now = os_time_get_nano();
++         }
++         uint64_t next = chain->sw_next_present_ns + chain->sw_fifo_interval_ns;
++         chain->sw_next_present_ns = next > now ? next : now + chain->sw_fifo_interval_ns;
++         if (chain->sw_timing)
++            x11_sw_t_add(chain, X11_SW_T_PACE, t_stage);
++      }
+ 
+       mtx_lock(&chain->thread_state_lock);
+ 
+@@ -2561,6 +3075,8 @@ x11_manage_present_queue(void *state)
+          mtx_unlock(&chain->thread_state_lock);
+          break;
+       }
++      if (chain->sw_timing)
++         x11_sw_t_frame(chain);
+ 
+       if (present_mode == VK_PRESENT_MODE_FIFO_KHR ||
+           present_mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR) {
+@@ -2612,6 +3128,67 @@ alloc_shm(struct wsi_image *imagew, unsigned size)
+ #endif
+ }
+ 
++/* sw present: MIT-SHM 1.2 (AttachFd) works without SysV shm, which Android
++ * lacks. Disabled by MESA_VK_WSI_DEBUG=noshm. */
++static bool
++x11_sw_shm_supported(xcb_connection_t *conn)
++{
++   if (WSI_DEBUG & WSI_DEBUG_NOSHM)
++      return false;
++
++   xcb_query_extension_reply_t *ext =
++      xcb_query_extension_reply(conn, xcb_query_extension(conn, 7, "MIT-SHM"), NULL);
++   bool present = ext && ext->present;
++   free(ext);
++   if (!present)
++      return false;
++
++   xcb_shm_query_version_reply_t *ver =
++      xcb_shm_query_version_reply(conn, xcb_shm_query_version(conn), NULL);
++   bool ok = ver && (ver->major_version > 1 ||
++                     (ver->major_version == 1 && ver->minor_version >= 2));
++   free(ver);
++   return ok;
++}
++
++static bool
++x11_image_init_sw_shm(struct x11_swapchain *chain, struct x11_image *image)
++{
++   size_t size = (size_t)image->base.row_pitches[0] * chain->extent.height;
++   /* memfd_create(MFD_ALLOW_SEALING) + ftruncate(size). */
++   int fd = os_create_anonymous_file(size, "wsi-x11-shm");
++   if (fd < 0)
++      return false;
++
++   /* Fix the size so the X server's mapping cannot be SIGBUSed by a shrink.
++    * Best effort: the tmpfile fallback cannot be sealed. */
++#ifdef F_ADD_SEALS
++   if (fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) < 0)
++      mesa_logd("wsi/x11: shm memfd seal failed: %s", strerror(errno));
++#endif
++
++   void *map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++   if (map == MAP_FAILED) {
++      close(fd);
++      return false;
++   }
++
++   /* xcb owns and closes the fd once sent. */
++   image->shmseg = xcb_generate_id(chain->conn);
++   xcb_generic_error_t *err =
++      xcb_request_check(chain->conn,
++                        xcb_shm_attach_fd_checked(chain->conn, image->shmseg, fd, 1));
++   if (err) {
++      free(err);
++      munmap(map, size);
++      return false;
++   }
++
++   image->sw_shm_map = map;
++   image->sw_shm_size = size;
++   return true;
++}
++
+ static VkResult
+ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
+                const VkSwapchainCreateInfoKHR *pCreateInfo,
+@@ -2626,8 +3203,12 @@ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
+       return result;
+ 
+    image->update_region = None;
+-   if (chain->base.wsi->sw && !chain->has_mit_shm)
++   if (chain->base.wsi->sw && !chain->has_mit_shm) {
++      /* Any failure drops the whole chain back to PutImage. */
++      if (chain->sw_shm && !x11_image_init_sw_shm(chain, image))
++         chain->sw_shm = false;
+       return VK_SUCCESS;
++   }
+ 
+ #ifdef HAVE_X11_DRM
+    xcb_void_cookie_t cookie;
+@@ -2802,6 +3383,12 @@ x11_image_finish(struct x11_swapchain *chain,
+ #endif
+    }
+ 
++   if (image->sw_shm_map) {
++      cookie = xcb_shm_detach(chain->conn, image->shmseg);
++      xcb_discard_reply(chain->conn, cookie.sequence);
++      munmap(image->sw_shm_map, image->sw_shm_size);
++   }
++
+    wsi_destroy_image(&chain->base, &image->base);
+ #ifdef HAVE_SYS_SHM_H
+    if (image->shmaddr)
+@@ -3123,6 +3710,12 @@ x11_swapchain_destroy(struct wsi_swapchain *wsi_chain,
+       wsi_queue_destroy(&chain->acquire_queue);
+    wsi_queue_destroy(&chain->present_queue);
+ 
++   /* Both threads are gone: drop the sw replies nobody will collect. */
++   for (uint32_t i = 0; i < chain->base.image_count; i++) {
++      if (chain->images[i].sw_reply_pending)
++         xcb_discard_reply(chain->conn, chain->images[i].sw_reply_sequence);
++   }
++
+    for (uint32_t i = 0; i < chain->base.image_count; i++)
+       x11_image_finish(chain, pAllocator, &chain->images[i]);
+ #ifdef HAVE_X11_DRM
+@@ -3423,6 +4016,17 @@ x11_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    chain->has_async_may_tear = present_caps & XCB_PRESENT_CAPABILITY_ASYNC_MAY_TEAR;
+    chain->has_reliable_msc = !wsi_conn->is_xwayland;
+ 
++   if (wsi_device->sw && !chain->has_mit_shm) {
++      chain->sw_shm = x11_sw_shm_supported(conn);
++      /* The X server's Present (if any) gives no real vblank here; the
++       * launcher passes the display refresh rate. Unset = unpaced FIFO. */
++      const char *hz_str = getenv("MESA_VK_X11_SW_REFRESH_HZ");
++      double hz = hz_str ? strtod(hz_str, NULL) : 0.0;
++      if (hz >= 1.0 && hz <= 1000.0)
++         chain->sw_fifo_interval_ns = (uint64_t)(1000000000.0 / hz);
++      chain->sw_timing = debug_get_bool_option("MESA_VK_X11_SW_TIMING", false);
++   }
++
+    /* When images in the swapchain don't fit the window, X can still present them, but it won't
+     * happen by flip, only by copy. So this is a suboptimal copy, because if the client would change
+     * the chain extents X may be able to flip
+@@ -3516,6 +4120,15 @@ x11_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+          goto fail_init_images;
+    }
+ 
++   /* After the images: a failed segment attach drops sw_shm. */
++   chain->sw_defer_reply = chain->sw_shm && wsi_device->x11.sw_defer_reply;
++   chain->sw_cached = wsi_device->sw_cached_noncoherent;
++   for (uint32_t i = 0; i < chain->base.image_count; i++)
++      chain->images[i].sw_cached = chain->sw_cached;
++   chain->sw_ab = chain->sw_defer_reply && wsi_device->sw_cached_auto &&
++                  chain->base.blit.type == WSI_SWAPCHAIN_BUFFER_BLIT &&
++                  !chain->base.image_info.alloc_shm;
++
+    /* The queues have a length of base.image_count + 1 because we will
+     * occasionally use UINT32_MAX to signal the other thread that an error
+     * has occurred and we don't want an overflow.
+@@ -3537,6 +4150,9 @@ x11_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+          wsi_queue_push(&chain->acquire_queue, i);
+    }
+ 
++   chain->base.sw_fence_wait_in_present_thread =
++      !chain->base.image_info.explicit_sync;
++
+    ret = thrd_create(&chain->queue_manager,
+                      x11_manage_present_queue, chain);
+    if (ret != thrd_success) {
+diff --git a/src/vulkan/wsi/wsi_x11_dlopen.c b/src/vulkan/wsi/wsi_x11_dlopen.c
+new file mode 100644
+index 000000000..7ad4f64c5
+--- /dev/null
++++ b/src/vulkan/wsi/wsi_x11_dlopen.c
+@@ -0,0 +1,195 @@
++/*
++ * Copyright © 2026 Mesa contributors
++ * SPDX-License-Identifier: MIT
++ */
++
++#include <dlfcn.h>
++#include <stdbool.h>
++#include <stdlib.h>
++
++#include <xcb/xcb.h>
++#include <xcb/xcbext.h>
++
++#include "c11/threads.h"
++#include "util/log.h"
++#include "util/macros.h"
++#include "wsi_common_private.h"
++
++static const char *const wsi_x11_libs[] = {
++   "libxcb.so.1",
++   "libX11-xcb.so.1",
++   "libxcb-dri3.so.0",
++   "libxcb-present.so.0",
++   "libxcb-shm.so.0",
++   "libxcb-sync.so.1",
++   "libxcb-xfixes.so.0",
++   "libxcb-randr.so.0",
++   "libxshmfence.so.1",
++};
++
++#define WSI_X11_SYMS(S) \
++   S(xcb_change_property_checked) \
++   S(xcb_create_gc) \
++   S(xcb_delete_property_checked) \
++   S(xcb_depth_next) \
++   S(xcb_depth_visuals_iterator) \
++   S(xcb_discard_reply) \
++   S(xcb_flush) \
++   S(xcb_free_pixmap) \
++   S(xcb_generate_id) \
++   S(xcb_get_geometry) \
++   S(xcb_get_geometry_reply) \
++   S(xcb_get_geometry_unchecked) \
++   S(xcb_get_maximum_request_length) \
++   S(xcb_get_setup) \
++   S(xcb_get_window_attributes) \
++   S(xcb_get_window_attributes_reply) \
++   S(xcb_intern_atom) \
++   S(xcb_intern_atom_reply) \
++   S(xcb_put_image) \
++   S(xcb_query_extension) \
++   S(xcb_query_extension_reply) \
++   S(xcb_query_tree) \
++   S(xcb_query_tree_reply) \
++   S(xcb_register_for_special_xge) \
++   S(xcb_request_check) \
++   S(xcb_screen_allowed_depths_iterator) \
++   S(xcb_screen_next) \
++   S(xcb_setup_roots_iterator) \
++   S(xcb_translate_coordinates_reply) \
++   S(xcb_translate_coordinates_unchecked) \
++   S(xcb_unregister_for_special_event) \
++   S(xcb_visualtype_next) \
++   S(xcb_wait_for_special_event) \
++   S(XGetXCBConnection) \
++   S(xcb_dri3_fence_from_fd) \
++   S(xcb_dri3_free_syncobj) \
++   S(xcb_dri3_get_supported_modifiers) \
++   S(xcb_dri3_get_supported_modifiers_reply) \
++   S(xcb_dri3_get_supported_modifiers_screen_modifiers) \
++   S(xcb_dri3_get_supported_modifiers_window_modifiers) \
++   S(xcb_dri3_import_syncobj_checked) \
++   S(xcb_dri3_open) \
++   S(xcb_dri3_open_reply) \
++   S(xcb_dri3_open_reply_fds) \
++   S(xcb_dri3_pixmap_from_buffer_checked) \
++   S(xcb_dri3_pixmap_from_buffers_checked) \
++   S(xcb_dri3_query_version) \
++   S(xcb_dri3_query_version_reply) \
++   S(xcb_present_pixmap) \
++   S(xcb_present_pixmap_synced) \
++   S(xcb_present_query_capabilities) \
++   S(xcb_present_query_capabilities_reply) \
++   S(xcb_present_query_version) \
++   S(xcb_present_query_version_reply) \
++   S(xcb_present_select_input) \
++   S(xcb_present_select_input_checked) \
++   S(xcb_shm_attach) \
++   S(xcb_shm_attach_checked) \
++   S(xcb_shm_attach_fd_checked) \
++   S(xcb_shm_create_pixmap_checked) \
++   S(xcb_shm_detach) \
++   S(xcb_shm_detach_checked) \
++   S(xcb_shm_put_image) \
++   S(xcb_shm_query_version) \
++   S(xcb_shm_query_version_reply) \
++   S(xcb_sync_destroy_fence) \
++   S(xcb_xfixes_create_region) \
++   S(xcb_xfixes_destroy_region) \
++   S(xcb_xfixes_query_version) \
++   S(xcb_xfixes_query_version_reply) \
++   S(xcb_xfixes_set_region) \
++   S(xcb_randr_get_crtc_info_reply) \
++   S(xcb_randr_get_crtc_info_unchecked) \
++   S(xcb_randr_get_output_info) \
++   S(xcb_randr_get_output_info_name) \
++   S(xcb_randr_get_output_info_reply) \
++   S(xcb_randr_get_screen_resources_current_crtcs) \
++   S(xcb_randr_get_screen_resources_current_modes) \
++   S(xcb_randr_get_screen_resources_current_outputs) \
++   S(xcb_randr_get_screen_resources_current_reply) \
++   S(xcb_randr_get_screen_resources_current_unchecked) \
++   S(xcb_randr_query_version_reply) \
++   S(xcb_randr_query_version_unchecked) \
++   S(xshmfence_alloc_shm) \
++   S(xshmfence_await) \
++   S(xshmfence_map_shm) \
++   S(xshmfence_reset) \
++   S(xshmfence_trigger) \
++   S(xshmfence_unmap_shm)
++
++xcb_extension_t xcb_present_id = { "Present", 0 };
++
++static void
++wsi_x11_dl_unloaded(void)
++{
++   mesa_loge("wsi/x11: X11 function called before the X11 libraries were loaded");
++   abort();
++}
++
++#define S(sym) void *wsi_x11_dl_##sym = (void *)wsi_x11_dl_unloaded;
++WSI_X11_SYMS(S)
++#undef S
++
++#define S(sym)                                                   \
++   __asm__(".text\n"                                             \
++           ".globl " #sym "\n"                                   \
++           ".hidden " #sym "\n"                                  \
++           ".type " #sym ", %function\n"                         \
++           ".p2align 2\n"                                        \
++           #sym ":\n"                                            \
++           "  adrp x16, wsi_x11_dl_" #sym "\n"                   \
++           "  ldr x16, [x16, :lo12:wsi_x11_dl_" #sym "]\n"       \
++           "  br x16\n"                                          \
++           ".size " #sym ", . - " #sym "\n");
++WSI_X11_SYMS(S)
++#undef S
++
++static once_flag wsi_x11_dl_once = ONCE_FLAG_INIT;
++static bool wsi_x11_dl_ok;
++
++static void *
++wsi_x11_dl_lookup(void *const *handles, const char *name)
++{
++   for (unsigned i = 0; i < ARRAY_SIZE(wsi_x11_libs); i++) {
++      void *p = dlsym(handles[i], name);
++      if (p)
++         return p;
++   }
++   mesa_loge("wsi/x11: missing symbol %s", name);
++   return NULL;
++}
++
++static void
++wsi_x11_dl_load(void)
++{
++   void *handles[ARRAY_SIZE(wsi_x11_libs)];
++
++   for (unsigned i = 0; i < ARRAY_SIZE(wsi_x11_libs); i++) {
++      handles[i] = dlopen(wsi_x11_libs[i], RTLD_NOW | RTLD_LOCAL);
++      if (!handles[i]) {
++         mesa_loge("wsi/x11: dlopen(%s) failed: %s", wsi_x11_libs[i], dlerror());
++         return;
++      }
++   }
++
++#define S(sym)                                                   \
++   void *p_##sym = wsi_x11_dl_lookup(handles, #sym);             \
++   if (!p_##sym)                                                 \
++      return;
++   WSI_X11_SYMS(S)
++#undef S
++
++#define S(sym) wsi_x11_dl_##sym = p_##sym;
++   WSI_X11_SYMS(S)
++#undef S
++
++   wsi_x11_dl_ok = true;
++}
++
++bool
++wsi_x11_dlopen(void)
++{
++   call_once(&wsi_x11_dl_once, wsi_x11_dl_load);
++   return wsi_x11_dl_ok;
++}

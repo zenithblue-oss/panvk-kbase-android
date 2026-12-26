@@ -1,0 +1,263 @@
+From b703e8b3e07a17adc0db40479ba372ae59b34cdc Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Mon, 21 Dec 2026 10:48:17 +0000
+Subject: [PATCH] panvk: driver perf Phase 2 (D6 JM dispatch batch, D8 split
+ threshold, C7 CRC knob, C8 lazy prerast deps)
+
+---
+ src/panfrost/vulkan/csf/panvk_cmd_buffer.h    |  5 ++
+ src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c | 63 ++++++++++++++++++-
+ src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c   | 13 +++-
+ src/panfrost/vulkan/jm/panvk_cmd_buffer.h     |  2 +
+ .../vulkan/jm/panvk_vX_cmd_dispatch.c         | 20 +++++-
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c    | 13 +++-
+ 6 files changed, 107 insertions(+), 9 deletions(-)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+index 39a4d144b..e5d139fe4 100644
+--- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+@@ -654,6 +654,9 @@ struct panvk_cmd_buffer {
+       /* Tessellated draws recorded so far; with PANVK_TESS_ARENAS=2 the odd
+        * ones use the second tessellation arena (csf-v11 tess-arenas). */
+       uint32_t tess_draws;
++      /* Subqueue mask whose completion must be awaited by COMPUTE before
++       * the next gpu_prerast compute dispatch (C8, PANVK_PRERAST_LAZY_DEP). */
++      uint32_t pending_prerast_wait_mask;
+ 
+       struct panvk_cond_render_state cond_render;
+    } state;
+@@ -966,6 +969,8 @@ cs_next_iter_sb(struct panvk_cmd_buffer *cmdbuf,
+    }
+ }
+ 
++void panvk_per_arch(flush_prerast_deps)(struct panvk_cmd_buffer *cmdbuf);
++
+ void panvk_per_arch(add_cs_deps)(
+    struct panvk_cmd_buffer *cmdbuf,
+    const VkDependencyInfo *in,
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+index 890c93c07..0923c9274 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+@@ -51,6 +51,7 @@
+ #include "poly/geometry.h"
+ #include "util/os_time.h"
+ #include "util/u_debug.h" 
++#include "util/u_atomic.h"
+ #include "vk_descriptor_update_template.h"
+ #include "vk_format.h"
+ #include "vk_synchronization.h"
+@@ -745,6 +746,7 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+        unlikely(sim_use_sec_with_ts))
+       finish_queries(cmdbuf);
+ 
++   panvk_per_arch(flush_prerast_deps)(cmdbuf);
+    emit_tls(cmdbuf);
+    flush_sync_points(cmdbuf);
+ 
+@@ -912,6 +914,43 @@ collect_cache_flush_info(struct panvk_device *dev,
+    add_memory_dependency(cache_flush, src_access, dst_access);
+ }
+ 
++static bool
++panvk_prerast_lazy_dep_enabled(void)
++{
++   static int8_t cached = -1;
++   if (unlikely(cached < 0)) {
++      p_atomic_set(&cached,
++                   debug_get_bool_option("PANVK_PRERAST_LAZY_DEP", true) ? 1 : 0);
++   }
++   return p_atomic_read(&cached) != 0;
++}
++
++void
++panvk_per_arch(flush_prerast_deps)(struct panvk_cmd_buffer *cmdbuf)
++{
++   uint32_t mask = cmdbuf->state.pending_prerast_wait_mask;
++   if (!mask)
++      return;
++   cmdbuf->state.pending_prerast_wait_mask = 0;
++
++   struct cs_builder *b =
++      panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE);
++   u_foreach_bit(j, mask) {
++      struct panvk_cs_state *cs_state = &cmdbuf->state.cs[j];
++      struct cs_index sync_addr = cs_scratch_reg64(b, 0);
++      struct cs_index wait_val = cs_scratch_reg64(b, 2);
++
++      cs_load64_to(b, sync_addr, cs_subqueue_ctx_reg(b),
++                   offsetof(struct panvk_cs_subqueue_context, syncobjs));
++      cs_add_imm64(b, sync_addr, sync_addr, sizeof(struct panvk_cs_sync64) * j);
++      cs_add_imm64(b, wait_val, cs_progress_seqno_reg(b, j),
++                   cs_state->relative_sync_point);
++
++      panvk_instr_sync64_wait(cmdbuf, PANVK_SUBQUEUE_COMPUTE, false,
++                              MALI_CS_CONDITION_GREATER, wait_val, sync_addr);
++   }
++}
++
+ static void
+ collect_cs_deps(struct panvk_cmd_buffer *cmdbuf, const VkDependencyInfo *info,
+                 struct panvk_sync_scope src, struct panvk_sync_scope dst,
+@@ -919,9 +958,27 @@ collect_cs_deps(struct panvk_cmd_buffer *cmdbuf, const VkDependencyInfo *info,
+ {
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    uint32_t wait_masks[PANVK_SUBQUEUE_COUNT] = {0};
+-   add_execution_dependency(
+-      dev, wait_masks, src.stages, dst.stages,
+-      dev->gpu_prerast_wanted || dev->gpu_prerast_tess_wanted);
++   const bool prerast_dev =
++      dev->gpu_prerast_wanted || dev->gpu_prerast_tess_wanted;
++   const bool lazy_prerast = prerast_dev && panvk_prerast_lazy_dep_enabled();
++   add_execution_dependency(dev, wait_masks, src.stages, dst.stages,
++                            prerast_dev && !lazy_prerast);
++   if (lazy_prerast &&
++       (dst.stages & (VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
++                      VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
++                      VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT |
++                      VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT |
++                      VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT |
++                      VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
++                      VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT |
++                      VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT |
++                      VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT |
++                      VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT))) {
++      for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++) {
++         if (src.stages & panvk_get_subqueue_stages(dev, i))
++            cmdbuf->state.pending_prerast_wait_mask |= BITFIELD_BIT(i);
++      }
++   }
+ 
+    if (cmdbuf->state.gfx.render.tiler || inherits_render_ctx(cmdbuf)) {
+       if (info->dependencyFlags & VK_DEPENDENCY_BY_REGION_BIT) {
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index fd370f51c..5dd99c3b6 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -51,6 +51,7 @@
+ 
+ #include "util/bitscan.h"
+ #include "util/u_debug.h"
++#include "util/u_atomic.h"
+ #include "vk_android.h" 
+ #include "vk_format.h"
+ #include "vk_meta.h"
+@@ -6682,6 +6683,8 @@ panvk_cmd_draw_inner(struct panvk_cmd_buffer *cmdbuf,
+     * them, as in 114.
+     */
+    const bool prerast_wanted = gpu_prerast_wanted(cmdbuf, &draw);
++   if (prerast_wanted)
++      panvk_per_arch(flush_prerast_deps)(cmdbuf);
+    const bool prerast_skip = PANVK_PERF(PRERAST_FAST_SKIP) &&
+                              !prerast_wanted && !PANVK_DEBUG(GPU_PRERAST);
+ 
+@@ -7208,8 +7211,14 @@ invalidate_initial_attachment_crcs(struct panvk_cmd_buffer *cmdbuf,
+ 
+       bool host_preinit =
+          initial && initial->initialLayout == VK_IMAGE_LAYOUT_PREINITIALIZED;
+-      bool discard = att->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ||
+-                     att->loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE;
++      static int8_t keep_crc_on_clear_cached = -1;
++      if (unlikely(keep_crc_on_clear_cached < 0)) {
++         p_atomic_set(&keep_crc_on_clear_cached,
++                      debug_get_bool_option("PANVK_CRC_KEEP_ON_CLEAR", false) ? 1 : 0);
++      }
++      bool discard = att->loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE ||
++                     (att->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR &&
++                      !p_atomic_read(&keep_crc_on_clear_cached));
+       if (!host_preinit && !discard)
+          continue;
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+index f9c3f9197..37383378d 100644
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -71,6 +71,8 @@ struct panvk_batch {
+    struct pan_tls_info tlsinfo;
+    unsigned wls_total_size;
+    bool issued;
++   /* True when this batch holds only compute dispatches (D6 coalescing). */
++   bool is_compute;
+    /* libpoly heap bottom reset already queued in this batch */
+    bool poly_heap_reset;
+    /* v67b: tiler heap half used by this batch */
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+index 87d0f1928..87c2147d8 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+@@ -30,6 +30,8 @@
+ #include "pan_props.h"
+ 
+ #include <vulkan/vulkan_core.h>
++#include "util/u_atomic.h"
++#include "util/u_debug.h"
+ 
+ uint64_t
+ panvk_per_arch(cmd_dispatch_prepare_tls)(
+@@ -177,8 +179,19 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+ #endif
+       return;
+ 
+-   panvk_per_arch(cmd_close_batch)(cmdbuf);
+-   struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
++   static int8_t dispatch_batch_cached = -1;
++   if (unlikely(dispatch_batch_cached < 0)) {
++      p_atomic_set(&dispatch_batch_cached,
++                   debug_get_bool_option("PANVK_JM_DISPATCH_BATCH", true) ? 1 : 0);
++   }
++   const bool coalesce = p_atomic_read(&dispatch_batch_cached) != 0;
++   struct panvk_batch *batch = cmdbuf->cur_batch;
++   if (!coalesce || !batch || !batch->is_compute || batch->fb.desc.gpu ||
++       batch->after_frag || batch->timestamps || batch->vtc_jc.job_index >= 512) {
++      panvk_per_arch(cmd_close_batch)(cmdbuf);
++      batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
++      batch->is_compute = true;
++   }
+ 
+    const struct panvk_shader_desc_info *cs_desc_info =
+       &cmdbuf->state.compute.shader->desc_info;
+@@ -359,7 +372,8 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+                   indirect ? MALI_JOB_TYPE_NOT_STARTED : MALI_JOB_TYPE_COMPUTE,
+                   false, false, 0, copy_desc_dep, &job, false);
+ 
+-   panvk_per_arch(cmd_close_batch)(cmdbuf);
++   if (!coalesce)
++      panvk_per_arch(cmd_close_batch)(cmdbuf);
+    clear_dirty_after_dispatch(cmdbuf);
+ }
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 01967b05a..0eb9e5861 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -50,6 +50,8 @@
+ /* PANVK_NO_SMC=1 disables shader_modifies_coverage (debug A/B) */
+ #include <stdio.h>
+ #include <stdlib.h>
++#include "util/u_atomic.h"
++#include "util/u_debug.h"
+ static __attribute__((unused)) bool
+ v61a_no_smc(void)
+ {
+@@ -3642,7 +3644,16 @@ panvk_cmd_draw_indirect(struct panvk_cmd_buffer *cmdbuf,
+     * the same time, because of how TLS works on Mali, we should not split too
+     * much as this will cause the TLS budget to go crazy.
+     */
+-   if (batch->vtc_jc.job_index > (5 * 1024)) {
++   static int32_t split_jobs_cached = -1;
++   if (unlikely(split_jobs_cached < 0)) {
++      uint32_t v = (uint32_t)debug_get_num_option("PANVK_V7_SPLIT_JOBS", 12 * 1024);
++      if (v < 1024)
++         v = 1024;
++      if (v > 32768)
++         v = 32768;
++      p_atomic_set(&split_jobs_cached, (int32_t)v);
++   }
++   if (batch->vtc_jc.job_index > (uint32_t)p_atomic_read(&split_jobs_cached)) {
+       panvk_per_arch(cmd_close_batch)(cmdbuf);
+       batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+       cmdbuf->state.uses_poly_heap = false;
+-- 
+2.39.5
+

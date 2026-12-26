@@ -1,0 +1,119 @@
+diff --git a/tests/d3d12.c b/tests/d3d12.c
+index 5aef8d5..f65efb0 100644
+--- a/tests/d3d12.c
++++ b/tests/d3d12.c
+@@ -38,6 +38,97 @@ __declspec(dllexport) extern const UINT D3D12SDKVersion = 619;
+ __declspec(dllexport) extern const char *D3D12SDKPath = u8".\\D3D12\\";
+ #endif
+ 
++/* PanPlay harness: "d3d12.exe tiled|rov|conservative" runs the upstream tests of one feature on a device created at
++ * the feature level that needs it, and prints a DX12: PASS|FAIL line. Without an argument nothing changes. */
++static const struct panplay_group
++{
++    const char *name, *level;
++    const char *tests[16];
++}
++panplay_groups[] =
++{
++    { "tiled", "12_0", {
++        "test_create_reserved_resource", "test_get_resource_tiling", "test_update_tile_mappings",
++        "test_update_tile_mappings_remap_vmem", "test_update_tile_mappings_remap_smem", "test_copy_tiles",
++        "test_buffer_feedback_instructions_sm51", "test_buffer_feedback_instructions_dxil",
++        "test_texture_feedback_instructions_sm51", "test_texture_feedback_instructions_dxil",
++        "test_sparse_buffer_memory_lifetime", "test_sparse_depth_stencil_rendering",
++        "test_reserved_resource_mapping", "test_sparse_default_mapping" } },
++    { "rov", "12_1", { "test_rasterizer_ordered_views_dxbc", "test_rasterizer_ordered_views_dxil" } },
++    { "conservative", "12_1", { "test_conservative_rasterization_dxbc", "test_conservative_rasterization_dxil" } },
++};
++static const struct panplay_group *panplay_group;
++static unsigned int panplay_run_count;
++
++static bool panplay_selected(const char *test)
++{
++    unsigned int i;
++
++    if (!panplay_group)
++        return true;
++    for (i = 0; i < ARRAY_SIZE(panplay_group->tests) && panplay_group->tests[i]; i++)
++    {
++        if (!strcmp(panplay_group->tests[i], test))
++        {
++            printf("DX12: test %s\n", test);
++            fflush(stdout);
++            panplay_run_count++;
++            return true;
++        }
++    }
++    return false;
++}
++
++static void panplay_fail(const char *what)
++{
++    printf("DX12: FAIL test=vkd3d-%s %s\n", panplay_group->name, what);
++    fflush(stdout);
++    exit(1);
++}
++
++static void panplay_begin(int argc, char **argv)
++{
++    D3D12_FEATURE_DATA_D3D12_OPTIONS options;
++    ID3D12Device *device;
++    unsigned int i;
++
++    for (i = 0; argc > 1 && i < ARRAY_SIZE(panplay_groups); i++)
++        if (!strcmp(argv[1], panplay_groups[i].name))
++            panplay_group = &panplay_groups[i];
++    if (!panplay_group)
++        return;
++
++    vkd3d_device_feature_level = strcmp(panplay_group->level, "12_1") ? D3D_FEATURE_LEVEL_12_0 : D3D_FEATURE_LEVEL_12_1;
++    if (!(device = create_device()))
++        panplay_fail(strcmp(panplay_group->level, "12_1") ? "no feature level 12_0 device" : "no feature level 12_1 device");
++    memset(&options, 0, sizeof(options));
++    ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
++    ID3D12Device_Release(device);
++    printf("DX12: start test=vkd3d-%s feature_level=%s TiledResourcesTier=%d ROVsSupported=%d ConservativeRasterizationTier=%d\n",
++            panplay_group->name, panplay_group->level, options.TiledResourcesTier, options.ROVsSupported,
++            options.ConservativeRasterizationTier);
++    fflush(stdout);
++    if (options.TiledResourcesTier < D3D12_TILED_RESOURCES_TIER_2)
++        panplay_fail("TiledResourcesTier < 2");
++    if (!strcmp(panplay_group->name, "rov") && !options.ROVsSupported)
++        panplay_fail("ROVsSupported = 0");
++    if (!strcmp(panplay_group->name, "conservative") && !options.ConservativeRasterizationTier)
++        panplay_fail("ConservativeRasterizationTier = 0");
++}
++
++static void panplay_end(void)
++{
++    const struct vkd3d_test_state_context *s = &vkd3d_test_state;
++
++    if (!panplay_group)
++        return;
++    printf("DX12: %s test=vkd3d-%s tests=%u checks=%d failures=%d skipped=%d todo=%d bugs=%d\n",
++            s->failure_count || !panplay_run_count || !s->success_count ? "FAIL" : "PASS", panplay_group->name,
++            panplay_run_count, (int)(s->success_count + s->failure_count), (int)s->failure_count, (int)s->skip_count,
++            (int)(s->todo_count + s->todo_success_count), (int)s->bug_count);
++    fflush(stdout);
++}
++
+ START_TEST(d3d12)
+ {
+     pfn_D3D12CreateDevice = get_d3d12_pfn(D3D12CreateDevice);
+@@ -49,12 +140,15 @@ START_TEST(d3d12)
+     enable_d3d12_debug_layer(argc, argv);
+     enable_feature_level_override(argc, argv);
+     vkd3d_set_running_in_test_suite();
++    panplay_begin(argc, argv);
+     init_adapter_info();
+ 
+     pfn_D3D12CreateVersionedRootSignatureDeserializer = get_d3d12_pfn(D3D12CreateVersionedRootSignatureDeserializer);
+     pfn_D3D12SerializeVersionedRootSignature = get_d3d12_pfn(D3D12SerializeVersionedRootSignature);
+ 
+-#define decl_test(x) run_test(x)
++#define decl_test(x) do { if (panplay_selected(#x)) run_test(x); } while (0)
+ #include "d3d12_tests.h"
+ #undef decl_test
++
++    panplay_end();
+ }

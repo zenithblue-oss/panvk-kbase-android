@@ -258,3 +258,54 @@ The scripts are in `/home/flux/build-cache/dx12-test/scripts/`. Run them under `
 
 The patched trees are in `build/mt/src` and `build/gears/src`, next to the pristine `orig/` copies. The
 patches are `scripts/patches/*.patch` (`diff -ru orig src`; apply with `patch -p1 -d <dir>`).
+
+## 11. Upstream tests for feature levels 12_0 and 12_1 (2026-12-23)
+
+Bundled in `assets/builtin`; sources, licenses and sha256s are in each directory's `SOURCES.txt`. The arm64ec
+exes ran on a Mali-G57 (v9) and a Mali-G615 (v11): `worklogs/g615-dxvk/device-runs/2026-12-23-panplay-dx12-official`.
+
+| Shortcut and game-loop task | Exe, argument | Needs | Window |
+|---|---|---|---|
+| `d3d12tiled` | `d3d12-reserved-resources` | 12_0, tiled resources tier 2 | yes |
+| `vkd3dtiled` | `vkd3d-tests tiled` | 12_0, tiled resources tier 2 | no |
+| `vkd3drov` | `vkd3d-tests rov` | 12_1 | no |
+| `vkd3dcons` | `vkd3d-tests conservative` | 12_1 | no |
+
+- `reserved_VSMain.cso` and `reserved_PSMain.cso` must sit next to the exe. `BuiltinTests.extract()` copies every
+  file of `assets/builtin` into `files/games/builtin`, so they do.
+- A missing feature level is a FAIL here, unlike the `d3d12fl` tests, which report UNSUPPORTED and pass.
+- `d3d12tiled`: PASS only means that no API call failed. Look at `screen.png`: a red and white checkerboard on blue is
+  correct, a black quad means that the tile mapping does not work.
+- `vkd3d-tests` prints no `Present frame=` line, so `firstFramePattern` is `^DX12: start`. It presents nothing, so its
+  tasks set `"noFps": true`; without it the game loop fails a pass that has no fps data.
+- The tests exit on their own. The game loop stops one that still runs `warmupSec + measureSec + tailSec + 45` seconds
+  after its first line, and reports it as failed.
+- The game loop reports `ok` only for a PASS line, no FAIL line and exit code 0.
+
+## 12. Downloadable test: Bindless Deferred Texturing v1.0 (12_0)
+
+`BindlessTest.kt`. The program (MIT, Matt Pettineo) is not in the APK. The user downloads it on the Games screen from
+the official GitHub release; the app checks its sha256 and unpacks it to `files/games/bindless-v1.0`. The APK only has
+our helper `d3dcompiler_47.dll` (`assets/bindless`), which goes next to that exe and nowhere else. Source and reason:
+`bindless-v1.0/SOURCES.txt`.
+
+The game-loop task `bindless` is in no scenario, because the files are missing on a fresh install (Firebase). After the
+download, run it over adb with this override file:
+
+    {"scenarios": {"1": {"name": "bindless", "tasks": ["bindless"]}}}
+
+    adb push bindless.json /data/local/tmp/bindless.json
+    adb shell am start -a com.google.intent.action.TEST_LOOP -n dev.zenithblue.panvklauncher/.MainActivity --ei scenario 1 --es gameloop_config /data/local/tmp/bindless.json
+
+The program never ends by itself. The harness stops it 88 s after the first frame, or after 300 s without a frame.
+On the PC the first frame comes after about 7 s. Without 12_0 it shows a message box and draws nothing.
+
+## 13. Own 3D tests for 12_0, 12_1 and 12_2
+
+`fl12-3d` (own code, MIT, source and build script in `fl12-3d/`) is in `assets/builtin`. The shortcuts and game-loop tasks
+`fl12_0`, `fl12_1` and `fl12_2` start it with `12_0`, `12_1` or `12_2`. It checks its own picture, prints `FL12:` lines
+and stops after `FL12_SECS` seconds.
+
+No shipped scenario has `fl12_2`, because Mali GPUs lack parts of 12_2. There it runs the parts that exist and ends with
+`FL12: FAIL level=12_2 reason=missing:<features>`. The game loop shows that whole line as the reason in its log and
+`result.json`. After a normal start from the Games screen, it is in the run log. The picture shows the full list too.

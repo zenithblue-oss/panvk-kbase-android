@@ -1,0 +1,1346 @@
+From 87bf304219ba13259a9547bb497cb44398f93dc5 Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Sun, 20 Dec 2026 22:54:22 +0000
+Subject: [PATCH] panvk: add opt-in Path 3B shadow-tile sparse residency for
+ CSF kbase (v10-v14)
+
+---
+ src/panfrost/vulkan/meson.build               |   1 +
+ src/panfrost/vulkan/panvk_async_bind.c        |   6 +
+ src/panfrost/vulkan/panvk_buffer.c            |  89 ++-
+ src/panfrost/vulkan/panvk_buffer.h            |   2 +
+ src/panfrost/vulkan/panvk_device.h            |   3 +
+ src/panfrost/vulkan/panvk_device_memory.c     |   2 +
+ src/panfrost/vulkan/panvk_image.c             | 107 +--
+ src/panfrost/vulkan/panvk_image.h             |   1 +
+ src/panfrost/vulkan/panvk_sparse_shadow.c     | 734 ++++++++++++++++++
+ src/panfrost/vulkan/panvk_sparse_shadow.h     |  85 ++
+ src/panfrost/vulkan/panvk_vX_cmd_meta.c       |  33 +
+ src/panfrost/vulkan/panvk_vX_device.c         |   8 +
+ .../vulkan/panvk_vX_physical_device.c         |  16 +-
+ 13 files changed, 999 insertions(+), 88 deletions(-)
+ create mode 100644 src/panfrost/vulkan/panvk_sparse_shadow.c
+ create mode 100644 src/panfrost/vulkan/panvk_sparse_shadow.h
+
+diff --git a/src/panfrost/vulkan/meson.build b/src/panfrost/vulkan/meson.build
+index 66cac8c05..4e85cbab1 100644
+--- a/src/panfrost/vulkan/meson.build
++++ b/src/panfrost/vulkan/meson.build
+@@ -64,6 +64,7 @@ libpanvk_files = files(
+   'panvk_nir_lower_tile_image.c',
+   'panvk_physical_device.c',
+   'panvk_priv_bo.c',
++  'panvk_sparse_shadow.c',
+   'panvk_utrace.c',
+   'panvk_wsi.c',
+ )
+diff --git a/src/panfrost/vulkan/panvk_async_bind.c b/src/panfrost/vulkan/panvk_async_bind.c
+index 0549485ce..0476174fc 100644
+--- a/src/panfrost/vulkan/panvk_async_bind.c
++++ b/src/panfrost/vulkan/panvk_async_bind.c
+@@ -413,6 +413,12 @@ panvk_queue_vm_bind(struct vk_queue *vk_queue,
+                     struct vk_queue_submit *vk_submit, uint32_t syncobj_handle)
+ {
+    struct panvk_device *device = to_panvk_device(vk_queue->base.device);
++   struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(device->vk.physical);
++
++   if (phys_dev->kbase_node_path[0])
++      return panvk_kbase_sparse_bind(vk_queue, vk_submit);
++
+    struct panvk_async_bind submit;
+    VkResult result = VK_SUCCESS;
+ 
+diff --git a/src/panfrost/vulkan/panvk_buffer.c b/src/panfrost/vulkan/panvk_buffer.c
+index 9301fc70f..2f92c19af 100644
+--- a/src/panfrost/vulkan/panvk_buffer.c
++++ b/src/panfrost/vulkan/panvk_buffer.c
+@@ -122,33 +122,41 @@ panvk_CreateBuffer(VkDevice _device, const VkBufferCreateInfo *pCreateInfo,
+    if (buffer->vk.create_flags & VK_BUFFER_CREATE_SPARSE_BINDING_BIT) {
+       uint64_t va_range = panvk_buffer_get_sparse_size(buffer);
+ 
+-      buffer->vk.device_address =
+-         panvk_as_alloc(device, PANVK_NO_EXEC_VA_HEAP, va_range,
+-                        pan_choose_gpu_va_alignment(device->kmod.vm, va_range));
+-      if (!buffer->vk.device_address) {
+-         result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+-         goto err_destroy_buffer;
+-      }
+-
+-      if ((buffer->vk.create_flags & VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT) ||
+-          PANVK_DEBUG(FORCE_BLACKHOLE)) {
+-         /* Map last so that we don't have a possibility of getting any more
+-          * errors, in which case we'd have to unmap.
+-          */
+-         struct pan_kmod_vm_op map = {
+-            .type = PAN_KMOD_VM_OP_TYPE_MAP,
+-            .va = {
+-               .start = buffer->vk.device_address,
+-               .size = va_range,
+-            },
+-            .flags = PAN_KMOD_VM_OP_OP_MAP_SPARSE,
+-         };
+-
+-         int ret = pan_kmod_vm_bind(device->kmod.vm,
+-                                    PAN_KMOD_VM_OP_MODE_IMMEDIATE, &map, 1);
+-         if (ret) {
++      if (phys_dev->kbase_node_path[0]) {
++         result = panvk_sparse_shadow_alloc(device, va_range,
++                                            &buffer->sparse_shadow);
++         if (result != VK_SUCCESS)
++            goto err_destroy_buffer;
++         buffer->vk.device_address = buffer->sparse_shadow->bo->addr.dev;
++      } else {
++         buffer->vk.device_address =
++            panvk_as_alloc(device, PANVK_NO_EXEC_VA_HEAP, va_range,
++                           pan_choose_gpu_va_alignment(device->kmod.vm, va_range));
++         if (!buffer->vk.device_address) {
+             result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+-            goto err_free_va;
++            goto err_destroy_buffer;
++         }
++
++         if ((buffer->vk.create_flags & VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT) ||
++             PANVK_DEBUG(FORCE_BLACKHOLE)) {
++            /* Map last so that we don't have a possibility of getting any more
++             * errors, in which case we'd have to unmap.
++             */
++            struct pan_kmod_vm_op map = {
++               .type = PAN_KMOD_VM_OP_TYPE_MAP,
++               .va = {
++                  .start = buffer->vk.device_address,
++                  .size = va_range,
++               },
++               .flags = PAN_KMOD_VM_OP_OP_MAP_SPARSE,
++            };
++
++            int ret = pan_kmod_vm_bind(device->kmod.vm,
++                                       PAN_KMOD_VM_OP_MODE_IMMEDIATE, &map, 1);
++            if (ret) {
++               result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++               goto err_free_va;
++            }
+          }
+       }
+    }
+@@ -190,18 +198,23 @@ panvk_DestroyBuffer(VkDevice _device, VkBuffer _buffer,
+                                    buffer->vk.device_address, va_range,
+                                    VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT);
+ 
+-      struct pan_kmod_vm_op unmap = {
+-         .type = PAN_KMOD_VM_OP_TYPE_UNMAP,
+-         .va = {
+-            .start = buffer->vk.device_address,
+-            .size = va_range,
+-         },
+-      };
+-      ASSERTED int ret = pan_kmod_vm_bind(
+-         device->kmod.vm, PAN_KMOD_VM_OP_MODE_IMMEDIATE, &unmap, 1);
+-      assert(!ret);
+-
+-      panvk_as_free(device, buffer->vk.device_address, va_range);
++      if (buffer->sparse_shadow) {
++         panvk_sparse_shadow_free(device, buffer->sparse_shadow);
++         buffer->sparse_shadow = NULL;
++      } else {
++         struct pan_kmod_vm_op unmap = {
++            .type = PAN_KMOD_VM_OP_TYPE_UNMAP,
++            .va = {
++               .start = buffer->vk.device_address,
++               .size = va_range,
++            },
++         };
++         ASSERTED int ret = pan_kmod_vm_bind(
++            device->kmod.vm, PAN_KMOD_VM_OP_MODE_IMMEDIATE, &unmap, 1);
++         assert(!ret);
++
++         panvk_as_free(device, buffer->vk.device_address, va_range);
++      }
+    } else if (buffer->vk.device_address) {
+       panvk_address_binding_report(device, &buffer->vk.base,
+                                    buffer->vk.device_address, buffer->vk.size,
+diff --git a/src/panfrost/vulkan/panvk_buffer.h b/src/panfrost/vulkan/panvk_buffer.h
+index 5b3b47f17..c058a623c 100644
+--- a/src/panfrost/vulkan/panvk_buffer.h
++++ b/src/panfrost/vulkan/panvk_buffer.h
+@@ -11,9 +11,11 @@
+ #include "vk_buffer.h"
+ 
+ struct panvk_priv_bo;
++struct panvk_sparse_shadow_res;
+ 
+ struct panvk_buffer {
+    struct vk_buffer vk;
++   struct panvk_sparse_shadow_res *sparse_shadow;
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_buffer, vk.base, VkBuffer,
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 6892521ef..061022198 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -17,6 +17,7 @@
+ #include "panvk_macros.h"
+ #include "panvk_mempool.h"
+ #include "panvk_physical_device.h"
++#include "panvk_sparse_shadow.h"
+ #include "panvk_utrace_perfetto.h"
+ 
+ #include "kmod/pan_kmod.h"
+@@ -322,6 +323,8 @@ struct panvk_device {
+       } csf;
+    };
+ 
++   struct panvk_sparse_shadow_ctx sparse_shadow;
++
+    int drm_fd;
+ };
+ 
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index fdf11639f..4cf8ea2a6 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -292,6 +292,8 @@ panvk_FreeMemory(VkDevice _device, VkDeviceMemory _mem,
+    if (mem == NULL)
+       return;
+ 
++   panvk_sparse_shadow_detach_memory(device, mem);
++
+    struct panvk_physical_device *physical_device =
+       to_panvk_physical_device(device->vk.physical);
+ 
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index a037f4337..c5e8e1ce8 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -1241,42 +1241,56 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+ 
+    if (image->vk.create_flags & VK_IMAGE_CREATE_2_SPARSE_BINDING_BIT_KHR) {
+       uint64_t va_range = panvk_image_get_sparse_size(image);
+-      /* Sparse images must be aligned to the sparse block size */
+-      uint64_t alignment =
+-         MAX2(pan_choose_gpu_va_alignment(dev->kmod.vm, va_range),
+-              STANDARD_SPARSE_BLOCK_SIZE_B);
+-
+-      image->sparse.device_address =
+-         panvk_as_alloc(dev, PANVK_NO_EXEC_VA_HEAP, va_range, alignment);
+-      if (!image->sparse.device_address) {
+-         result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+-         goto err_destroy_image;
+-      }
+ 
+-      for (unsigned plane = 0; plane < image->plane_count; plane++) {
+-         panvk_image_plane_bind_addr(dev, &image->planes[plane],
+-                                     image->sparse.device_address);
+-      }
++      if (phys_dev->kbase_node_path[0]) {
++         result = panvk_sparse_shadow_alloc(dev, va_range,
++                                            &image->sparse.shadow);
++         if (result != VK_SUCCESS)
++            goto err_destroy_image;
++         image->sparse.device_address = image->sparse.shadow->bo->addr.dev;
+ 
+-      if ((image->vk.create_flags & VK_IMAGE_CREATE_2_SPARSE_RESIDENCY_BIT_KHR) ||
+-          PANVK_DEBUG(FORCE_BLACKHOLE)) {
+-         /* Map last so that we don't have a possibility of getting any more
+-          * errors, in which case we'd have to unmap.
+-          */
+-         struct pan_kmod_vm_op map = {
+-            .type = PAN_KMOD_VM_OP_TYPE_MAP,
+-            .va = {
+-               .start = image->sparse.device_address,
+-               .size = va_range,
+-            },
+-            .flags = PAN_KMOD_VM_OP_OP_MAP_SPARSE,
+-         };
+-
+-         int ret = pan_kmod_vm_bind(dev->kmod.vm, PAN_KMOD_VM_OP_MODE_IMMEDIATE,
+-                                    &map, 1);
+-         if (ret) {
++         for (unsigned plane = 0; plane < image->plane_count; plane++) {
++            panvk_image_plane_bind_addr(dev, &image->planes[plane],
++                                        image->sparse.device_address);
++         }
++      } else {
++         /* Sparse images must be aligned to the sparse block size */
++         uint64_t alignment =
++            MAX2(pan_choose_gpu_va_alignment(dev->kmod.vm, va_range),
++                 STANDARD_SPARSE_BLOCK_SIZE_B);
++
++         image->sparse.device_address =
++            panvk_as_alloc(dev, PANVK_NO_EXEC_VA_HEAP, va_range, alignment);
++         if (!image->sparse.device_address) {
+             result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+-            goto err_free_va;
++            goto err_destroy_image;
++         }
++
++         for (unsigned plane = 0; plane < image->plane_count; plane++) {
++            panvk_image_plane_bind_addr(dev, &image->planes[plane],
++                                        image->sparse.device_address);
++         }
++
++         if ((image->vk.create_flags & VK_IMAGE_CREATE_2_SPARSE_RESIDENCY_BIT_KHR) ||
++             PANVK_DEBUG(FORCE_BLACKHOLE)) {
++            /* Map last so that we don't have a possibility of getting any more
++             * errors, in which case we'd have to unmap.
++             */
++            struct pan_kmod_vm_op map = {
++               .type = PAN_KMOD_VM_OP_TYPE_MAP,
++               .va = {
++                  .start = image->sparse.device_address,
++                  .size = va_range,
++               },
++               .flags = PAN_KMOD_VM_OP_OP_MAP_SPARSE,
++            };
++
++            int ret = pan_kmod_vm_bind(dev->kmod.vm, PAN_KMOD_VM_OP_MODE_IMMEDIATE,
++                                       &map, 1);
++            if (ret) {
++               result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++               goto err_free_va;
++            }
+          }
+       }
+    }
+@@ -1349,18 +1363,23 @@ panvk_DestroyImage(VkDevice _device, VkImage _image,
+                                    image->sparse.device_address, va_range,
+                                    VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT);
+ 
+-      struct pan_kmod_vm_op unmap = {
+-         .type = PAN_KMOD_VM_OP_TYPE_UNMAP,
+-         .va = {
+-            .start = image->sparse.device_address,
+-            .size = va_range,
+-         },
+-      };
+-      ASSERTED int ret = pan_kmod_vm_bind(
+-         device->kmod.vm, PAN_KMOD_VM_OP_MODE_IMMEDIATE, &unmap, 1);
+-      assert(!ret);
++      if (image->sparse.shadow) {
++         panvk_sparse_shadow_free(device, image->sparse.shadow);
++         image->sparse.shadow = NULL;
++      } else {
++         struct pan_kmod_vm_op unmap = {
++            .type = PAN_KMOD_VM_OP_TYPE_UNMAP,
++            .va = {
++               .start = image->sparse.device_address,
++               .size = va_range,
++            },
++         };
++         ASSERTED int ret = pan_kmod_vm_bind(
++            device->kmod.vm, PAN_KMOD_VM_OP_MODE_IMMEDIATE, &unmap, 1);
++         assert(!ret);
+ 
+-      panvk_as_free(device, image->sparse.device_address, va_range);
++         panvk_as_free(device, image->sparse.device_address, va_range);
++      }
+    } else {
+       panvk_image_report_binding(device, image,
+                                  VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT);
+diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
+index 5c389742e..1d0068d3b 100644
+--- a/src/panfrost/vulkan/panvk_image.h
++++ b/src/panfrost/vulkan/panvk_image.h
+@@ -37,6 +37,7 @@ struct panvk_image {
+ 
+    struct {
+       VkDeviceAddress device_address;
++      struct panvk_sparse_shadow_res *shadow;
+    } sparse;
+ 
+    uint8_t plane_count;
+diff --git a/src/panfrost/vulkan/panvk_sparse_shadow.c b/src/panfrost/vulkan/panvk_sparse_shadow.c
+new file mode 100644
+index 000000000..a4988d11e
+--- /dev/null
++++ b/src/panfrost/vulkan/panvk_sparse_shadow.c
+@@ -0,0 +1,734 @@
++/*
++ * Copyright © 2026 PanVK kbase-android contributors
++ * SPDX-License-Identifier: MIT
++ *
++ * Round 4 Path 3B: Bounded SRV-first shadow-tile sparse residency for CSF
++ * kbase (v10-v14, opt-in via PANVK_SPARSE_SHADOW=1).
++ *
++ * Design:
++ * - Each sparse resource owns a GPU-zero-initialized shadow panvk_priv_bo at a
++ *   stable GPU VA, bounded by two context-wide caps:
++ *     * PANVK_SPARSE_CAP_MB (default 256 MiB)
++ *     * PANVK_SPARSE_MAX_REGIONS (default 4096)
++ *   Exceeding either cap returns VK_ERROR_OUT_OF_DEVICE_MEMORY.
++ * - Software Page Table (SPT) tracks per-64 KiB-tile binding, dirty state,
++ *   and generation. Unbound tiles remain strictly zeroed (non-resident read 0,
++ *   no CSG fatal page faults on CSF).
++ * - All tile zero-init, copy-in, and dirty write-back operations execute on
++ *   the GPU via CmdCopyMemoryKHR (vk_meta_copy_memory compute shaders),
++ *   supporting both DEVICE_LOCAL-only and HOST_VISIBLE backing memory without
++ *   CPU memcpy/memset on GPU tile data.
++ * - Rebind of a dirty tile to a different backing memory writes back to the
++ *   old memory on the GPU, inserts a COPY->COPY pipeline barrier, and then
++ *   copies in from the new memory.
++ */
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "panvk_buffer.h"
++#include "panvk_device.h"
++#include "panvk_device_memory.h"
++#include "panvk_image.h"
++#include "panvk_macros.h"
++#include "panvk_priv_bo.h"
++#include "panvk_sparse_shadow.h"
++
++#include "kmod/pan_kmod.h"
++#include "util/u_debug.h"
++#include "util/u_dynarray.h"
++#include "vk_command_buffer.h"
++#include "vk_fence.h"
++#include "vk_format.h"
++#include "vk_queue.h"
++#include "vk_sync.h"
++
++void
++panvk_sparse_shadow_ctx_init(struct panvk_device *dev)
++{
++   struct panvk_sparse_shadow_ctx *ctx = &dev->sparse_shadow;
++   simple_mtx_init(&ctx->lock, mtx_plain);
++   list_inithead(&ctx->live_list);
++   ctx->live_bytes = 0;
++   ctx->live_regions = 0;
++   ctx->cmd_pool = VK_NULL_HANDLE;
++   ctx->cmd_buf = VK_NULL_HANDLE;
++   ctx->fence = VK_NULL_HANDLE;
++   ctx->zero_bo = NULL;
++   ctx->internal_copy = false;
++
++   uint64_t cap_mb = (uint64_t)debug_get_num_option("PANVK_SPARSE_CAP_MB", 256);
++   if (cap_mb < 16)
++      cap_mb = 16;
++   ctx->max_bytes = cap_mb * 1024ull * 1024ull;
++
++   uint32_t max_reg =
++      (uint32_t)debug_get_num_option("PANVK_SPARSE_MAX_REGIONS", 4096);
++   if (max_reg < 64)
++      max_reg = 64;
++   ctx->max_regions = max_reg;
++}
++
++void
++panvk_sparse_shadow_ctx_finish(struct panvk_device *dev)
++{
++   struct panvk_sparse_shadow_ctx *ctx = &dev->sparse_shadow;
++   const struct vk_device_dispatch_table *t = &dev->vk.dispatch_table;
++   VkDevice h = panvk_device_to_handle(dev);
++
++   if (ctx->fence != VK_NULL_HANDLE) {
++      t->DestroyFence(h, ctx->fence, NULL);
++      ctx->fence = VK_NULL_HANDLE;
++   }
++   if (ctx->cmd_pool != VK_NULL_HANDLE) {
++      t->DestroyCommandPool(h, ctx->cmd_pool, NULL);
++      ctx->cmd_pool = VK_NULL_HANDLE;
++      ctx->cmd_buf = VK_NULL_HANDLE;
++   }
++   if (ctx->zero_bo) {
++      panvk_priv_bo_unref(ctx->zero_bo);
++      ctx->zero_bo = NULL;
++   }
++   simple_mtx_destroy(&ctx->lock);
++}
++
++/* Caller holds dev->sparse_shadow.lock. */
++static struct vk_queue *
++shadow_gpu_ctx_ensure_locked(struct panvk_device *dev, VkResult *out_res)
++{
++   struct panvk_sparse_shadow_ctx *ctx = &dev->sparse_shadow;
++   struct vk_queue *gpu_q = NULL;
++
++   vk_foreach_queue(q, &dev->vk) {
++      if (q->queue_family_index == PANVK_QUEUE_FAMILY_GPU) {
++         gpu_q = q;
++         break;
++      }
++   }
++   if (!gpu_q) {
++      *out_res = VK_ERROR_INITIALIZATION_FAILED;
++      return NULL;
++   }
++
++   if (ctx->cmd_pool != VK_NULL_HANDLE) {
++      *out_res = VK_SUCCESS;
++      return gpu_q;
++   }
++
++   const struct vk_device_dispatch_table *t = &dev->vk.dispatch_table;
++   VkDevice h = panvk_device_to_handle(dev);
++
++   VkResult vr = panvk_priv_bo_create(dev, PANVK_SPARSE_TILE_SIZE, 0,
++                                      VK_SYSTEM_ALLOCATION_SCOPE_DEVICE,
++                                      "sparse-zero-tile", &ctx->zero_bo);
++   if (vr != VK_SUCCESS) {
++      *out_res = vr;
++      return NULL;
++   }
++   /* One-time initialization of the shared 64 KiB read-only zero source tile. */
++   if (ctx->zero_bo->addr.host)
++      memset(ctx->zero_bo->addr.host, 0, PANVK_SPARSE_TILE_SIZE);
++
++   const VkCommandPoolCreateInfo cpci = {
++      .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
++      .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
++      .queueFamilyIndex = PANVK_QUEUE_FAMILY_GPU,
++   };
++   vr = t->CreateCommandPool(h, &cpci, NULL, &ctx->cmd_pool);
++   if (vr != VK_SUCCESS)
++      goto err_zero;
++
++   const VkCommandBufferAllocateInfo cbai = {
++      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
++      .commandPool = ctx->cmd_pool,
++      .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
++      .commandBufferCount = 1,
++   };
++   vr = t->AllocateCommandBuffers(h, &cbai, &ctx->cmd_buf);
++   if (vr != VK_SUCCESS)
++      goto err_pool;
++
++   const VkFenceCreateInfo fci = {
++      .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
++   };
++   vr = t->CreateFence(h, &fci, NULL, &ctx->fence);
++   if (vr != VK_SUCCESS)
++      goto err_pool;
++
++   *out_res = VK_SUCCESS;
++   return gpu_q;
++
++err_pool:
++   t->DestroyCommandPool(h, ctx->cmd_pool, NULL);
++   ctx->cmd_pool = VK_NULL_HANDLE;
++   ctx->cmd_buf = VK_NULL_HANDLE;
++err_zero:
++   panvk_priv_bo_unref(ctx->zero_bo);
++   ctx->zero_bo = NULL;
++   *out_res = vr;
++   return NULL;
++}
++
++/* Caller holds dev->sparse_shadow.lock. Executes all write-back ops on GPU,
++ * inserts a COPY->COPY memory barrier if both phases are non-empty, then
++ * executes all copy-in / zero-tile ops on GPU and waits for completion. */
++static VkResult
++shadow_gpu_exec_batch_locked(struct panvk_device *dev,
++                             struct vk_queue *calling_queue,
++                             const VkDeviceMemoryCopyKHR *wb_ops,
++                             uint32_t wb_count,
++                             const VkDeviceMemoryCopyKHR *copy_ops,
++                             uint32_t copy_count)
++{
++   if (wb_count == 0 && copy_count == 0)
++      return VK_SUCCESS;
++
++   VkResult vr = VK_SUCCESS;
++   struct vk_queue *gpu_q = shadow_gpu_ctx_ensure_locked(dev, &vr);
++   if (vr != VK_SUCCESS || !gpu_q)
++      return vr;
++
++   struct panvk_sparse_shadow_ctx *ctx = &dev->sparse_shadow;
++   const struct vk_device_dispatch_table *t = &dev->vk.dispatch_table;
++   VkDevice h = panvk_device_to_handle(dev);
++
++   ctx->internal_copy = true;
++
++   vr = t->ResetCommandBuffer(ctx->cmd_buf, 0);
++   if (vr != VK_SUCCESS)
++      goto out;
++
++   const VkCommandBufferBeginInfo bi = {
++      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
++      .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
++   };
++   vr = t->BeginCommandBuffer(ctx->cmd_buf, &bi);
++   if (vr != VK_SUCCESS)
++      goto out;
++
++   if (wb_count > 0) {
++      const VkCopyDeviceMemoryInfoKHR wb_info = {
++         .sType = VK_STRUCTURE_TYPE_COPY_DEVICE_MEMORY_INFO_KHR,
++         .regionCount = wb_count,
++         .pRegions = wb_ops,
++      };
++      t->CmdCopyMemoryKHR(ctx->cmd_buf, &wb_info);
++
++      if (copy_count > 0) {
++         const VkMemoryBarrier2 barrier = {
++            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
++            .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
++            .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
++            .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
++            .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT |
++                             VK_ACCESS_2_TRANSFER_WRITE_BIT,
++         };
++         const VkDependencyInfo dep = {
++            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
++            .memoryBarrierCount = 1,
++            .pMemoryBarriers = &barrier,
++         };
++         t->CmdPipelineBarrier2(ctx->cmd_buf, &dep);
++      }
++   }
++
++   if (copy_count > 0) {
++      const VkCopyDeviceMemoryInfoKHR copy_info = {
++         .sType = VK_STRUCTURE_TYPE_COPY_DEVICE_MEMORY_INFO_KHR,
++         .regionCount = copy_count,
++         .pRegions = copy_ops,
++      };
++      t->CmdCopyMemoryKHR(ctx->cmd_buf, &copy_info);
++   }
++
++   vr = t->EndCommandBuffer(ctx->cmd_buf);
++   if (vr != VK_SUCCESS)
++      goto out;
++
++   vr = t->ResetFences(h, 1, &ctx->fence);
++   if (vr != VK_SUCCESS)
++      goto out;
++
++   struct vk_command_buffer *vk_cmd = vk_command_buffer_from_handle(ctx->cmd_buf);
++   struct vk_fence *vk_fence = vk_fence_from_handle(ctx->fence);
++   struct vk_sync_signal sig = {
++      .sync = &vk_fence->permanent,
++      .stage_mask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++   };
++   struct vk_queue_submit internal_submit = {
++      .command_buffer_count = 1,
++      .command_buffers = &vk_cmd,
++      .signal_count = 1,
++      .signals = &sig,
++   };
++   if (calling_queue != gpu_q)
++      vk_queue_lock(gpu_q);
++   vr = gpu_q->driver_submit(gpu_q, &internal_submit);
++   if (calling_queue != gpu_q)
++      vk_queue_unlock(gpu_q);
++   if (vr != VK_SUCCESS)
++      goto out;
++
++   vr = t->WaitForFences(h, 1, &ctx->fence, VK_TRUE, UINT64_MAX);
++
++out:
++   ctx->internal_copy = false;
++   return vr;
++}
++
++static VkResult
++shadow_gpu_zero_resource(struct panvk_device *dev,
++                         struct panvk_sparse_shadow_res *res)
++{
++   VkResult vr = VK_SUCCESS;
++   simple_mtx_lock(&dev->sparse_shadow.lock);
++   struct vk_queue *gpu_q = shadow_gpu_ctx_ensure_locked(dev, &vr);
++   if (vr != VK_SUCCESS || !gpu_q) {
++      simple_mtx_unlock(&dev->sparse_shadow.lock);
++      /* Bind-only device with no GPU queue: safe host fallback. */
++      if (res->bo->addr.host)
++         memset(res->bo->addr.host, 0, res->size);
++      return VK_SUCCESS;
++   }
++
++   uint64_t zero_va = dev->sparse_shadow.zero_bo->addr.dev;
++   uint64_t dst_base = res->bo->addr.dev;
++   uint32_t count = res->tile_count;
++   VkDeviceMemoryCopyKHR *ops = calloc(count, sizeof(*ops));
++   if (!ops) {
++      simple_mtx_unlock(&dev->sparse_shadow.lock);
++      return panvk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++   }
++
++   for (uint32_t i = 0; i < count; i++) {
++      ops[i] = (VkDeviceMemoryCopyKHR){
++         .sType = VK_STRUCTURE_TYPE_DEVICE_MEMORY_COPY_KHR,
++         .srcRange = { .address = zero_va, .size = PANVK_SPARSE_TILE_SIZE },
++         .dstRange = {
++            .address = dst_base + (uint64_t)i * PANVK_SPARSE_TILE_SIZE,
++            .size = PANVK_SPARSE_TILE_SIZE,
++         },
++      };
++   }
++
++   vr = shadow_gpu_exec_batch_locked(dev, NULL, NULL, 0, ops, count);
++   simple_mtx_unlock(&dev->sparse_shadow.lock);
++   free(ops);
++   return vr;
++}
++
++VkResult
++panvk_sparse_shadow_alloc(struct panvk_device *dev, uint64_t size,
++                          struct panvk_sparse_shadow_res **out_res)
++{
++   uint64_t aligned_sz = align64(size, PANVK_SPARSE_TILE_SIZE);
++   uint32_t tile_count = (uint32_t)(aligned_sz / PANVK_SPARSE_TILE_SIZE);
++
++   simple_mtx_lock(&dev->sparse_shadow.lock);
++   if (dev->sparse_shadow.live_bytes + aligned_sz > dev->sparse_shadow.max_bytes ||
++       dev->sparse_shadow.live_regions + 1 > dev->sparse_shadow.max_regions) {
++      simple_mtx_unlock(&dev->sparse_shadow.lock);
++      return panvk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
++                          "Sparse shadow cap exceeded (live=%llu+%llu / %llu, regions=%u / %u)",
++                          (unsigned long long)dev->sparse_shadow.live_bytes,
++                          (unsigned long long)aligned_sz,
++                          (unsigned long long)dev->sparse_shadow.max_bytes,
++                          dev->sparse_shadow.live_regions,
++                          dev->sparse_shadow.max_regions);
++   }
++   dev->sparse_shadow.live_bytes += aligned_sz;
++   dev->sparse_shadow.live_regions += 1;
++   simple_mtx_unlock(&dev->sparse_shadow.lock);
++
++   struct panvk_sparse_shadow_res *res = calloc(1, sizeof(*res));
++   if (!res)
++      goto err_budget;
++
++   res->tiles = calloc(tile_count, sizeof(*res->tiles));
++   if (!res->tiles)
++      goto err_res;
++
++   VkResult vr = panvk_priv_bo_create(dev, aligned_sz, 0,
++                                      VK_SYSTEM_ALLOCATION_SCOPE_OBJECT,
++                                      "sparse-shadow", &res->bo);
++   if (vr != VK_SUCCESS)
++      goto err_tiles;
++
++   res->size = aligned_sz;
++   res->tile_count = tile_count;
++
++   /* Strict non-resident zero-init executed on GPU. */
++   vr = shadow_gpu_zero_resource(dev, res);
++   if (vr != VK_SUCCESS)
++      goto err_bo;
++
++   simple_mtx_lock(&dev->sparse_shadow.lock);
++   list_addtail(&res->link, &dev->sparse_shadow.live_list);
++   simple_mtx_unlock(&dev->sparse_shadow.lock);
++
++   *out_res = res;
++   return VK_SUCCESS;
++
++err_bo:
++   panvk_priv_bo_unref(res->bo);
++err_tiles:
++   free(res->tiles);
++err_res:
++   free(res);
++err_budget:
++   simple_mtx_lock(&dev->sparse_shadow.lock);
++   dev->sparse_shadow.live_bytes -= aligned_sz;
++   dev->sparse_shadow.live_regions -= 1;
++   simple_mtx_unlock(&dev->sparse_shadow.lock);
++   return panvk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++}
++
++void
++panvk_sparse_shadow_free(struct panvk_device *dev,
++                         struct panvk_sparse_shadow_res *res)
++{
++   if (!res)
++      return;
++
++   uint64_t sz = res->size;
++
++   simple_mtx_lock(&dev->sparse_shadow.lock);
++   list_del(&res->link);
++   if (dev->sparse_shadow.live_bytes >= sz)
++      dev->sparse_shadow.live_bytes -= sz;
++   else
++      dev->sparse_shadow.live_bytes = 0;
++   if (dev->sparse_shadow.live_regions > 0)
++      dev->sparse_shadow.live_regions -= 1;
++   simple_mtx_unlock(&dev->sparse_shadow.lock);
++
++   panvk_priv_bo_unref(res->bo);
++   free(res->tiles);
++   free(res);
++}
++
++void
++panvk_sparse_shadow_mark_dirty_range(struct panvk_device *dev,
++                                     struct panvk_sparse_shadow_res *res,
++                                     uint64_t offset, uint64_t size)
++{
++   if (!res || size == 0 || offset >= res->size)
++      return;
++   if (offset + size > res->size)
++      size = res->size - offset;
++
++   uint32_t first = (uint32_t)(offset / PANVK_SPARSE_TILE_SIZE);
++   uint32_t last = (uint32_t)((offset + size - 1) / PANVK_SPARSE_TILE_SIZE);
++   if (last >= res->tile_count)
++      last = res->tile_count - 1;
++
++   simple_mtx_lock(&dev->sparse_shadow.lock);
++   for (uint32_t i = first; i <= last; i++) {
++      if (res->tiles[i].bound)
++         res->tiles[i].dirty = true;
++   }
++   simple_mtx_unlock(&dev->sparse_shadow.lock);
++}
++
++void
++panvk_sparse_shadow_mark_dirty_all(struct panvk_device *dev,
++                                   struct panvk_sparse_shadow_res *res)
++{
++   if (!res)
++      return;
++   panvk_sparse_shadow_mark_dirty_range(dev, res, 0, res->size);
++}
++
++void
++panvk_sparse_shadow_mark_dirty_addr(struct panvk_device *dev,
++                                    uint64_t dst_addr, uint64_t size)
++{
++   if (size == 0 || dst_addr == 0)
++      return;
++
++   simple_mtx_lock(&dev->sparse_shadow.lock);
++   list_for_each_entry(struct panvk_sparse_shadow_res, res,
++                       &dev->sparse_shadow.live_list, link) {
++      if (!res->bo)
++         continue;
++      uint64_t base = res->bo->addr.dev;
++      uint64_t end = base + res->size;
++      if (dst_addr < end && dst_addr + size > base) {
++         uint64_t lo = MAX2(dst_addr, base) - base;
++         uint64_t hi = MIN2(dst_addr + size, end) - base;
++         uint32_t first = (uint32_t)(lo / PANVK_SPARSE_TILE_SIZE);
++         uint32_t last = (uint32_t)((hi - 1) / PANVK_SPARSE_TILE_SIZE);
++         if (last >= res->tile_count)
++            last = res->tile_count - 1;
++         for (uint32_t i = first; i <= last; i++) {
++            if (res->tiles[i].bound)
++               res->tiles[i].dirty = true;
++         }
++         break;
++      }
++   }
++   simple_mtx_unlock(&dev->sparse_shadow.lock);
++}
++
++void
++panvk_sparse_shadow_detach_memory(struct panvk_device *dev,
++                                  struct panvk_device_memory *mem)
++{
++   if (!mem)
++      return;
++
++   simple_mtx_lock(&dev->sparse_shadow.lock);
++   list_for_each_entry(struct panvk_sparse_shadow_res, res,
++                       &dev->sparse_shadow.live_list, link) {
++      for (uint32_t i = 0; i < res->tile_count; i++) {
++         if (res->tiles[i].mem == mem) {
++            res->tiles[i].mem = NULL;
++            res->tiles[i].mem_offset = 0;
++            res->tiles[i].dirty = false;
++            res->tiles[i].bound = false;
++            if (res->bound_tile_count > 0)
++               res->bound_tile_count--;
++         }
++      }
++   }
++   simple_mtx_unlock(&dev->sparse_shadow.lock);
++}
++
++/* Caller holds dev->sparse_shadow.lock and has ensured zero_bo exists. */
++static void
++shadow_record_bind_range_locked(struct panvk_device *dev,
++                                struct panvk_sparse_shadow_res *res,
++                                uint64_t resource_offset, uint64_t size,
++                                struct panvk_device_memory *mem,
++                                uint64_t mem_offset,
++                                struct util_dynarray *wb_ops,
++                                struct util_dynarray *copy_ops)
++{
++   if (!res || !res->bo || size == 0 || resource_offset >= res->size)
++      return;
++   if (resource_offset + size > res->size)
++      size = res->size - resource_offset;
++
++   uint64_t dst_base = res->bo->addr.dev;
++   uint64_t zero_va = dev->sparse_shadow.zero_bo->addr.dev;
++   uint64_t pos = 0;
++
++   while (pos < size) {
++      uint64_t cur_off = resource_offset + pos;
++      uint32_t tile_idx = (uint32_t)(cur_off / PANVK_SPARSE_TILE_SIZE);
++      uint64_t in_tile = cur_off % PANVK_SPARSE_TILE_SIZE;
++      uint64_t chunk = MIN2(size - pos, PANVK_SPARSE_TILE_SIZE - in_tile);
++
++      if (tile_idx < res->tile_count) {
++         struct panvk_sparse_tile *t = &res->tiles[tile_idx];
++         uint64_t cur_mem_off = mem_offset + pos;
++
++         /* Round 4 rebind rule: write back dirty tile on GPU before copy-in. */
++         if (t->bound && t->dirty && t->mem && t->mem->bo &&
++             (t->mem != mem || t->mem_offset != cur_mem_off - in_tile)) {
++            uint64_t wb_len = MIN2(PANVK_SPARSE_TILE_SIZE,
++                                   t->mem->bo->size > t->mem_offset
++                                      ? t->mem->bo->size - t->mem_offset
++                                      : 0);
++            if (wb_len > 0) {
++               VkDeviceMemoryCopyKHR wb = {
++                  .sType = VK_STRUCTURE_TYPE_DEVICE_MEMORY_COPY_KHR,
++                  .srcRange = {
++                     .address = dst_base + (uint64_t)tile_idx * PANVK_SPARSE_TILE_SIZE,
++                     .size = wb_len,
++                  },
++                  .dstRange = {
++                     .address = t->mem->addr.dev + t->mem_offset,
++                     .size = wb_len,
++                  },
++               };
++               util_dynarray_append(wb_ops, wb);
++            }
++            t->dirty = false;
++         }
++
++         if (mem && mem->bo) {
++            uint64_t copy_len = MIN2(chunk,
++                                     mem->bo->size > cur_mem_off
++                                        ? mem->bo->size - cur_mem_off
++                                        : 0);
++            if (copy_len > 0) {
++               VkDeviceMemoryCopyKHR cp = {
++                  .sType = VK_STRUCTURE_TYPE_DEVICE_MEMORY_COPY_KHR,
++                  .srcRange = {
++                     .address = mem->addr.dev + cur_mem_off,
++                     .size = copy_len,
++                  },
++                  .dstRange = {
++                     .address = dst_base + cur_off,
++                     .size = copy_len,
++                  },
++               };
++               util_dynarray_append(copy_ops, cp);
++            }
++            if (!t->bound) {
++               t->bound = true;
++               res->bound_tile_count++;
++               res->idle_frames = 0;
++            }
++            t->mem = mem;
++            t->mem_offset = cur_mem_off - in_tile;
++            t->generation++;
++         } else {
++            VkDeviceMemoryCopyKHR zp = {
++               .sType = VK_STRUCTURE_TYPE_DEVICE_MEMORY_COPY_KHR,
++               .srcRange = {
++                  .address = zero_va,
++                  .size = chunk,
++               },
++               .dstRange = {
++                  .address = dst_base + cur_off,
++                  .size = chunk,
++               },
++            };
++            util_dynarray_append(copy_ops, zp);
++            if (t->bound) {
++               t->bound = false;
++               t->mem = NULL;
++               t->mem_offset = 0;
++               t->dirty = false;
++               if (res->bound_tile_count > 0)
++                  res->bound_tile_count--;
++            }
++            t->generation++;
++         }
++      }
++      pos += chunk;
++   }
++}
++
++static VkSparseMemoryBind
++shadow_image_tile_to_mem_bind(const struct panvk_image *image,
++                               uint32_t level, uint32_t layer,
++                               VkOffset3D offset, VkDeviceMemory mem,
++                               VkDeviceSize mem_offset)
++{
++   const struct panvk_image_plane *plane = &image->planes[0];
++   struct pan_image_block_size tile_el =
++      pan_interleaved_64k_tile_size_el(vk_format_to_pipe_format(image->vk.format));
++   uint32_t tw = tile_el.width * vk_format_get_blockwidth(image->vk.format);
++   uint32_t th = tile_el.height * vk_format_get_blockheight(image->vk.format);
++   uint32_t tx = tw ? (uint32_t)offset.x / tw : 0;
++   uint32_t ty = th ? (uint32_t)offset.y / th : 0;
++   uint32_t tz = (uint32_t)offset.z;
++
++   const struct pan_image_slice_layout *sl = &plane->plane.layout.slices[level];
++   return (VkSparseMemoryBind){
++      .resourceOffset =
++         (uint64_t)layer * plane->plane.layout.array_stride_B +
++         sl->offset_B +
++         (uint64_t)tz * sl->tiled_or_linear.surface_stride_B +
++         (uint64_t)ty * sl->tiled_or_linear.row_stride_B +
++         (uint64_t)tx * PANVK_SPARSE_TILE_SIZE,
++      .size = PANVK_SPARSE_TILE_SIZE,
++      .memory = mem,
++      .memoryOffset = mem_offset,
++   };
++}
++
++VkResult
++panvk_kbase_sparse_bind(struct vk_queue *vk_queue,
++                        struct vk_queue_submit *vk_submit)
++{
++   struct panvk_device *dev = to_panvk_device(vk_queue->base.device);
++   VkResult res = VK_SUCCESS;
++
++   if (vk_submit->wait_count > 0) {
++      res = vk_sync_wait_many(&dev->vk, vk_submit->wait_count, vk_submit->waits,
++                              VK_SYNC_WAIT_COMPLETE, UINT64_MAX);
++      if (res != VK_SUCCESS)
++         return res;
++   }
++
++   struct util_dynarray wb_ops, copy_ops;
++   util_dynarray_init(&wb_ops, NULL);
++   util_dynarray_init(&copy_ops, NULL);
++
++   simple_mtx_lock(&dev->sparse_shadow.lock);
++   shadow_gpu_ctx_ensure_locked(dev, &res);
++   if (res != VK_SUCCESS) {
++      simple_mtx_unlock(&dev->sparse_shadow.lock);
++      goto out_free;
++   }
++
++   for (uint32_t i = 0; i < vk_submit->buffer_bind_count; i++) {
++      VK_FROM_HANDLE(panvk_buffer, buf, vk_submit->buffer_binds[i].buffer);
++      for (uint32_t j = 0; j < vk_submit->buffer_binds[i].bindCount; j++) {
++         const VkSparseMemoryBind *b = &vk_submit->buffer_binds[i].pBinds[j];
++         VK_FROM_HANDLE(panvk_device_memory, mem, b->memory);
++         shadow_record_bind_range_locked(dev, buf->sparse_shadow,
++                                         b->resourceOffset, b->size,
++                                         mem, b->memoryOffset,
++                                         &wb_ops, &copy_ops);
++      }
++   }
++
++   for (uint32_t i = 0; i < vk_submit->image_opaque_bind_count; i++) {
++      VK_FROM_HANDLE(panvk_image, img, vk_submit->image_opaque_binds[i].image);
++      for (uint32_t j = 0; j < vk_submit->image_opaque_binds[i].bindCount; j++) {
++         const VkSparseMemoryBind *b = &vk_submit->image_opaque_binds[i].pBinds[j];
++         VK_FROM_HANDLE(panvk_device_memory, mem, b->memory);
++         shadow_record_bind_range_locked(dev, img->sparse.shadow,
++                                         b->resourceOffset, b->size,
++                                         mem, b->memoryOffset,
++                                         &wb_ops, &copy_ops);
++      }
++   }
++
++   for (uint32_t i = 0; i < vk_submit->image_bind_count; i++) {
++      VK_FROM_HANDLE(panvk_image, img, vk_submit->image_binds[i].image);
++      struct panvk_sparse_block_desc sblock =
++         panvk_get_sparse_block_desc(img->vk.image_type, img->vk.format);
++
++      for (uint32_t j = 0; j < vk_submit->image_binds[i].bindCount; j++) {
++         const VkSparseImageMemoryBind *ib = &vk_submit->image_binds[i].pBinds[j];
++         VK_FROM_HANDLE(panvk_device_memory, mem, ib->memory);
++         VkDeviceSize cur_mem_off = ib->memoryOffset;
++
++         for (int32_t z = ib->offset.z; z < ib->offset.z + (int32_t)ib->extent.depth;
++              z += (int32_t)sblock.extent.depth) {
++            for (int32_t y = ib->offset.y; y < ib->offset.y + (int32_t)ib->extent.height;
++                 y += (int32_t)sblock.extent.height) {
++               for (int32_t x = ib->offset.x; x < ib->offset.x + (int32_t)ib->extent.width;
++                    x += (int32_t)sblock.extent.width) {
++                  VkOffset3D off = { x, y, z };
++                  VkSparseMemoryBind mb = shadow_image_tile_to_mem_bind(
++                     img, ib->subresource.mipLevel, ib->subresource.arrayLayer,
++                     off, ib->memory, cur_mem_off);
++                  shadow_record_bind_range_locked(dev, img->sparse.shadow,
++                                                  mb.resourceOffset, mb.size,
++                                                  mem, mb.memoryOffset,
++                                                  &wb_ops, &copy_ops);
++                  cur_mem_off += sblock.size_B;
++               }
++            }
++         }
++      }
++   }
++
++   uint32_t wb_count = util_dynarray_num_elements(&wb_ops, VkDeviceMemoryCopyKHR);
++   uint32_t copy_count = util_dynarray_num_elements(&copy_ops, VkDeviceMemoryCopyKHR);
++   res = shadow_gpu_exec_batch_locked(dev, vk_queue, wb_ops.data, wb_count,
++                                      copy_ops.data, copy_count);
++   simple_mtx_unlock(&dev->sparse_shadow.lock);
++
++   if (res != VK_SUCCESS)
++      goto out_free;
++
++   for (uint32_t i = 0; i < vk_submit->signal_count; i++) {
++      res = vk_sync_signal(&dev->vk, vk_submit->signals[i].sync,
++                           vk_submit->signals[i].signal_value);
++      if (res != VK_SUCCESS)
++         goto out_free;
++   }
++
++out_free:
++   util_dynarray_fini(&wb_ops);
++   util_dynarray_fini(&copy_ops);
++   return res;
++}
+diff --git a/src/panfrost/vulkan/panvk_sparse_shadow.h b/src/panfrost/vulkan/panvk_sparse_shadow.h
+new file mode 100644
+index 000000000..1dc5ef621
+--- /dev/null
++++ b/src/panfrost/vulkan/panvk_sparse_shadow.h
+@@ -0,0 +1,85 @@
++/*
++ * Copyright © 2026 PanVK kbase-android contributors
++ * SPDX-License-Identifier: MIT
++ *
++ * Round 4 Path 3B: Bounded SRV-first shadow-tile sparse residency for CSF
++ * kbase (v10-v14, opt-in via PANVK_SPARSE_SHADOW=1).
++ *
++ * All tile copy-in, dirty write-back, and zero-fill operations execute on the
++ * GPU via CmdCopyMemoryKHR (vk_meta_copy_memory compute shaders) — no CPU
++ * memcpy/memset on GPU tile data.
++ */
++#ifndef PANVK_SPARSE_SHADOW_H
++#define PANVK_SPARSE_SHADOW_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <vulkan/vulkan_core.h>
++
++#include "util/list.h"
++#include "util/simple_mtx.h"
++
++struct panvk_device;
++struct panvk_device_memory;
++struct panvk_priv_bo;
++struct vk_queue;
++struct vk_queue_submit;
++
++#define PANVK_SPARSE_TILE_SIZE (64u * 1024u)
++
++struct panvk_sparse_tile {
++   struct panvk_device_memory *mem;
++   uint64_t mem_offset;
++   bool bound;
++   bool dirty;
++   uint32_t generation;
++};
++
++struct panvk_sparse_shadow_res {
++   struct list_head link;
++   struct panvk_priv_bo *bo;
++   uint64_t size;
++   uint32_t tile_count;
++   uint32_t bound_tile_count;
++   uint32_t idle_frames;
++   struct panvk_sparse_tile *tiles;
++};
++
++struct panvk_sparse_shadow_ctx {
++   simple_mtx_t lock;
++   struct list_head live_list;
++   uint64_t live_bytes;
++   uint32_t live_regions;
++   uint64_t max_bytes;
++   uint32_t max_regions;
++
++   /* Lazy-initialized GPU compute copy state (zero CPU memcpy/memset). */
++   VkCommandPool cmd_pool;
++   VkCommandBuffer cmd_buf;
++   VkFence fence;
++   struct panvk_priv_bo *zero_bo;
++   bool internal_copy;
++};
++
++void panvk_sparse_shadow_ctx_init(struct panvk_device *dev);
++void panvk_sparse_shadow_ctx_finish(struct panvk_device *dev);
++
++VkResult panvk_sparse_shadow_alloc(struct panvk_device *dev, uint64_t size,
++                                   struct panvk_sparse_shadow_res **out_res);
++void panvk_sparse_shadow_free(struct panvk_device *dev,
++                              struct panvk_sparse_shadow_res *res);
++
++void panvk_sparse_shadow_mark_dirty_range(struct panvk_device *dev,
++                                          struct panvk_sparse_shadow_res *res,
++                                          uint64_t offset, uint64_t size);
++void panvk_sparse_shadow_mark_dirty_all(struct panvk_device *dev,
++                                        struct panvk_sparse_shadow_res *res);
++void panvk_sparse_shadow_mark_dirty_addr(struct panvk_device *dev,
++                                         uint64_t dst_addr, uint64_t size);
++void panvk_sparse_shadow_detach_memory(struct panvk_device *dev,
++                                       struct panvk_device_memory *mem);
++
++VkResult panvk_kbase_sparse_bind(struct vk_queue *vk_queue,
++                                 struct vk_queue_submit *vk_submit);
++
++#endif /* PANVK_SPARSE_SHADOW_H */
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+index 8acc79243..d28864077 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+@@ -358,6 +358,9 @@ panvk_per_arch(CmdClearDepthStencilImage)(
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    struct panvk_cmd_meta_graphics_save_ctx save = {0};
+ 
++   if (img->sparse.shadow)
++      panvk_sparse_shadow_mark_dirty_all(dev, img->sparse.shadow);
++
+    meta_gfx_start(cmdbuf, &save);
+    vk_meta_clear_depth_stencil_image(&cmdbuf->vk, &dev->meta, &img->vk,
+                                      imageLayout, pDepthStencil, rangeCount,
+@@ -383,6 +386,9 @@ panvk_per_arch(CmdClearColorImage)(VkCommandBuffer commandBuffer, VkImage image,
+        img->vk.format == VK_FORMAT_R64_SINT)
+       view_format = VK_FORMAT_R32G32_UINT;
+ 
++   if (img->sparse.shadow)
++      panvk_sparse_shadow_mark_dirty_all(dev, img->sparse.shadow);
++
+    meta_gfx_start(cmdbuf, &save);
+    vk_meta_clear_color_image(&cmdbuf->vk, &dev->meta, &img->vk, imageLayout,
+                              view_format, pColor, rangeCount, pRanges);
+@@ -397,6 +403,13 @@ panvk_per_arch(CmdCopyMemoryKHR)(VkCommandBuffer commandBuffer,
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    struct panvk_cmd_meta_compute_save_ctx save = {0};
+ 
++   if (!dev->sparse_shadow.internal_copy && !list_is_empty(&dev->sparse_shadow.live_list)) {
++      for (uint32_t i = 0; i < pCopyMemoryInfo->regionCount; i++) {
++         const VkDeviceMemoryCopyKHR *r = &pCopyMemoryInfo->pRegions[i];
++         panvk_sparse_shadow_mark_dirty_addr(dev, r->dstRange.address, r->dstRange.size);
++      }
++   }
++
+    meta_compute_start(cmdbuf, &save);
+    vk_meta_copy_memory(&cmdbuf->vk, &dev->meta, pCopyMemoryInfo);
+    meta_compute_end(cmdbuf, &save);
+@@ -2055,6 +2068,11 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+    const VkCopyDeviceMemoryImageInfoKHR* pCopyMemoryInfo)
+ {
+    VK_FROM_HANDLE(panvk_image, bc_img, pCopyMemoryInfo->image);
++   if (bc_img->sparse.shadow) {
++      VK_FROM_HANDLE(panvk_cmd_buffer, scmd, commandBuffer);
++      panvk_sparse_shadow_mark_dirty_all(to_panvk_device(scmd->vk.base.device),
++                                         bc_img->sparse.shadow);
++   }
+    const VkDeviceMemoryImageCopyKHR *r0 = &pCopyMemoryInfo->pRegions[0];
+ 
+    if (bc_img->bc_gfx) {
+@@ -2300,6 +2318,11 @@ panvk_per_arch(CmdFillBuffer)(VkCommandBuffer commandBuffer, VkBuffer dstBuffer,
+    if (!range)
+       return;
+ 
++   if (buffer->sparse_shadow)
++      panvk_sparse_shadow_mark_dirty_range(
++         to_panvk_device(cmdbuf->vk.base.device), buffer->sparse_shadow,
++         dstOffset, range);
++
+    const uint32_t max_wg = phys_dev->vk.properties.maxComputeWorkGroupCount[0];
+    struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
+ 
+@@ -2345,6 +2368,11 @@ panvk_per_arch(CmdUpdateBuffer)(VkCommandBuffer commandBuffer,
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    struct panvk_cmd_meta_compute_save_ctx save = {0};
+ 
++   VK_FROM_HANDLE(panvk_buffer, sbuf, dstBuffer);
++   if (sbuf->sparse_shadow)
++      panvk_sparse_shadow_mark_dirty_range(dev, sbuf->sparse_shadow,
++                                           dstOffset, dataSize);
++
+    meta_compute_start(cmdbuf, &save);
+    vk_meta_update_buffer(&cmdbuf->vk, &dev->meta, dstBuffer, dstOffset,
+                          dataSize, pData);
+@@ -2702,6 +2730,11 @@ panvk_per_arch(CmdCopyImage2)(VkCommandBuffer commandBuffer,
+                               const VkCopyImageInfo2 *pCopyImageInfo)
+ {
+    VK_FROM_HANDLE(panvk_image, dst, pCopyImageInfo->dstImage);
++   if (dst->sparse.shadow) {
++      VK_FROM_HANDLE(panvk_cmd_buffer, scmd, commandBuffer);
++      panvk_sparse_shadow_mark_dirty_all(to_panvk_device(scmd->vk.base.device),
++                                         dst->sparse.shadow);
++   }
+ 
+    if (!dst->bc_emul || !PANVK_DEBUG(BC_TIMING)) {
+       cmd_copy_image(commandBuffer, pCopyImageInfo);
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index d9d2ff4f4..832ea58d7 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -521,6 +521,11 @@ static VkResult
+ panvk_kbase_stub_queue_submit(struct vk_queue *queue,
+                               struct vk_queue_submit *submit)
+ {
++   struct panvk_device *dev = to_panvk_device(queue->base.device);
++
++   if (dev->vk.enabled_features.sparseBinding)
++      return panvk_kbase_sparse_bind(queue, submit);
++
+    return vk_queue_set_lost(
+       queue, "kbase: sparse binding queues are not implemented yet");
+ }
+@@ -869,6 +874,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+    if (result != VK_SUCCESS)
+       goto err_free_dev;
+ 
++   panvk_sparse_shadow_ctx_init(device);
++
+    /* Must be done after vk_device_init() because this function memset(0) the
+     * whole struct.
+     */
+@@ -1374,6 +1381,7 @@ panvk_per_arch(destroy_device)(struct panvk_device *device,
+       return;
+ 
+    panvk_per_arch(utrace_context_fini)(device);
++   panvk_sparse_shadow_ctx_finish(device);
+ 
+    vk_foreach_queue_safe(queue, &device->vk)
+       panvk_queue_destroy(queue);
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index 9a301c884..565a122ac 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -215,7 +215,7 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_rasterization_order_attachment_access = PAN_ARCH >= 10,
+       .EXT_rgba10x6_formats = PAN_ARCH >= 11,
+       .EXT_robustness2 = true,
+-      .EXT_sampler_filter_minmax = PAN_ARCH >= 10,
++      .EXT_sampler_filter_minmax = true,
+       .EXT_scalar_block_layout = true,
+       .EXT_separate_stencil_usage = true,
+       .EXT_shader_atomic_float = true,
+@@ -313,10 +313,12 @@ panvk_per_arch(get_physical_device_features)(
+    const struct panvk_physical_device *device, struct vk_features *features)
+ {
+    const bool has_gralloc = vk_android_get_ugralloc() != NULL;
+-   /* The kbase backend does not have a sparse bind queue implementation yet.
+-    * Do not advertise sparse support there, otherwise CTS will exercise sparse
+-    * binding paths that can only fail at submit time. */
+-   bool has_sparse = PAN_ARCH >= 10 && !device->kbase_node_path[0];
++   /* On kbase CSF (v10-v14), Path 3B bounded SRV-first shadow-tile sparse
++    * residency is opt-in via PANVK_SPARSE_SHADOW=1. Default (0) keeps Path 3A
++    * and JM (v6/v7/v9) never advertises sparse. */
++   bool has_sparse = PAN_ARCH >= 10 &&
++                     (!device->kbase_node_path[0] ||
++                      debug_get_bool_option("PANVK_SPARSE_SHADOW", false));
+ 
+    *features = (struct vk_features){
+       /* Vulkan 1.0 */
+@@ -1163,7 +1165,9 @@ panvk_per_arch(get_physical_device_properties)(
+       .nonCoherentAtomSize = util_has_cache_ops() ? util_cache_granularity() : 64,
+ 
+       /* Vulkan 1.0 sparse properties */
+-      .sparseResidencyNonResidentStrict = false,
++      .sparseResidencyNonResidentStrict =
++         PAN_ARCH >= 10 && device->kbase_node_path[0] != '\0' &&
++         debug_get_bool_option("PANVK_SPARSE_SHADOW", false),
+       .sparseResidencyAlignedMipSize = false,
+       .sparseResidencyStandard2DBlockShape = true,
+       .sparseResidencyStandard2DMultisampleBlockShape = false,
+-- 
+2.39.5
+

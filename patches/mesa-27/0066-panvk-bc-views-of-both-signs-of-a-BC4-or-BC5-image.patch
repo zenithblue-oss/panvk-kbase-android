@@ -1,0 +1,401 @@
+Subject: [PATCH] panvk/bc: PANVK_BC_SIGN_VIEWS=1, views of both signs of a BC4 or BC5 image
+
+A BC4 or BC5 image that the driver decodes was decoded once, by the format of the image.
+A view with the other sign, for example BC5_SNORM of an image created as BC5_UNORM, got
+the texture format of the image: +1 read as about 0.5 and negative values as 0.5 to 1.
+DXVK creates every BC4 or BC5 TYPELESS texture like that, as UNORM with MUTABLE_FORMAT
+and both signs in the format list. A game that views such a normal map as SNORM gets
+wrong lighting. The same is true for an SNORM image with a UNORM view. No game is known to
+make such a view; the log line below is there to find one.
+
+PANVK_BC_SIGN_VIEWS=1 repairs it. It is off by default, because the driver cannot see at
+the creation of an image if such a view will come, and vkd3d-proton leaves it open for
+nearly every texture: it creates each one without render target or depth stencil flag as
+MUTABLE_FORMAT without a format list, typed ones too (libs/vkd3d/resource.c, "disable_
+compression"). Nearly every BC4 and BC5 texture of a Direct3D 12 game would pay: 67 % more
+memory on v10 and later, 80 to 89 % more on v6 to v9, and a second decode at each upload.
+
+A reinterpretation of the decoded texels cannot repair that: the sign changes the order
+of the end points and with it the mode (6 or 8 values) of a block, and the fragment path
+has already rounded to 8 bits.
+
+With the option, an image that may get both signs has a second set of array layers in
+its decoded texture. Every decode runs a second time for them, with the same shader, the
+other sign and the format of the other sign. A view of the other sign takes that format
+and those layers. Everything else of the view is as for an image that was created with
+this sign: swizzle, border color, gather, filter, size query and precision. (Both signs
+in the channels of one texture would need a swizzle, and an opaque black border would
+then read G = 1 in a BC5 view.) The original blocks exist once, copies to memory give
+them back bit by bit as before.
+
+An image may get both signs if it is BC4 or BC5 with MUTABLE_FORMAT and
+- has no format list (vkd3d-proton), or
+- has a list with the format of the other sign (typeless textures of DXVK).
+Such images already missed the small path (reason "sign" in the memory log), so all of
+their decodes go through bc_decode_region() or bc_decode_region_gfx_raw().
+
+Archs: v10 to v14 on the fragment path, v6, v7 and v9 on the compute path. GPUs that
+sample BC4 and BC5 themselves were always right and do not change.
+
+Memory, bits per texel, original blocks included (calculated, not measured), only for
+images that may get both signs and only with the option:
+
+  format   v10 to v14     v6, v7, v9
+  BC4      12 to 20       36 to 68
+  BC5      24 to 40       40 to 72
+
+An upload of such an image decodes twice. All other images, and all images without the
+option, have the same layout, size and number of decodes as before.
+
+The first view of the other sign that an application makes writes one line to the log
+(mesa_logw_once(), once per process), with the option on and off:
+  panvk: first view of the other sign: VK_FORMAT_BC5_SNORM_BLOCK of a
+  VK_FORMAT_BC5_UNORM_BLOCK image, 1024x1024, texels wrong, PANVK_BC_SIGN_VIEWS=1
+  repairs it
+It ends with "texels right" when the option is on, and with "texels wrong, no repair for
+this kind of image" for sparse and 3D images, and with the option on also for one that
+is too large for both sets. A run without this line did not need the repair, that run
+only: it says nothing about other levels or settings of the same game. Only the first
+such view is described: if that is a sparse or 3D image, a later one that can be
+repaired is not named.
+
+In detail, by reading:
+- Number of layers: the driver allows 65536, and the array size of the texture
+  descriptor has 16 bits. It holds the layers of the view, never those of both sets, and
+  the first layer is an address, so an image with more than half of the maximum works
+  too. The limit is the size: if both sets make the image larger than maxResourceSize
+  (4 GiB), it is laid out with one set, as before, and creation does not fail for that.
+- Views: the runtime resolves REMAINING_ARRAY_LAYERS with the layers of the
+  application's image, so the count never reaches into the second set. First and last
+  layer of 2D, 2D array, cube and cube array views move by the same number. For cube
+  compatible images that number is rounded up to a multiple of 6, because the cube
+  descriptor of v6 needs it; only an image with another number of layers grows by that.
+- Uploads of single layers, levels or parts, copies into the image, and the transition
+  from ZERO_INITIALIZED decode the same region into both sets, one after the other with
+  no barrier between them: they read the same blocks and write different layers. The
+  barriers before and after are global memory barriers of the driver or those of the
+  application, and cover both.
+- Size: vkGetDeviceImageMemoryRequirements() and vkCreateImage() both decide in
+  panvk_image_init() from the create info and the options alone. A heap sized by the query
+  with the same create info, format list included, fits.
+- Placed images (VK_IMAGE_CREATE_ALIAS_BIT): in this patch PANVK_BC_ALIAS=keep and small
+  take away only the reason "alias". 0068 changes that for keep: without the option of this
+  patch the reason "sign" goes away too, and the image takes the small path. With
+  PANVK_BC_SIGN_VIEWS=1, and with small, the reason "sign" stays: an image with both, like
+  the textures of vkd3d-proton, is on the exact path, gets both sets with the option, and
+  costs what the table above says in total. Two images with the same create info on the
+  same memory share both sets.
+
+Not repaired, as before this patch:
+- Sparse images: their tiles of texels are bound for one sign.
+- 3D images: they have no layers.
+A view of the other sign of those still reads texels of the sign of the image.
+
+The fault is shown on a Mali-G615 (v11) with git-0fd4d9ddda, without this patch: 24 of 72
+cases of the test bcsign fail, exactly the views of the other sign.
+
+Tested GPU: none yet, the repair itself has not run. This version was compiled as a syntax check of the changed files for
+v6, v7 and v9 to v14. Test: work/fl12/tests/bcsign.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index d220cc7..4e7d5a1 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -537,7 +537,7 @@ panvk_bc_shadow_info(const struct panvk_image *image, VkImageCreateInfo *info,
+       .format = image->bc_format,
+       .extent = image->vk.extent,
+       .mipLevels = image->vk.mip_levels,
+-      .arrayLayers = image->vk.array_layers,
++      .arrayLayers = image->bc_sign_layer + image->vk.array_layers,
+       .samples = VK_SAMPLE_COUNT_1_BIT,
+       .tiling = VK_IMAGE_TILING_OPTIMAL,
+       .usage =
+@@ -728,6 +728,7 @@ panvk_image_init_layouts(struct panvk_image *image,
+          .props = get_pan_image_props(&image->vk, dec_pfmt, 0, false),
+          .mod_handler = mod_handler,
+       };
++      dec->props.array_size += image->bc_sign_layer;
+       dec->planes[0] = &image->bc_decoded.plane;
+       plane_layout.offset_B = ALIGN_POT(plane_layout.offset_B, 4096);
+       if (!pan_image_layout_init(arch, dec, 0, &plane_layout))
+@@ -915,6 +916,39 @@ panvk_image_get_sparse_size(const struct panvk_image *image)
+    return ALIGN_POT(image_size, page_size);
+ }
+ 
++bool
++panvk_bc_sign_views(void)
++{
++   return debug_get_bool_option("PANVK_BC_SIGN_VIEWS", false);
++}
++
++/* First layer of the texels of the other sign (panvk_image::bc_sign_layer), 0
++ * if no view can have it. 3D images have no layers, and the tiles of a sparse
++ * image are bound for one sign: their views read texels of the image's sign,
++ * as all do without panvk_bc_sign_views(). */
++static uint32_t
++panvk_bc_get_sign_layer(const struct panvk_image *image,
++                        const VkImageCreateInfo *info)
++{
++   if (!(image->bc_refused & PANVK_BC_REFUSED_SIGN) ||
++       (image->bc_refused & (PANVK_BC_REFUSED_SPARSE | PANVK_BC_REFUSED_3D)) ||
++       !panvk_bc_sign_views())
++      return 0;
++
++   const VkImageFormatListCreateInfo *list =
++      vk_find_struct_const(info->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
++   bool other = !list || !list->viewFormatCount;
++   for (uint32_t i = 0; list && i < list->viewFormatCount; i++)
++      other |= list->pViewFormats[i] == panvk_bc_other_sign(image->vk.format);
++   if (!other)
++      return 0;
++
++   /* The texture descriptor of a cube on v6 starts at a multiple of 6. */
++   return (image->vk.create_flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)
++             ? util_align_npot(image->vk.array_layers, 6)
++             : image->vk.array_layers;
++}
++
+ /* Images the lowmem path may take: plain optimal-tiled 2D images whose
+  * memory nothing but panvk touches. Sparse, aliased, disjoint, external and
+  * host-transfer images, images with uncompressed (block-texel) views, and
+@@ -1215,6 +1249,7 @@ panvk_image_init(struct panvk_image *image,
+     * adjustments below add MUTABLE/BLOCK_TEXEL_VIEW_COMPATIBLE. */
+    image->bc_refused =
+       image->bc_emul ? panvk_bc_lowmem_refusal(image, pCreateInfo) : 0;
++   image->bc_sign_layer = panvk_bc_get_sign_layer(image, pCreateInfo);
+    const enum panvk_bc_alias_mode alias_mode =
+       (image->bc_refused & PANVK_BC_REFUSED_ALIAS) ? panvk_bc_alias_mode()
+                                                    : PANVK_BC_ALIAS_EXACT;
+@@ -1349,7 +1384,15 @@ panvk_image_init(struct panvk_image *image,
+     * we apply additional flags here. */
+    panvk_image_post_mod_select_meta_adjustments(image);
+ 
+-   return panvk_image_init_layouts(image, pCreateInfo);
++   VkResult result = panvk_image_init_layouts(image, pCreateInfo);
++   if (result == VK_SUCCESS && image->bc_sign_layer &&
++       panvk_image_get_total_size(image) >
++          panvk_get_max_resource_size(phys_dev)) {
++      /* Better one sign than no image. */
++      image->bc_sign_layer = 0;
++      result = panvk_image_init_layouts(image, pCreateInfo);
++   }
++   return result;
+ }
+ 
+ static void
+diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
+index 7b31e14..129f646 100644
+--- a/src/panfrost/vulkan/panvk_image.h
++++ b/src/panfrost/vulkan/panvk_image.h
+@@ -69,6 +69,10 @@ struct panvk_image {
+    VkFormat bc_format;
+    struct panvk_image_plane bc_decoded;
+    uint64_t bc_decoded_offset;
++   /* BC4/BC5 image that may get views of both signs: bc_decoded has a second
++    * set of array layers with the blocks decoded by the other sign, from layer
++    * bc_sign_layer on. 0: no such layers. */
++   uint32_t bc_sign_layer;
+    VkImage bc_shadow;
+ 
+    /* BC lowmem (csf-v11/197), on bc_gfx images only:
+@@ -273,6 +277,40 @@ panvk_bc_lowmem_format(VkFormat format)
+    }
+ }
+ 
++/* PANVK_BC_SIGN_VIEWS=1: images get panvk_image::bc_sign_layer. Off by default:
++ * vkd3d-proton creates every BC texture as if it could get both signs. */
++bool panvk_bc_sign_views(void);
++
++/* The same BC4/BC5 format, or decoded format of one, with the other sign. */
++static inline VkFormat
++panvk_bc_other_sign(VkFormat format)
++{
++   switch (format) {
++   case VK_FORMAT_BC4_UNORM_BLOCK:
++      return VK_FORMAT_BC4_SNORM_BLOCK;
++   case VK_FORMAT_BC4_SNORM_BLOCK:
++      return VK_FORMAT_BC4_UNORM_BLOCK;
++   case VK_FORMAT_BC5_UNORM_BLOCK:
++      return VK_FORMAT_BC5_SNORM_BLOCK;
++   case VK_FORMAT_BC5_SNORM_BLOCK:
++      return VK_FORMAT_BC5_UNORM_BLOCK;
++   case VK_FORMAT_R8_UNORM:
++      return VK_FORMAT_R8_SNORM;
++   case VK_FORMAT_R8_SNORM:
++      return VK_FORMAT_R8_UNORM;
++   case VK_FORMAT_R8G8_UNORM:
++      return VK_FORMAT_R8G8_SNORM;
++   case VK_FORMAT_R8G8_SNORM:
++      return VK_FORMAT_R8G8_UNORM;
++   case VK_FORMAT_R16G16_UNORM:
++      return VK_FORMAT_R16G16_SNORM;
++   case VK_FORMAT_R16G16_SNORM:
++      return VK_FORMAT_R16G16_UNORM;
++   default:
++      UNREACHABLE("not a BC4/BC5 format");
++   }
++}
++
+ /* Texture format for a BC view of an emulated image: the image's storage
+  * format, with the view picking sRGB or UNORM for RGBA8 and ETC2 storage. */
+ static inline enum pipe_format
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+index bcd1231..d517e99 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+@@ -810,14 +810,14 @@ get_bc_decode_gfx_pipeline(struct panvk_device *dev, uint32_t shader,
+  * U-interleaved) and format the shadow image got. Must run between
+  * meta_gfx_start() and meta_gfx_end(). raw (csf-v11/211, only for
+  * bc_gfx_fuses_raw() images): where the decoder also writes the source
+- * blocks. */
++ * blocks. other_sign: into the layers from bc_sign_layer on. */
+ static void
+-bc_decode_region_gfx_raw(struct panvk_cmd_buffer *cmdbuf,
+-                         struct panvk_image *img,
+-                         const VkImageSubresourceLayers *subres,
+-                         VkOffset3D offset, VkExtent3D extent,
+-                         const struct bc_decode_src *src,
+-                         const struct bc_decode_src *raw)
++bc_decode_region_gfx_sign(struct panvk_cmd_buffer *cmdbuf,
++                          struct panvk_image *img,
++                          const VkImageSubresourceLayers *subres,
++                          VkOffset3D offset, VkExtent3D extent,
++                          const struct bc_decode_src *src,
++                          const struct bc_decode_src *raw, bool other_sign)
+ {
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    const struct vk_device_dispatch_table *disp = &dev->vk.dispatch_table;
+@@ -828,6 +828,10 @@ bc_decode_region_gfx_raw(struct panvk_cmd_buffer *cmdbuf,
+    const uint32_t w = MIN2(extent.width + (offset.x - x0), mip.width - x0);
+    const uint32_t h = MIN2(extent.height + (offset.y - y0), mip.height - y0);
+    const uint32_t layers = vk_image_subresource_layer_count(&img->vk, subres);
++   const VkFormat bc_format =
++      other_sign ? panvk_bc_other_sign(img->vk.format) : img->vk.format;
++   const VkFormat dst_format =
++      other_sign ? panvk_bc_other_sign(img->bc_format) : img->bc_format;
+ 
+    if (!w || !h || !layers)
+       return;
+@@ -840,8 +844,8 @@ bc_decode_region_gfx_raw(struct panvk_cmd_buffer *cmdbuf,
+       assert(!raw);
+       one.layerCount = 1;
+       for (uint32_t l = 0; l < layers; l++) {
+-         bc_decode_region_gfx_raw(cmdbuf, img, &one, offset, extent, &one_src,
+-                                  NULL);
++         bc_decode_region_gfx_sign(cmdbuf, img, &one, offset, extent, &one_src,
++                                   NULL, other_sign);
+          one.baseArrayLayer++;
+          one_src.addr += one_src.slice_B;
+       }
+@@ -851,8 +855,7 @@ bc_decode_region_gfx_raw(struct panvk_cmd_buffer *cmdbuf,
+    VkPipelineLayout layout;
+    VkPipeline pipeline;
+    VkResult result = get_bc_decode_gfx_pipeline(
+-      dev, bc_decode_shader_index(img->vk.format), img->bc_format, &layout,
+-      &pipeline);
++      dev, bc_decode_shader_index(bc_format), dst_format, &layout, &pipeline);
+    if (result != VK_SUCCESS) {
+       vk_command_buffer_set_error(&cmdbuf->vk, result);
+       return;
+@@ -868,12 +871,13 @@ bc_decode_region_gfx_raw(struct panvk_cmd_buffer *cmdbuf,
+       .flags = VK_IMAGE_VIEW_CREATE_DRIVER_INTERNAL_BIT_MESA,
+       .image = img->bc_shadow,
+       .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+-      .format = img->bc_format,
++      .format = dst_format,
+       .subresourceRange = {
+          .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+          .baseMipLevel = level,
+          .levelCount = 1,
+-         .baseArrayLayer = subres->baseArrayLayer,
++         .baseArrayLayer =
++            subres->baseArrayLayer + (other_sign ? img->bc_sign_layer : 0),
+          .layerCount = layers,
+       },
+    };
+@@ -913,7 +917,7 @@ bc_decode_region_gfx_raw(struct panvk_cmd_buffer *cmdbuf,
+       .width = w,
+       .height = h,
+       .depth = layers,
+-      .format = img->vk.format,
++      .format = bc_format,
+       .x0 = x0,
+       .y0 = y0,
+    };
+@@ -932,6 +936,21 @@ bc_decode_region_gfx_raw(struct panvk_cmd_buffer *cmdbuf,
+    disp->CmdEndRendering(cmd);
+ }
+ 
++static void
++bc_decode_region_gfx_raw(struct panvk_cmd_buffer *cmdbuf,
++                         struct panvk_image *img,
++                         const VkImageSubresourceLayers *subres,
++                         VkOffset3D offset, VkExtent3D extent,
++                         const struct bc_decode_src *src,
++                         const struct bc_decode_src *raw)
++{
++   bc_decode_region_gfx_sign(cmdbuf, img, subres, offset, extent, src, raw,
++                             false);
++   if (img->bc_sign_layer)
++      bc_decode_region_gfx_sign(cmdbuf, img, subres, offset, extent, src, NULL,
++                                true);
++}
++
+ static void
+ bc_decode_region_gfx(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+                      const VkImageSubresourceLayers *subres, VkOffset3D offset,
+@@ -1045,6 +1064,19 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+    const uint32_t wg_texels = block ? 32 : 8;
+    disp->CmdDispatch(cmd, DIV_ROUND_UP(w, wg_texels),
+                      DIV_ROUND_UP(h, wg_texels), d);
++
++   if (img->bc_sign_layer) {
++      const uint64_t dst2 = dst + img->bc_sign_layer * dst_z_B;
++      struct panvk_bc_decode_push push2 = push;
++
++      push2.dst[0] = (uint32_t)dst2;
++      push2.dst[1] = (uint32_t)(dst2 >> 32);
++      push2.format = panvk_bc_other_sign(img->vk.format);
++      disp->CmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
++                             sizeof(push2), &push2);
++      disp->CmdDispatch(cmd, DIV_ROUND_UP(w, wg_texels),
++                        DIV_ROUND_UP(h, wg_texels), d);
++   }
+ }
+ 
+ /* BC lowmem transcoder (csf-v11/197), see bc/panvk_bc_etc2.comp. Included
+diff --git a/src/panfrost/vulkan/panvk_vX_image_view.c b/src/panfrost/vulkan/panvk_vX_image_view.c
+index a4de06d..3cede61 100644
+--- a/src/panfrost/vulkan/panvk_vX_image_view.c
++++ b/src/panfrost/vulkan/panvk_vX_image_view.c
+@@ -591,6 +591,28 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
+          .plane_idx = 0,
+       };
+ 
++      if (image->vk.format >= VK_FORMAT_BC4_UNORM_BLOCK &&
++          image->vk.format <= VK_FORMAT_BC5_SNORM_BLOCK &&
++          view->vk.view_format == panvk_bc_other_sign(image->vk.format)) {
++         mesa_logw_once("panvk: first view of the other sign: %s of a %s image, "
++                        "%ux%u, %s",
++                        vk_Format_to_str(view->vk.view_format),
++                        vk_Format_to_str(image->vk.format),
++                        image->vk.extent.width, image->vk.extent.height,
++                        image->bc_sign_layer ? "texels right"
++                        : panvk_bc_sign_views() ||
++                              (image->bc_refused & (PANVK_BC_REFUSED_SPARSE |
++                                                    PANVK_BC_REFUSED_3D))
++                           ? "texels wrong, no repair for this kind of image"
++                           : "texels wrong, PANVK_BC_SIGN_VIEWS=1 repairs it");
++         if (image->bc_sign_layer) {
++            view->pview.format =
++               vk_format_to_pipe_format(panvk_bc_other_sign(image->bc_format));
++            view->pview.first_layer_or_z_slice += image->bc_sign_layer;
++            view->pview.last_layer_or_z_slice += image->bc_sign_layer;
++         }
++      }
++
+       if (view->vk.view_format == VK_FORMAT_BC1_RGB_UNORM_BLOCK ||
+           view->vk.view_format == VK_FORMAT_BC1_RGB_SRGB_BLOCK) {
+          static const unsigned char rgb1[4] = {

@@ -36,7 +36,7 @@ fun LogsScreen(logs: List<String>) {
     val state = rememberLazyListState()
     LaunchedEffect(logs.size) { if (logs.isNotEmpty()) state.scrollToItem(logs.size - 1) }
     if (logs.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().padding(top = LocalBarHeight.current), contentAlignment = Alignment.Center) {
             EmptyState(
                 icon = Icons.Rounded.Receipt,
                 title = "No log entries yet",
@@ -49,7 +49,7 @@ fun LogsScreen(logs: List<String>) {
         LazyColumn(
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = LocalBarHeight.current + 8.dp, bottom = 8.dp)
         ) {
             itemsIndexed(logs) { _, line ->
                 Text(
@@ -57,11 +57,7 @@ fun LogsScreen(logs: List<String>) {
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
-                    color = when {
-                        SessionLogs.isError(line) -> MaterialTheme.colorScheme.error
-                        SessionLogs.isWarn(line) -> MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
+                    color = logColor(line),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 2.dp)
@@ -72,12 +68,19 @@ fun LogsScreen(logs: List<String>) {
 }
 
 @Composable
+internal fun logColor(line: String) = when {
+    SessionLogs.isError(line) -> MaterialTheme.colorScheme.error
+    SessionLogs.isWarn(line) -> MaterialTheme.colorScheme.tertiary
+    else -> MaterialTheme.colorScheme.onSurface
+}
+
+@Composable
 fun LogActions(logs: List<String>, onClear: () -> Unit) {
     val ctx = LocalContext.current
     Row(horizontalArrangement = Arrangement.End) {
         IconButton(onClick = {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("PanPlay log", logs.joinToString("\n")))
+            cm.setPrimaryClip(ClipData.newPlainText("PanPlay log", Redact.text(logs.joinToString("\n"), StoreTokens.secrets(ctx))))
         }, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy log") }
         IconButton(onClick = onClear, enabled = logs.isNotEmpty()) { Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear log") }
     }

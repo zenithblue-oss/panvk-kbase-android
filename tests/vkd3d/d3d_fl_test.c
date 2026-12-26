@@ -36,7 +36,8 @@ mali_base(void)
    c.maxPerStageStorageBuffers = c.maxPerStageStorageImages = 1048576;
    c.residencyStandard2DBlockShape = 1; /* PanVK reports it even without sparse */
    c.samplerFilterMinmax = c.filterMinmaxSingleComponentFormats = 1;
-   c.typedUavFormats = 18;
+   c.typedUavFormats = c.typedUavFormatsDxvk = 18;
+   c.tiledFormatsTotal = 60;
    c.waveOps = c.scalarOrStdLayout = c.shaderInt16 = c.shaderInt8 = c.shaderInt64 = 1;
    c.fp32Ftz = c.fp32Preserve = 1;
    c.transferTimestamps = 1;
@@ -144,7 +145,49 @@ main(void)
    assert(d3d_fl_arch(0, 0, "Immortalis-G925 MC12") == 13);
    assert(d3d_fl_arch(0, 0, "llvmpipe") == 0);
    assert(strstr(d3d_fl_reach(10, R_CONS), "hardware cannot") && strstr(d3d_fl_reach(11, R_CONS), "driver work"));
-   assert(strstr(d3d_fl_reach(11, R_TILED), "needs kernel") && strstr(d3d_fl_reach(7, R_UAV64), "32 per stage"));
+   for (int a = 6; a <= 14; a++) /* 12_0 is no longer blocked by the kernel anywhere: sparse is emulated */
+      assert(strstr(d3d_fl_reach(a, R_TILED), "driver work") && !strstr(d3d_fl_reach(a, R_TILED), "needs kernel"));
+   assert(strstr(d3d_fl_reach(7, R_TILED), "does not cover v6/v7") && strstr(d3d_fl_reach(11, R_TILED), "Aliased"));
+   assert(strstr(d3d_fl_reach(9, R_ROV), "v10+ only") && !strstr(d3d_fl_reach(10, R_ROV), "v10+ only"));
+
+   /* ---- expected level: 12_0 on every arch (unknown included), 12_1 from v11 on ---- */
+   for (int a = 0; a <= 15; a++)
+      assert(d3d_fl_expected(a) == (a >= 11 ? D12_121 : D12_120));
+   /* FL11_1 (every arch before the sparse work) must not pass anywhere. */
+   v9.tiledFormats = v9.tiledFormatsTotal;
+   d3d_fl_eval(&v9, &r);
+   assert(r.d12_max == 2);
+   for (int a = 6; a <= 14; a++)
+      assert(!d3d_fl_met(&v9, &r, a));
+   /* Exactly 12_0 (no conservative rasterization): enough up to v10, not on v11 and newer. */
+   struct d3d_fl_caps fl120 = all;
+   fl120.sampleInterlock = 1;
+   fl120.conservativeExt = 0;
+   fl120.tiledFormats = fl120.tiledFormatsTotal;
+   d3d_fl_eval(&fl120, &r);
+   assert(r.d12_max == 3 && d3d_fl_met(&fl120, &r, 7) && d3d_fl_met(&fl120, &r, 10) && d3d_fl_met(&fl120, &r, 0));
+   assert(!d3d_fl_met(&fl120, &r, 11) && !d3d_fl_met(&fl120, &r, 14));
+   fl120.conservativeExt = 1;
+   d3d_fl_eval(&fl120, &r);
+   assert(r.d12[D12_121] && d3d_fl_met(&fl120, &r, 11) && d3d_fl_met(&fl120, &r, 14));
+   /* One untiled format fails the verdict but not the level that vkd3d-proton reports; no format list at all fails too. */
+   fl120.tiledFormats--;
+   d3d_fl_eval(&fl120, &r);
+   assert(r.d12[D12_121] && !d3d_fl_met(&fl120, &r, 11) && !d3d_fl_met(&fl120, &r, 7));
+   fl120.tiledFormats = fl120.tiledFormatsTotal = 0;
+   assert(!d3d_fl_met(&fl120, &r, 7));
+
+   /* ---- typed UAV loads: vkd3d-proton looks at one tiling, DXVK at both ---- */
+   assert(!d3d_fl_vkd3d_linear(0x3, 0x3, 0x3));  /* optimal usable */
+   assert(!d3d_fl_vkd3d_linear(0x1, 0x3, 0x3));  /* optimal partly usable: linear's extra bits do not count */
+   assert(d3d_fl_vkd3d_linear(0, 0x2, 0x3));     /* only linear usable */
+   assert(d3d_fl_vkd3d_linear(0x4, 0x2, 0x3));   /* optimal has only bits outside the mask */
+   assert(!d3d_fl_vkd3d_linear(0, 0, 0x3) && !d3d_fl_vkd3d_linear(0, 0x4, 0x3));
+   struct d3d_fl_caps lin = fl120;
+   lin.typedUavFormats = 17; /* one format has the feature with linear tiling only */
+   d3d_fl_eval(&lin, &r);
+   assert(!r.d12[D12_120] && has_block(&r, 12, D12_120, "TypedUAVLoadAdditionalFormats (have 17/18)"));
+   assert(r.d11[D11_120] && !has_block(&r, 11, D11_120, "TypedUAVLoad"));
 
    printf("d3d_fl_test: all checks passed\n");
    return 0;

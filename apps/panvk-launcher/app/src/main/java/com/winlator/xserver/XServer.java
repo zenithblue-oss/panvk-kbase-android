@@ -161,12 +161,14 @@ public class XServer {
 
     public void injectPointerButtonPress(Pointer.Button buttonCode) {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+            if (!pointer.isButtonPressed(buttonCode)) xInput2.sendRawButton(buttonCode.code(), true); // panvk-launcher
             pointer.setButton(buttonCode, true);
         }
     }
 
     public void injectPointerButtonRelease(Pointer.Button buttonCode) {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+            if (pointer.isButtonPressed(buttonCode)) xInput2.sendRawButton(buttonCode.code(), false); // panvk-launcher
             pointer.setButton(buttonCode, false);
         }
     }

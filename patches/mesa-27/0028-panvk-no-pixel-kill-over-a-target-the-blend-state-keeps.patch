@@ -1,0 +1,56 @@
+Subject: [PATCH] panvk: no forward pixel kill when the blend state keeps a bound target
+
+A draw whose shader writes a color target, but whose blend state does not
+(LOGICOP_NOOP, write mask 0, color write disabled), was taken for a draw that
+covers the target: it killed the earlier fragments below it in the same pass
+and wrote nothing, so the clear value showed. The gallium driver leaves such
+targets out of the written ones for the same reason
+(pan_allow_forward_pixel_to_kill()).
+
+Treat such a target like one that the blending reads. All archs. A draw with
+write mask 0 no longer saves the work of the fragments below it.
+
+Seen with the D3D11 logic op NOOP on a Mali-G57 (v9) and a Mali-G615 (v11).
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_vX_blend.c b/src/panfrost/vulkan/panvk_vX_blend.c
+index 8a9316c..32218a0 100644
+--- a/src/panfrost/vulkan/panvk_vX_blend.c
++++ b/src/panfrost/vulkan/panvk_vX_blend.c
+@@ -359,22 +359,28 @@ panvk_per_arch(blend_emit_descs)(struct panvk_cmd_buffer *cmdbuf,
+       rt_loc[i] = loc;
+       loc_rt[loc] = i;
+ 
+-      if (!(cb->color_write_enables & BITFIELD_BIT(i)))
+-         continue;
+-
+       if (color_attachment_formats[i] == VK_FORMAT_UNDEFINED)
+          continue;
+ 
+-      if (!cb->attachments[i].write_mask)
++      /* The shader writes this target, but the draw must leave it as it is:
++       * the fragments below are still needed, so forward pixel kill must not
++       * drop them. The same goes for LOGICOP_NOOP below.
++       */
++      if (!(cb->color_write_enables & BITFIELD_BIT(i)) ||
++          !cb->attachments[i].write_mask) {
++         blend_info->any_dest_read = true;
+          continue;
++      }
+ 
+       rt->format = vk_format_to_pipe_format(color_attachment_formats[i]);
+ 
+       /* Disable blending for LOGICOP_NOOP unless the format is float/srgb */
+       bool is_float = util_format_is_float(rt->format);
+       if (bs.logicop_enable && bs.logicop_func == PIPE_LOGICOP_NOOP &&
+-          !(is_float || util_format_is_srgb(rt->format)))
++          !(is_float || util_format_is_srgb(rt->format))) {
++         blend_info->any_dest_read = true;
+          continue;
++      }
+ 
+       rt->nr_samples = color_attachment_samples[i];
+       rt->equation.blend_enable = cb->attachments[i].blend_enable;

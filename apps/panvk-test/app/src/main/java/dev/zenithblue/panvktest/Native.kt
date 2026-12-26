@@ -16,7 +16,7 @@ object Native {
 
     /** In-process (binder/ANativeWindow do not survive fork). Blocks; returns "exit:0" or "exit:1". */
     @JvmStatic
-    external fun swapchainTest(driverPath: String, surface: android.view.Surface, logPath: String): String
+    external fun swapchainTest(driverPath: String, surface: android.view.Surface, logPath: String, quick: Boolean): String
 
     /** "<phase> <msInPhase> <done 0|1>" for the Kotlin watchdog. */
     @JvmStatic

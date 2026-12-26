@@ -1,0 +1,185 @@
+From 7404803235ab14ac46dc928f78b08615ddab3655 Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Mon, 21 Dec 2026 13:10:21 +0000
+Subject: [PATCH] panvk: perf Phase 10 (B5 CSF skip idle subqueues, M4 WAIT_ANY
+ backoff)
+
+- B5 (csf/panvk_vX_cmd_buffer.c, csf/panvk_vX_cmd_draw.c): propagate
+  contains_timestamp_queries on VK_RENDERING_RESUMING_BIT and from
+  CmdExecuteCommands secondaries, then skip finish_queries() on primaries
+  without timestamp queries and skip finish_cs() (calling cs_end() only)
+  on empty subqueues. Avoids allocating 64 KiB CS chunks, cross-subqueue
+  barriers, GPU L2/LSC cleans, ring entries, and kicks for unused subqueues
+  on CSF v10-v14. Knob: PANVK_CSF_SKIP_IDLE_SUBQUEUES=1 (=0 restores).
+- M4 (panvk_physical_device.c): take the direct blocking path when
+  WAIT_ANY has wait_count == 1, and use brief yield + 50-500us exponential
+  os_time_sleep() backoff for multi-sync WAIT_ANY instead of tight
+  sched_yield() spinning across all Mali arches (v6-v14).
+  Knob: PANVK_WAIT_ANY_BACKOFF=1 (=0 restores).
+---
+ src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c | 34 ++++++++++++++--
+ src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c   |  2 +
+ src/panfrost/vulkan/panvk_physical_device.c   | 39 +++++++++++++++++--
+ 3 files changed, 69 insertions(+), 6 deletions(-)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+index 0923c9274..fc34b1d03 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+@@ -728,22 +728,44 @@ finish_queries(struct panvk_cmd_buffer *cmdbuf)
+    cs_flush_stores(b);
+ }
+ 
++static bool
++panvk_csf_skip_idle_subqueues_enabled(void)
++{
++   static int cached = -1;
++   int v = p_atomic_read_relaxed(&cached);
++
++   if (v < 0) {
++      v = debug_get_bool_option("PANVK_CSF_SKIP_IDLE_SUBQUEUES", true) ? 1 : 0;
++      p_atomic_set(&cached, v);
++   }
++
++   return v != 0;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+ {
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
++   const bool skip_idle = panvk_csf_skip_idle_subqueues_enabled();
+ 
+    /* Finishing queries requires a barrier. We don't want to do that more
+     * often than necessary. At the end of a primary is usually enough.
+     * Additionally, simultaneous use secondaries also need to flush if they
+     * contain timestamp query writes to avoid adding the same node more than
+-    * once into panvk_cs_subqueue_context::render.ts_chain. */
++    * once into panvk_cs_subqueue_context::render.ts_chain.
++    * Perf review B5: skip finish_queries() on primaries that cannot have
++    * placed any node on ts_done_chain (no timestamp writes, no resumed
++    * rendering, and no secondary with timestamp queries), avoiding an
++    * unconditional 3-subqueue barrier and COMPUTE wake-up. */
+    const bool sim_use_sec_with_ts =
+       cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_SECONDARY &&
+       (cmdbuf->flags & VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT) &&
+       cmdbuf->state.contains_timestamp_queries;
+-   if (cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY ||
+-       unlikely(sim_use_sec_with_ts))
++   const bool need_finish_queries =
++      (cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY &&
++       (!skip_idle || cmdbuf->state.contains_timestamp_queries)) ||
++      unlikely(sim_use_sec_with_ts);
++   if (need_finish_queries)
+       finish_queries(cmdbuf);
+ 
+    panvk_per_arch(flush_prerast_deps)(cmdbuf);
+@@ -756,6 +778,10 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+       if (!cs_is_valid(b)) {
+          vk_command_buffer_set_error(&cmdbuf->vk,
+                                      VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      } else if (skip_idle && !PANVK_DEBUG(CS) && cs_is_empty(b)) {
++         /* Idle subqueue: skip finish_cs() so cs_is_empty(b) remains true at
++          * submit time (no CS chunk, L2/LSC clean, ring entry, or kick). */
++         cs_end(b);
+       } else {
+          finish_cs(cmdbuf, i);
+       }
+@@ -1825,6 +1851,8 @@ panvk_per_arch(CmdExecuteCommands)(VkCommandBuffer commandBuffer,
+       /* make sure the CS context is setup properly
+        * to inherit the primary command buffer state
+        */
++      primary->state.contains_timestamp_queries |=
++         secondary->state.contains_timestamp_queries;
+       primary->state.tls.info.tls.size =
+          MAX2(primary->state.tls.info.tls.size,
+               secondary->state.tls.info.tls.size);
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 5dd99c3b6..7c6ce7859 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -7266,6 +7266,8 @@ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
+    }
+ 
+    bool resuming = pRenderingInfo->flags & VK_RENDERING_RESUMING_BIT;
++   if (resuming)
++      cmdbuf->state.contains_timestamp_queries = true;
+ 
+    /* cmd_init_render_state() memsets the FB. A suspended pass may already
+     * have baked sample count and tile size into the descriptors it emitted.
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 357e0bc53..e7861b9dc 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -897,6 +897,20 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+    }
+ }
+ 
++static bool
++kbase_wait_any_backoff_enabled(void)
++{
++   static int cached = -1;
++   int v = p_atomic_read_relaxed(&cached);
++
++   if (v < 0) {
++      v = debug_get_bool_option("PANVK_WAIT_ANY_BACKOFF", true) ? 1 : 0;
++      p_atomic_set(&cached, v);
++   }
++
++   return v != 0;
++}
++
+ static VkResult
+ kbase_cpu_sync_wait_many(struct vk_device *device,
+                          uint32_t wait_count, const struct vk_sync_wait *waits,
+@@ -904,8 +918,9 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
+                          uint64_t abs_timeout_ns)
+ {
+    bool wait_any = !!(wait_flags & VK_SYNC_WAIT_ANY);
++   const bool backoff = kbase_wait_any_backoff_enabled();
+ 
+-   if (!wait_any) {
++   if (!wait_any || (backoff && wait_count == 1)) {
+       for (uint32_t i = 0; i < wait_count; i++) {
+          struct kbase_cpu_sync *ks =
+             container_of(waits[i].sync, struct kbase_cpu_sync, sync);
+@@ -917,6 +932,9 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
+       return VK_SUCCESS;
+    }
+ 
++   uint32_t spins = 0;
++   uint64_t sleep_us = 50;
++
+    while (true) {
+       for (uint32_t i = 0; i < wait_count; i++) {
+          struct kbase_cpu_sync *ks =
+@@ -927,9 +945,24 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
+          if (result != VK_TIMEOUT)
+             return result;
+       }
+-      if (abs_timeout_ns == 0 || os_time_get_nano() >= abs_timeout_ns)
++      if (abs_timeout_ns == 0)
++         return VK_TIMEOUT;
++      uint64_t now = os_time_get_nano();
++      if (now >= abs_timeout_ns)
+          return VK_TIMEOUT;
+-      sched_yield();
++      if (!backoff || spins < 4) {
++         spins++;
++         sched_yield();
++      } else {
++         uint64_t rem_us = (abs_timeout_ns - now) / 1000;
++         if (rem_us == 0) {
++            sched_yield();
++         } else {
++            os_time_sleep(MIN2(sleep_us, rem_us));
++            if (sleep_us < 500)
++               sleep_us = MIN2(sleep_us * 2, (uint64_t)500);
++         }
++      }
+    }
+ }
+ 
+-- 
+2.39.5
+

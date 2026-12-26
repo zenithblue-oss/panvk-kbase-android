@@ -1,0 +1,44 @@
+Subject: [PATCH] panvk/jm: order the first job chain of a queue after earlier batches
+
+The first vertex/tiler/compute chain and the first fragment job of a queue
+are submitted and waited for on the CPU, without an atom dependency. They
+waited for the semaphore of the submit, but not for the batches already
+running on the queue. When the first compute chain of a process follows
+fragment jobs, it can run before them: in resolve.no_draw (clear, resolve
+without a draw, copy to a buffer) the copy read the resolve target before the
+resolve had written it. Later chains have the dependency, so the same case is
+right when another one ran before it.
+
+Wait for the last atom of the queue first. This happens once per queue for
+each of the two paths. v6, v7 and v9; CSF has its own queue code.
+
+Tested GPU: Mali-G57 MC2 (v9). resolve.no_draw alone in its process: 5 of 5
+pass, without this patch 5 of 5 fail. v6 and v7 use the same code path, but the
+patch has not run there.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -236,7 +236,9 @@
+       if (unlikely(!queue->warmed_up)) {
+          /* The first vertex/tiler/compute chain must be submitted too
+           * (it can be a buffer upload the app relies on). Submit it
+-          * synchronously, the same way the first fragment job is. */
++          * synchronously, the same way the first fragment job is. It has no
++          * dependency on the GPU, so wait for the earlier batches here. */
++         kbase_kmod_wait_atom(dev->kmod.dev, queue->last_any_atom, -1);
+          if (queue->in_dep) {
+             kbase_kmod_wait_atom(dev->kmod.dev, queue->in_dep, -1);
+             queue->in_dep = 0;
+@@ -305,6 +307,9 @@
+       }
+ 
+       if (unlikely(!queue->frag_warmed_up)) {
++         /* As above. The chain of this batch has been waited for already. */
++         if (!vtc_atom)
++            kbase_kmod_wait_atom(dev->kmod.dev, queue->last_any_atom, -1);
+          if (queue->in_dep) {
+             kbase_kmod_wait_atom(dev->kmod.dev, queue->in_dep, -1);
+             queue->in_dep = 0;

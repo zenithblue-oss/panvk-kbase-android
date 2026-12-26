@@ -1,0 +1,47 @@
+Subject: [PATCH] panvk: count the varying descriptors before lowering on v10 and later
+
+The lowering places the dummy sampler and the dynamic buffers after the
+varying descriptors, but the count was set after it. A fragment shader that
+needs them (no layout of the previous stage, or more varyings than
+LD_VAR_BUF reaches) looked for the sampler at 0 and for the dynamic buffers
+from 1, where the driver writes varyings.
+
+Set the count in front of the lowering, as on v9. Some shaders now get
+descriptors that they do not read.
+
+Needs 0024.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index be96ba1..b6c2fb8 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -6591,7 +6591,7 @@ panvk_compile_shader(struct panvk_device *dev,
+ 
+       /* VS (if known) decides the memory layout */
+       inputs.varying_layout = vs_varying_layout;
+-#if PAN_ARCH == 9
++#if PAN_ARCH >= 9
+       /* LD_VAR_BUF[_IMM] needs the layout and has a fixed-size offset, every
+        * other varying is read by LD_VAR[_IMM] through a descriptor in front of
+        * the dummy sampler and the dynamic buffers. panvk_lower_nir() places
+@@ -6632,16 +6632,6 @@ panvk_compile_shader(struct panvk_device *dev,
+          return result;
+       }
+ 
+-      #if PAN_ARCH >= 10
+-      /* LD_VAR_BUF[_IMM] has a fixed-size offset, when shaders overflow
+-       * that they fall back to LD_VAR[_IMM] and require descriptors.
+-       * TODO: We could only emit descriptors that overflow the offset,
+-       *       saving a bit of space.
+-       */
+-      shader->desc_info.fs_varying_attr_desc_count =
+-         variant->info.bifrost.uses_ld_var ? nir->num_inputs : 0;
+-      #endif
+-
+       break;
+    }
+ 

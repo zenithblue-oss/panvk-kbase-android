@@ -1,0 +1,149 @@
+{
+  "harness": "panplay-gameloop",
+  "version": 1,
+  "scenario": 12,
+  "runId": "20261031-144539-s12",
+  "startedUnixMs": 1793425539861,
+  "app": {
+    "package": "dev.zenithblue.panvklauncher",
+    "versionName": "1.3.0",
+    "versionCode": 44
+  },
+  "device": {
+    "manufacturer": "samsung",
+    "model": "SM-X940",
+    "device": "gts12uwifi",
+    "product": "gts12uwifieea",
+    "hardware": "mt6993",
+    "board": "gts12uwifi",
+    "sdk": 37,
+    "release": "17",
+    "fingerprint": "samsung\/gts12uwifieea\/gts12uwifi:17\/CP2A.260605.016\/X940XXU1AZH3_OXM1AZI2:user\/release-keys",
+    "socManufacturer": "Mediatek",
+    "socModel": "MT6993",
+    "maliNode": true,
+    "display": "2960x1735",
+    "refreshHz": 120.00000762939453,
+    "xScreen": "1280x720"
+  },
+  "passes": [
+    {
+      "index": 1,
+      "task": "d3d12gears",
+      "title": "D3D12 gears, vkd3d-proton demo (ARM64EC)",
+      "envSet": "a116",
+      "dir": "01-d3d12gears-a116",
+      "shortcut": "builtin-d3d12gears-arm64ec",
+      "exe": "\/data\/user\/0\/dev.zenithblue.panvklauncher\/files\/games\/builtin\/vkd3d-gears-arm64ec.exe",
+      "env": {
+        "VKD3D_DEBUG": "warn",
+        "VKD3D_SHADER_DEBUG": "warn",
+        "PANVK_FPS_LOG": "\/data\/user\/0\/dev.zenithblue.panvklauncher\/files\/gameloop\/20261031-144539-s12\/01-d3d12gears-a116\/panvk-fps-%p.log",
+        "PANVK_FPS_LOG_MS": "1000",
+        "DX12TEST_SECS": "88"
+      },
+      "driver": {
+        "id": "bisect-116",
+        "libPath": "\/data\/user\/0\/dev.zenithblue.panvklauncher\/files\/drivers\/bisect-116\/libvulkan_panfrost.so",
+        "sha256": "d5817e51309f030581460b65c3cf1b59c6cf1bb4f71d69a303e57252a72cd1cf"
+      },
+      "exit": 0,
+      "wallSec": 90.037,
+      "firstFrameSec": 1.115,
+      "sessionReason": "Game exited normally (exit 0)",
+      "perfSummary": {
+        "startMs": 1793425540072,
+        "game": "D3D12 · Gears · ARM64EC",
+        "exe": "\/data\/user\/0\/dev.zenithblue.panvklauncher\/files\/games\/builtin\/vkd3d-gears-arm64ec.exe",
+        "driverId": "mesa-panvk-26.3.0-devel-git-795ca7ff3e",
+        "driver": "Mesa PanVK",
+        "driverVersion": "26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)",
+        "driverInfo": "Mesa 26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)",
+        "driverBuildId": "Mesa 5a07217f",
+        "dxvk": "3.1.1-5-arm64ec",
+        "emulator": "FEX Intermediate",
+        "resolution": "1280x720",
+        "fpsLimit": 0,
+        "device": "samsung SM-X940",
+        "id": "20261031-144540_D3D12_Gears_ARM64EC",
+        "endMs": 1793425630097,
+        "dxvkStats": false,
+        "gameCpuAvg": 8.91724137931034,
+        "gameCpuMax": 10.1,
+        "gameCoresAvg": 0.717241379310345,
+        "gameCoresMax": 0.8,
+        "ramAvgMb": 295.29659090909144,
+        "ramPeakMb": 300.7,
+        "battTempAvgC": 26.599999999999955,
+        "battTempMaxC": 26.6,
+        "cpuFreqAvgMhz": 2496.068181818182,
+        "cpuFreqMaxMhz": 4210,
+        "powerAvgMw": 1631.2275862068968,
+        "powerMaxMw": 3555.1,
+        "memAvailMinMb": 6690.9
+      },
+      "fpsLog": "panvk-fps-30912.log",
+      "driverPresents": 27813,
+      "driverInfo": "Mesa 26.3.0-devel (git-f7e78953ac)",
+      "driverFps": {
+        "fps": 318.4187882775725,
+        "frames": 18873,
+        "spanMs": 59271,
+        "intervals": 59,
+        "minIntervalFps": 251.3,
+        "maxIntervalFps": 381.8,
+        "maxFrameMs": 27.26
+      },
+      "compositor": {
+        "drawnFps": 119.60143961610238,
+        "contentFps": 318.83164489469476
+      },
+      "screenshot": "screen.png",
+      "fps": 318.4187882775725,
+      "fpsSource": "driver",
+      "test": {
+        "ok": true,
+        "line": "DX12: PASS test=vkd3d-gears frames=27813 secs=88.0 fps=316.0 startup=0.4",
+        "frames": 27813,
+        "fps": 316,
+        "startupSec": 0.4
+      },
+      "status": "ok"
+    }
+  ],
+  "configSource": [
+    "assets\/gameloop.json",
+    "\/storage\/emulated\/0\/Android\/data\/dev.zenithblue.panvklauncher\/files\/gameloop.json sha256=e287614cf32761fe129cbec65ac63c7dc9ae7cf084c3f9efea9be9dd10269551"
+  ],
+  "scenarioName": "gears 116",
+  "tasks": [
+    "d3d12gears"
+  ],
+  "envSets": [
+    "a116"
+  ],
+  "window": {
+    "warmupSec": 20,
+    "measureSec": 60,
+    "tailSec": 8,
+    "fpsLogMs": 1000,
+    "from": "first frame"
+  },
+  "envSetNotes": {
+    "a116": "116"
+  },
+  "updatedUnixMs": 1793425630366,
+  "driver": {
+    "id": "mesa-panvk-26.3.0-devel-git-795ca7ff3e",
+    "name": "Mesa PanVK",
+    "version": "26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)",
+    "bundled": true,
+    "libPath": "\/data\/app\/~~yXYNtfZxmxpq4iObCDUwLQ==\/dev.zenithblue.panvklauncher-a65aNyWZEKJElx8q52mDZg==\/lib\/arm64\/libvulkan_panfrost.so",
+    "size": 34850936,
+    "sha256": "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348"
+  },
+  "driverInfo": "Mesa 26.3.0-devel (git-f7e78953ac)",
+  "ab": [],
+  "ok": true,
+  "endedUnixMs": 1793425630366
+}

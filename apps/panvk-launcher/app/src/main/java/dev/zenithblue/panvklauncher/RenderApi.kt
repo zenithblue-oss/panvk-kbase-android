@@ -6,7 +6,7 @@ import java.io.RandomAccessFile
 /**
  * Per-game "Render API" ([Shortcut.renderApi]): which graphics stack Wine routes the game through.
  *  - auto:    today's behaviour (DXVK for D3D8-11, vkd3d-proton for D3D12, cnc-ddraw for DirectDraw-only games); a game that
- *             imports opengl32 additionally gets the OpenGL stack (nothing else would give it a GL).
+ *             uses OpenGL ([detect]) additionally gets the OpenGL stack (nothing else would give it a GL).
  *  - dxvk / vkd3d / wined3d / cnc-ddraw: DLL overrides appended to the defaults (never replacing nsiproxy.sys=d).
  *  - opengl:  Mesa EGL + Zink on PanVK through winex11's EGL backend (component "Mesa-Zink", scripts/build-mesa-zink.sh).
  *  - vulkan:  native Vulkan (winevulkan -> PanVK); no D3D translation is involved, only Godot 4 style engines get a switch.
@@ -56,6 +56,9 @@ object RenderApi {
             engine != null -> "unknown ($engine)"
             else -> "unknown (loaded at run time)"
         }
+        /** What AUTO does with this game and why. */
+        val auto: String get() = "Auto: " + (if (api == null) "DXVK and Vulkan" else label(suggested).substringBefore(" (")) + ", " +
+            (engine?.let { "$it game" } ?: apiLabel?.let { "the game uses $it" } ?: "the game does not say what it uses")
     }
 
     /** Newest API first: a game importing d3d11 and opengl32 is a D3D11 game that keeps a GL fallback. Input: lower-case DLL names. */
@@ -79,6 +82,9 @@ object RenderApi {
         val names = dir?.list()?.map { it.lowercase() } ?: emptyList()
         if ("unityplayer.dll" in names || "${exe.nameWithoutExtension.lowercase()}_data" in names) return "Unity"
         if (exe.path.contains("/Binaries/Win", ignoreCase = true)) return "Unreal"
+        // Ren'Py: <game>/Game.exe starts <game>/lib/<platform>/Game.exe, a shortcut can name either.
+        val root = if (dir?.parentFile?.name.equals("lib", true)) dir?.parentFile?.parentFile else dir
+        if (root != null && File(root, "renpy").isDirectory) return "Ren'Py"
         return try { godot(exe) } catch (_: Throwable) { null }
     }
 
@@ -116,10 +122,18 @@ object RenderApi {
         val f = File(exePath)
         if (!f.isFile) return Detected(null, null)
         val eng = engine(f)
-        val api = fromImports(PeInfo.imports(exePath))
-        // Unity / Unreal pick the graphics DLL at run time; both default to D3D11 on Windows.
-        return Detected(api ?: if (eng == "Unity" || eng == "Unreal") "d3d11" else null, eng)
+        val imports = PeInfo.imports(exePath)
+        return Detected(fromImports(imports) ?: when (eng) {
+            // Unity / Unreal pick the graphics DLL at run time; both default to D3D11 on Windows.
+            "Unity", "Unreal" -> "d3d11"
+            "Ren'Py" -> "opengl" // loaded at run time too, and without it the game ends with "No matching GL pixel format available"
+            else -> "opengl".takeIf { fromImports(ownDllImports(f, imports)) == it }
+        }, eng)
     }
+
+    /** What the DLLs import that [exe] imports from its own folder: engines keep the graphics code there. */
+    private fun ownDllImports(exe: File, imports: Set<String>): Set<String> =
+        exe.parentFile?.listFiles { d -> d.name.lowercase() in imports }?.flatMap { PeInfo.imports(it.path) }?.toSet() ?: emptySet()
 
     /** True when the game needs the GL stack and has no other way to render. */
     fun wantsGl(api: String, det: Detected) = api == OPENGL || api == WINED3D || (api == AUTO && det.api == "opengl")

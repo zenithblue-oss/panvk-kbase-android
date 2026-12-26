@@ -105,12 +105,25 @@ fun driverInfoOf(b: ByteArray): String? {
     return null
 }
 
+// Texts of the License tab (SettingsPages.kt), from the repository.
+val licenseTexts = mapOf(
+    "MIT.txt" to rootDir.resolve("../../LICENSES/MIT.txt"),
+    "Apache-2.0.txt" to rootDir.resolve("../../LICENSES/Apache-2.0.txt"),
+    "NOTICE.md" to rootDir.resolve("../../NOTICE.md"),
+    "LGPL-2.1.txt" to rootDir.resolve("third_party/winlator/LICENSE")
+)
+
 val mainAssetsDir = layout.buildDirectory.dir("generated/mainAssets")
 val syncMainAssets = tasks.register<Sync>("syncMainAssets") {
     dependsOn(checkPanvkSo)
     outputs.upToDateWhen { false }
     into(mainAssetsDir)
     from("src/main/assets") { exclude("bundled-driver.json") }
+    from(licenseTexts.values) {
+        into("licenses")
+        rename { name -> licenseTexts.entries.first { it.value.name == name }.key }
+    }
+    doFirst { licenseTexts.values.forEach { if (!it.isFile) throw GradleException("Missing license text $it (sparse checkout: git sparse-checkout add LICENSES)") } }
     doLast {
         val bytes = panvkSoFile.readBytes()
         val info = driverInfoOf(bytes)
@@ -121,6 +134,13 @@ val syncMainAssets = tasks.register<Sync>("syncMainAssets") {
         val m = LinkedHashMap(bundledDriver)
         m["id"] = "mesa-panvk-${bundledDriver["packageVersion"]}-git-$git"
         m["displayVersion"] = info.removePrefix("Mesa ")
+        // The update check (DriverUpdate) takes this as the installed version.
+        if (sha != pinnedSha) {
+            m["packageVersion"] = info.removePrefix("Mesa ").substringBefore(" (")
+            // These two describe the pinned build only.
+            m.remove("build")
+            m.remove("sourceCommit")
+        }
         m["driverVersion"] = info
         m["buildId"] = git
         m["description"] = (bundledDriver["description"] as String).replace(oldGit, git)
@@ -151,10 +171,13 @@ android {
         minSdk = 28
         // targetSdk 28: W^X (targetSdk>=29) blocks execve of wine/wineserver from app data; linker64 fails ("could not exec the wine loader"). Same as Winlator/GameNative legacy.
         targetSdk = 28
-        versionCode = 45
-        versionName = "1.3.1"
+        versionCode = 46
+        versionName = "1.4.0"
         // Firebase game loop (GameLoop.kt): com.google.test.loops = number of scenarios in assets/gameloop.json.
         manifestPlaceholders["gameLoopScenarios"] = gameLoopScenarios.toString()
+        // The Stores page (StoresScreen.kt) is in every build. -Pstores=false hides it.
+        // -Pstores=demo fills it with made-up games, for a look at the design (StoreDemo.kt). Never for a build that users get.
+        manifestPlaceholders["stores"] = providers.gradleProperty("stores").orNull?.takeIf { it == "false" || it == "demo" } ?: "true"
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -205,6 +228,7 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        resources.excludes += "**/*.proto" // sources in the jars of JavaSteam and protobuf
     }
 }
 
@@ -219,6 +243,11 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.tukaani:xz:1.10")
     implementation("com.github.luben:zstd-jni:1.5.7-4@aar")
+    // Steam's network protocol (SteamLink.kt). Without ktor, which only its own WebSocket uses.
+    implementation("in.dragonbra:javasteam:1.8.0") { exclude(group = "io.ktor") }
+    // The versions that it brings itself, but does not show to the compiler.
+    implementation("com.google.protobuf:protobuf-java:4.31.1")
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20180813") // real org.json for JVM tests (android.jar's is a stub); not in the APK
 }

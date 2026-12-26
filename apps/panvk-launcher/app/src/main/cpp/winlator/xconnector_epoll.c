@@ -4,6 +4,7 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/eventfd.h>
+#include <sys/timerfd.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <string.h>
@@ -121,6 +122,19 @@ Java_com_winlator_xconnector_ClientSocket_write(JNIEnv *env, jobject obj, jint f
 JNIEXPORT jint JNICALL
 Java_com_winlator_xconnector_XConnectorEpoll_createEventFd(JNIEnv *env, jobject obj) {
     return eventfd(0, EFD_NONBLOCK);
+}
+
+/* panvk-launcher: for clients whose next request waits for its time, see FramePacer. */
+JNIEXPORT jint JNICALL
+Java_com_winlator_xconnector_XConnectorEpoll_createTimerFd(JNIEnv *env, jobject obj) {
+    return timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+}
+
+/* [ns]: System.nanoTime() at which the fd gets readable, 0 = never. Also makes it unreadable again. */
+JNIEXPORT void JNICALL
+Java_com_winlator_xconnector_XConnectorEpoll_setTimer(JNIEnv *env, jobject obj, jint fd, jlong ns) {
+    struct itimerspec at = {.it_value = {.tv_sec = ns / 1000000000LL, .tv_nsec = ns % 1000000000LL}};
+    timerfd_settime(fd, TFD_TIMER_ABSTIME, &at, NULL);
 }
 
 JNIEXPORT jint JNICALL

@@ -6,8 +6,8 @@ development build, "Mesa <VERSION> (git-<sha10>)", e.g. "Mesa 26.3.0-devel (git-
 (PACKAGE_VERSION of the Mesa base, MESA_GIT_SHA1 of the patched tree). RC4 up to rc5g-114 reported
 "PanVK-kbase <release> (Mesa <VERSION> (git-<sha10>))" (csf-v11/099, PANVK_KBASE_RELEASE).
 
-  upstream: displayName "Mesa PanVK 26.3.0-devel", packageName "Mesa-PanVK-26.3.0-devel-6a5d4e27"
-            (meta.json "name": also the launcher install directory, so no spaces), sha8 "6a5d4e27".
+  upstream: displayName "Mesa PanVK 26.3.0-devel", packageName "Mesa-PanVK-26.3.0-devel-6a5d4e2756"
+            (meta.json "name": also the launcher install directory, so no spaces), gitSha "6a5d4e2756".
   legacy:   displayName "PanVK-kbase RC4", packageName "PanVK-kbase-RC4"; packaging scripts keep their old
             names for these builds so released zips can be rebuilt unchanged.
 
@@ -29,14 +29,14 @@ def identity(data):
     m = UPSTREAM.search(data)
     if m:
         info, ver, sha = (g.decode() for g in m.groups())
-        return {"style": "upstream", "driverInfo": info, "mesaVersion": ver, "gitSha": sha, "sha8": sha[:8],
+        return {"style": "upstream", "driverInfo": info, "mesaVersion": ver, "gitSha": sha,
                 "release": None, "displayName": f"Mesa PanVK {ver}",
-                "packageName": f"Mesa-PanVK-{ver}-{sha[:8]}"}
+                "packageName": f"Mesa-PanVK-{ver}-{sha}"}
     m = LEGACY.search(data)
     if m:
         rel, ver, sha = (g.decode() for g in m.groups())
         return {"style": "legacy", "driverInfo": f"PanVK-kbase {rel} (Mesa {ver} (git-{sha}))",
-                "mesaVersion": ver, "gitSha": sha, "sha8": sha[:8], "release": rel,
+                "mesaVersion": ver, "gitSha": sha, "release": rel,
                 "displayName": f"PanVK-kbase {rel}", "packageName": f"PanVK-kbase-{rel}"}
     return None
 

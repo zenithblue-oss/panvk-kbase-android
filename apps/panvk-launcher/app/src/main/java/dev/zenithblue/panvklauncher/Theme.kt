@@ -29,7 +29,7 @@ object UiPrefs {
 }
 
 // Brand palette: deep indigo primary, teal tertiary. Contrast checked against M3 on-colors (>= 4.5:1).
-private val LightScheme = lightColorScheme(
+internal val LightScheme = lightColorScheme(
     primary = Color(0xFF3A4FD1),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFDDE1FF),
@@ -61,7 +61,7 @@ private val LightScheme = lightColorScheme(
     surfaceContainerHighest = Color(0xFFE3E1E9)
 )
 
-private val DarkScheme = darkColorScheme(
+internal val DarkScheme = darkColorScheme(
     primary = Color(0xFFB9C3FF),
     onPrimary = Color(0xFF08218F),
     primaryContainer = Color(0xFF2536B1),

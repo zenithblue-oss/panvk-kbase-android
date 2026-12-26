@@ -1,0 +1,50 @@
+Subject: [PATCH] pan/nir: apply the sampler LOD bias to explicit gradients on v9 to v11
+
+TEX_GRADIENT was told to leave the bias out, and TEX_SINGLE does not add it
+to a gradient descriptor: textureGrad() ignored VkSamplerCreateInfo::
+mipLodBias. Seen on a Mali-G57 (v9) and a Mali-G615 (v11). The CI
+expectations of G57 and G610 (v10) list the texture gradient cases of
+piglit's tex-miplevel-selection.
+
+v12 and later stay as they are: they encode both instructions the same way,
+but no test or description in the tree shows where they add the bias. v6 and
+v7 are unchanged.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/compiler/pan_nir_lower_tex.c b/src/panfrost/compiler/pan_nir_lower_tex.c
+index 7903a2f..5b2e0a4 100644
+--- a/src/panfrost/compiler/pan_nir_lower_tex.c
++++ b/src/panfrost/compiler/pan_nir_lower_tex.c
+@@ -790,14 +790,18 @@ va_tex_handle(nir_builder *b, nir_def *tex_h, nir_def *samp_h)
+ static nir_def *
+ build_va_gradient_desc(nir_builder *b, nir_def *tex_h,
+                        enum glsl_sampler_dim dim,
+-                       nir_def *ddx, nir_def *ddy)
++                       nir_def *ddx, nir_def *ddy, unsigned arch)
+ {
+    struct pan_va_tex_flags flags = {
+       .wide_indices = tex_h->num_components > 1,
+       .derivative_enable = true,
+       .force_delta_enable = false,
+       .lod_clamp_disable = true,
+-      .lod_bias_disable = true,
++      /* TEX_SINGLE clamps the LOD of a gradient descriptor but does not add
++       * the sampler's bias, so it has to be in the descriptor. Not known for
++       * v12 and later.
++       */
++      .lod_bias_disable = arch >= 12,
+    };
+ 
+    nir_def *sr[6] = {};
+@@ -1000,7 +1004,7 @@ va_collect_tex_srcs(nir_builder *b,
+       } else if (srcs.ddx || srcs.ddy) {
+          flags->lod_mode = BI_VA_LOD_MODE_GRDESC;
+          nir_def *grdesc = build_va_gradient_desc(b, tex_h, tex->sampler_dim,
+-                                                  srcs.ddx, srcs.ddy);
++                                                  srcs.ddx, srcs.ddy, arch);
+          sr[VA_TEX_SR_GRDESC0] = nir_channel(b, grdesc, 0);
+          sr[VA_TEX_SR_GRDESC1] = nir_channel(b, grdesc, 1);
+       } else {

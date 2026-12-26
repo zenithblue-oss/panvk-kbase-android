@@ -32,20 +32,25 @@ data class LaunchInfo(
 
 object LaunchInfoResolver {
     /** [useDescription]: show the package's own profile.json description as its name (rootfs has no version number). */
-    private fun item(ctx: Context, type: String, label: String, name: String, useDescription: Boolean = false): LaunchItem {
-        val c = ContentManager.current(ctx, type) ?: return LaunchItem(label, name, "not installed", missing = true)
+    private fun item(ctx: Context, sc: Shortcut, type: String, label: String, name: String, useDescription: Boolean = false): LaunchItem {
+        val c = ContentManager.current(ctx, type, sc.components)
+        if (c == null) {
+            // A choice that is gone does not count as missing: the start says so and offers PanPlay's build.
+            val chosen = type in ComponentChoice.TYPES && (sc.components[type] ?: ComponentChoice.global(ctx)[type]) != null
+            return LaunchItem(label, name, if (chosen) "chosen version is not installed" else "not installed", missing = !chosen)
+        }
         val shown = if (useDescription) c.description.ifEmpty { name } else name
         return LaunchItem(label, shown, versionLabel(c.versionName))
     }
 
     fun resolve(ctx: Context, sc: Shortcut): LaunchInfo {
-        val exe = ShortcutStore.resolveExe(ctx, sc.exe)
+        val exe = ShortcutStore.resolveExe(ctx, sc.exe, sc.components)
         val ctl = ControllerConfig.resolve(ctx, sc.id, exe)
-        val dxvk = item(ctx, "DXVK", "DXVK", "DXVK")
+        val dxvk = item(ctx, sc, "DXVK", "DXVK", "DXVK")
         return LaunchInfo(
-            rootfs = item(ctx, "imagefs", "Rootfs", "imagefs", useDescription = true),
-            wine = item(ctx, "Proton", "Wine", "Proton Wine"),
-            fex = item(ctx, "FEXCore", "FEX", "FEXCore"),
+            rootfs = item(ctx, sc, "imagefs", "Rootfs", "imagefs", useDescription = true),
+            wine = item(ctx, sc, "Proton", "Wine", "Proton Wine"),
+            fex = item(ctx, sc, "FEXCore", "FEX", "FEXCore"),
             dxvk = dxvk,
             dxvkEnabled = ContainerManager.isDxvkEnabled(ctx),
             controller = LaunchItem("Controller", ctl.name, "output: ${ctl.output}"),

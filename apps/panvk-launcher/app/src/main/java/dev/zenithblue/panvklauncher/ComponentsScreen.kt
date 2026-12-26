@@ -2,6 +2,7 @@ package dev.zenithblue.panvklauncher
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,7 +16,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -48,20 +48,24 @@ import androidx.compose.ui.unit.dp
 /** "11.0-2-arm64ec" -> "v11.0-2-arm64ec", "bionic" -> "bionic". */
 fun versionLabel(v: String): String = if (v.firstOrNull()?.isDigit() == true) "v$v" else v
 
+/** The page of [page]: one component, the audio driver, or what is not in the catalog. */
 @Composable
 fun ComponentsScreen(
+    page: String,
     catalog: List<CatalogEntry>,
     installedList: List<InstalledContent>,
     busy: Boolean,
     busyEntryType: String?,
     progressText: String?,
     errorText: String?,
+    running: Boolean,
     onDismissError: () -> Unit,
     onInstallLocalClick: () -> Unit,
     onDownload: (ComponentState) -> Unit,
     onDelete: (InstalledContent) -> Unit
 ) {
     var confirmDelete by remember { mutableStateOf<InstalledContent?>(null) }
+    var versionsOf by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val bundledTypes = remember(catalog) {
         catalog.filter { ContentManager.bundledAsset(context, it) != null }.map { it.type }.toSet()
@@ -70,30 +74,24 @@ fun ComponentsScreen(
     val catalogTypes = remember(catalog) { catalog.map { it.type }.toSet() }
     val others = remember(installedList, catalogTypes) { installedList.filter { it.type !in catalogTypes } }
 
+    val news = hasComponentsState(progressText, errorText)
     PageList {
-        item {
-            Text(
-                "Rootfs, Wine, FEX, Box64, DXVK, vkd3d-proton, MangoHud and the audio drivers that games run on. Already installed components are detected from the files on this device.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (errorText != null) item { ErrorBanner(errorText, onDismissError) }
-        if (progressText != null) item { BusyCard(progressText) }
+        if (news) item { ComponentsState(busy, progressText, errorText, onDismissError) }
 
-        items(states, key = { it.entry.type }) { st ->
+        items(states.filter { page == COMPONENT + it.entry.type }, key = { it.entry.type }) { st ->
             ComponentCard(
                 st = st,
                 bundled = st.entry.type in bundledTypes,
-                busy = busy,
+                busy = busy || running,
+                installedAll = installedList,
+                onVersions = { versionsOf = st.entry.type },
                 working = busyEntryType == st.entry.type,
                 onDownload = { onDownload(st) },
                 onDelete = { confirmDelete = it }
             )
         }
 
-        item { SectionTitle("Game audio") }
-        item {
+        if (page == "audio") item {
             var audio by remember { mutableStateOf(GameAudio.defaultDriver(context)) }
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -107,7 +105,7 @@ fun ComponentsScreen(
                         onSelect = { audio = it; GameAudio.setDefaultDriver(context, it) }
                     )
                     Text(
-                        "Used by games set to Default; each game can override it on its Launch card. ALSA plays straight to " +
+                        "Used by games set to Default; each game can override it on its page Audio. ALSA plays straight to " +
                             "Android AAudio from the game. PulseAudio runs a sound server for the game session.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -116,6 +114,7 @@ fun ComponentsScreen(
             }
         }
 
+        if (page != "own") return@PageList
         if (others.isNotEmpty()) {
             item { SectionTitle("Other installed components") }
             items(others, key = { it.dir.absolutePath }) { c ->
@@ -124,23 +123,17 @@ fun ComponentsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
                     Column(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp)) {
-                        InstalledRow(c, busy) { confirmDelete = c }
+                        InstalledRow(c, busy || running) { confirmDelete = c }
                     }
                 }
             }
         }
 
-        item { SectionTitle("Add from file") }
         item {
-            FilledTonalButton(onClick = onInstallLocalClick, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+            FilledTonalButton(onClick = onInstallLocalClick, enabled = !busy && !running, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Install local .wcp")
-            }
-        }
-        if (catalog.isEmpty() && installedList.isEmpty()) {
-            item {
-                EmptyState(Icons.Rounded.Inventory2, "No components", "Download one above or install a .wcp file.")
             }
         }
     }
@@ -149,11 +142,30 @@ fun ComponentsScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("Remove ${c.type} ${versionLabel(c.versionName)}?") },
-            text = { Text("Its files are deleted from this device. Games that need it will not start until it is installed again.") },
+            text = {
+                val users = remember(c) { ComponentChoice.usedBy(context, c.type, c.versionName) }
+                Text(deleteText(users) + if (c.versionName == ContentManager.catalogVersion(c.type)) " Games that need it will not start until it is installed again." else "")
+            },
             confirmButton = { TextButton(onClick = { confirmDelete = null; onDelete(c) }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
         )
     }
+    versionsOf?.let { type -> ComponentVersionsPage(type, running) { versionsOf = null } }
+}
+
+/** Whether [ComponentsState] has something to show. */
+@Composable
+fun hasComponentsState(progressText: String?, errorText: String?): Boolean {
+    val ctx = LocalContext.current
+    return progressText != null || errorText != null || remember(ComponentInstall.task.revision, ComponentInstall.task.progress != null) { HttpLoad.parts(ctx.cacheDir).isNotEmpty() }
+}
+
+/** What is being installed, what went wrong, and downloads that stopped half way. */
+@Composable
+fun ComponentsState(busy: Boolean, progressText: String?, errorText: String?, onDismissError: () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (errorText != null) ErrorBanner(errorText, onDismissError)
+    if (progressText != null) BusyCard(progressText)
+    LoadedParts(busy || ComponentInstall.task.progress != null)
 }
 
 @Composable
@@ -161,32 +173,46 @@ private fun ComponentCard(
     st: ComponentState,
     bundled: Boolean,
     busy: Boolean,
+    installedAll: List<InstalledContent>,
+    onVersions: () -> Unit,
     working: Boolean,
     onDownload: () -> Unit,
     onDelete: (InstalledContent) -> Unit
 ) {
     val e = st.entry
     val tag = if (bundled && st.installedVersion == e.versionName) " (bundled)" else ""
-    val verb = if (bundled) "Install" else "Download"
+    val ctx = LocalContext.current
+    val verb = if (bundled) "Install" else if (remember(working) { HttpLoad.parts(ctx.cacheDir).any { it.url == st.entry.url } }) "Continue" else "Download"
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+            // The label goes to a line of its own when it does not fit beside the title.
+            FlowRow(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.padding(end = 8.dp)) {
                     Text(e.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (e.note.isNotEmpty()) {
                         Text(e.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                Spacer(Modifier.width(8.dp))
                 when (st.status) {
                     ComponentStatus.Installed -> StatusPill("Installed ${versionLabel(st.installedVersion ?: "")}$tag", Tone.Ok)
                     ComponentStatus.UpdateAvailable -> StatusPill("Installed ${versionLabel(st.installedVersion ?: "")}", Tone.Warn)
                     ComponentStatus.Incomplete -> StatusPill("Incomplete", Tone.Error)
                     ComponentStatus.NotInstalled -> StatusPill("Not installed")
                 }
+            }
+
+            if (e.type in ComponentChoice.TYPES) {
+                GlobalVersionField(e.type, installedAll, enabled = !busy)
+                TextButton(
+                    onClick = onVersions,
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Other versions of ${e.title}" }
+                ) { Text("Other versions…") }
             }
 
             // What is on disk (one line per installed version); description comes from its profile.json.

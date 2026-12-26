@@ -4,7 +4,7 @@
 # SOURCE.json states honestly that the binary comes from a release asset and that the
 # source series is not reproducible. The EMULATOR zip carries the Android (bionic) driver.
 # A .so that reports driverInfo like upstream Mesa ("Mesa 26.3.0-devel (git-<sha>)", scripts/driver_identity.py)
-# is packaged as Mesa-PanVK-<version>-<git sha8>-EMULATOR.zip / Mesa-PanVK-Android-<version>-<git sha8>.adpkg.zip
+# is packaged as Mesa-PanVK-<version>-<git sha>-EMULATOR.zip / Mesa-PanVK-Android-<version>-<git sha>.adpkg.zip
 # with that driverInfo as driverVersion; older "PanVK-kbase <release>" builds keep the RC4 names.
 # Usage: ./scripts/package-prebuilt.sh --so <libvulkan_panfrost.so> --icd <panfrost_icd.aarch64.json>
 #        --version v0.1.0-rc4 [--suffix lowmem] [--mesa8 5a07217f] [--profile g615-v11-csf]
@@ -78,7 +78,7 @@ for n, o in (("MANIFEST.json", manifest), ("SOURCE.json", source), ("VALIDATION.
     emu[n] = jd(o)
 emu["SHA256SUMS.txt"] = f"{sha}  libvulkan_panfrost.so\n".encode()
 if upstream:
-    emu_name, ad_name = f"Mesa-PanVK-{tag}-{ident['sha8']}-EMULATOR.zip", f"Mesa-PanVK-Android-{tag}-{ident['sha8']}.adpkg.zip"
+    emu_name, ad_name = f"Mesa-PanVK-{tag}-{ident['gitSha']}-EMULATOR.zip", f"Mesa-PanVK-Android-{tag}-{ident['gitSha']}.adpkg.zip"
 else:
     emu_name, ad_name = f"PanVK-Kbase-{tag}-{mesa8}-EMULATOR.zip", f"PanVK-Kbase-Android-{tag}-{mesa8}.adpkg.zip"
 write(outdir / emu_name, emu)

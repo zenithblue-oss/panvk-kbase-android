@@ -1,0 +1,341 @@
+Subject: [PATCH] panvk/csf: share idle large blocks of workgroup memory
+
+Each command pool kept the free blocks above 64 KiB of its command buffers for
+itself. DXVK uses about 20 command pools. In the menu of Ghostwire: Tokyo on a
+Mali-G615 they held 792 MiB of free blocks while 73 MiB were in use.
+
+On v10 and later the device now has one cache for these blocks, behind a mutex.
+An allocation above 64 KiB takes the smallest block in it that is large enough.
+The cache holds 32 MiB at most and then frees the oldest blocks first. A block
+larger than the limit is freed at once. No number of blocks is kept in any case,
+and the trim of the command pools finds nothing of this kind any more. Only the
+pool for workgroup memory uses it. Descriptors, command streams and slabs of
+64 KiB stay as they are.
+
+A block enters the cache only in panvk_pool_reset() (panvk_mempool.c:568), where
+it went to the list of its command pool before, so no pending command buffer can
+use it. Two places call that for this pool:
+- panvk_reset_cmdbuf() (csf/panvk_vX_cmd_buffer.c:1656), from vkResetCommandBuffer,
+  from vkBeginCommandBuffer on a used command buffer
+  (vulkan/runtime/vk_command_buffer.c:97), from vkResetCommandPool for each command
+  buffer (panvk_cmd_pool.c:217 and 230), and from vkFreeCommandBuffers, which keeps
+  the reset command buffer for later (vk_command_buffer.c:138).
+- panvk_destroy_cmdbuf() (csf/panvk_vX_cmd_buffer.c:1697), from
+  vkDestroyCommandPool (panvk_cmd_pool.c:85) and from vkTrimCommandPool
+  (panvk_cmd_pool.c:282). The latter destroys only freed command buffers, whose
+  blocks are in the cache already.
+vkTrimCommandPool then empties the cache of the whole device, also of blocks from
+other command pools: an application calls it to give memory back. The destroy of
+the device empties it too. vkResetCommandPool and vkResetCommandBuffer with
+RELEASE_RESOURCES put the blocks into the cache, where the first of them freed them
+before. The limit bounds that.
+
+The panvk-mem line of the memory log has new fields: wls_cache (MiB/blocks, also
+part of cmd_tls), wls_hits, wls_misses and wls_freed (MiB).
+
+Options:
+- PANVK_WLS_CACHE=0: every command pool keeps its own blocks, as before.
+- PANVK_WLS_CACHE_MB: the limit in MiB, default 32. 0 keeps nothing: each block is
+  freed when its command buffer is reset.
+
+With PANVK_WLS_REUSE and PANVK_WLS_BUDGET_MB (0054) all combinations are valid: those
+two decide how many blocks a command buffer takes, this one where they go after it.
+
+More is allocated and freed than before when the command buffers in use change by
+more than the limit from frame to frame. That costs CPU time in the kernel.
+
+v6, v7 and v9: the cache is never on, the code for these archs does not use it.
+
+Tested GPU: none yet. The numbers above are from a driver without this patch.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_cmd_pool.c b/src/panfrost/vulkan/panvk_cmd_pool.c
+index 4e08faf..ea7aac4 100644
+--- a/src/panfrost/vulkan/panvk_cmd_pool.c
++++ b/src/panfrost/vulkan/panvk_cmd_pool.c
+@@ -276,6 +276,7 @@ VKAPI_ATTR void VKAPI_CALL
+ panvk_TrimCommandPool(VkDevice _device, VkCommandPool commandPool,
+                       VkCommandPoolTrimFlags flags)
+ {
++   VK_FROM_HANDLE(panvk_device, device, _device);
+    VK_FROM_HANDLE(panvk_cmd_pool, pool, commandPool);
+ 
+    vk_common_TrimCommandPool(_device, commandPool, flags);
+@@ -285,4 +286,8 @@ panvk_TrimCommandPool(VkDevice _device, VkCommandPool commandPool,
+     */
+    if (panvk_cmd_pool_trim_enabled())
+       panvk_cmd_pool_release_free_bos(pool);
++
++   /* The free large blocks of this pool are in the cache of the device. */
++   if (device->wls_cache.enabled)
++      panvk_big_bo_cache_empty(&device->wls_cache);
+ }
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index f4357fc..8184bc9 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -339,6 +339,9 @@ struct panvk_device {
+    uint32_t sampler_minmax;
+ 
+    int drm_fd;
++
++   /* v10+: idle large blocks of workgroup memory (PANVK_WLS_CACHE). */
++   struct panvk_big_bo_cache wls_cache;
+ };
+ 
+ VK_DEFINE_HANDLE_CASTS(panvk_device, vk.base, VkDevice, VK_OBJECT_TYPE_DEVICE)
+diff --git a/src/panfrost/vulkan/panvk_mempool.c b/src/panfrost/vulkan/panvk_mempool.c
+index 4aacf40..afd44b9 100644
+--- a/src/panfrost/vulkan/panvk_mempool.c
++++ b/src/panfrost/vulkan/panvk_mempool.c
+@@ -242,6 +242,122 @@ panvk_bo_pool_give_to_cache(struct panvk_bo_pool *bo_pool, unsigned keep)
+    }
+ }
+ 
++void
++panvk_big_bo_cache_init(struct panvk_big_bo_cache *cache, bool enabled,
++                        uint64_t limit_B)
++{
++   memset(cache, 0, sizeof(*cache));
++   simple_mtx_init(&cache->lock, mtx_plain);
++   list_inithead(&cache->bos);
++   cache->enabled = enabled;
++   cache->limit_B = limit_B;
++}
++
++static void
++panvk_unref_bos(struct list_head *bos)
++{
++   list_for_each_entry_safe(struct panvk_priv_bo, bo, bos, node) {
++      list_del(&bo->node);
++      panvk_priv_bo_unref(bo);
++   }
++}
++
++void
++panvk_big_bo_cache_empty(struct panvk_big_bo_cache *cache)
++{
++   struct list_head drop;
++
++   list_inithead(&drop);
++   simple_mtx_lock(&cache->lock);
++   list_splicetail(&cache->bos, &drop);
++   list_inithead(&cache->bos);
++   cache->freed_B += cache->size_B;
++   cache->size_B = 0;
++   cache->count = 0;
++   simple_mtx_unlock(&cache->lock);
++   panvk_unref_bos(&drop);
++}
++
++void
++panvk_big_bo_cache_finish(struct panvk_big_bo_cache *cache)
++{
++   panvk_big_bo_cache_empty(cache);
++   simple_mtx_destroy(&cache->lock);
++}
++
++/* Takes the smallest sufficient BO off the list. */
++static struct panvk_priv_bo *
++panvk_take_best_bo(struct list_head *bos, size_t size)
++{
++   struct panvk_priv_bo *best = NULL;
++
++   list_for_each_entry(struct panvk_priv_bo, bo, bos, node) {
++      if (pan_kmod_bo_size(bo->bo) >= size &&
++          (!best || pan_kmod_bo_size(bo->bo) < pan_kmod_bo_size(best->bo)))
++         best = bo;
++   }
++   if (best)
++      list_del(&best->node);
++   return best;
++}
++
++static struct panvk_priv_bo *
++panvk_big_bo_cache_take(struct panvk_big_bo_cache *cache, size_t size)
++{
++   simple_mtx_lock(&cache->lock);
++   struct panvk_priv_bo *bo = panvk_take_best_bo(&cache->bos, size);
++   if (bo) {
++      cache->count--;
++      cache->size_B -= pan_kmod_bo_size(bo->bo);
++      cache->hits++;
++   } else {
++      cache->misses++;
++   }
++   simple_mtx_unlock(&cache->lock);
++   return bo;
++}
++
++/* Takes over all BOs of the list. No pending command buffer may use them. */
++static void
++panvk_big_bo_cache_give(struct panvk_big_bo_cache *cache, struct list_head *bos)
++{
++   struct list_head drop;
++
++   if (list_is_empty(bos))
++      return;
++
++   list_inithead(&drop);
++   simple_mtx_lock(&cache->lock);
++   list_for_each_entry_safe(struct panvk_priv_bo, bo, bos, node) {
++      const uint64_t size_B = pan_kmod_bo_size(bo->bo);
++
++      list_del(&bo->node);
++      /* It must not push out all others and then go itself. */
++      if (size_B > cache->limit_B) {
++         list_addtail(&bo->node, &drop);
++         cache->freed_B += size_B;
++         continue;
++      }
++      list_addtail(&bo->node, &cache->bos);
++      cache->count++;
++      cache->size_B += size_B;
++   }
++
++   while (cache->size_B > cache->limit_B) {
++      struct panvk_priv_bo *bo =
++         list_first_entry(&cache->bos, struct panvk_priv_bo, node);
++      const uint64_t size_B = pan_kmod_bo_size(bo->bo);
++
++      list_del(&bo->node);
++      list_addtail(&bo->node, &drop);
++      cache->count--;
++      cache->size_B -= size_B;
++      cache->freed_B += size_B;
++   }
++   simple_mtx_unlock(&cache->lock);
++   panvk_unref_bos(&drop);
++}
++
+ /* Knockoff u_upload_mgr. Uploads wherever we left off, allocating new entries
+  * when needed.
+  *
+@@ -278,15 +394,9 @@ panvk_pool_alloc_backing(struct panvk_pool *pool, size_t sz)
+       /* The smallest sufficient BO, and none for a slab: a small request must
+        * not take the BO that the next large one needs. */
+       if (bo == NULL && pool->big_bo_pool && bo_sz > pool->base.slab_size) {
+-         list_for_each_entry(struct panvk_priv_bo, pooled_bo,
+-                             &pool->big_bo_pool->free_bos, node) {
+-            const size_t picked_bo_sz = pan_kmod_bo_size(pooled_bo->bo);
+-            if (picked_bo_sz >= bo_sz &&
+-                (bo == NULL || picked_bo_sz < pan_kmod_bo_size(bo->bo)))
+-               bo = pooled_bo;
+-         }
+-         if (bo != NULL)
+-            list_del(&bo->node);
++         bo = pool->dev->wls_cache.enabled
++                 ? panvk_big_bo_cache_take(&pool->dev->wls_cache, bo_sz)
++                 : panvk_take_best_bo(&pool->big_bo_pool->free_bos, bo_sz);
+       }
+ 
+       if (bo == NULL) {
+@@ -454,7 +564,9 @@ panvk_pool_reset(struct panvk_pool *pool)
+       }
+    }
+ 
+-   if (pool->big_bo_pool) {
++   if (pool->big_bo_pool && pool->dev->wls_cache.enabled) {
++      panvk_big_bo_cache_give(&pool->dev->wls_cache, &pool->big_bos);
++   } else if (pool->big_bo_pool) {
+       list_splicetail(&pool->big_bos, &pool->big_bo_pool->free_bos);
+       list_inithead(&pool->big_bos);
+    } else {
+diff --git a/src/panfrost/vulkan/panvk_mempool.h b/src/panfrost/vulkan/panvk_mempool.h
+index 562fd29..a2a5454 100644
+--- a/src/panfrost/vulkan/panvk_mempool.h
++++ b/src/panfrost/vulkan/panvk_mempool.h
+@@ -51,6 +51,28 @@ void panvk_slab_cache_init(struct panvk_slab_cache *cache, uint64_t window_ns,
+                            uint32_t evict_windows);
+ void panvk_slab_cache_finish(struct panvk_slab_cache *cache);
+ 
++/* Idle BOs above the slab size for all command pools of the device, in place of
++ * their big_bo_pool lists. The oldest are freed while there are more than
++ * limit_B bytes. Without enabled the command pools keep their own.
++ */
++struct panvk_big_bo_cache {
++   bool enabled;
++   uint64_t limit_B;
++   simple_mtx_t lock;
++   /* Oldest first. */
++   struct list_head bos;
++   uint32_t count;
++   uint64_t size_B;
++   /* For the memory log: since the device was created. */
++   uint64_t hits, misses, freed_B;
++};
++
++void panvk_big_bo_cache_init(struct panvk_big_bo_cache *cache, bool enabled,
++                             uint64_t limit_B);
++void panvk_big_bo_cache_finish(struct panvk_big_bo_cache *cache);
++/* Frees all BOs in the cache. */
++void panvk_big_bo_cache_empty(struct panvk_big_bo_cache *cache);
++
+ struct panvk_bo_pool {
+    struct list_head free_bos;
+ 
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
+index d67cd90..1e5eae0 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.c
++++ b/src/panfrost/vulkan/panvk_priv_bo.c
+@@ -556,6 +556,8 @@ panvk_mem_report(struct panvk_device *dev, bool final)
+       " | trim bos=%" PRIu64 " %.1f tls_freed=%.1f"
+       " | slab_cache=%.1f/%" PRIu64 " hits=%" PRIu64 " freed=%" PRIu64
+       " %.1f evictable=%.1f/%" PRIu64 " reused=%" PRIu64 " lost=%" PRIu64
++      " | wls_cache=%.1f/%u wls_hits=%" PRIu64 " wls_misses=%" PRIu64
++      " wls_freed=%.1f"
+       " | rss=%.1f anon=%.1f file=%.1f swap=%.1f avail=%.1f",
+       final ? "-final" : "", (now - panvk_mem_report_start_ns) / 1e9,
+       MIB(devmem), MIB(priv), MIB(b[PANVK_MEM_DEV_POOL]),
+@@ -599,7 +601,12 @@ panvk_mem_report(struct panvk_device *dev, bool final)
+       MIB(p_atomic_read_relaxed(&s->slab_evict_B)),
+       p_atomic_read_relaxed(&s->slab_evict_count),
+       p_atomic_read_relaxed(&s->slab_evict_reused),
+-      p_atomic_read_relaxed(&s->slab_evict_lost), kb[0] / 1024.0,
++      p_atomic_read_relaxed(&s->slab_evict_lost),
++      MIB(p_atomic_read_relaxed(&dev->wls_cache.size_B)),
++      p_atomic_read_relaxed(&dev->wls_cache.count),
++      p_atomic_read_relaxed(&dev->wls_cache.hits),
++      p_atomic_read_relaxed(&dev->wls_cache.misses),
++      MIB(p_atomic_read_relaxed(&dev->wls_cache.freed_B)), kb[0] / 1024.0,
+       kb[1] / 1024.0, kb[2] / 1024.0, kb[3] / 1024.0, MIB(avail));
+ 
+    FILE *fp = panvk_mem_report_file();
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index 6c16fb0..f4af7a9 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -1008,6 +1008,12 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+    for (unsigned i = 0; i < PANVK_SLAB_CACHE_COUNT; i++)
+       panvk_slab_cache_init(&device->slab_cache[i], slab_cache_window_ns,
+                             slab_evict_windows);
++#if PAN_ARCH >= 10
++   const int64_t wls_cache_mb = debug_get_num_option("PANVK_WLS_CACHE_MB", 32);
++   panvk_big_bo_cache_init(&device->wls_cache,
++                           debug_get_bool_option("PANVK_WLS_CACHE", true),
++                           CLAMP(wls_cache_mb, 0, 4096) * 1024ull * 1024);
++#endif
+ 
+ #if PAN_ARCH <= 9
+    device->jm_opt.fs_copy_once =
+@@ -1364,6 +1370,9 @@ err_free_priv_bos:
+    panvk_priv_bo_unref(device->tiler_heap2);
+    for (unsigned i = 0; i < PANVK_SLAB_CACHE_COUNT; i++)
+       panvk_slab_cache_finish(&device->slab_cache[i]);
++#if PAN_ARCH >= 10
++   panvk_big_bo_cache_finish(&device->wls_cache);
++#endif
+    panvk_device_cleanup_mempools(device);
+    vk_free(&device->vk.alloc, device->dump_region_size);
+    pan_kmod_vm_destroy(device->kmod.vm);
+@@ -1440,6 +1449,9 @@ panvk_per_arch(destroy_device)(struct panvk_device *device,
+ #endif
+    for (unsigned i = 0; i < PANVK_SLAB_CACHE_COUNT; i++)
+       panvk_slab_cache_finish(&device->slab_cache[i]);
++#if PAN_ARCH >= 10
++   panvk_big_bo_cache_finish(&device->wls_cache);
++#endif
+    panvk_device_cleanup_mempools(device);
+    vk_free(&device->vk.alloc, device->dump_region_size);
+    pan_kmod_vm_destroy(device->kmod.vm);

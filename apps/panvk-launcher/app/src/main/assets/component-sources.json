@@ -1,0 +1,19 @@
+{
+  "comment": "Download page: which GitHub release files are versions of which component. Fields: ComponentSources.kt. Checked 2026-12-23.",
+  "sources": [
+    {"type": "Proton", "repo": "GameNative/proton-wine", "asset": "proton-\\d[\\d.]*-\\d+-arm64ec\\.wcp", "fits": "32-bit and 64-bit games.", "note": "Proton builds of the GameNative project, the source of the Proton in PanPlay."},
+    {"type": "DXVK", "repo": "Arihany/WinlatorWCPHub", "tag": "DXVK-ARM64EC", "asset": "dxvk-arm64ec-[\\d.]+\\.wcp", "fits": "32-bit and 64-bit games.", "note": "Standard DXVK."},
+    {"type": "DXVK", "repo": "Arihany/WinlatorWCPHub", "tag": "DXVK-GPLASYNC-ARM64EC", "asset": "dxvk-gplasync-arm64ec-[\\d.]+-\\d+\\.wcp", "fits": "32-bit and 64-bit games.", "note": "DXVK with a third-party patch that compiles shaders in the background: less stutter, but objects can appear late."},
+    {"type": "DXVK", "repo": "Arihany/WinlatorWCPHub", "tag": "DXVK-SAREK-ASYNC-ARM64EC", "asset": "dxvk-sarek-(dy)?async-arm64ec-[\\d.]+\\.wcp", "fits": "32-bit and 64-bit games.", "note": "DXVK 1.x, made for old drivers."},
+    {"type": "DXVK", "repo": "doitsujin/dxvk", "asset": "dxvk-\\d[\\d.]*\\.tar\\.gz", "folders": {"x64": "system32", "x32": "syswow64"}, "fits": "32-bit games. Also runs 64-bit games, but slower: its 64-bit part has to be translated.", "note": "Official DXVK releases."},
+    {"type": "DXVK", "repo": "Arihany/WinlatorWCPHub", "tag": "DXVK-ARM64EC", "asset": "dxvk-arm64ec-[\\d.]+-(pre-reg|proton11-\\w+)\\.wcp", "fits": "32-bit and 64-bit games.", "note": "Special variants.", "test": true},
+    {"type": "VKD3D", "repo": "Arihany/WinlatorWCPHub", "tag": "VKD3D-PROTON-ARM64EC", "asset": "vkd3d-proton-arm64ec-[\\d.]+\\.wcp", "fits": "32-bit and 64-bit games.", "note": "Standard vkd3d-proton."},
+    {"type": "VKD3D", "repo": "HansKristian-Work/vkd3d-proton", "asset": "vkd3d-proton-\\d[\\d.]*[a-z]?\\.tar\\.zst", "folders": {"x64": "system32", "x86": "syswow64"}, "fits": "32-bit games. Also runs 64-bit games, but slower: its 64-bit part has to be translated.", "note": "Official vkd3d-proton releases."},
+    {"type": "FEXCore", "repo": "Arihany/WinlatorWCPHub", "tag": "FEXCore", "asset": "FEXCore-\\d{4}(\\.\\d+)?\\.wcp", "fits": "32-bit and 64-bit games.", "note": "FEX releases."},
+    {"type": "Box64", "repo": "Arihany/WinlatorWCPHub", "tag": "WOWBOX64", "asset": "wowbox64-[\\d.]+\\.wcp", "fits": "32-bit games only.", "note": "Box64 releases."},
+    {"type": "Box64", "repo": "Xnick417x/winlator-nightly-wcp", "asset": "WOWBox64-.+\\.wcp", "fits": "32-bit games only.", "note": "Nightly builds of Box64.", "test": true},
+    {"type": "driver", "repo": "zenithblue-oss/panvk-kbase-android", "asset": "libvulkan_panfrost-android-aarch64\\.so", "fits": "Mali GPUs v6 to v14.", "note": "PanPlay's own driver releases."},
+    {"type": "driver", "repo": "FristOneRR/FristOneRR-Panvk-Driver", "asset": "PanVK-FristOneRR-.+\\.zip", "fits": "Made for Mali-G57; other GPUs unknown.", "note": "Third-party driver.", "test": true},
+    {"type": "driver", "repo": "faux123/panvk-faux123-driver-rg556", "asset": "panvk_faux123_.+\\.adpkg\\.zip", "fits": "Made for one device with Mali-G57; other GPUs unknown.", "note": "Third-party driver.", "test": true}
+  ]
+}

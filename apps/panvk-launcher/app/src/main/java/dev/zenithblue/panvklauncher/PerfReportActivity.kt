@@ -65,13 +65,13 @@ class PerfReportActivity : ComponentActivity() {
             }
             val id = cur
             if (id == null) {
-                Text(if (PerfRecorder.recording(ctx)) "No performance sessions recorded yet." else "Recording is off (Settings > Record performance, or Gaming mode is on).")
+                Text(if (PerfRecorder.recording(ctx)) "No performance sessions recorded yet." else "Recording is off (Settings, Logs, Recording: Record performance is off, or Gaming mode is on).")
                 return@Column
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = { share(ctx, id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Export ZIP") }
                 Box(Modifier.weight(1f)) {
-                    OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(id, maxLines = 1) }
+                    OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(id, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         ids.forEach { s -> DropdownMenuItem(text = { Text(s) }, onClick = { cur = s; menu = false }) }
                     }

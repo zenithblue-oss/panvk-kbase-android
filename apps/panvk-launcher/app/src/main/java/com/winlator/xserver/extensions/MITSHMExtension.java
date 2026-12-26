@@ -136,6 +136,7 @@ public class MITSHMExtension implements Extension {
             data = data.slice().order(data.order());
         }
 
+        // Copy runs outside global DRAWABLE_MANAGER/GC locks (Drawable.drawImage synchronizes on drawable.renderLock).
         drawable.drawImage(srcX, srcY, dstX, dstY, srcWidth, srcHeight, depth, data, totalWidth, totalHeight);
     }
 
@@ -163,11 +164,12 @@ public class MITSHMExtension implements Extension {
                 break;
             case ClientOpcodes.PUT_IMAGE : {
                 final long t0 = com.winlator.core.XTiming.on ? System.nanoTime() : 0;
+                final long t1;
                 try (XLock lock = client.xServer.lock(XServer.Lockable.SHMSEGMENT_MANAGER, XServer.Lockable.DRAWABLE_MANAGER, XServer.Lockable.GRAPHIC_CONTEXT_MANAGER)) {
-                    final long t1 = t0 != 0 ? System.nanoTime() : 0;
+                    t1 = t0 != 0 ? System.nanoTime() : 0;
                     putImage(client, inputStream, outputStream);
-                    if (t0 != 0) com.winlator.core.XTiming.shmPut(t1 - t0, System.nanoTime() - t1);
                 }
+                if (t0 != 0) com.winlator.core.XTiming.shmPut(t1 - t0, System.nanoTime() - t1);
                 break;
             }
             default:

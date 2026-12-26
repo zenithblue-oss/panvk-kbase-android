@@ -1,0 +1,253 @@
+From fbfd2e89ac0090b82a7b3cbea1c6ddd1bf244753 Mon Sep 17 00:00:00 2001
+From: abhay-byte <abhay02delhi@gmail.com>
+Date: Tue, 22 Dec 2026 20:56:40 +0530
+Subject: [PATCH 177/178] pan/bi, panvk/jm: fragment shader interlock on
+ Bifrost
+
+Purpose: rasterizer ordered views (D3D12 feature level 12_1) on v6/v7.
+
+begin_invocation_interlock was a scheduling barrier only: no clause
+waited for the older fragments. Make the clause that holds it depend on
+the two "eldest" slots, 6 (depth) and 7 (colour), the wait LD_TILE uses
+for framebuffer fetch. A thread gets past them once every older fragment
+of the pixel went through its ATEST and BLEND. Those two release the
+younger fragments, so in a shader with an interlock they now wait for the
+memory accesses of the critical section (slot 0) first.
+
+With MSAA, triangles that share an edge touch different samples of the
+same pixel, which the per-sample order does not serialize: set
+DRAW.primitive_barrier, as the CSF backend does.
+
+The extension is only advertised with PANVK_BIFROST_FL12_1=1, until the
+test has passed on v6 and v7 hardware.
+
+Tested GPU: none yet for v6/v7. Compiled for v6-v14. The v6 (Mali-G72)
+and v7 (Mali-G52) shaders were compiled on an Android phone with a fake
+GPU ID and every job refused.
+Tested kbase UAPI: none for this patch.
+Mesa base range: 5a07217 stack up to jm-v7-wip 0176, and the Mesa 27
+rebase with the sparse residency work.
+Dependencies: jm-v7 091 (knobs)
+Validation test: tests/vkd3d/fl12/fl12_1_exec.c (rov.*)
+
+---
+ .../compiler/bifrost/bifrost/bi_schedule.c    | 34 +++++++++++++++++++
+ .../compiler/bifrost/bifrost_compile.c        | 16 +++++++++
+ src/panfrost/compiler/pan_compiler.c          |  2 ++
+ src/panfrost/compiler/pan_compiler.h          |  1 +
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c    | 14 ++++++++
+ src/panfrost/vulkan/panvk_v7_knobs.h          | 15 ++++++++
+ .../vulkan/panvk_vX_physical_device.c         |  7 ++++
+ 7 files changed, 89 insertions(+)
+
+diff --git a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+index a1a5238c740..57a55ff5099 100644
+--- a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
++++ b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+@@ -1749,6 +1749,14 @@ bi_apply_constant_modifiers(struct bi_const_state *consts, uint64_t *pairs,
+    return constant_count;
+ }
+ 
++/* The start of a fragment shader interlock critical section */
++
++static bool
++bi_begins_interlock(const bi_instr *I)
++{
++   return I && I->op == BI_OPCODE_NOP && I->flow == VA_FLOW_WAIT;
++}
++
+ /* Schedule a single clause. If no instructions remain, return NULL. */
+ 
+ static bi_clause *
+@@ -1764,6 +1772,13 @@ bi_schedule_clause(bi_context *ctx, bi_block *block, struct bi_worklist st,
+    /* TODO: Decide flow control better */
+    clause->flow_control = BIFROST_FLOW_NBTB;
+ 
++   const bool interlock =
++      ctx->stage == MESA_SHADER_FRAGMENT &&
++      (ctx->nir->info.fs.pixel_interlock_ordered ||
++       ctx->nir->info.fs.pixel_interlock_unordered ||
++       ctx->nir->info.fs.sample_interlock_ordered ||
++       ctx->nir->info.fs.sample_interlock_unordered);
++
+    /* The last clause can only write one instruction, so initialize that */
+    struct bi_reg_state reg_state = {};
+    bi_index prev_reads[5] = {bi_null()};
+@@ -1808,6 +1823,15 @@ bi_schedule_clause(bi_context *ctx, bi_block *block, struct bi_worklist st,
+                                  live_after_temp, true);
+       tuple->add = tuple_state.add;
+ 
++      /* Hold the critical section until every older fragment of the pixel has
++       * passed its ATEST and BLEND, the wait LD_TILE uses for framebuffer
++       * fetch.
++       */
++      if (bi_begins_interlock(tuple->add) || bi_begins_interlock(tuple->fma)) {
++         clause->dependencies |= (1 << BIFROST_SLOT_ELDEST_DEPTH) |
++                                 (1 << BIFROST_SLOT_ELDEST_COLOUR);
++      }
++
+       /* Update liveness from the new instructions */
+       if (tuple->add)
+          *live = bi_postra_liveness_ins(*live, tuple->add);
+@@ -1827,6 +1851,16 @@ bi_schedule_clause(bi_context *ctx, bi_block *block, struct bi_worklist st,
+          clause->message_type = bi_message_type_for_instr(tuple->add);
+          clause->message = tuple->add;
+ 
++         /* ATEST and BLEND release the younger fragments, so the memory
++          * accesses of the critical section must have landed by then. All of
++          * them use slot 0, see bi_choose_scoreboard_slot().
++          */
++         if (interlock && (tuple->add->op == BI_OPCODE_ATEST ||
++                           tuple->add->op == BI_OPCODE_ZS_EMIT ||
++                           tuple->add->op == BI_OPCODE_ST_TILE ||
++                           tuple->add->op == BI_OPCODE_BLEND))
++            clause->dependencies |= (1 << 0);
++
+          /* We don't need to set dependencies for blend shaders
+           * because the BLEND instruction in the fragment
+           * shader should have already done the wait */
+diff --git a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
+index 4c616080fd2..6f4481b8242 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_compile.c
++++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
+@@ -1658,6 +1658,22 @@ bi_emit_intrinsic(bi_builder *b, nir_intrinsic_instr *instr)
+       bi_emit_store(b, instr, BI_SEG_WLS, VA_MEMORY_ACCESS_NONE);
+       break;
+ 
++   case nir_intrinsic_begin_invocation_interlock: {
++      bi_instr *nop = bi_nop(b);
++      nop->scheduling_barrier = true;
++      /* On Bifrost, bi_schedule_clause() turns this into clause dependencies. */
++      nop->flow = VA_FLOW_WAIT;
++      break;
++   }
++
++   case nir_intrinsic_end_invocation_interlock: {
++      bi_instr *nop = bi_nop(b);
++      nop->scheduling_barrier = true;
++      if (b->shader->arch >= 9)
++         nop->flow = VA_FLOW_WAIT0126;
++      break;
++   }
++
+    case nir_intrinsic_barrier:
+       switch (nir_intrinsic_execution_scope(instr)) {
+       case SCOPE_NONE:
+diff --git a/src/panfrost/compiler/pan_compiler.c b/src/panfrost/compiler/pan_compiler.c
+index ceb972c9cd7..1fc2e4665a8 100644
+--- a/src/panfrost/compiler/pan_compiler.c
++++ b/src/panfrost/compiler/pan_compiler.c
+@@ -294,6 +294,8 @@ pan_shader_update_info(struct pan_shader_info *info, nir_shader *s,
+       info->fs.outputs_read = s->info.outputs_read;
+ 
+       info->fs.sample_shading = s->info.fs.uses_sample_shading;
++      info->fs.pixel_interlock = s->info.fs.pixel_interlock_ordered ||
++                                 s->info.fs.pixel_interlock_unordered;
+       info->fs.untyped_color_outputs = s->info.fs.untyped_color_outputs;
+ 
+       info->fs.can_discard = s->info.fs.uses_discard;
+diff --git a/src/panfrost/compiler/pan_compiler.h b/src/panfrost/compiler/pan_compiler.h
+index b71fac10467..940c62f7532 100644
+--- a/src/panfrost/compiler/pan_compiler.h
++++ b/src/panfrost/compiler/pan_compiler.h
+@@ -450,6 +450,7 @@ struct pan_shader_info {
+          bool writes_coverage;
+          bool sidefx;
+          bool sample_shading;
++         bool pixel_interlock;
+          bool early_fragment_tests;
+          bool can_early_z, can_fpk;
+          bool untyped_color_outputs;
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index b9d56a2cbd0..43449286d31 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1661,6 +1661,11 @@ panvk_emit_tiler_dcd(struct panvk_cmd_buffer *cmdbuf,
+       u_reduced_prim(gs ? cmdbuf->state.gfx.gs.out_prim : draw->info.prim);
+    const bool non_polygon = reduced_prim != MESA_PRIM_TRIANGLES;
+ 
++#if PAN_ARCH < 9
++   const struct panvk_shader_variant *fs =
++      panvk_shader_only_variant(get_fs(cmdbuf));
++#endif
++
+    pan_pack(dcd, DRAW, cfg) {
+       cfg.front_face_ccw = rs->front_face == VK_FRONT_FACE_COUNTER_CLOCKWISE;
+       cfg.cull_front_face =
+@@ -1668,6 +1673,15 @@ panvk_emit_tiler_dcd(struct panvk_cmd_buffer *cmdbuf,
+       cfg.cull_back_face =
+          !non_polygon && (rs->cull_mode & VK_CULL_MODE_BACK_BIT) != 0;
+ 
++#if PAN_ARCH < 9
++      /* Triangles sharing an edge touch different samples of its pixels, so
++       * the per-sample order alone does not serialize them (as on CSF).
++       */
++      cfg.primitive_barrier =
++         fs && fs->info.fs.pixel_interlock &&
++         cmdbuf->vk.dynamic_graphics_state.ms.rasterization_samples > 1;
++#endif
++
+       cfg.position = gs ? cmdbuf->state.gfx.gs.out_pos : draw->position;
+       cfg.state = draw->fs.rsd;
+       cfg.attributes = fs_desc_state->img_attrib_table;
+diff --git a/src/panfrost/vulkan/panvk_v7_knobs.h b/src/panfrost/vulkan/panvk_v7_knobs.h
+index 15bdb7a3fe8..25c6d11bc91 100644
+--- a/src/panfrost/vulkan/panvk_v7_knobs.h
++++ b/src/panfrost/vulkan/panvk_v7_knobs.h
+@@ -31,6 +31,21 @@ panvk_v7_knob_tex_waterfall(void)
+    return v;
+ }
+ 
++/* PANVK_BIFROST_FL12_1: advertise VK_EXT_fragment_shader_interlock on
++ * v6/v7. Off until fl12_1_exec has passed
++ * on hardware.
++ */
++static inline bool
++panvk_v7_knob_fl12_1(void)
++{
++   static int v = -1;
++   if (v < 0) {
++      const char *e = getenv("PANVK_BIFROST_FL12_1");
++      v = e && e[0] == '1';
++   }
++   return v;
++}
++
+ /* PANVK_V7_IDVS: -1 = default rules, 0 = never, 1 = also on quirked GPUs. */
+ static inline int
+ panvk_v7_knob_idvs(void)
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index e4bebf35eb8..1efe40835e4 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -19,6 +19,7 @@
+ #include "vk_limits.h"
+ #include "vk_shader_module.h"
+ 
++#include "panvk_v7_knobs.h"
+ #include "panvk_instance.h"
+ #include "panvk_buffer.h"
+ #include "panvk_cmd_draw.h"
+@@ -168,6 +169,7 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_external_memory_acquire_unmodified = true,
+       .EXT_external_memory_dma_buf = true,
++      .EXT_fragment_shader_interlock = PAN_ARCH < 9 && panvk_v7_knob_fl12_1(),
+       .EXT_global_priority = true,
+       .EXT_global_priority_query = true,
+       .EXT_graphics_pipeline_library = true,
+@@ -633,6 +635,11 @@ panvk_per_arch(get_physical_device_features)(
+       /* VK_EXT_image_sliced_view_of_3d */
+       .imageSlicedViewOf3D = true,
+ 
++      /* VK_EXT_fragment_shader_interlock */
++      .fragmentShaderSampleInterlock = PAN_ARCH < 9 && panvk_v7_knob_fl12_1(),
++      .fragmentShaderPixelInterlock = PAN_ARCH < 9 && panvk_v7_knob_fl12_1(),
++      .fragmentShaderShadingRateInterlock = false,
++
+       /* VK_EXT_image_view_min_lod */
+       .minLod = true,
+ 
+-- 
+2.56.1
+

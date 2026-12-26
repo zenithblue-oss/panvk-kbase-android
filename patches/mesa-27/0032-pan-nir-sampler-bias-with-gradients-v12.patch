@@ -1,0 +1,52 @@
+Subject: [PATCH] pan/nir: apply the sampler LOD bias to explicit gradients on v12 and later
+
+"pan/nir: apply the sampler LOD bias to explicit gradients on v9 to v11" left
+v12 and later alone, because nothing showed where they add the bias. The
+direct test sampler.grad_bias on a v14 GPU reads level 0 and wants level 3:
+TEX_SINGLE does not add the bias of the sampler there either. Let
+TEX_GRADIENT add it on every Valhall and later arch. textureQueryLod()
+already uses TEX_GRADIENT with the bias on all of them.
+
+v6 and v7 are unchanged.
+
+Tested GPU: Mali-G925-Immortalis MC12 (v13). sampler.grad_bias reads level 3,
+as it should, and the SAMPLERS check of the Direct3D 9 test scene passes; it
+failed there before with the LOD bias. Without this patch sampler.grad_bias
+read level 0 on v14. Not run on v12 and v14 with it.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/compiler/pan_nir_lower_tex.c b/src/panfrost/compiler/pan_nir_lower_tex.c
+--- a/src/panfrost/compiler/pan_nir_lower_tex.c
++++ b/src/panfrost/compiler/pan_nir_lower_tex.c
+@@ -790,7 +790,7 @@
+ static nir_def *
+ build_va_gradient_desc(nir_builder *b, nir_def *tex_h,
+                        enum glsl_sampler_dim dim,
+-                       nir_def *ddx, nir_def *ddy, unsigned arch)
++                       nir_def *ddx, nir_def *ddy)
+ {
+    struct pan_va_tex_flags flags = {
+       .wide_indices = tex_h->num_components > 1,
+@@ -798,10 +798,9 @@
+       .force_delta_enable = false,
+       .lod_clamp_disable = true,
+       /* TEX_SINGLE clamps the LOD of a gradient descriptor but does not add
+-       * the sampler's bias, so it has to be in the descriptor. Not known for
+-       * v12 and later.
++       * the sampler's bias, so it has to be in the descriptor.
+        */
+-      .lod_bias_disable = arch >= 12,
++      .lod_bias_disable = false,
+    };
+ 
+    nir_def *sr[6] = {};
+@@ -1004,7 +1003,7 @@
+       } else if (srcs.ddx || srcs.ddy) {
+          flags->lod_mode = BI_VA_LOD_MODE_GRDESC;
+          nir_def *grdesc = build_va_gradient_desc(b, tex_h, tex->sampler_dim,
+-                                                  srcs.ddx, srcs.ddy, arch);
++                                                  srcs.ddx, srcs.ddy);
+          sr[VA_TEX_SR_GRDESC0] = nir_channel(b, grdesc, 0);
+          sr[VA_TEX_SR_GRDESC1] = nir_channel(b, grdesc, 1);
+       } else {

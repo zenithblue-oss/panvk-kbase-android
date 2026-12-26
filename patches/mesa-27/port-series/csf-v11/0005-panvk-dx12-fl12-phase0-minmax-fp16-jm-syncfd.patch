@@ -1,0 +1,536 @@
+From 6ef7ece20e5d662673bd7a8cb2116fc340ac3fd7 Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Sun, 20 Dec 2026 22:32:42 +0000
+Subject: [PATCH] panvk: D3D12 FL 12_0 Phase 0 (S-Pre) across Mali v6-v14 + JM
+ SYNC_FD import
+
+- Emulate VK_EXT_sampler_filter_minmax on v6/v7/v9 (PAN_ARCH < 10):
+  encode VkSamplerReductionMode in unused SAMPLER word 3 (opaque[3])
+  and lower linear sampling in NIR via tg4 (2D/2D-array/Cube) or txf
+  footprint reduction (1D/3D/v9 non-zero LOD) with zero overhead for
+  WEIGHTED_AVERAGE immutable samplers and a single hoisted descriptor
+  load + uniform branch for dynamic samplers.
+- Enable samplerFilterMinmax, filterMinmaxSingleComponentFormats,
+  filterMinmaxImageComponentMapping, SAMPLED_IMAGE_FILTER_MINMAX_BIT,
+  and shaderFloat16 across all Mali architectures (v6-v14).
+- Port jm-v7-wip 0176 (temporary SYNC_FD import into import-only sync
+  types on JM arch < 10 for vkAcquireImageANDROID).
+---
+ src/panfrost/vulkan/panvk_physical_device.c   |   6 +-
+ .../vulkan/panvk_vX_nir_lower_descriptors.c   | 333 ++++++++++++++++++
+ .../vulkan/panvk_vX_physical_device.c         |   8 +-
+ src/panfrost/vulkan/panvk_vX_sampler.c        |  13 +
+ src/vulkan/runtime/vk_fence.c                 |  15 +-
+ src/vulkan/runtime/vk_semaphore.c             |  17 +-
+ 6 files changed, 381 insertions(+), 11 deletions(-)
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 3863aa8d9..357e0bc53 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -2081,8 +2081,7 @@ get_image_plane_format_features(struct panvk_physical_device *physical_device,
+                  VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
+                  VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                  VK_FORMAT_FEATURE_2_BLIT_SRC_BIT;
+-      if (arch >= 10)
+-         features |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_MINMAX_BIT;
++      features |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_MINMAX_BIT;
+       return features;
+    }
+ 
+@@ -2094,8 +2093,7 @@ get_image_plane_format_features(struct panvk_physical_device *physical_device,
+                   VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT |
+                   VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT;
+ 
+-      if (arch >= 10)
+-         features |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_MINMAX_BIT;
++      features |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_MINMAX_BIT;
+ 
+       /* Integer formats only support nearest filtering */
+       if (!util_format_is_scaled(pfmt) && !util_format_is_pure_integer(pfmt))
+diff --git a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+index 334a3588a..34f326cf5 100644
+--- a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
++++ b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+@@ -25,6 +25,7 @@
+ #include "vk_ycbcr_conversion.h"
+ 
+ #include "util/bitset.h"
++#include "util/u_dynarray.h"
+ #include "pan_nir.h"
+ 
+ #if PAN_ARCH >= 9
+@@ -2022,6 +2023,332 @@ lower_iubs_to_ubo_loads(nir_builder *b, nir_intrinsic_instr *intrin, void *data)
+ }
+ #endif
+ 
++
++#if PAN_ARCH < 10
++static nir_def *
++minmax_reduce2(nir_builder *b, nir_def *a, nir_def *c, nir_def *is_min,
++               int const_mode)
++{
++   if (const_mode == VK_SAMPLER_REDUCTION_MODE_MIN)
++      return nir_fmin(b, a, c);
++   if (const_mode == VK_SAMPLER_REDUCTION_MODE_MAX)
++      return nir_fmax(b, a, c);
++   return nir_bcsel(b, is_min, nir_fmin(b, a, c), nir_fmax(b, a, c));
++}
++
++static nir_def *
++emit_minmax_tg4(nir_builder *b, nir_tex_instr *tex, nir_def *coord,
++                nir_deref_instr *tex_deref, nir_deref_instr *samp_deref,
++                nir_def *offset_ssa, nir_def *lod_i, nir_def *is_min,
++                int const_mode)
++{
++   unsigned num_comps = tex->def.num_components;
++   unsigned bit_size = tex->def.bit_size;
++   nir_component_mask_t read_mask = nir_def_components_read(&tex->def);
++   if (!read_mask)
++      read_mask = nir_component_mask(num_comps);
++
++   nir_def *chans[NIR_MAX_VEC_COMPONENTS];
++   for (unsigned c = 0; c < num_comps; c++) {
++      if (!(read_mask & BITFIELD_BIT(c))) {
++         chans[c] = nir_undef(b, 1, bit_size);
++         continue;
++      }
++
++      unsigned num_srcs = 3 + (offset_ssa ? 1 : 0) + (lod_i ? 1 : 0);
++      nir_tex_instr *tg4 = nir_tex_instr_create(b->shader, num_srcs);
++      tg4->op = nir_texop_tg4;
++      tg4->sampler_dim = tex->sampler_dim;
++      tg4->is_array = tex->is_array;
++      tg4->is_shadow = false;
++      tg4->coord_components = tex->coord_components;
++      tg4->dest_type = tex->dest_type;
++      tg4->component = c;
++      tg4->texture_non_uniform = tex->texture_non_uniform;
++      tg4->sampler_non_uniform = tex->sampler_non_uniform;
++
++      unsigned idx = 0;
++      tg4->src[idx++] = nir_tex_src_for_ssa(nir_tex_src_texture_deref,
++                                            &tex_deref->def);
++      tg4->src[idx++] = nir_tex_src_for_ssa(nir_tex_src_sampler_deref,
++                                            &samp_deref->def);
++      tg4->src[idx++] = nir_tex_src_for_ssa(nir_tex_src_coord, coord);
++      if (offset_ssa)
++         tg4->src[idx++] = nir_tex_src_for_ssa(nir_tex_src_offset, offset_ssa);
++      if (lod_i)
++         tg4->src[idx++] = nir_tex_src_for_ssa(nir_tex_src_lod, lod_i);
++
++      nir_def_init(&tg4->instr, &tg4->def, 4, bit_size);
++      nir_builder_instr_insert(b, &tg4->instr);
++
++      nir_def *r01 = minmax_reduce2(b, nir_channel(b, &tg4->def, 0),
++                                    nir_channel(b, &tg4->def, 1), is_min,
++                                    const_mode);
++      nir_def *r23 = minmax_reduce2(b, nir_channel(b, &tg4->def, 2),
++                                    nir_channel(b, &tg4->def, 3), is_min,
++                                    const_mode);
++      chans[c] = minmax_reduce2(b, r01, r23, is_min, const_mode);
++   }
++
++   return nir_vec(b, chans, num_comps);
++}
++
++static nir_def *
++emit_minmax_txf(nir_builder *b, nir_tex_instr *tex, nir_def *coord,
++                nir_deref_instr *tex_deref, nir_def *offset_ssa,
++                nir_def *lod_i, nir_def *is_min, int const_mode)
++{
++   unsigned coord_comps = tex->coord_components - (tex->is_array ? 1 : 0);
++   assert(coord_comps >= 1 && coord_comps <= 3);
++
++   nir_tex_instr *txs = nir_tex_instr_create(b->shader, 2);
++   txs->op = nir_texop_txs;
++   txs->sampler_dim = tex->sampler_dim;
++   txs->is_array = tex->is_array;
++   txs->dest_type = nir_type_int32;
++   txs->texture_non_uniform = tex->texture_non_uniform;
++   txs->src[0] = nir_tex_src_for_ssa(nir_tex_src_texture_deref, &tex_deref->def);
++   txs->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, lod_i);
++   nir_def_init(&txs->instr, &txs->def, tex->coord_components, 32);
++   nir_builder_instr_insert(b, &txs->instr);
++
++   nir_def *size = nir_trim_vector(b, &txs->def, coord_comps);
++   nir_def *uv = nir_trim_vector(b, coord, coord_comps);
++   nir_def *fc = nir_fadd_imm(b, nir_fmul(b, uv, nir_i2f32(b, size)), -0.5);
++   nir_def *base = nir_f2i32(b, nir_ffloor(b, fc));
++   if (offset_ssa)
++      base = nir_iadd(b, base, nir_trim_vector(b, offset_ssa, coord_comps));
++
++   nir_def *zero = nir_imm_int(b, 0);
++   nir_def *max_c = nir_imax(b, nir_iadd_imm(b, size, -1), zero);
++   nir_def *i0 = nir_imax(b, nir_imin(b, base, max_c), zero);
++   nir_def *i1 = nir_imax(b, nir_imin(b, nir_iadd_imm(b, base, 1), max_c), zero);
++
++   nir_def *layer = NULL;
++   if (tex->is_array) {
++      nir_def *max_l =
++         nir_imax(b, nir_iadd_imm(b, nir_channel(b, &txs->def, coord_comps), -1),
++                  zero);
++      layer = nir_imax(
++         b,
++         nir_imin(b, nir_f2i32(b, nir_fround_even(b, nir_channel(b, coord, coord_comps))),
++                  max_l),
++         zero);
++   }
++
++   unsigned num_taps = 1u << coord_comps;
++   nir_def *acc = NULL;
++   for (unsigned tap = 0; tap < num_taps; tap++) {
++      nir_def *c_elems[4];
++      for (unsigned axis = 0; axis < coord_comps; axis++)
++         c_elems[axis] =
++            nir_channel(b, (tap & BITFIELD_BIT(axis)) ? i1 : i0, axis);
++      if (tex->is_array)
++         c_elems[coord_comps] = layer;
++
++      nir_tex_instr *txf = nir_tex_instr_create(b->shader, 3);
++      txf->op = nir_texop_txf;
++      txf->sampler_dim = tex->sampler_dim;
++      txf->is_array = tex->is_array;
++      txf->coord_components = tex->coord_components;
++      txf->dest_type = tex->dest_type;
++      txf->texture_non_uniform = tex->texture_non_uniform;
++      txf->src[0] =
++         nir_tex_src_for_ssa(nir_tex_src_texture_deref, &tex_deref->def);
++      txf->src[1] = nir_tex_src_for_ssa(
++         nir_tex_src_coord, nir_vec(b, c_elems, tex->coord_components));
++      txf->src[2] = nir_tex_src_for_ssa(nir_tex_src_lod, lod_i);
++      nir_def_init(&txf->instr, &txf->def, tex->def.num_components,
++                   tex->def.bit_size);
++      nir_builder_instr_insert(b, &txf->instr);
++
++      acc = acc ? minmax_reduce2(b, acc, &txf->def, is_min, const_mode)
++                : &txf->def;
++   }
++   return acc;
++}
++
++static bool
++panvk_nir_lower_sampler_minmax(nir_shader *nir, const struct lower_desc_ctx *ctx)
++{
++   bool progress = false;
++
++   nir_foreach_function_impl(impl, nir) {
++      struct util_dynarray candidates;
++      util_dynarray_init(&candidates, NULL);
++
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_tex)
++               continue;
++            nir_tex_instr *tex = nir_instr_as_tex(instr);
++            if (tex->op != nir_texop_tex && tex->op != nir_texop_txb &&
++                tex->op != nir_texop_txl && tex->op != nir_texop_txd)
++               continue;
++            if (tex->is_shadow)
++               continue;
++            if (nir_alu_type_get_base_type(tex->dest_type) != nir_type_float)
++               continue;
++            if (tex->sampler_dim != GLSL_SAMPLER_DIM_1D &&
++                tex->sampler_dim != GLSL_SAMPLER_DIM_2D &&
++                tex->sampler_dim != GLSL_SAMPLER_DIM_3D &&
++                tex->sampler_dim != GLSL_SAMPLER_DIM_CUBE)
++               continue;
++            if (nir_tex_instr_src_index(tex, nir_tex_src_sampler_deref) < 0 ||
++                nir_tex_instr_src_index(tex, nir_tex_src_texture_deref) < 0 ||
++                nir_tex_instr_src_index(tex, nir_tex_src_coord) < 0)
++               continue;
++
++            util_dynarray_append(&candidates, tex);
++         }
++      }
++
++      if (util_dynarray_num_elements(&candidates, nir_tex_instr *) == 0) {
++         util_dynarray_fini(&candidates);
++         continue;
++      }
++
++      nir_builder b = nir_builder_create(impl);
++      bool impl_progress = false;
++
++      util_dynarray_foreach(&candidates, nir_tex_instr *, texp) {
++         nir_tex_instr *tex = *texp;
++         int samp_idx = nir_tex_instr_src_index(tex, nir_tex_src_sampler_deref);
++         int tex_idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
++         int coord_idx = nir_tex_instr_src_index(tex, nir_tex_src_coord);
++         nir_deref_instr *samp_deref = nir_src_as_deref(tex->src[samp_idx].src);
++         nir_deref_instr *tex_deref = nir_src_as_deref(tex->src[tex_idx].src);
++
++         /* Check immutable samplers for compile-time fast path. */
++         uint32_t set, binding, index_imm, max_idx;
++         nir_def *index_ssa;
++         get_resource_deref_binding(samp_deref, &set, &binding, &index_imm,
++                                    &index_ssa, &max_idx);
++         const struct panvk_descriptor_set_binding_layout *bind_layout =
++            get_binding_layout(set, binding, ctx);
++
++         int const_mode = -1; /* -1 = dynamic */
++         if (bind_layout->immutable_samplers) {
++            if (index_ssa == NULL) {
++               const struct panvk_sampler *samp =
++                  bind_layout->immutable_samplers[index_imm];
++               if (samp)
++                  const_mode = (int)samp->vk.reduction_mode;
++            } else {
++               bool any_minmax = false;
++               for (unsigned i = 0; i < bind_layout->desc_count; i++) {
++                  const struct panvk_sampler *samp =
++                     bind_layout->immutable_samplers[i];
++                  if (samp && samp->vk.reduction_mode !=
++                                 VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE) {
++                     any_minmax = true;
++                     break;
++                  }
++               }
++               if (!any_minmax)
++                  const_mode = VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE;
++            }
++         }
++
++         if (const_mode == VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE)
++            continue;
++
++         b.cursor = nir_before_instr(&tex->instr);
++
++         nir_def *coord = tex->src[coord_idx].src.ssa;
++         int proj_idx = nir_tex_instr_src_index(tex, nir_tex_src_projector);
++         if (proj_idx >= 0) {
++            nir_def *inv_p = nir_frcp(&b, tex->src[proj_idx].src.ssa);
++            unsigned spatial = tex->coord_components - (tex->is_array ? 1 : 0);
++            nir_def *scaled = nir_fmul(&b, nir_trim_vector(&b, coord, spatial),
++                                       inv_p);
++            if (tex->is_array) {
++               nir_def *elems[4];
++               for (unsigned i = 0; i < spatial; i++)
++                  elems[i] = nir_channel(&b, scaled, i);
++               elems[spatial] = nir_channel(&b, coord, spatial);
++               coord = nir_vec(&b, elems, tex->coord_components);
++            } else {
++               coord = scaled;
++            }
++         }
++
++         int off_idx = nir_tex_instr_src_index(tex, nir_tex_src_offset);
++         nir_def *offset_ssa = off_idx >= 0 ? tex->src[off_idx].src.ssa : NULL;
++
++         int lod_idx = nir_tex_instr_src_index(tex, nir_tex_src_lod);
++         nir_def *lod_ssa = lod_idx >= 0 ? tex->src[lod_idx].src.ssa : NULL;
++         bool lod_is_zero =
++            !lod_ssa || (nir_src_is_const(tex->src[lod_idx].src) &&
++                         nir_src_as_float(tex->src[lod_idx].src) == 0.0);
++
++         bool use_tg4 =
++            (tex->sampler_dim == GLSL_SAMPLER_DIM_2D ||
++             tex->sampler_dim == GLSL_SAMPLER_DIM_CUBE) &&
++            (lod_is_zero ||
++             (PAN_ARCH < 9 && tex->sampler_dim == GLSL_SAMPLER_DIM_2D));
++
++         nir_def *lod_i = NULL;
++         if (!lod_is_zero) {
++            lod_i = nir_f2i32(
++               &b, nir_fmax(&b, nir_ffloor(&b, lod_ssa), nir_imm_float(&b, 0.0f)));
++         } else if (!use_tg4) {
++            lod_i = nir_imm_int(&b, 0);
++         }
++
++         nir_def *result = NULL;
++         if (const_mode >= 0) {
++            result = use_tg4
++                        ? emit_minmax_tg4(&b, tex, coord, tex_deref, samp_deref,
++                                          offset_ssa, lod_i, NULL, const_mode)
++                        : emit_minmax_txf(&b, tex, coord, tex_deref, offset_ssa,
++                                          lod_i, NULL, const_mode);
++         } else {
++            /* Dynamic sampler: read software-encoded reduction_mode from
++             * unused word 3 (byte offset 12) of the v6/v7/v9 SAMPLER desc.
++             */
++            nir_def *mode = load_resource_deref_desc(
++               &b, samp_deref, VK_DESCRIPTOR_TYPE_SAMPLER, 12, 1, 32, ctx);
++            nir_def *is_minmax = nir_ine_imm(&b, mode, 0);
++            nir_def *is_min =
++               nir_ieq_imm(&b, mode, VK_SAMPLER_REDUCTION_MODE_MIN);
++
++            nir_def *mm_val = NULL;
++            nir_def *orig_val = NULL;
++            nir_push_if(&b, is_minmax);
++            {
++               mm_val =
++                  use_tg4
++                     ? emit_minmax_tg4(&b, tex, coord, tex_deref, samp_deref,
++                                       offset_ssa, lod_i, is_min, -1)
++                     : emit_minmax_txf(&b, tex, coord, tex_deref, offset_ssa,
++                                       lod_i, is_min, -1);
++            }
++            nir_push_else(&b, NULL);
++            {
++               nir_tex_instr *orig =
++                  nir_instr_as_tex(nir_instr_clone(b.shader, &tex->instr));
++               nir_builder_instr_insert(&b, &orig->instr);
++               orig_val = &orig->def;
++            }
++            nir_pop_if(&b, NULL);
++            result = nir_if_phi(&b, mm_val, orig_val);
++         }
++
++         nir_def_replace(&tex->def, result);
++         impl_progress = true;
++         progress = true;
++      }
++
++      util_dynarray_fini(&candidates);
++      if (impl_progress)
++         nir_progress(true, impl, nir_metadata_none);
++   }
++
++   return progress;
++}
++#endif
++
+ void
+ panvk_per_arch(nir_lower_descriptors)(
+    nir_shader *nir, struct panvk_device *dev,
+@@ -2059,6 +2386,12 @@ panvk_per_arch(nir_lower_descriptors)(
+    for (uint32_t i = 0; i < set_layout_count; i++)
+       ctx.set_layouts[i] = to_panvk_descriptor_set_layout(set_layouts[i]);
+ 
++#if PAN_ARCH < 10
++   if (dev->vk.enabled_features.samplerFilterMinmax) {
++      NIR_PASS(_, nir, panvk_nir_lower_sampler_minmax, &ctx);
++   }
++#endif
++
+ #if PAN_ARCH < 9
+    nir_shader_instructions_pass(nir, scan_direct_tex_access, nir_metadata_all,
+                                 &ctx);
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index 9502e561b..9a301c884 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -425,7 +425,7 @@ panvk_per_arch(get_physical_device_features)(
+       /* Bifrost has ATOM_C.i64 (jm-v7 041). */
+       .shaderBufferInt64Atomics = true,
+       .shaderSharedInt64Atomics = true,
+-      .shaderFloat16 = PAN_ARCH >= 10,
++      .shaderFloat16 = true,
+       .shaderInt8 = true,
+       /* v6/v7: update-after-bind and mutable bindings are bindless, see
+        * panvk_binding_is_bindless() (jm-v7 050).
+@@ -451,7 +451,7 @@ panvk_per_arch(get_physical_device_features)(
+       .descriptorBindingPartiallyBound = true,
+       .descriptorBindingVariableDescriptorCount = true,
+       .runtimeDescriptorArray = true,
+-      .samplerFilterMinmax = PAN_ARCH >= 10,
++      .samplerFilterMinmax = true,
+       .scalarBlockLayout = true,
+       .imagelessFramebuffer = true,
+       .uniformBufferStandardLayout = true,
+@@ -1283,8 +1283,8 @@ panvk_per_arch(get_physical_device_properties)(
+                                       VK_RESOLVE_MODE_MAX_BIT,
+       .independentResolveNone = true,
+       .independentResolve = true,
+-      .filterMinmaxSingleComponentFormats = PAN_ARCH >= 10,
+-      .filterMinmaxImageComponentMapping = PAN_ARCH >= 10,
++      .filterMinmaxSingleComponentFormats = true,
++      .filterMinmaxImageComponentMapping = true,
+       .maxTimelineSemaphoreValueDifference = INT64_MAX,
+       .framebufferIntegerColorSampleCounts = sample_counts,
+ 
+diff --git a/src/panfrost/vulkan/panvk_vX_sampler.c b/src/panfrost/vulkan/panvk_vX_sampler.c
+index fde577f30..789faa3a8 100644
+--- a/src/panfrost/vulkan/panvk_vX_sampler.c
++++ b/src/panfrost/vulkan/panvk_vX_sampler.c
+@@ -177,6 +177,19 @@ panvk_sampler_fill_desc(const struct VkSamplerCreateInfo *info,
+       cfg.reduction_mode = panvk_translate_reduction_mode(reduction_mode);
+ #endif
+    }
++#if PAN_ARCH < 10
++   /* Word 3 of the v6/v7/v9 SAMPLER descriptor is unused by hardware.
++    * Store VkSamplerReductionMode (0=WEIGHTED_AVERAGE, 1=MIN, 2=MAX) so
++    * NIR lowering can emulate samplerFilterMinmax on arch < 10.
++    * When all filters (min, mag, mipmap) are NEAREST, the footprint is a
++    * single texel so MIN/MAX == WEIGHTED_AVERAGE; store 0 to take the fast
++    * hardware path.
++    */
++   bool nearest_only = min_filter == VK_FILTER_NEAREST &&
++                       mag_filter == VK_FILTER_NEAREST &&
++                       info->mipmapMode == VK_SAMPLER_MIPMAP_MODE_NEAREST;
++   desc->opaque[3] = nearest_only ? 0u : (uint32_t)reduction_mode;
++#endif
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+diff --git a/src/vulkan/runtime/vk_fence.c b/src/vulkan/runtime/vk_fence.c
+index 8e43ea09e..7cf8b58d0 100644
+--- a/src/vulkan/runtime/vk_fence.c
++++ b/src/vulkan/runtime/vk_fence.c
+@@ -365,6 +365,17 @@ vk_common_ImportFenceFdKHR(VkDevice _device,
+       const struct vk_sync_type *sync_type =
+          get_fence_sync_type(device->physical, handle_type);
+ 
++      /* A sync type that can import but not export a sync_file (panvk on
++       * kbase JM) is not found above: import into the permanent type.
++       */
++      if (sync_type == NULL &&
++          handle_type == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT &&
++          fence->permanent.type->import_sync_file)
++         sync_type = fence->permanent.type;
++
++      if (sync_type == NULL)
++         return vk_error(fence, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++
+       VkResult result = vk_sync_create(device, sync_type, 0 /* flags */,
+                                        0 /* initial_value */, &temporary);
+       if (result != VK_SUCCESS)
+@@ -374,7 +385,9 @@ vk_common_ImportFenceFdKHR(VkDevice _device,
+    } else {
+       sync = &fence->permanent;
+    }
+-   assert(handle_type & vk_sync_fence_handle_types(sync->type));
++   assert((handle_type & vk_sync_fence_handle_types(sync->type)) ||
++          (handle_type == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT &&
++           sync->type->import_sync_file));
+ 
+    VkResult result;
+    switch (pImportFenceFdInfo->handleType) {
+diff --git a/src/vulkan/runtime/vk_semaphore.c b/src/vulkan/runtime/vk_semaphore.c
+index b1c5baa59..77860366b 100644
+--- a/src/vulkan/runtime/vk_semaphore.c
++++ b/src/vulkan/runtime/vk_semaphore.c
+@@ -459,6 +459,17 @@ vk_common_ImportSemaphoreWin32HandleKHR(VkDevice _device,
+       const struct vk_sync_type *sync_type =
+          get_semaphore_sync_type(device->physical, semaphore->type, handle_type);
+ 
++      /* A sync type that can import but not export a sync_file (panvk on
++       * kbase JM) is not found above: import into the permanent type.
++       */
++      if (sync_type == NULL &&
++          handle_type == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT &&
++          semaphore->permanent.type->import_sync_file)
++         sync_type = semaphore->permanent.type;
++
++      if (sync_type == NULL)
++         return vk_error(semaphore, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++
+       VkResult result = vk_sync_create(device, sync_type, 0 /* flags */,
+                                        0 /* initial_value */, &temporary);
+       if (result != VK_SUCCESS)
+@@ -468,8 +479,10 @@ vk_common_ImportSemaphoreWin32HandleKHR(VkDevice _device,
+    } else {
+       sync = &semaphore->permanent;
+    }
+-   assert(handle_type &
+-          vk_sync_semaphore_handle_types(sync->type, semaphore->type));
++   assert((handle_type &
++           vk_sync_semaphore_handle_types(sync->type, semaphore->type)) ||
++          (handle_type == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT &&
++           sync->type->import_sync_file));
+ 
+    VkResult result;
+    switch (pImportSemaphoreWin32HandleInfo->handleType) {
+-- 
+2.39.5
+

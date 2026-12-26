@@ -5,6 +5,7 @@ import com.winlator.xconnector.XOutputStream;
 import com.winlator.xserver.Cursor;
 import com.winlator.xserver.Pixmap;
 import com.winlator.xserver.XClient;
+import com.winlator.xserver.errors.BadCursor;
 import com.winlator.xserver.errors.BadIdChoice;
 import com.winlator.xserver.errors.BadMatch;
 import com.winlator.xserver.errors.BadPixmap;
@@ -45,6 +46,8 @@ public abstract class CursorRequests {
     }
 
     public static void freeCursor(XClient client, XInputStream inputStream, XOutputStream outputStream) throws XRequestError {
-        client.xServer.cursorManager.freeCursor(inputStream.readInt());
+        int cursorId = inputStream.readInt();
+        if (client.xServer.cursorManager.getCursor(cursorId) == null) throw new BadCursor(cursorId);
+        client.xServer.cursorManager.freeCursor(cursorId);
     }
 }

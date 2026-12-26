@@ -1,0 +1,48 @@
+Subject: [PATCH] pan/kmod/kbase: gralloc memory when the ION heap cannot allocate
+
+A placed map (VK_EXT_map_memory_placed, which Wine uses for 32-bit programs)
+needs a dma-buf. Without /dev/dma_heap the driver took /dev/ion as soon as
+ION_IOC_HEAP_QUERY found the system heap. The 4.19 MediaTek kernel of the
+Galaxy A05 answers that query but returns ENOTTY for the ION_IOC_ALLOC of
+newer kernels. Every host-visible allocation of a 32-bit program then failed
+with VK_ERROR_OUT_OF_DEVICE_MEMORY, and D3D8 and D3D9 programs ended before
+their first frame. The gralloc path for kernels without a usable ION heap was
+never reached.
+
+Allocate one page when the device is opened. If that fails, treat the ION heap
+as missing, so that these buffers come from gralloc. Where ION works, only this
+one page is new; with /dev/dma_heap nothing changes.
+
+Tested GPU: Mali-G52 MC2 (v7) in a Galaxy A05. The 32-bit Direct3D 9 and
+Direct3D 8 cubes run at 54.4 and 51.3 fps. Before, both ended before the first
+frame, the Direct3D 9 one also with 26.3.1. Not run on a phone where ION works.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -2447,6 +2447,23 @@
+                }
+             }
+          }
++         /* MediaTek 4.19 kernels (Galaxy A05) answer the query, but do not
++          * have this ION_IOC_ALLOC (ENOTTY). Try it once: without it, BOs
++          * come from gralloc, see kbase_kmod_bo_alloc_ahb(). */
++         if (kbase_dev->ion_heap_mask) {
++            struct kbase_ion_alloc ia = {
++               .len = kbase_kmod_page_size(),
++               .heap_id_mask = kbase_dev->ion_heap_mask,
++               .flags = 1, /* ION_FLAG_CACHED */
++            };
++            if (ioctl(ion, KBASE_ION_IOC_ALLOC, &ia)) {
++               mesa_logi("kbase: ION_IOC_ALLOC not usable: %s",
++                         strerror(errno));
++               kbase_dev->ion_heap_mask = 0;
++            } else {
++               close(ia.fd);
++            }
++         }
+          if (kbase_dev->ion_heap_mask) {
+             kbase_dev->dma_heap_fd = ion;
+             kbase_dev->heap_is_ion = true;

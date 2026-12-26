@@ -1,0 +1,57 @@
+Subject: [PATCH] panvk/jm: use gl_PointSize on v9
+
+The MALLOC_VERTEX job never told the tiler that the position shader writes a
+point size, and gave the line width as the fixed size: every point was one
+pixel wide. The Direct3D 8 and 9 point sprite tests see this as a sprite
+coordinate of 0, because the pixels they look at first are not covered.
+
+Set the point size format when points are drawn and the vertex shader writes
+gl_PointSize, as CSF does and as the Gallium driver does for the same job.
+Points without a gl_PointSize are one pixel wide, also with another line width
+set. Other draws do not change. v9 only.
+
+Tested GPU: Mali-G57 MC2 (v9). POINT_SPRITES of the Direct3D 9 and Direct3D 8
+test scenes passes, without this patch it fails. A point of size 11 covers 121
+pixels.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -4987,8 +4987,13 @@
+            secondary_shader ? vary_stride + 16 : 16, vary_stride,
+            (int)panvk_priv_mem_check_alloc(vs->spds.var));
+ 
++   const bool points = info->prim == MESA_PRIM_POINTS;
++   const bool writes_point_size = points && vs->info.vs.writes_point_size;
++
+    pan_section_pack(job.cpu, MALLOC_VERTEX_JOB, PRIMITIVE, cfg) {
+       cfg.draw_mode = v9_translate_prim(info->prim);
++      if (writes_point_size)
++         cfg.point_size_array_format = MALI_POINT_SIZE_ARRAY_FORMAT_FP16;
+       cfg.allow_rotating_primitives = polygon;
+       cfg.primitive_restart = false;
+       cfg.low_depth_cull = cfg.high_depth_cull =
+@@ -5029,7 +5034,12 @@
+    v9_emit_scissor(cmdbuf, pan_section_ptr(job.cpu, MALLOC_VERTEX_JOB, SCISSOR));
+    panvk_add_draw_area(cmdbuf);
+    pan_section_pack(job.cpu, MALLOC_VERTEX_JOB, PRIMITIVE_SIZE, cfg) {
+-      cfg.fixed_sized = rs->line.width;
++      /* The position shader writes the point size into the vertex packet, so
++       * there is no array. */
++      if (writes_point_size)
++         cfg.size_array = 0;
++      else
++         cfg.fixed_sized = points ? 1.0f : rs->line.width;
+    }
+    pan_section_pack(job.cpu, MALLOC_VERTEX_JOB, INDICES, cfg) {
+       cfg.address = info->index.buffer_dev_addr
+@@ -5166,7 +5176,6 @@
+       }
+    }
+ 
+-   const bool points = info->prim == MESA_PRIM_POINTS;
+    pan_section_pack(job.cpu, MALLOC_VERTEX_JOB, POSITION, cfg) {
+       cfg.resources = cmdbuf->state.gfx.vs.desc.res_table;
+       cfg.thread_storage = batch->tls.gpu;

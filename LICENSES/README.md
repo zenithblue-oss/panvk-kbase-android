@@ -9,6 +9,7 @@ This tree is **not** uniformly MIT. Do not relicense upstream files.
 | Arm/Linux kbase **UAPI headers** committed under `patches/kbase-common/files/` | GPL-2.0 WITH Linux-syscall-note | `LICENSES/GPL-2.0.txt` + `LICENSES/Linux-syscall-note.txt` |
 | `kbase_kmod.c` / `kbase_kmod.h` (userspace kmod backend) | MIT | File SPDX; not a UAPI header |
 | `leegao/bcn_layer` reference checkout/build | MIT | Not vendored or packaged; exact text in `LICENSES/bcn_layer-MIT.txt` |
+| Libraries that Gradle adds to the PanPlay APK | Apache-2.0, MIT, BSD, 0BSD | Not vendored; `LICENSES/Apache-2.0.txt`, and all notices in `apps/panvk-launcher/app/src/main/assets/components-NOTICE.txt` |
 
 Vendored UAPI headers (GPL-2.0 WITH Linux-syscall-note):
 

@@ -1,0 +1,215 @@
+Subject: [PATCH] panvk/jm: varying descriptors for fragment shaders without a layout on v9
+
+A fragment shader that is compiled without the layout of the previous
+stage (VK_EXT_graphics_pipeline_library) reads its varyings with LD_VAR,
+through one attribute descriptor per varying in front of the dummy sampler
+and the dynamic buffers. Only the CSF path wrote them. On v9 the shader took
+the sampler and the dynamic buffers for varyings, also for the clip and cull
+distances such a shader tests, so draws were wrong or missing. The same
+happened to linked shaders with more than 256 bytes of varyings.
+
+Write the descriptors, and set their count before the descriptors are
+lowered, which places the sampler and the dynamic buffers after them.
+v6/v7 and v10 and later are unchanged.
+
+Seen on a Mali-G57 (v9).
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index fb31403..6ae3889 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -4643,39 +4643,111 @@ v9_prepare_vs_driver_set(struct panvk_cmd_buffer *cmdbuf, uint32_t base_instance
+                                       sw_divisor);
+ }
+ 
++/* Bytes of varyings per vertex in the packets of a MALLOC_VERTEX job. */
++static unsigned
++v9_vary_stride(const struct panvk_shader_variant *vs)
++{
++   if (!vs->info.vs.secondary_enable)
++      return 0;
++
++   /* The compiler places varyings by layout offset, not densely by count:
++    * use the layout's real byte size (as CSF does) so a vertex's varyings
++    * never spill into the next vertex packet. Never smaller than before. */
++   return MAX3(vs->info.varyings.formats.count * 16, 16,
++               ALIGN_POT(vs->info.varyings.formats.generic_size_B, 16));
++}
++
++/* Descriptors of the varyings an FS reads with LD_VAR: all of them when it was
++ * compiled without the layout of the previous stage (pipeline libraries), else
++ * those past the offset range of LD_VAR_BUF. Same as CSF emit_varying_descs(),
++ * with the strides of the job. */
++static void
++v9_emit_varying_descs(const struct panvk_shader_variant *vs,
++                      const struct panvk_shader_variant *fs,
++                      struct panvk_opaque_desc *descs)
++{
++   const struct pan_varying_layout *vs_layout = &vs->info.varyings.formats;
++   const struct pan_varying_layout *fs_format = &fs->info.varyings.formats;
++   const unsigned vary_stride = v9_vary_stride(vs);
++   pan_varying_layout_require_layout(vs_layout);
++   pan_varying_layout_require_format(fs_format);
++
++   for (uint32_t i = 0; i < fs_format->count; i++) {
++      const struct pan_varying_slot *fs_slot =
++         pan_varying_layout_slot_at(fs_format, i);
++
++      /* Skip empty slots and special varyings. */
++      if (!fs_slot || fs_slot->section != PAN_VARYING_SECTION_GENERIC)
++         continue;
++
++      /* A varying the previous stage does not write reads 0. */
++      unsigned offset = 0;
++      enum pipe_format format = PIPE_FORMAT_NONE;
++
++      const struct pan_varying_slot *vs_slot =
++         pan_varying_layout_find_slot(vs_layout, fs_slot->location);
++      if (vs_slot) {
++         nir_alu_type base_type = nir_alu_type_get_base_type(fs_slot->alu_type);
++         nir_alu_type bit_size = nir_alu_type_get_type_size(vs_slot->alu_type);
++
++         offset = vs_slot->offset;
++         format = pan_varying_format(base_type | bit_size, vs_slot->ncomps);
++      }
++
++      pan_cast_and_pack(&descs[i], ATTRIBUTE, cfg) {
++         cfg.attribute_type = MALI_ATTRIBUTE_TYPE_VERTEX_PACKET;
++         cfg.offset_enable = false;
++         cfg.format = GENX(pan_format_from_pipe_format)(format)->hw;
++         cfg.table = 61;
++         cfg.frequency = MALI_ATTRIBUTE_FREQUENCY_VERTEX;
++         cfg.offset = 1024 + offset;
++         cfg.buffer_index = 0;
++         cfg.attribute_stride = vary_stride;
++         cfg.packet_stride = vary_stride + 16;
++      }
++   }
++}
++
+ /* Driver set of a stage without vertex attributes (FS, GS kernel): the
+- * dummy sampler and the dynamic buffers. */
++ * varyings of an FS (raster_vs is the stage in front of it, NULL for other
++ * stages), the dummy sampler and the dynamic buffers. */
+ static VkResult
+ v9_prepare_stage_driver_set(struct panvk_cmd_buffer *cmdbuf,
+                             const struct panvk_shader *shader,
++                            const struct panvk_shader_variant *raster_vs,
+                             struct panvk_shader_desc_state *st)
+ {
+    const struct panvk_shader_desc_info *info = &shader->desc_info;
+-   uint32_t desc_count = info->dyn_bufs.count + 1;
++   const uint32_t sampler_idx = info->fs_varying_attr_desc_count;
++   uint32_t desc_count = sampler_idx + info->dyn_bufs.count + 1;
+    struct pan_ptr driver_set = panvk_cmd_alloc_dev_mem(
+       cmdbuf, desc, desc_count * PANVK_DESCRIPTOR_SIZE, PANVK_DESCRIPTOR_SIZE);
+    if (desc_count && !driver_set.gpu)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
+    struct panvk_opaque_desc *descs = driver_set.cpu;
+-   pan_cast_and_pack(&descs[0], SAMPLER, cfg) {
++   if (sampler_idx)
++      v9_emit_varying_descs(raster_vs, panvk_shader_only_variant(shader),
++                            descs);
++   pan_cast_and_pack(&descs[sampler_idx], SAMPLER, cfg) {
+       cfg.clamp_integer_array_indices = false;
+    }
+    panvk_per_arch(cmd_fill_dyn_bufs)(&cmdbuf->state.gfx.desc_state, info,
+-      (struct mali_buffer_packed *)(&descs[1]));
++      (struct mali_buffer_packed *)(&descs[sampler_idx + 1]));
+    st->driver_set.dev_addr = driver_set.gpu;
+    st->driver_set.size = desc_count * PANVK_DESCRIPTOR_SIZE;
+    return VK_SUCCESS;
+ }
+ 
+ static VkResult
+-v9_prepare_fs_driver_set(struct panvk_cmd_buffer *cmdbuf)
++v9_prepare_fs_driver_set(struct panvk_cmd_buffer *cmdbuf,
++                         const struct panvk_shader_variant *raster_vs)
+ {
+    if (!cmdbuf->state.gfx.fs.shader)
+       return VK_SUCCESS;
+ 
+    return v9_prepare_stage_driver_set(cmdbuf, cmdbuf->state.gfx.fs.shader,
+-                                      &cmdbuf->state.gfx.fs.desc);
++                                      raster_vs, &cmdbuf->state.gfx.fs.desc);
+ }
+ 
+ static VkResult
+@@ -4908,12 +4980,7 @@ v9_emit_malloc_vertex_job(struct panvk_cmd_buffer *cmdbuf,
+     * vkcube-only hardcoded guess. Position is IDVS-side and not counted here,
+     * so vs varying count (fs consumes a subset/same set) drives the stride. */
+    const unsigned vary_slots = MAX2(vs->info.varyings.formats.count, 1);
+-   /* The compiler places varyings by layout offset, not densely by count:
+-    * use the layout's real byte size (as CSF does) so a vertex's varyings
+-    * never spill into the next vertex packet. Never smaller than before. */
+-   const unsigned vary_bytes =
+-      MAX2(vary_slots * 16, ALIGN_POT(vs->info.varyings.formats.generic_size_B, 16));
+-   const unsigned vary_stride = secondary_shader ? vary_bytes : 0;
++   const unsigned vary_stride = secondary_shader ? v9_vary_stride(vs) : 0;
+    PANVK_TRACE_PRINTF(
+            "[V9-VARY] secondary=%d slots=%u packet=%u attr=%u var_spd=%d\n",
+            (int)secondary_shader, vary_slots,
+@@ -5459,7 +5526,7 @@ v9_prerast_gs(struct panvk_cmd_buffer *cmdbuf,
+    const bool indirect = src->indirect.buffer_dev_addr != 0;
+ 
+    desc_state->push_set.consumed = true;
+-   if (v9_prepare_stage_driver_set(cmdbuf, gs, gs_desc) != VK_SUCCESS ||
++   if (v9_prepare_stage_driver_set(cmdbuf, gs, NULL, gs_desc) != VK_SUCCESS ||
+        panvk_per_arch(cmd_prepare_shader_res_table)(
+           cmdbuf, desc_state, &gs->desc_info, gs_desc, 1) != VK_SUCCESS)
+       return false;
+@@ -6737,7 +6804,7 @@ v9_tess_draw(struct panvk_cmd_buffer *cmdbuf,
+    struct panvk_shader_desc_state *tcs_desc = &cmdbuf->state.gfx.tcs.desc;
+    const struct panvk_shader_variant *tcs_v = panvk_shader_only_variant(tcs);
+    desc_state->push_set.consumed = true;
+-   if (v9_prepare_stage_driver_set(cmdbuf, tcs, tcs_desc) != VK_SUCCESS ||
++   if (v9_prepare_stage_driver_set(cmdbuf, tcs, NULL, tcs_desc) != VK_SUCCESS ||
+        panvk_per_arch(cmd_prepare_shader_res_table)(
+           cmdbuf, desc_state, &tcs->desc_info, tcs_desc, 1) != VK_SUCCESS) {
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+@@ -6938,7 +7005,7 @@ v9_cmd_draw_layer(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+    if (result != VK_SUCCESS)
+       return;
+    if (fs) {
+-      result = v9_prepare_fs_driver_set(cmdbuf);
++      result = v9_prepare_fs_driver_set(cmdbuf, vs);
+       if (result != VK_SUCCESS)
+          return;
+       result = panvk_per_arch(cmd_prepare_shader_res_table)(
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 189cb94..be96ba1 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -6591,6 +6591,18 @@ panvk_compile_shader(struct panvk_device *dev,
+ 
+       /* VS (if known) decides the memory layout */
+       inputs.varying_layout = vs_varying_layout;
++#if PAN_ARCH == 9
++      /* LD_VAR_BUF[_IMM] needs the layout and has a fixed-size offset, every
++       * other varying is read by LD_VAR[_IMM] through a descriptor in front of
++       * the dummy sampler and the dynamic buffers. panvk_lower_nir() places
++       * those two after this count, so it must be known here, and final.
++       */
++      const bool no_varying_descs =
++         vs_varying_layout && vs_varying_layout->generic_size_B <=
++                                 pan_ld_var_buf_off_size(PAN_ARCH);
++      shader->desc_info.fs_varying_attr_desc_count =
++         no_varying_descs ? 0 : nir->num_inputs;
++#endif
+ #if PAN_ARCH < 9
+       if (gs_prim_id)
+          inputs.varying_layout = NULL;
+@@ -6620,7 +6632,7 @@ panvk_compile_shader(struct panvk_device *dev,
+          return result;
+       }
+ 
+-      #if PAN_ARCH >= 9
++      #if PAN_ARCH >= 10
+       /* LD_VAR_BUF[_IMM] has a fixed-size offset, when shaders overflow
+        * that they fall back to LD_VAR[_IMM] and require descriptors.
+        * TODO: We could only emit descriptors that overflow the offset,

@@ -1,0 +1,105 @@
+From 1588efd254ca46ede0ca47f57498989a1d991674 Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Mon, 21 Dec 2026 11:30:23 +0000
+Subject: [PATCH] panvk: driver perf Phase 6 (D6 inline JM compute barrier job,
+ PANVK_JM_BARRIER_JOB)
+
+---
+ src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c | 65 +++++++++++++++++++-
+ 1 file changed, 63 insertions(+), 2 deletions(-)
+
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index dc7e63cc3..20ea9df6d 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -17,6 +17,8 @@
+ #include "panvk_cmd_buffer.h"
+ #include "panvk_v7_knobs.h"
+ #include "util/log.h"
++#include "util/u_atomic.h"
++#include "util/u_debug.h"
+ #include "panvk_cmd_desc_state.h"
+ #include "panvk_cmd_draw.h"
+ #include "panvk_cmd_frame_shaders.h"
+@@ -572,17 +574,76 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+    return vk_command_buffer_end(&cmdbuf->vk);
+ }
+ 
++static bool
++jm_barrier_can_use_inline_job(const struct panvk_batch *batch,
++                              const VkDependencyInfo *info)
++{
++   static int8_t barrier_job_cached = -1;
++   if (unlikely(barrier_job_cached < 0)) {
++      p_atomic_set(&barrier_job_cached,
++                   debug_get_bool_option("PANVK_JM_BARRIER_JOB", true) ? 1 : 0);
++   }
++   if (!p_atomic_read(&barrier_job_cached))
++      return false;
++
++   if (!batch || !batch->is_compute || batch->fb.desc.gpu ||
++       !batch->vtc_jc.first_job || batch->vtc_jc.job_index >= 512)
++      return false;
++
++   /* Keep image barriers on a batch split so texture-cache invalidation and
++    * layout transitions (including BC zero-init) always take the safe path. */
++   if (info->imageMemoryBarrierCount > 0)
++      return false;
++
++   const VkPipelineStageFlags2 allowed_stages =
++      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
++      VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT |
++      VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT |
++      VK_PIPELINE_STAGE_2_NONE;
++   const VkAccessFlags2 forbidden_dst_access =
++      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT |
++      VK_ACCESS_2_HOST_READ_BIT |
++      VK_ACCESS_2_HOST_WRITE_BIT |
++      VK_ACCESS_2_TRANSFER_READ_BIT |
++      VK_ACCESS_2_TRANSFER_WRITE_BIT |
++      VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
++
++   for (uint32_t i = 0; i < info->memoryBarrierCount; i++) {
++      const VkMemoryBarrier2 *b = &info->pMemoryBarriers[i];
++      if ((b->srcStageMask & ~allowed_stages) ||
++          (b->dstStageMask & ~allowed_stages) ||
++          (b->dstAccessMask & forbidden_dst_access))
++         return false;
++   }
++   for (uint32_t i = 0; i < info->bufferMemoryBarrierCount; i++) {
++      const VkBufferMemoryBarrier2 *b = &info->pBufferMemoryBarriers[i];
++      if ((b->srcStageMask & ~allowed_stages) ||
++          (b->dstStageMask & ~allowed_stages) ||
++          (b->dstAccessMask & forbidden_dst_access))
++         return false;
++   }
++   return (info->memoryBarrierCount + info->bufferMemoryBarrierCount) > 0;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+                                     const VkDependencyInfo *pDependencyInfo)
+ {
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+ 
++   if (jm_barrier_can_use_inline_job(cmdbuf->cur_batch, pDependencyInfo)) {
++      struct pan_ptr ptr = panvk_cmd_alloc_desc(cmdbuf, JOB_HEADER);
++      if (ptr.gpu) {
++         util_dynarray_append(&cmdbuf->cur_batch->jobs, ptr.cpu);
++         pan_jc_add_job(&cmdbuf->cur_batch->vtc_jc, MALI_JOB_TYPE_NULL,
++                        true, false, 0, 0, &ptr, false);
++         return;
++      }
++   }
++
+    /* Caches are flushed/invalidated at batch boundaries for now, nothing to do
+     * for memory barriers assuming we implement barriers with the creation of a
+     * new batch.
+-    * FIXME: We can probably do better with a CacheFlush job that has the
+-    * barrier flag set to true.
+     */
+    if (cmdbuf->cur_batch) {
+       panvk_per_arch(cmd_close_batch)(cmdbuf);
+-- 
+2.39.5
+

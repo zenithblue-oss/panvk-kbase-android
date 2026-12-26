@@ -17,6 +17,7 @@ public class XClient implements XResourceManager.OnResourceLifecycleListener {
     private int requestLength;
     private byte requestData;
     private int initialLength;
+    public final FramePacer pacer = new FramePacer(); // panvk-launcher
     private final XInputStream inputStream;
     private final XOutputStream outputStream;
     private final ArrayMap<Window, EventListener> eventListeners = new ArrayMap<>();
@@ -166,6 +167,7 @@ public class XClient implements XResourceManager.OnResourceLifecycleListener {
     @Override
     public void onFreeResource(XResource resource) {
         if (resource instanceof Window) eventListeners.remove(resource);
+        pacer.remove(resource.id);
         resources.remove(resource);
     }
 

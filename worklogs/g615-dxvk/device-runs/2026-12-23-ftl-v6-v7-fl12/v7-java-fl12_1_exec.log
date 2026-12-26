@@ -1,0 +1,120 @@
+MESA: info: kbase: JM driver, uAPI version 11.21, page_size=4096
+MESA: info: kbase: stock JM atom layout (stride 72 refused), stride 56
+MESA: info: kbase: JM warm-up off (PANVK_KBASE_JM_WARMUP=0, _MS=2000; =1 = 2 s once per process as in 114)
+MESA: info: kbase: v7 JM, KBASE_IOCTL_MEM_JIT_INIT skipped; tiler heap is a GROW_ON_GPF region
+MESA: info: kbase: Bifrost JM atom stride 56 (base_jd_atom_v2)
+MESA: info: kbase: coherency mode 31 (none), shaderDeviceClock off (strict, PANVK_KBASE_STRICT_DEVICE_CLOCK=0 = 114), coherent pools off (PANVK_KBASE_COHERENT_POOLS=1 enables)
+MESA: info: kbase: timestamp calibration: 25999900 Hz, keeping cntfrq 26000000 Hz
+MESA: info: kbase: using ION system heap, mask 0x1
+MESA: info: kbase: mem_alloc via ALLOC
+MESA: info: kbase: sparse arena at 0x300000000, 3 x 4096 MiB
+MESA: info: panvk: gpu_id 0x74021000 variant 0x3 arch v7 model Mali-G52 r1 texture_features 0xf7fffffe 0xc3fff7ff 0xbfe1ff9f 0x10f6
+MESA: warning: panvk: v7 (Bifrost) support is experimental
+MESA: info: panvk: BC emulation off (native compressed mask 0xf7fffffe)
+WARNING: panvk is not a conformant Vulkan implementation, testing use only.
+MESA: warning: No gralloc hwmodule detected (video buffers won't be supported)
+MESA: info: Using fallback gralloc implementation
+INFO device Mali-G52 r1 MC2, id 0x74021000, driver panvk Mesa 27.0.0-devel (git-3d8cf514ed, 2026-12-23), apiVersion 1.3.370
+MESA: info: kbase: JM driver, uAPI version 11.21, page_size=4096
+MESA: info: kbase: stock JM atom layout (stride 72 refused), stride 56
+MESA: info: kbase: JM warm-up off (PANVK_KBASE_JM_WARMUP=0, _MS=2000; =1 = 2 s once per process as in 114)
+MESA: info: kbase: v7 JM, KBASE_IOCTL_MEM_JIT_INIT skipped; tiler heap is a GROW_ON_GPF region
+MESA: info: kbase: Bifrost JM atom stride 56 (base_jd_atom_v2)
+MESA: info: kbase: coherency mode 31 (none), shaderDeviceClock off (strict, PANVK_KBASE_STRICT_DEVICE_CLOCK=0 = 114), coherent pools off (PANVK_KBASE_COHERENT_POOLS=1 enables)
+MESA: info: kbase: using ION system heap, mask 0x1
+MESA: info: kbase: mem_alloc via ALLOC
+MESA: info: kbase: v7 growable BO, GROW_ON_GPF, 256 of 16384 pages committed
+MESA: info: kbase: v7 growable BO, GROW_ON_GPF, 256 of 16384 pages committed
+MESA: info: kbase: v7 growable BO, GROW_ON_GPF, 256 of 70313 pages committed
+MESA: info: kbase: v7 growable BO, GROW_ON_GPF, 256 of 40960 pages committed
+MESA: info: kbase: v7 growable BO, GROW_ON_GPF, 256 of 70313 pages committed
+MESA: info: kbase: v7 growable BO, GROW_ON_GPF, 256 of 65536 pages committed
+MESA: info: kbase: v7 growable BO, GROW_ON_GPF, 256 of 65536 pages committed
+MESA: info: kbase: v7 growable BO, GROW_ON_GPF, 256 of 32768 pages committed (later ones at debug level)
+INFO interlock pixel 1 / sample 1, conservative rasterization 1
+RUN rov.control
+INFO control without interlock: 88764 wrong words, so this GPU does run the layers concurrently and the rov cases can detect a missing interlock
+RUN rov.pixel.1x.color.one_draw
+PASS rov.pixel.1x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.1x.color.draws
+PASS rov.pixel.1x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.1x.nocolor.one_draw
+PASS rov.pixel.1x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.1x.nocolor.draws
+PASS rov.pixel.1x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.4x.color.one_draw
+PASS rov.pixel.4x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.4x.color.draws
+PASS rov.pixel.4x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.4x.nocolor.one_draw
+PASS rov.pixel.4x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.pixel.4x.nocolor.draws
+PASS rov.pixel.4x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.1x.color.one_draw
+PASS rov.sample.1x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.1x.color.draws
+PASS rov.sample.1x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.1x.nocolor.one_draw
+PASS rov.sample.1x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.1x.nocolor.draws
+PASS rov.sample.1x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.4x.color.one_draw
+PASS rov.sample.4x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.4x.color.draws
+PASS rov.sample.4x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.4x.nocolor.one_draw
+PASS rov.sample.4x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample.4x.nocolor.draws
+PASS rov.sample.4x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample_rate.4x.color.one_draw
+PASS rov.sample_rate.4x.color.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample_rate.4x.color.draws
+PASS rov.sample_rate.4x.color.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample_rate.4x.nocolor.one_draw
+PASS rov.sample_rate.4x.nocolor.one_draw: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN rov.sample_rate.4x.nocolor.draws
+PASS rov.sample_rate.4x.nocolor.draws: 24 layers, exact count and primitive order on 128x128, 4 rounds
+RUN conservative.1x
+PASS conservative.1x.tiny: all 1 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.1x.horizontal: all 60 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.1x.vertical: all 62 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.1x.diagonal: all 112 touched pixels covered once with every sample, 0 without the extension
+RUN conservative.4x
+PASS conservative.4x.tiny: all 1 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.4x.horizontal: all 60 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.4x.vertical: all 62 touched pixels covered once with every sample, 0 without the extension
+PASS conservative.4x.diagonal: all 112 touched pixels covered once with every sample, 0 without the extension
+RUN conservative.attributes.vs
+PASS conservative.attributes.vs: 1237 pixels, all attributes right
+RUN conservative.attributes.gs
+FAIL conservative.attributes.gs: mismatch=3 of 1237 drawn, first: provoking vertex 0, pixel 5,20: 1 invocations (must be drawn), right: smooth 0 flat 1 depth 1, sum of ids 0 want 0
+RUN conservative.attributes.indexed
+PASS conservative.attributes.indexed: 1237 pixels, all attributes right
+RUN conservative.attributes.strip
+PASS conservative.attributes.strip: 2197 pixels, all attributes right
+RUN conservative.attributes.restart
+PASS conservative.attributes.restart: 1758 pixels, all attributes right
+RUN conservative.attributes.restart.gs
+FAIL conservative.attributes.restart.gs: mismatch=3 of 1758 drawn, first: provoking vertex 0, pixel 5,20: 1 invocations (must be drawn), right: smooth 0 flat 1 depth 1, sum of ids 0 want 0
+RUN conservative.attributes.instanced
+PASS conservative.attributes.instanced: 1237 pixels, all attributes right
+RUN conservative.attributes.indexed_instanced
+PASS conservative.attributes.indexed_instanced: 1237 pixels, all attributes right
+RUN conservative.attributes.indirect
+PASS conservative.attributes.indirect: 1237 pixels, all attributes right
+RUN conservative.attributes.indexed_indirect
+FAIL conservative.attributes.indexed_indirect: mismatch=627 of 1237 drawn, first: provoking vertex 5, pixel 57,6: 1 invocations (may be drawn), right: smooth 1 flat 1 depth 1, sum of ids 39596 want 39595
+RUN conservative.attributes.big
+PASS conservative.attributes.big: 245 pixels, all attributes right
+RUN conservative.attributes.big_instanced
+PASS conservative.attributes.big_instanced: 245 pixels, all attributes right
+RUN conservative.attributes.cull.list
+PASS conservative.attributes.cull.list: 610 pixels, all attributes right
+RUN conservative.attributes.cull.strip
+PASS conservative.attributes.cull.strip: 1131 pixels, all attributes right
+RUN conservative.attributes.tess.level1
+PASS conservative.attributes.tess.level1: 1237 pixels, all attributes right
+RUN conservative.attributes.tess.level3
+FAIL conservative.attributes.tess.level3: mismatch=1212 of 1237 drawn, first: provoking vertex 0, pixel 4,5: 2 invocations (must be drawn), right: smooth 1 flat 1 depth 1, sum of ids 15 want 0
+SUMMARY pass=40 fail=4 skip=0
+RESULT FAIL

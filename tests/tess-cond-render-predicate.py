@@ -81,6 +81,7 @@ def main():
 #include <assert.h>
 #include <string.h>
 #define PACKED __attribute__((packed))
+#define PANLIB_CHUNK_MAX_INSTANCES 2048u
 #define global
 #define constant
 #define max(a,b) ((a)>(b)?(a):(b))

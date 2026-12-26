@@ -1,0 +1,301 @@
+--- orig/D3D12ReservedResources.cpp
++++ src/D3D12ReservedResources.cpp
+@@ -72,7 +72,7 @@
+ 
+         ThrowIfFailed(D3D12CreateDevice(
+             warpAdapter.Get(),
+-            D3D_FEATURE_LEVEL_11_0,
++            D3D_FEATURE_LEVEL_12_0, // PanPlay build: upstream asks for 11_0; 12_0 is the level under test.
+             IID_PPV_ARGS(&m_device)
+             ));
+     }
+@@ -83,7 +83,7 @@
+ 
+         ThrowIfFailed(D3D12CreateDevice(
+             hardwareAdapter.Get(),
+-            D3D_FEATURE_LEVEL_11_0,
++            D3D_FEATURE_LEVEL_12_0, // PanPlay build: upstream asks for 11_0; 12_0 is the level under test.
+             IID_PPV_ARGS(&m_device)
+             ));
+     }
+@@ -91,18 +91,13 @@
+     // Check to see which support tier the GPU has for tiled resources.
+     D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+     m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+-    m_tilingSupport = options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED;
++    // PanPlay build: feature level 12_0 needs tier 2 (upstream accepts tier 1); a FAIL line replaces the message box.
++    m_tilingSupport = options.TiledResourcesTier >= D3D12_TILED_RESOURCES_TIER_2;
++    printf("DX12: feature_level=12_0 TiledResourcesTier=%d\n", options.TiledResourcesTier);
+     if (!m_tilingSupport)
+     {
+-        MessageBox(
+-            Win32Application::GetHwnd(),
+-            L"Reserved resources are not supported by your GPU.\n"
+-                L"Add '/warp' to the command line to run the sample with WARP.\n"
+-                L"The sample will now exit.",
+-            L"Feature unavailable",
+-            MB_OK);
+-        PostQuitMessage(0);
+-        return;
++        pph_fail("TiledResourcesTier < 2", E_NOTIMPL);
++        ExitProcess(1);
+     }
+ 
+     // Describe and create the command queue.
+@@ -224,19 +219,13 @@
+ 
+     // Create the pipeline state, which includes compiling and loading shaders.
+     {
+-        ComPtr<ID3DBlob> vertexShader;
+-        ComPtr<ID3DBlob> pixelShader;
+-        ComPtr<ID3DBlob> error;
+-
+-#if defined(_DEBUG)
+-        // Enable better shader debugging with the graphics debugging tools.
+-        UINT compileFlags = D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
+-#else
+-        UINT compileFlags = 0;
+-#endif
+-
+-        ThrowIfFailed(D3DCompileFromFile(GetAssetFullPath(L"shaders.hlsl").c_str(), nullptr, nullptr, "VSMain", "vs_5_0", compileFlags, 0, &vertexShader, &error));
+-        ThrowIfFailed(D3DCompileFromFile(GetAssetFullPath(L"shaders.hlsl").c_str(), nullptr, nullptr, "PSMain", "ps_5_0", compileFlags, 0, &pixelShader, &error));
++        // PanPlay build: vs_5_0 / ps_5_0 DXBC compiled from shaders.hlsl at build time (vkd3d-compiler).
++        UINT8* pVertexShaderData = nullptr;
++        UINT8* pPixelShaderData = nullptr;
++        UINT vertexShaderDataLength = 0;
++        UINT pixelShaderDataLength = 0;
++        ThrowIfFailed(ReadDataFromFile(GetAssetFullPath(L"reserved_VSMain.cso").c_str(), &pVertexShaderData, &vertexShaderDataLength));
++        ThrowIfFailed(ReadDataFromFile(GetAssetFullPath(L"reserved_PSMain.cso").c_str(), &pPixelShaderData, &pixelShaderDataLength));
+ 
+         // Define the vertex input layout.
+         D3D12_INPUT_ELEMENT_DESC inputElementDescs[] =
+@@ -249,8 +238,8 @@
+         D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc = {};
+         psoDesc.InputLayout = { inputElementDescs, _countof(inputElementDescs) };
+         psoDesc.pRootSignature = m_rootSignature.Get();
+-        psoDesc.VS = CD3DX12_SHADER_BYTECODE(vertexShader.Get());
+-        psoDesc.PS = CD3DX12_SHADER_BYTECODE(pixelShader.Get());
++        psoDesc.VS = CD3DX12_SHADER_BYTECODE(pVertexShaderData, vertexShaderDataLength);
++        psoDesc.PS = CD3DX12_SHADER_BYTECODE(pPixelShaderData, pixelShaderDataLength);
+         psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+         psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+         psoDesc.DepthStencilState.DepthEnable = FALSE;
+@@ -262,6 +251,8 @@
+         psoDesc.SampleDesc.Count = 1;
+ 
+         ThrowIfFailed(m_device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_pipelineState)));
++        free(pVertexShaderData);
++        free(pPixelShaderData);
+     }
+ 
+     // Create the command list.
+@@ -537,8 +528,10 @@
+     m_activeMipChanged = false;
+ 
+     WCHAR message[100];
+-    swprintf_s(message, L"Mip Level: %d", m_activeMip);
++    swprintf(message, _countof(message), L"Mip Level: %d", m_activeMip);
+     SetCustomWindowText(message);
++    printf("DX12: mip=%u heap=%u packed=%d tiles=%u standard_mips=%u\n", m_activeMip, m_mips[m_activeMip].heapIndex,
++        m_mips[m_activeMip].packedMip, m_mips[m_activeMip].regionSize.NumTiles, m_packedMipInfo.NumStandardMips);
+ }
+ 
+ // Generate a simple red and white checkerboard texture.
+@@ -562,8 +555,8 @@
+         const UINT width = TextureWidth >> currentMip;
+         const UINT height = TextureHeight >> currentMip;
+         const UINT rowPitch = width * TexturePixelSizeInBytes;
+-        const UINT cellPitch = max(rowPitch >> 3, TexturePixelSizeInBytes);    // The width of a cell in the checkboard texture.
+-        const UINT cellHeight = max(height >> 3, 1);                        // The height of a cell in the checkerboard texture.
++        const UINT cellPitch = std::max<UINT>(rowPitch >> 3, TexturePixelSizeInBytes);    // The width of a cell in the checkboard texture.
++        const UINT cellHeight = std::max<UINT>(height >> 3, 1);                        // The height of a cell in the checkerboard texture.
+         const UINT textureSize = rowPitch * height;
+ 
+         for (UINT m = 0; m < textureSize; m += TexturePixelSizeInBytes)
+@@ -595,6 +588,16 @@
+ // Update frame-based values.
+ void D3D12ReservedResources::OnUpdate()
+ {
++    // PanPlay harness: press the arrow keys once a second, from the least to the most detailed mip and back.
++    static ULONGLONG last = GetTickCount64();
++    static UINT8 key = VK_LEFT;
++    if (GetTickCount64() - last >= 1000)
++    {
++        last = GetTickCount64();
++        if (m_activeMip == 0) key = VK_RIGHT;
++        if (m_activeMip == m_mips.size() - 1) key = VK_LEFT;
++        OnKeyDown(key);
++    }
+ }
+ 
+ // Render the scene.
+@@ -610,9 +613,16 @@
+         m_commandQueue->ExecuteCommandLists(_countof(ppCommandLists), ppCommandLists);
+ 
+         // Present the frame.
+-        ThrowIfFailed(m_swapChain->Present(1, 0));
++        HRESULT presentHr = m_swapChain->Present(pph_sync_interval(), 0);
++        ThrowIfFailed(presentHr);
+ 
+         MoveToNextFrame();
++
++        // PanPlay harness: frame/fps lines on stdout, quit after DX12TEST_SECS.
++        if (pph_on_present(presentHr))
++        {
++            PostQuitMessage(0);
++        }
+     }
+ }
+ 
+--- orig/DXSample.cpp
++++ src/DXSample.cpp
+@@ -72,7 +72,7 @@
+ 
+             // Check to see whether the adapter supports Direct3D 12, but don't create the
+             // actual device yet.
+-            if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device), nullptr)))
++            if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, _uuidof(ID3D12Device), nullptr)))
+             {
+                 break;
+             }
+@@ -95,7 +95,7 @@
+ 
+             // Check to see whether the adapter supports Direct3D 12, but don't create the
+             // actual device yet.
+-            if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device), nullptr)))
++            if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, _uuidof(ID3D12Device), nullptr)))
+             {
+                 break;
+             }
+@@ -118,8 +118,8 @@
+ {
+     for (int i = 1; i < argc; ++i)
+     {
+-        if (_wcsnicmp(argv[i], L"-warp", wcslen(argv[i])) == 0 || 
+-            _wcsnicmp(argv[i], L"/warp", wcslen(argv[i])) == 0)
++        // PanPlay build: exact match. Upstream compares only wcslen(argv[i]) characters, so an empty argument took the WARP path.
++        if (_wcsicmp(argv[i], L"-warp") == 0 || _wcsicmp(argv[i], L"/warp") == 0)
+         {
+             m_useWarpDevice = true;
+             m_title = m_title + L" (WARP)";
+--- orig/DXSampleHelper.h
++++ src/DXSampleHelper.h
+@@ -21,7 +21,7 @@
+ inline std::string HrToString(HRESULT hr)
+ {
+     char s_str[64] = {};
+-    sprintf_s(s_str, "HRESULT of 0x%08X", static_cast<UINT>(hr));
++    snprintf(s_str, sizeof(s_str), "HRESULT of 0x%08X", static_cast<UINT>(hr));
+     return std::string(s_str);
+ }
+ 
+@@ -65,9 +65,17 @@
+     }
+ }
+ 
++// PanPlay build: mingw-w64's WRL has no Wrappers::FileHandle; minimal RAII stand-in.
++struct SampleFileHandle
++{
++    HANDLE h;
++    explicit SampleFileHandle(HANDLE handle) : h(handle) {}
++    ~SampleFileHandle() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
++    HANDLE Get() const { return h; }
++};
++
+ inline HRESULT ReadDataFromFile(LPCWSTR filename, byte** data, UINT* size)
+ {
+-    using namespace Microsoft::WRL;
+ 
+ #if WINVER >= _WIN32_WINNT_WIN8
+     CREATEFILE2_EXTENDED_PARAMETERS extendedParams = {};
+@@ -78,9 +86,9 @@
+     extendedParams.lpSecurityAttributes = nullptr;
+     extendedParams.hTemplateFile = nullptr;
+ 
+-    Wrappers::FileHandle file(CreateFile2(filename, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, &extendedParams));
++    SampleFileHandle file(CreateFile2(filename, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, &extendedParams));
+ #else
+-    Wrappers::FileHandle file(CreateFile(filename, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr));
++    SampleFileHandle file(CreateFile(filename, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr));
+ #endif
+     if (file.Get() == INVALID_HANDLE_VALUE)
+     {
+@@ -193,8 +201,8 @@
+ // Naming helper for ComPtr<T>.
+ // Assigns the name of the variable as the name of the object.
+ // The indexed variant will include the index in the name of the object.
+-#define NAME_D3D12_OBJECT(x) SetName((x).Get(), L#x)
+-#define NAME_D3D12_OBJECT_INDEXED(x, n) SetNameIndexed((x)[n].Get(), L#x, n)
++#define NAME_D3D12_OBJECT(x) SetName((x).Get(), L"" #x)
++#define NAME_D3D12_OBJECT_INDEXED(x, n) SetNameIndexed((x)[n].Get(), L"" #x, n)
+ 
+ inline UINT CalculateConstantBufferByteSize(UINT byteSize)
+ {
+--- orig/Main.cpp
++++ src/Main.cpp
+@@ -15,6 +15,23 @@
+ _Use_decl_annotations_
+ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow)
+ {
+-    D3D12ReservedResources sample(1280, 720, L"D3D12 Reserved resources sample - Use arrow keys to cycle through resources");
+-    return Win32Application::Run(&sample, hInstance, nCmdShow);
++    // PanPlay harness: options (-secs N, -sync N, DX12TEST_SECS, DX12TEST_SYNC) and a FAIL line instead of an abort.
++    int argc = 0;
++    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
++    pph_init("d3d12-reserved-resources", argc, argv, 1280, 720);
++    LocalFree(argv);
++    try
++    {
++        D3D12ReservedResources sample(1280, 720, L"D3D12 Reserved resources sample - Use arrow keys to cycle through resources");
++        return Win32Application::Run(&sample, hInstance, nCmdShow);
++    }
++    catch (HrException& e)
++    {
++        pph_fail(e.what(), e.Error());
++    }
++    catch (std::exception& e)
++    {
++        pph_fail(e.what(), E_FAIL);
++    }
++    return 1;
+ }
+--- orig/stdafx.h
++++ src/stdafx.h
+@@ -23,10 +23,14 @@
+ 
+ #include <dxgi1_6.h>
+ #include <d3d12.h>
+-#include <D3Dcompiler.h>
++// PanPlay build: shaders are precompiled DXBC (reserved_VSMain.cso / reserved_PSMain.cso), no D3DCompiler.
+ #include "d3dx12.h"
+ #include <DirectXMath.h>
+ 
+ #include <wrl.h>
++#include <algorithm>
+ #include <vector>
+ #include <shellapi.h>
++#include <assert.h>
++#include <stdio.h>
++#include "PanPlayHarness.h"
+--- orig/Win32Application.cpp
++++ src/Win32Application.cpp
+@@ -104,8 +104,17 @@
+     case WM_PAINT:
+         if (pSample)
+         {
+-            pSample->OnUpdate();
+-            pSample->OnRender();
++            // PanPlay build: report a failing HRESULT here; it cannot unwind through the window procedure.
++            try
++            {
++                pSample->OnUpdate();
++                pSample->OnRender();
++            }
++            catch (HrException& e)
++            {
++                pph_fail(e.what(), e.Error());
++                ExitProcess(1);
++            }
+         }
+         return 0;
+ 

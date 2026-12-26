@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -18,12 +19,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -31,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,6 +49,8 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OldKeyLogs.clean(this)
+        ComponentChoice.migrate(this) // before any component update, also one by the game loop
         // Firebase Test Lab game loop: the harness screen instead of the launcher (GameLoop.kt).
         if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
         handleUploadEndpointIntent(intent)
@@ -50,10 +58,12 @@ class MainActivity : ComponentActivity() {
         // adb: am start -n dev.zenithblue.panvklauncher/.MainActivity --es run_exe /path/to/game.exe
         val autoRunExe = intent?.getStringExtra("run_exe")
         ShortcutRequests.fromIntent(this, intent) // --es dev.zenithblue.panvklauncher.LAUNCH_SHORTCUT <id|name>
+        DownloadsView.fromIntent(intent)
         setContent {
             var themeMode by remember { mutableStateOf(UiPrefs.theme(this@MainActivity)) }
             var dynamicColor by remember { mutableStateOf(UiPrefs.dynamic(this@MainActivity)) }
             PanvkTheme(mode = themeMode, dynamic = dynamicColor) {
+                EdgeToEdge()
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -77,9 +87,22 @@ class MainActivity : ComponentActivity() {
         if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
         handleUploadEndpointIntent(intent)
         ShortcutRequests.fromIntent(this, intent)
+        DownloadsView.fromIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Android's question about notifications comes with the first channel: here, not over a game and not in a start by adb.
+        if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true) GameService.channel(this)
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        ControllerSlots.pressed(event)
+        return super.dispatchKeyEvent(event)
     }
 
     private fun startGameLoop(i: Intent) {
+        SessionFlow.view.value = null // no page over the tests
         GameLoop.start(this, i)
         setContent { PanvkTheme(mode = "dark", dynamic = false) { GameLoopScreen() } }
     }
@@ -124,6 +147,12 @@ object StorageAccess {
     }
 }
 
+/** Asked before a start. [onSkip]: also offers "Start anyway". */
+private class StartQuestion(val title: String, val text: String, val yes: String, val onYes: () -> Unit, val onSkip: (() -> Unit)? = null)
+
+/** A start that needs a version which is not installed. [retry] gets the game as it is saved after the user's answer. */
+private class BlockedStart(val sc: Shortcut?, val problems: List<ComponentChoice.Problem>, val retry: (Shortcut?) -> Unit)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LauncherApp(
@@ -137,8 +166,8 @@ fun LauncherApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedTab by remember { mutableStateOf(AppTab.Games) }
-    var showLogs by remember { mutableStateOf(false) }
+    LaunchedEffect(DownloadsView.open) { if (DownloadsView.open) SettingsView.close() } // the page is with the games
+    LaunchedEffect(SettingsView.open) { if (SettingsView.open) GamesSearch.close() }
     var drivers by remember { mutableStateOf(DriverManager.getDrivers(context)) }
     var selectedDriverId by remember { mutableStateOf(DriverManager.getSelectedDriverId(context)) }
 
@@ -157,12 +186,22 @@ fun LauncherApp(
     var lastComputedSha256 by remember { mutableStateOf<String?>(null) }
     var busyEntryType by remember { mutableStateOf<String?>(null) }
     var componentError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(ComponentInstall.task.revision) {
+        installedComponents = withContext(Dispatchers.IO) { ContentManager.list(context) }
+        drivers = DriverManager.getDrivers(context)
+    }
+    /** A start that was refused because a chosen version is missing. */
+    var blocked by remember { mutableStateOf<BlockedStart?>(null) }
+    var startError by remember { mutableStateOf<String?>(null) }
     val logs = remember { mutableStateListOf<String>() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     var isWineRunning by remember { mutableStateOf(ContainerManager.isRunning()) }
     var runningName by remember { mutableStateOf<String?>(null) }
     var isSettingUp by remember { mutableStateOf(false) }
+    var updateText by remember { mutableStateOf<String?>(null) }
+    var noProton by remember { mutableStateOf(false) }
+    var question by remember { mutableStateOf<StartQuestion?>(null) }
     var isContainerSetup by remember { mutableStateOf(ContainerManager.isSetup(context)) }
     var recentExes by remember { mutableStateOf(ContainerManager.recentExes(context)) }
 
@@ -187,7 +226,7 @@ fun LauncherApp(
     }
 
     val hasProton = remember(installedComponents) {
-        installedComponents.any { it.type == "Proton" }
+        installedComponents.any { it.type == "Proton" && ContentManager.isComplete(it) }
     }
     val hasImagefs = remember(installedComponents) {
         installedComponents.any { it.type == "imagefs" && it.versionName == "bionic" }
@@ -196,40 +235,147 @@ fun LauncherApp(
     LaunchedEffect(Unit) {
         while (true) {
             isWineRunning = ContainerManager.isRunning()
+            updateText = ContainerManager.updateText
             delay(500)
         }
     }
 
+    /** Makes the container, or does with a damaged one what the user has chosen. */
+    suspend fun setupContainer(fix: Fix, ours: Boolean = false) {
+        if (isSettingUp) return
+        isSettingUp = true
+        try {
+            // The app was closed and opened again meanwhile. A repair also needs components that are not just being replaced.
+            while (ContainerManager.isSettingUp() || (fix != Fix.NONE && isComponentBusy)) kotlinx.coroutines.delay(1000)
+            addLog("Setting up container...")
+            val result = withContext(Dispatchers.IO) {
+                ContainerManager.setup(context, fix, ours) { line ->
+                    postLog(line)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (result.isSuccess) {
+                    addLog("Container setup complete.")
+                } else {
+                    addLog("Container setup failed: ${result.exceptionOrNull()?.message}")
+                }
+            }
+        } catch (t: Throwable) {
+            if (t !is kotlinx.coroutines.CancellationException) {
+                addLog("Container setup failed: ${t.message}")
+            }
+        } finally {
+            isSettingUp = false
+            isContainerSetup = ContainerManager.isSetup(context)
+        }
+    }
+
+    ContainerProblemDialog(onFix = { fix, ours -> scope.launch { setupContainer(fix, ours) } })
+    OldContainerDialog(ready = isContainerSetup && !isSettingUp)
+
     LaunchedEffect(hasProton, hasImagefs) {
-        if (hasProton && hasImagefs && !ContainerManager.isSetup(context) && !isSettingUp) {
-            isSettingUp = true
-            try {
-                addLog("Setting up container...")
-                val result = withContext(Dispatchers.IO) {
-                    ContainerManager.setup(context) { line ->
-                        postLog(line)
-                    }
+        if (hasProton && hasImagefs && !ContainerManager.isSetup(context)) setupContainer(Fix.NONE)
+    }
+
+    /** False, with the reason on screen, while Wine must not start and no component may be replaced or deleted. */
+    fun wineIdle(): Boolean {
+        val why = when {
+            ContainerManager.updating -> ContainerManager.updateText ?: ContainerManager.UPDATING
+            // Also when the app was opened again meanwhile, and while components unpack for the first setup.
+            isSettingUp || ContainerManager.isSettingUp() || (isComponentBusy && !isContainerSetup) -> ContainerManager.WAIT
+            isComponentBusy -> "PanPlay is installing components. Try again when it is done."
+            isWineRunning || GameSession.starts.get() > 0 || ContainerManager.isRunning() -> "Stop the running game first"
+            else -> return true
+        }
+        addLog(why)
+        android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_LONG).show()
+        return false
+    }
+
+    /**
+     * Lets the container follow its Proton, then calls [retry]: with true to start, with false when the update failed, so
+     * that [canStart] asks at once. Any other reason not to start is shown. [page]: see [canStart].
+     */
+    fun updateThen(confirmed: Boolean, game: Map<String, String>, page: (() -> Int)?, retry: (Boolean) -> Unit) {
+        if (!wineIdle()) return
+        val id = page?.invoke()
+        isWineRunning = true
+        scope.launch(Dispatchers.IO) {
+            val why = ContainerManager.followProton(context, game, confirmed) { postLog(it) }
+            val failed = ContainerManager.updateFailed(context, game)
+            mainHandler.post {
+                isWineRunning = ContainerManager.isRunning()
+                if (id != null && !SessionFlow.holds(id)) return@post // cancelled
+                if (why == null) retry(!failed) else {
+                    SessionFlow.drop()
+                    addLog(why)
+                    android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_LONG).show()
                 }
-                withContext(Dispatchers.Main) {
-                    if (result.isSuccess) {
-                        addLog("Container setup complete.")
-                    } else {
-                        addLog("Container setup failed: ${result.exceptionOrNull()?.message}")
-                    }
-                }
-            } catch (t: Throwable) {
-                if (t !is kotlinx.coroutines.CancellationException) {
-                    addLog("Container setup failed: ${t.message}")
-                }
-            } finally {
-                isSettingUp = false
-                isContainerSetup = ContainerManager.isSetup(context)
             }
         }
     }
 
-    fun runWineArgs(args: List<String>) {
-        if (isWineRunning || isSettingUp) return
+    /**
+     * [wineIdle], and the Proton of this start is ready. Else a dialog offers to install PanPlay's one, or asks what to do after
+     * a failed update. [game]: the game's component versions. [retry] repeats the start; it gets the new [anyway],
+     * true = start without the update and do not ask. [page]: opens the loading page of a game, and gives its [SessionView.id].
+     */
+    fun canStart(anyway: Boolean, game: Map<String, String>, page: (() -> Int)? = null, retry: (Boolean) -> Unit): Boolean {
+        if (!wineIdle()) { SessionFlow.drop(); return false }
+        noProton = ContainerManager.needsProton(context, game)
+        if (noProton) { SessionFlow.drop(); return false }
+        if (anyway) return true
+        if (ContainerManager.updateFailed(context, game)) {
+            SessionFlow.drop()
+            question = StartQuestion("Windows files are not up to date", ContainerManager.UPDATE_FAILED, "Try again",
+                onYes = { updateThen(true, game, page, retry) }, onSkip = { retry(true) })
+            return false
+        }
+        if (!ContainerManager.updatePending(context, game)) return true
+        updateThen(false, game, page, retry)
+        return false
+    }
+
+    /**
+     * Runs [start] when everything is installed that a start of [exe] uses, else asks; [retry] is the start with what the user
+     * chose. Also asks before the first start with another Proton, because not everything comes along. [page]: see [canStart].
+     */
+    fun whenUsable(sc: Shortcut?, exe: String?, retry: (Shortcut?) -> Unit, page: (() -> Int)? = null, start: () -> Unit) {
+        val id = page?.invoke()
+        scope.launch {
+            val opts = sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()
+            if (withContext(Dispatchers.IO) { ContainerManager.hasOwnUsers(context, opts.components) }) {
+                if (id != null && !SessionFlow.holds(id)) return@launch // cancelled
+                SessionFlow.drop()
+                question = StartQuestion("This Proton has its own user files",
+                    "Its Windows files have a users folder of their own, maybe also with saves, so PanPlay cannot use the shared one.\n\n" +
+                        "PanPlay can move that folder into the Wine container, as \"${ProtonPrefix.USERS_FROM}\" and the Proton version, and then use the " +
+                        "shared folder C:\\users. Nothing is deleted. In Settings you can open the Wine container in the file manager.",
+                    "Move and continue", onYes = {
+                        scope.launch {
+                            val why = withContext(Dispatchers.IO) { runCatching { ContainerManager.moveOwnUsers(context, opts.components) }.exceptionOrNull() }
+                            if (why == null) whenUsable(sc, exe, retry, page, start) else {
+                                addLog("The folder was not moved: ${why.message}")
+                                android.widget.Toast.makeText(context, "The folder was not moved: ${why.message}", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    })
+                return@launch
+            }
+            val (problems, notice) = withContext(Dispatchers.IO) {
+                ComponentChoice.problems(context, opts, exe?.let { ShortcutStore.findExeIn(it) ?: it }) to ContainerManager.newPrefixNotice(context, opts.components)
+            }
+            if (id != null && !SessionFlow.holds(id)) return@launch // cancelled
+            if (problems.isNotEmpty() || notice != null) SessionFlow.drop()
+            if (problems.isNotEmpty()) {
+                problems.forEach { addLog(it.text) }
+                blocked = BlockedStart(sc, problems, retry)
+            } else if (notice != null) question = StartQuestion("First start with another Proton", notice, "Continue", onYes = { if (wineIdle()) start() })
+            else if (wineIdle()) start() else SessionFlow.drop() // asked again: something else may have started meanwhile
+        }
+    }
+
+    fun startWineArgs(args: List<String>) {
         isWineRunning = true
         runningName = "wine " + args.joinToString(" ")
         scope.launch(Dispatchers.IO) {
@@ -248,11 +394,12 @@ fun LauncherApp(
         }
     }
 
-    fun importReg(uri: android.net.Uri) {
-        if (isWineRunning || isSettingUp) {
-            android.widget.Toast.makeText(context, "Stop the running game first", android.widget.Toast.LENGTH_LONG).show()
-            return
-        }
+    fun runWineArgs(args: List<String>, anyway: Boolean = false) {
+        if (!canStart(anyway, emptyMap()) { runWineArgs(args, it) }) return
+        whenUsable(null, null, { runWineArgs(args, anyway) }) { startWineArgs(args) }
+    }
+
+    fun startImportReg(uri: android.net.Uri) {
         isWineRunning = true
         runningName = "wine reg import"
         scope.launch(Dispatchers.IO) {
@@ -266,15 +413,30 @@ fun LauncherApp(
         }
     }
 
-    fun runWineExe(exePath: String, sc: Shortcut? = null) {
-        if (isWineRunning || isSettingUp) return
+    fun importReg(uri: android.net.Uri, anyway: Boolean = false) {
+        if (!canStart(anyway, emptyMap()) { importReg(uri, it) }) return
+        whenUsable(null, null, { importReg(uri, anyway) }) { startImportReg(uri) }
+    }
+
+    fun startWineExe(exePath: String, sc: Shortcut?, signIn: Boolean = true) {
+        sc?.let { BuiltinTests.driverWarning(it, DriverManager.chosen(context, drivers, it.driver) ?: selectedDriver) }?.let {
+            addLog(it)
+            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+        }
         isWineRunning = true
-        runningName = sc?.name ?: File(exePath).nameWithoutExtension
+        val name = sc?.name ?: File(exePath).nameWithoutExtension
+        runningName = name
+        val session = SessionFlow.begin(name, sc)
+        SessionFlow.started(session)
         scope.launch(Dispatchers.IO) {
+            GameSession.starts.incrementAndGet()
             val startMs = System.currentTimeMillis()
             val launcherLog = StringBuffer()
             var launched = false
-            val gaming = PerfRecorder.gamingMode(context) // skips session report; wine run log still written
+            var refused = false
+            var lastLine = "" // why a start that never got to Wine has failed
+            val noReport = SteamClient.isSteam(exePath) || SteamStart.needsSteam(context, exePath) // the logs can name the account: never a session report
+            val gaming = PerfRecorder.gamingMode(context) || noReport // skips session report; wine run log still written
             try {
                 // PanVK drives Mali kbase only; warn (not block, an imported driver may differ) when no Mali node exists.
                 if (!File("/dev/mali0").exists() && !File("/dev/mali").exists()) {
@@ -284,6 +446,7 @@ fun LauncherApp(
                 }
                 // Controller mapping (shortcut file, exe preset or default) must be set before Wine/X server start.
                 ControllerInput.config = ControllerConfig.resolve(context, sc?.id, exePath)
+                ControllerInput.layout = TouchLayouts.resolve(context, sc?.id)
                 GameSession.set(sc, exePath)
                 ContainerManager.addRecent(context, exePath)
                 mainHandler.post {
@@ -296,41 +459,105 @@ fun LauncherApp(
                     if (!BuiltinTests.isBuiltin(sc)) ShortcutStore.save(context, sc.copy(lastPlayed = System.currentTimeMillis()))
                     mainHandler.post { addLog("Launch shortcut '${sc.name}' (${sc.id})") }
                 }
-                launched = true
-                PerfRecorder.start(context, sc, exePath)
-                ContainerManager.runExe(context, exePath, { line ->
-                    if (!gaming) launcherLog.append(line).append('\n')
-                    postLog(line)
-                }, sc?.let { ShortcutStore.launchOptions(context, it) })
+                val options = sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()
+                val steam = if (signIn) SteamStart.prepare(context, exePath, options) { postLog(it) } else null
+                if (!SessionFlow.stopped) {
+                    launched = true
+                    PerfRecorder.start(context, sc, exePath)
+                    ContainerManager.runExe(context, steam?.first ?: exePath, { line ->
+                        if (!gaming) launcherLog.append(line).append('\n')
+                        lastLine = line
+                        postLog(line)
+                    }, (steam?.second ?: options).copy(signIn = signIn))
+                }
+            } catch (e: SignInNeeded) {
+                refused = true
+                mainHandler.post {
+                    question = StartQuestion("Epic did not sign the game in",
+                        "${e.message}\n\nEpic signs this game in at every start. Without that it may not start, or run without its online functions.",
+                        if (e.signedOut) "Sign in" else "Try again",
+                        onYes = { if (e.signedOut) context.startActivity(Intent(context, EpicApi.signInPage)) else if (wineIdle()) startWineExe(exePath, sc) },
+                        onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
+                }
+            } catch (e: SteamNeeded) {
+                refused = true
+                mainHandler.post {
+                    question = StartQuestion("This game needs Steam", e.message.orEmpty(), if (e.install) "Install Steam" else "Start Steam",
+                        onYes = {
+                            scope.launch {
+                                val entry = if (e.install) null else withContext(Dispatchers.IO) { SteamClient.entry(context) }
+                                if (e.install) {
+                                    android.widget.Toast.makeText(context, "Downloading Valve's installer…", android.widget.Toast.LENGTH_LONG).show()
+                                    SteamClient.download(context)
+                                    snapshotFlow { SteamClient.task.progress }.first { it == null }
+                                }
+                                val exe = entry?.exe ?: SteamClient.setup(context).takeIf { e.install && it.isFile }?.path
+                                if (exe != null) { if (wineIdle()) startWineExe(exe, entry) }
+                                else android.widget.Toast.makeText(context, SteamClient.task.error ?: "Steam did not start.", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }, onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
+                }
             } catch (t: Throwable) {
                 launcherLog.append("Run error: ${t.message}\n")
+                lastLine = t.message ?: "$t"
                 mainHandler.post { addLog("Run error: ${t.message}") }
             } finally {
+                val endMs = System.currentTimeMillis() // the next line can take some seconds
                 PerfRecorder.finish(context)
                 DisplayServer.launchOverride = null
-                // Render API the run really used (DXVK/vkd3d logs, GL loads), shown on the next launch card.
-                if (sc != null && launched && !BuiltinTests.isBuiltin(sc) && ContainerManager.lastUsedApi.isNotEmpty())
-                    ShortcutStore.find(context, sc.id)?.let { ShortcutStore.save(context, it.copy(lastApi = ContainerManager.lastUsedApi)) }
+                GameSession.starts.decrementAndGet() // after what the next start sets again
+                if (exePath == SteamClient.setup(context).path) SteamClient.entry(context)
+                // The time, and the render API the run really used (DXVK/vkd3d logs, GL loads), shown on the page of the game.
+                if (sc != null && launched && !refused && !BuiltinTests.isBuiltin(sc)) ShortcutStore.find(context, sc.id)?.let {
+                    ShortcutStore.save(context, it.copy(lastApi = ContainerManager.lastUsedApi.ifEmpty { it.lastApi }, playSec = it.playSec + (endMs - startMs) / 1000))
+                }
                 mainHandler.post {
                     isWineRunning = ContainerManager.isRunning()
                     isContainerSetup = ContainerManager.isSetup(context)
                 }
                 UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show() } }
-                // Game returned (exit, crash or driver failure): collect every log and show the Session logs screen.
-                if (!gaming) try {
-                    val dir = SessionLogs.collect(context, sc, exePath, startMs, launcherLog.toString(), launched)
-                    mainHandler.post { SessionLogsActivity.open(context, dir.name) }
-                } catch (t: Throwable) {
-                    mainHandler.post { addLog("Session logs failed: $t") }
+                // Game returned (exit, crash or driver failure): what the exit page does now.
+                val app = context.applicationContext
+                val collect = { SessionLogs.collect(app, sc, exePath, startMs, launcherLog.toString(), launched, endMs) }
+                val run = ContainerManager.lastRun?.takeIf { it.startMs >= startMs - 1000 && "wineboot" !in it.command } // that one only updates the Windows files
+                val checks = if (sc != null && BuiltinTests.isBuiltin(sc)) run?.let { r -> runCatching { BuiltinTests.checks(r.logFile.readText()) }.getOrNull() } else null
+                val result = plainResult(run != null, run?.deviceLost == true, SessionFlow.stopped, run?.exit?.takeIf { it != Int.MIN_VALUE },
+                    checks.orEmpty(), lastLine, run?.crash(endMs).orEmpty(), run?.missing().orEmpty())
+                val silent = refused || ContainerProblem.open || GameService.swiped // not over the dialog
+                when (afterSession(!gaming, silent, SessionFlow.stopped, run != null, result.bad)) {
+                    AfterSession.BACK -> SessionFlow.clear(session)
+                    AfterSession.RESULT -> SessionFlow.result(
+                        session, if (noReport) result.copy(detail = result.detail + "\nThere are no logs of a start with Steam, because they can name your account.") else result,
+                        collect.takeIf { !noReport }
+                    )
+                    AfterSession.LOGS -> try {
+                        SessionFlow.saving(session)
+                        val dir = collect()
+                        mainHandler.post {
+                            val count = GameSession.count.value // read first: a start from here on closes the page
+                            if (SessionFlow.holds(session) && logsMayOpen(GameSession.starts.get(), ContainerManager.isRunning() && !ContainerManager.isSettingUp()))
+                                SessionFlow.openLogs(session, dir.name, count)
+                            else { SessionFlow.clear(session); addLog("Saved the session logs ${dir.name}.") }
+                        }
+                    } catch (t: Throwable) {
+                        if (result.bad) SessionFlow.result(session, result, null) else SessionFlow.clear(session)
+                        mainHandler.post { addLog("Session logs failed: $t") }
+                    }
                 }
             }
         }
     }
 
-    fun runExplorer() {
-        if (isWineRunning || isSettingUp) return
+    fun runWineExe(exePath: String, sc: Shortcut? = null, anyway: Boolean = false) {
+        val page = { SessionFlow.begin(sc?.name ?: File(exePath).nameWithoutExtension, sc) }
+        if (!canStart(anyway, sc?.components ?: emptyMap(), page) { runWineExe(exePath, sc, it) }) return
+        whenUsable(sc, exePath, { runWineExe(exePath, it, anyway) }, page) { startWineExe(exePath, sc) }
+    }
+
+    fun startExplorer() {
         isWineRunning = true
         runningName = "Wine Explorer"
+        GameSession.set(null, "Wine Explorer")
         scope.launch(Dispatchers.IO) {
             try {
                 ContainerManager.runExplorer(context) { line ->
@@ -345,6 +572,11 @@ fun LauncherApp(
                 }
             }
         }
+    }
+
+    fun runExplorer(anyway: Boolean = false) {
+        if (!canStart(anyway, emptyMap()) { runExplorer(it) }) return
+        whenUsable(null, null, { runExplorer(anyway) }) { startExplorer() }
     }
 
     fun stopWine() {
@@ -434,7 +666,7 @@ fun LauncherApp(
                 exePickerLauncher.launch(arrayOf("*/*"))
             } else if (path.startsWith("__SC__:")) {
                 ShortcutStore.find(context, path.removePrefix("__SC__:"))?.let {
-                    runWineExe(ShortcutStore.resolveExe(context, it.exe), it)
+                    runWineExe(ShortcutStore.resolveExe(context, it.exe, it.components), it)
                 }
             } else {
                 runWineExe(path)
@@ -489,12 +721,12 @@ fun LauncherApp(
     }
     WhatsNewDialog(enabled = !showStorageDialog)
 
-    fun runExeWithPermission(path: String, sc: Shortcut? = null) {
+    fun runExeWithPermission(path: String, sc: Shortcut? = null, anyway: Boolean = false) {
         val appFiles = context.filesDir.absolutePath
         val appData = context.applicationInfo.dataDir
         val privatePath = path.startsWith("$appFiles/") || path.startsWith("$appData/")
         if (privatePath || hasStoragePermission()) {
-            runWineExe(path, sc)
+            runWineExe(path, sc, anyway)
         } else {
             pendingStoragePath = if (sc != null) "__SC__:${sc.id}" else path
             showStorageDialog = true
@@ -534,30 +766,38 @@ fun LauncherApp(
     }
 
     var autoRunTriggered by remember { mutableStateOf(false) }
-    LaunchedEffect(autoRunExe, isContainerSetup) {
-        if (autoRunExe != null && !autoRunTriggered && isContainerSetup && !isWineRunning) {
+    LaunchedEffect(autoRunExe, isContainerSetup, isComponentBusy) {
+        if (autoRunExe != null && !autoRunTriggered && isContainerSetup && !isWineRunning && !isComponentBusy) {
             autoRunTriggered = true
-            runWineExe(autoRunExe)
+            runWineExe(autoRunExe, anyway = true) // perhaps nobody is there to answer
         }
     }
 
-    fun runShortcut(sc: Shortcut) = runExeWithPermission(ShortcutStore.resolveExe(context, sc.exe), sc)
+    fun runShortcut(sc: Shortcut, anyway: Boolean = false) = runExeWithPermission(ShortcutStore.resolveExe(context, sc.exe, sc.components), sc, anyway)
 
     // adb / script: LAUNCH_SHORTCUT intent extra (debug builds). Waits for container setup + idle Wine.
     val shortcutReq = ShortcutRequests.pending.value
-    LaunchedEffect(shortcutReq, isContainerSetup, isSettingUp) {
-        if (shortcutReq != null && isContainerSetup && !isSettingUp) {
+    LaunchedEffect(shortcutReq, isContainerSetup, isSettingUp, isComponentBusy) {
+        if (shortcutReq != null && isContainerSetup && !isSettingUp && !isComponentBusy) {
             ShortcutRequests.pending.value = null
             val sc = ShortcutStore.find(context, shortcutReq)
             if (sc == null) addLog("Shortcut not found: $shortcutReq")
             else if (ContainerManager.isRunning()) addLog("Wine busy, not launching '${sc.name}' (stop it first)")
-            else runShortcut(sc)
+            else runShortcut(sc, anyway = true)
         }
     }
 
     // .reg has no reliable MIME type across providers; isRegFile checks the header instead.
     val regLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importReg(uri)
+    }
+
+    /** Makes [id] the driver for all games, unless a game runs. */
+    fun selectDriver(id: String): Boolean {
+        val ok = ContainerManager.whenIdle(context.filesDir) { DriverManager.setSelectedDriverId(context, id) } != null
+        if (ok) selectedDriverId = DriverManager.getSelectedDriverId(context)
+        else android.widget.Toast.makeText(context, BUSY_TEXT, android.widget.Toast.LENGTH_LONG).show()
+        return ok
     }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -571,8 +811,7 @@ fun LauncherApp(
                     val result = DriverManager.importDriver(context, uri)
                     result.onSuccess { imported ->
                         drivers = DriverManager.getDrivers(context)
-                        selectedDriverId = imported.id
-                        DriverManager.setSelectedDriverId(context, imported.id)
+                        selectDriver(imported.id)
                         addLog("Imported driver: ${imported.name} (${imported.version})")
                     }.onFailure { err ->
                         addLog("Import failed: ${err.message}")
@@ -630,9 +869,7 @@ fun LauncherApp(
         busyEntryType = entry.type
         componentError = null
         // Broken install of the same version must be removed first (install refuses an existing dir).
-        if (st.status == ComponentStatus.Incomplete) {
-            withContext(Dispatchers.IO) { st.installed.forEach { ContentManager.delete(context, it) } }
-        }
+        withContext(Dispatchers.IO) { ContentManager.broken(st.installed).forEach { ContentManager.delete(context, it) } }
         val asset = ContentManager.bundledAsset(context, entry)
         val installResult = if (asset != null) {
             addLog("Installing bundled ${entry.name}...")
@@ -647,16 +884,15 @@ fun LauncherApp(
             }
             addLog("Downloading ${entry.name}...")
             componentProgressText = "Downloading 0.0 MB..."
+            var total = -1L
             val (file, sha256) = ContentManager.download(
                 context = context,
                 url = entry.url,
                 expectedSha256 = entry.sha256,
-                onProgress = { bytes ->
-                    val mb = bytes.toDouble() / (1024.0 * 1024.0)
-                    componentProgressText = "Downloading %.1f MB...".format(Locale.US, mb)
-                }
+                onProgress = { bytes -> componentProgressText = "Downloading ${mib(bytes)}" + if (total > 0) " of ${mib(total)}" else "" },
+                onSize = { total = it }
             ).getOrElse { err ->
-                componentError = "Download failed: ${err.message}"
+                componentError = downloadError(err)
                 addLog("Download failed: ${err.message}")
                 return
             }
@@ -672,17 +908,14 @@ fun LauncherApp(
         }
         installResult.onSuccess { installed ->
             val updatedList = withContext(Dispatchers.IO) {
-                // Update: new version is in place, drop the superseded one(s).
-                if (st.status == ComponentStatus.UpdateAvailable) {
-                    st.installed.filter { it.dir != installed.dir }.forEach { ContentManager.delete(context, it) }
-                }
+                // Update: new version is in place, drop PanPlay's older builds that no game and no setting names.
+                if (installed.type != "Proton")
+                    ContentManager.superseded(st.installed, installed, "", ComponentChoice.usedVersions(context, installed.type)).forEach { ContentManager.delete(context, it) }
+                if (installed.type == "Proton") ContainerManager.updateProton(context) { postLog(it) }
                 ContentManager.list(context)
             }
             installedComponents = updatedList
             addLog("Installed component: ${installed.type}/${installed.versionName}")
-            if (installed.type == "VKD3D" && ContainerManager.isVkd3dEnabled(context)) withContext(Dispatchers.IO) {
-                ContainerManager.setVkd3dEnabled(context, true)?.let { addLog("vkd3d-proton: $it") }
-            }
         }.onFailure { err ->
             componentError = "Install failed: ${err.message}"
             addLog("Installation failed: ${err.message}")
@@ -690,12 +923,13 @@ fun LauncherApp(
     }
 
     fun downloadComponent(st: ComponentState) {
-        if (isComponentBusy) return
+        if (!wineIdle()) return
         isComponentBusy = true
         scope.launch {
             try {
                 installEntry(st)
             } finally {
+                isWineRunning = ContainerManager.isRunning()
                 isComponentBusy = false
                 busyEntryType = null
                 componentProgressText = null
@@ -706,27 +940,38 @@ fun LauncherApp(
     // First start after each install/update: unpack bundled components that are missing, broken or older.
     // Once per APK install, so a component the user removes stays removed until the next update.
     LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            ContentManager.staging(context.filesDir) // deletes what a killed app left there
+            HttpLoad.cleanUp(context.cacheDir)
+            ContentManager.list(context).forEach { ContentManager.ours(it) } // hashes files once, so that canStart need not
+        }
         val prefs = context.getSharedPreferences("components", Context.MODE_PRIVATE)
         val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
         if (prefs.getLong("bundledInstalledFor", 0L) == stamp || isComponentBusy) return@LaunchedEffect
+        // A game that an intent started keeps its components until it ends.
+        while (isWineRunning || isSettingUp || ContainerManager.isRunning()) delay(500)
+        if (isComponentBusy) return@LaunchedEffect
         val todo = ContentManager.CATALOG.map { ContentManager.stateFor(it, installedComponents) }
-            .filter { it.status != ComponentStatus.Installed && ContentManager.bundledAsset(context, it.entry) != null }
-        if (todo.isNotEmpty()) {
-            selectedTab = AppTab.Components
-            isComponentBusy = true
-            try {
-                todo.forEach { installEntry(it) }
-            } finally {
-                isComponentBusy = false
-                busyEntryType = null
-                componentProgressText = null
-            }
+            .filter { prefs.getLong("bundledInstalledFor", 0L) != -stamp && it.status != ComponentStatus.Installed && ContentManager.bundledAsset(context, it.entry) != null }
+        if (todo.isNotEmpty()) SettingsView.show(SettingsTab.COMPONENTS)
+        isComponentBusy = true
+        val clean = try {
+            todo.forEach { installEntry(it) }
+            // Also without anything to install: the app may have been killed before the old Proton was deleted.
+            withContext(Dispatchers.IO) { ContainerManager.updateProton(context) { postLog(it) } }
+        } finally {
+            isWineRunning = ContainerManager.isRunning() // the poll is late, and a waiting intent starts as soon as this is over
+            isComponentBusy = false
+            busyEntryType = null
+            componentProgressText = null
         }
-        if (componentError == null) prefs.edit().putLong("bundledInstalledFor", stamp).apply()
+        installedComponents = ContentManager.list(context)
+        // Negative: all is installed, only the Proton update is not finished. Then nothing the user removed comes back.
+        if (componentError == null) prefs.edit().putLong("bundledInstalledFor", if (clean) stamp else -stamp).apply()
     }
 
     fun deleteComponent(c: InstalledContent) {
-        if (isComponentBusy) return
+        if (!wineIdle()) return
         isComponentBusy = true
         scope.launch {
             try {
@@ -741,7 +986,7 @@ fun LauncherApp(
                 if (deleted) {
                     addLog("Deleted component: $label")
                 } else {
-                    addLog("Failed to delete component: $label")
+                    addLog("Not deleted: $label. A Windows program may still be running.")
                 }
             } finally {
                 isComponentBusy = false
@@ -749,131 +994,260 @@ fun LauncherApp(
         }
     }
 
-    val wineBusy = isWineRunning || isSettingUp
-    AppShell(
-        tab = selectedTab,
-        onTab = { selectedTab = it },
-        showLogs = showLogs,
-        onShowLogs = { showLogs = it },
-        running = wineBusy,
-        logs = logs,
-        onClearLogs = { logs.clear() },
-        onOpenSessionLogs = { SessionLogsActivity.open(context) }
-    ) { shown ->
-        when (shown) {
-            null -> LogsScreen(logs)
-            AppTab.Games -> GamesScreen(
-                drivers = drivers,
-                activeDriver = selectedDriver,
-                defaultResolution = displayRes,
-                busy = wineBusy,
-                runningName = if (isSettingUp) "Setting up container" else runningName,
-                onStop = { stopWine() },
-                onLaunch = { runShortcut(it) }
-            )
-            AppTab.Controls -> ControlsScreen(onLog = { addLog(it) })
-            AppTab.Components -> ComponentsScreen(
-                catalog = ContentManager.CATALOG,
-                installedList = installedComponents,
-                busy = isComponentBusy,
-                busyEntryType = busyEntryType,
-                progressText = componentProgressText,
-                errorText = componentError,
-                onDismissError = { componentError = null },
-                onInstallLocalClick = { componentImportLauncher.launch(arrayOf("*/*")) },
-                onDownload = { st -> downloadComponent(st) },
-                onDelete = { component -> deleteComponent(component) }
-            )
-            AppTab.Drivers -> DriversScreen(
-                drivers = drivers,
-                selectedDriver = selectedDriver,
-                probeResult = probeResult,
-                isProbing = isProbing,
-                importing = importing,
-                onSelectDriver = { driver ->
-                    selectedDriverId = driver.id
-                    DriverManager.setSelectedDriverId(context, driver.id)
-                },
-                onImportClick = { importLauncher.launch(arrayOf("application/zip", "*/*")) },
-                onProbeClick = { runProbe(selectedDriver) },
-                onDeleteDriver = { driver ->
-                    val driverName = driver.name
-                    if (DriverManager.deleteDriver(context, driver)) {
-                        drivers = DriverManager.getDrivers(context)
-                        if (selectedDriverId == driver.id) {
-                            selectedDriverId = DriverManager.bundledId(context)
-                            DriverManager.setSelectedDriverId(context, DriverManager.bundledId(context))
-                        }
-                        addLog("Deleted driver: $driverName")
-                    }
-                },
-                updateCard = {
-                    val rel = driverUpdate.available
-                    val relId = rel?.let { DriverManager.releaseId(it) }
-                    fun select() {
-                        if (relId == null) return
-                        selectedDriverId = relId
-                        DriverManager.setSelectedDriverId(context, relId)
-                    }
-                    DriverUpdateCard(
-                        upd = driverUpdate,
-                        downloaded = relId != null && drivers.any { it.id == relId },
-                        selected = relId != null && selectedDriver.id == relId,
-                        onCheck = { scope.launch { driverUpdate.check(manual = true) } },
-                        onDownload = {
-                            scope.launch {
-                                if (driverUpdate.download { f, r -> DriverManager.installRelease(context, f, r) }) {
-                                    drivers = DriverManager.getDrivers(context)
-                                    select()
-                                    addLog("Downloaded driver ${rel?.tag} and made it active")
-                                }
-                            }
-                        },
-                        onSelect = { select() }
-                    )
+    question?.let { q ->
+        AlertDialog(
+            onDismissRequest = { question = null },
+            title = { Text(q.title) },
+            text = { Text(q.text) },
+            confirmButton = {
+                TextButton(onClick = {
+                    question = null
+                    q.onYes()
+                }) { Text(q.yes) }
+            },
+            dismissButton = {
+                Row {
+                    q.onSkip?.let { skip -> TextButton(onClick = { question = null; skip() }) { Text("Start anyway") } }
+                    TextButton(onClick = { question = null }) { Text("Cancel") }
                 }
-            )
-            AppTab.Settings -> SettingsScreen(
-                themeMode = themeMode,
-                onThemeMode = onThemeMode,
-                dynamicColor = dynamicColor,
-                onDynamicColor = onDynamicColor,
-                isSetup = isContainerSetup,
-                isSettingUp = isSettingUp,
-                isRunning = isWineRunning,
-                installedComponents = installedComponents,
-                recentExes = recentExes,
-                selectedDriver = selectedDriver,
-                isDxvkEnabled = isDxvkEnabled,
-                onToggleDxvk = { toggleDxvk(it) },
-                isVkd3dEnabled = isVkd3dEnabled,
-                onToggleVkd3d = { toggleVkd3d(it) },
-                displayStatus = displayRev.let { DisplayServer.describe(context) },
-                builtinDisplay = builtinDisplay,
-                onToggleBuiltin = {
-                    DisplayServer.setMode(context, if (it) DisplayServer.Mode.BUILTIN else DisplayServer.Mode.TERMUX)
-                    displayRev++
-                },
-                displayRes = displayRes,
-                onSetRes = { DisplayServer.setResolution(context, it); displayRev++ },
-                displayShm = displayShm,
-                onToggleShm = { DisplayServer.setShm(context, it); displayRev++ },
-                onOpenDisplay = {
-                    val err = DisplayServer.open(context)
-                    if (err != null) addLog(err) else addLog("Opened display")
-                },
-                onOpenScreen = { openScreen() },
-                onLaunchExplorer = { runExplorer() },
-                onRunCmdVer = { runWineArgs(listOf("cmd", "/c", "ver")) },
-                onPickExe = { launchExePickerWithPermission() },
-                onRunManualExe = { path -> runExeWithPermission(path) },
-                onRunRecentExe = { path -> runExeWithPermission(path) },
-                onStop = { stopWine() },
-                onOpenAppLog = { showLogs = true },
-                onOpenSessionLogs = { SessionLogsActivity.open(context) },
-                onOpenControls = { selectedTab = AppTab.Controls },
-                onImportReg = { regLauncher.launch(arrayOf("*/*")) }
-            )
+            }
+        )
+    }
+
+    if (noProton) AlertDialog(
+        onDismissRequest = { noProton = false },
+        title = { Text("Wine is missing or damaged") },
+        text = { Text("Games need Wine (Proton). PanPlay can install it again. Your games, saves and settings stay. If you have another Proton, you can choose it in Settings, Components instead.") },
+        confirmButton = {
+            TextButton(onClick = {
+                noProton = false
+                SettingsView.show(SettingsTab.COMPONENTS)
+                downloadComponent(ContentManager.stateFor(ContentManager.CATALOG.first { it.type == "Proton" }, ContentManager.list(context)))
+            }) { Text("Install") }
+        },
+        dismissButton = { TextButton(onClick = { noProton = false }) { Text("Not now") } }
+    )
+
+    blocked?.let { b ->
+        ComponentProblemDialog(b.problems, onDismiss = { blocked = null }, onUse = { picks ->
+            blocked = null
+            if (wineIdle()) scope.launch {
+                isComponentBusy = true
+                componentError = null
+                val game = try {
+                    // The user may have removed PanPlay's build: put it back first, from the APK or from its download.
+                    for (type in b.problems.map { it.type }.distinct().filter { (picks[it] ?: ComponentChoice.OWN) == ComponentChoice.OWN }) {
+                        val entry = ContentManager.CATALOG.firstOrNull { it.type == type } ?: continue
+                        val st = ContentManager.stateFor(entry, withContext(Dispatchers.IO) { ContentManager.list(context) })
+                        if (st.status == ComponentStatus.NotInstalled || st.status == ComponentStatus.Incomplete) installEntry(st)
+                    }
+                    withContext(Dispatchers.IO) { ComponentChoice.replace(context, b.sc, b.problems, picks) }
+                } catch (e: UserMessage) {
+                    // No start without our build: the DLLs of the missing version may still be in the prefix.
+                    startError = listOfNotNull(e.text, componentError).joinToString("\n\n")
+                    return@launch
+                } finally {
+                    isComponentBusy = false
+                    busyEntryType = null
+                    componentProgressText = null
+                }
+                selectedDriverId = DriverManager.getSelectedDriverId(context)
+                componentChoiceRev.intValue++
+                b.retry(game)
+            }
+        })
+    }
+
+    startError?.let {
+        AlertDialog(
+            onDismissRequest = { startError = null },
+            title = { Text("Not started") },
+            text = { Text(it) },
+            confirmButton = { TextButton(onClick = { startError = null }) { Text("OK") } }
+        )
+    }
+
+    val wineBusy = isWineRunning || isSettingUp
+    val running = if (isSettingUp) "Setting up container" else updateText ?: runningName ?: GameSession.name.ifEmpty { null } // this activity may be newer than the game
+    val wineReady = !isWineRunning && !isSettingUp && isContainerSetup
+    var mango by remember { mutableStateOf(false) }
+
+    /** What the card of a settings page says. Null: its description. */
+    @Composable
+    fun stateOf(id: String): String? = when (id) {
+        "audio" -> GameAudio.drivers.first { it.first == GameAudio.defaultDriver(context) }.second
+        "overlay" -> "Opacity ${(OverlayPrefs.opacity(context) * 100).toInt()}%, size ${(OverlayPrefs.size(context) * 100).toInt()}%, haptics ${OverlayPrefs.haptics(context)}"
+        "layouts" -> remember { TouchLayouts.options(context, null).toMap()[TouchLayouts.assignment(context, null)] }?.let { "For all games: $it" }
+        "configs" -> remember { ControllerLibrary.user(context).size }.let { if (it == 0) "Templates only" else "$it of your own" }
+        "display" -> displayRev.let { DisplayServer.describe(context) }.removePrefix("Display: ").replaceFirstChar { it.uppercase() }
+        "gpu" -> ShownGpu.choice(ShownGpu.card(context), ShownGpu.memory(context)).text
+        "direct3d" -> "DXVK ${if (isDxvkEnabled) "on" else "off"}, vkd3d-proton ${if (isVkd3dEnabled) "on" else "off"}"
+        "hud" -> if (DxvkHud.enabled(context)) "On: ${DxvkHud.params(context)}" else "Off"
+        "mangohud" -> mango.let { if (MangoHudSettings.effective(context, null).enabled) "On" else "Off" } // read again when its page closes
+        "environment" -> when {
+            isSettingUp -> "Setting up container..."
+            isWineRunning -> "Running"
+            isContainerSetup -> "Container ready"
+            else -> "Container not set up"
+        }
+        "recent" -> if (recentExes.isEmpty()) "No recent executables" else recentExes.take(3).joinToString { File(it).name }
+        "log" -> if (logs.isEmpty()) "No log entries yet" else "${logs.size} lines"
+        "recording" -> if (PerfRecorder.gamingMode(context)) "Gaming mode on" else if (PerfRecorder.enabled(context)) "Performance recording on" else "Off"
+        else -> ContentManager.CATALOG.firstOrNull { id == COMPONENT + it.type }?.let { e ->
+            val st = remember(installedComponents) { ContentManager.stateFor(e, installedComponents) }
+            when (st.status) {
+                ComponentStatus.NotInstalled -> "Not installed"
+                ComponentStatus.Incomplete -> "Incomplete, reinstall to repair"
+                ComponentStatus.UpdateAvailable -> "${versionLabel(st.installedVersion ?: "")}, update to ${versionLabel(e.versionName)}"
+                ComponentStatus.Installed -> versionLabel(ContentManager.current(context, e.type, emptyMap(), installedComponents)?.versionName ?: st.installedVersion ?: "")
+            }
         }
     }
+
+    val pages = rememberSaveableStateHolder() // the games keep their scroll position
+    val covered = SessionFlow.view.collectAsState().value?.let { it.phase != SessionPhase.PLAYING } == true
+    Crossfade(SettingsView.open, if (covered) Modifier.clearAndSetSemantics {} else Modifier, label = "page") { settings ->
+        if (!settings) pages.SaveableStateProvider("games") {
+            GamesScreen(
+                drivers = drivers,
+                defaultResolution = displayRes,
+                busy = wineBusy,
+                runningName = running,
+                onStop = { stopWine() },
+                onRunExe = { runExeWithPermission(it) },
+                onLaunch = { runShortcut(it) },
+                onSettings = { SettingsView.open = true }
+            )
+        } else SettingsPages(
+            running = wineBusy,
+            state = { stateOf(it) },
+            top = buildMap {
+                if (hasComponentsState(updateText ?: componentProgressText, componentError))
+                    put(SettingsTab.COMPONENTS) { ComponentsState(isComponentBusy, updateText ?: componentProgressText, componentError) { componentError = null } }
+                put(SettingsTab.CONTROLLER) { PlayersCard() }
+                put(SettingsTab.ABOUT) { AboutCard() }
+            },
+            actions = mapOf(
+                "mangohud" to { mango = true },
+                "sessions" to { SessionLogsActivity.open(context) },
+                "performance" to { PerfReportActivity.open(context) }
+            ) + SETTINGS_LINKS.mapValues { (_, url) ->
+                { if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.isFailure)
+                    android.widget.Toast.makeText(context, url, android.widget.Toast.LENGTH_LONG).show() }
+            },
+            bar = { page ->
+                if (page == "log") {
+                    IconButton(onClick = { SessionLogsActivity.open(context) }) { Icon(Icons.Rounded.History, contentDescription = "Open session logs") }
+                    LogActions(logs) { logs.clear() }
+                }
+            }
+        ) { page ->
+            when (page) {
+                "drivers" -> DriversScreen(
+                    drivers = drivers,
+                    selectedDriver = selectedDriver,
+                    probeResult = probeResult,
+                    isProbing = isProbing,
+                    importing = importing,
+                    onSelectDriver = { driver -> selectDriver(driver.id) },
+                    running = wineBusy,
+                    missingDriver = selectedDriverId.takeIf { DriverManager.find(drivers, it) == null },
+                    onImportClick = { importLauncher.launch(arrayOf("application/zip", "*/*")) },
+                    onProbeClick = { runProbe(selectedDriver) },
+                    onDeleteDriver = { driver ->
+                        val driverName = driver.name
+                        val deleted = ContainerManager.whenIdle(context.filesDir) { DriverManager.deleteDriver(context, driver) }
+                        if (deleted == null) android.widget.Toast.makeText(context, BUSY_TEXT, android.widget.Toast.LENGTH_LONG).show()
+                        if (deleted == true) {
+                            drivers = DriverManager.getDrivers(context)
+                            if (selectedDriverId == driver.id) {
+                                selectedDriverId = DriverManager.bundledId(context)
+                                DriverManager.setSelectedDriverId(context, DriverManager.bundledId(context))
+                            }
+                            addLog("Deleted driver: $driverName")
+                        }
+                    },
+                    updateCard = {
+                        val rel = driverUpdate.available
+                        val relId = rel?.let { DriverManager.releaseId(it) }
+                        fun select() {
+                            if (relId == null) return
+                            selectDriver(relId)
+                        }
+                        DriverUpdateCard(
+                            upd = driverUpdate,
+                            downloaded = relId != null && drivers.any { it.id == relId },
+                            selected = relId != null && selectedDriver.id == relId,
+                            onCheck = { scope.launch { driverUpdate.check(manual = true) } },
+                            onDownload = {
+                                scope.launch {
+                                    if (driverUpdate.download { f, r -> DriverManager.installRelease(context, f, r) }) {
+                                        drivers = DriverManager.getDrivers(context)
+                                        select()
+                                        addLog("Downloaded driver ${rel?.tag} and made it active")
+                                    }
+                                }
+                            },
+                            onSelect = { select() }
+                        )
+                    }
+                )
+                "overlay" -> OverlaySettings()
+                "layouts", "configs" -> ControlsScreen(touch = page == "layouts", onLog = { addLog(it) })
+                "display" -> DisplaySettings(
+                    displayStatus = displayRev.let { DisplayServer.describe(context) },
+                    builtinDisplay = builtinDisplay,
+                    onToggleBuiltin = {
+                        DisplayServer.setMode(context, if (it) DisplayServer.Mode.BUILTIN else DisplayServer.Mode.TERMUX)
+                        displayRev++
+                    },
+                    displayRes = displayRes,
+                    onSetRes = { DisplayServer.setResolution(context, it); displayRev++ },
+                    displayShm = displayShm,
+                    onToggleShm = { DisplayServer.setShm(context, it); displayRev++ },
+                    isRunning = isWineRunning,
+                    onOpenDisplay = {
+                        val err = DisplayServer.open(context)
+                        if (err != null) addLog(err) else addLog("Opened display")
+                    },
+                    onOpenScreen = { openScreen() }
+                )
+                "gpu" -> ShownGpuSettings()
+                "direct3d" -> Direct3dSettings(isDxvkEnabled, { toggleDxvk(it) }, isVkd3dEnabled, { toggleVkd3d(it) })
+                "hud" -> DxvkHudSettings()
+                "environment" -> WineEnvironment(isContainerSetup, isSettingUp, isWineRunning, running, installedComponents, selectedDriver, onStop = { stopWine() })
+                "container" -> ContainerFiles(enabled = !isWineRunning && !isSettingUp)
+                "tools" -> WineTools(
+                    actionEnabled = wineReady,
+                    onLaunchExplorer = { runExplorer() },
+                    onRunCmdVer = { runWineArgs(listOf("cmd", "/c", "ver")) },
+                    onPickExe = { launchExePickerWithPermission() },
+                    onImportReg = { regLauncher.launch(arrayOf("*/*")) },
+                    onRunManualExe = { path -> runExeWithPermission(path) }
+                )
+                "requirements" -> RequirementsScreen()
+                "recent" -> RecentExes(recentExes, wineReady) { path -> runExeWithPermission(path) }
+                "log" -> LogsScreen(logs)
+                "recording" -> RecordingSettings()
+                "appearance" -> AppearanceSettings(themeMode, onThemeMode, dynamicColor, onDynamicColor)
+                "new" -> PageList { whatsNew() }
+                else -> ComponentsScreen(
+                    page = page,
+                    catalog = ContentManager.CATALOG,
+                    installedList = installedComponents,
+                    busy = isComponentBusy,
+                    busyEntryType = busyEntryType,
+                    progressText = updateText ?: componentProgressText,
+                    errorText = componentError,
+                    running = wineBusy,
+                    onDismissError = { componentError = null },
+                    onInstallLocalClick = { componentImportLauncher.launch(arrayOf("*/*")) },
+                    onDownload = { st -> downloadComponent(st) },
+                    onDelete = { component -> deleteComponent(component) }
+                )
+            }
+        }
+    }
+    if (mango) MangoHudPage(null, null) { mango = false }
+    SessionPages()
 }

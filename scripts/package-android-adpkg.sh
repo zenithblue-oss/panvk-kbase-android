@@ -13,9 +13,9 @@ MESA_SHA="$(python3 -c "import json;print(json.load(open('$ROOT/sources.lock'))[
 PATCH_SERIES_ID="$(python3 "$ROOT/scripts/compute-patch-series-id.py" --profile "$PROFILE")"
 # Builds that report driverInfo like upstream Mesa ("Mesa 26.3.0-devel (git-<sha>)", scripts/driver_identity.py)
 # are named after that git sha; older "PanVK-kbase <release>" builds keep the old name.
-IDENT_SHA8="$(python3 "$ROOT/scripts/driver_identity.py" --field sha8 "$SRC")"
+IDENT_SHA="$(python3 "$ROOT/scripts/driver_identity.py" --field gitSha "$SRC")"
 if [ "$(python3 "$ROOT/scripts/driver_identity.py" --field style "$SRC")" = upstream ]; then
-  OUT="$ROOT/dist/Mesa-PanVK-Android-$VER-$IDENT_SHA8.adpkg.zip"
+  OUT="$ROOT/dist/Mesa-PanVK-Android-$VER-$IDENT_SHA.adpkg.zip"
 else
   OUT="$ROOT/dist/PanVK-Kbase-Android-$VER-${MESA_SHA:0:8}.adpkg.zip"
 fi

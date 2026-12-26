@@ -96,8 +96,11 @@ data class TestCase(
     val name: String,
     val isDraw: Boolean,
     val timeoutMs: Int = 60_000,
-    val extraArgsProvider: (Context) -> List<String> = { emptyList() }
+    val isPerf: Boolean = false, // records the device state around the test
+    val extraArgsProvider: (Context, Boolean) -> List<String> = { _, _ -> emptyList() } // context, quick
 )
+
+private const val WAIT_LATENCY = "wait_latency"
 
 data class TestResult(
     val name: String,
@@ -108,7 +111,11 @@ data class TestResult(
     val logFile: File? = null,
     val lastLines: List<String> = emptyList(),
     val isExpanded: Boolean = false,
-    val extra: String? = null
+    val extra: String? = null,
+    val quick: Boolean = false,
+    val split: List<String> = emptyList(), // "SPLIT ..." lines: CPU, GPU and present time, 1 % low; "QUICK ..." lines: what a quick run skipped
+    val device: DeviceState? = null, // perf tests only
+    val unreliable: String? = null // why, when the device throttled
 )
 
 class MainActivity : ComponentActivity() {
@@ -118,10 +125,10 @@ class MainActivity : ComponentActivity() {
         TestCase("clip_cull", isDraw = true),
         TestCase("multi_viewport", isDraw = true),
         TestCase("fill_mode", isDraw = true),
-        TestCase("bc_decode", isDraw = false) { ctx -> listOf(ctx.cacheDir.absolutePath) },
-        TestCase("bc_perf", isDraw = false, timeoutMs = 300_000),
-        TestCase("tess_perf", isDraw = false, timeoutMs = 240_000),
-        TestCase("workload_perf", isDraw = false, timeoutMs = 240_000),
+        TestCase("bc_decode", isDraw = false) { ctx, _ -> listOf(ctx.cacheDir.absolutePath) },
+        TestCase("bc_perf", isDraw = false, timeoutMs = 300_000, isPerf = true),
+        TestCase("tess_perf", isDraw = false, timeoutMs = 240_000, isPerf = true),
+        TestCase("workload_perf", isDraw = false, timeoutMs = 240_000, isPerf = true),
         TestCase("geometry", isDraw = true),
         TestCase("tessellation", isDraw = true),
         TestCase("xfb", isDraw = true),
@@ -145,7 +152,7 @@ class MainActivity : ComponentActivity() {
         TestCase("sampler", isDraw = false),
         TestCase("draw_params", isDraw = false),
         // 30 s cap (argv[4]) + device init: needs more than the 60 s default.
-        TestCase("submit_stress", isDraw = false, timeoutMs = 120_000) { listOf("1000000", "1", "30") },
+        TestCase("submit_stress", isDraw = false, timeoutMs = 120_000) { _, quick -> listOf("1000000", "1", "${PerfRules.submitStressSeconds(quick)}") },
         TestCase("csf_event", isDraw = false),
         TestCase("gs_tess_primitive_id", isDraw = false),
         TestCase("bachata_storage_fmtless", isDraw = false),
@@ -156,7 +163,17 @@ class MainActivity : ComponentActivity() {
         TestCase("d3d_fl", isDraw = false),
         TestCase("vkd3d_heap", isDraw = false),
         TestCase("vkd3d_timeline", isDraw = false),
-        TestCase("swapchain_lifecycle", isDraw = true)
+        TestCase("upstream_port", isDraw = false),
+        TestCase("dx12_fl12_phase0", isDraw = false),
+        TestCase("s0_gpu_sparse_gate", isDraw = false),
+        TestCase("dx12_fl12_sparse_shadow", isDraw = false),
+        // SKIP when the driver does not advertise a feature the level needs.
+        TestCase("fl12_0_exec", isDraw = false, timeoutMs = 240_000),
+        TestCase("fl12_1_exec", isDraw = false, timeoutMs = 240_000),
+        TestCase("sparse_alias", isDraw = false, timeoutMs = 90_000),
+        TestCase("swapchain_lifecycle", isDraw = true, isPerf = true),
+        // Last, and not part of "all" in a full game loop (runHeadlessAutorun): those runs have a tight time limit.
+        TestCase(WAIT_LATENCY, isDraw = false, isPerf = true)
     )
 
     // Sparse-on-kbase S0 probe (tests/kbase-probe/sparse_kbase.c): own /dev/mali0 context, no GPU jobs. Not a suite
@@ -322,6 +339,8 @@ class MainActivity : ComponentActivity() {
             selectedTabState.intValue = 2 // Switch UI to Tests tab
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) // live surface needs the screen on
             setShowWhenLocked(true); setTurnScreenOn(true)  // wake the display so the SurfaceView window becomes visible
+            val quick = intent.getBooleanExtra("quick", false)
+            isRunningAllState.value = true // no second run from the buttons meanwhile
             lifecycleScope.launch(Dispatchers.IO) {
                 if (gameLoop) {
                     // Firebase scenario 1 = rc5 then rc4, scenario 2 = rc5 only (--scenario-numbers),
@@ -329,15 +348,16 @@ class MainActivity : ComponentActivity() {
                     // --ei scenario N overrides for local testing. rc4 may refuse v6; that is recorded.
                     val scenario = intent.getIntExtra("scenario", 1)
                     say0("GAMELOOP scenario=$scenario")
-                    if (scenario == 3) runEnvPasses(autorunExtra)
+                    if (scenario == 3) runEnvPasses(autorunExtra, quick)
                     else {
-                        runHeadlessAutorun(autorunExtra, final = scenario == 2)
+                        runHeadlessAutorun(autorunExtra, quick, final = scenario == 2)
                         if (scenario != 2) {
                             withContext(Dispatchers.Main) { driverTypeState.value = DriverType.RC4 }
-                            runHeadlessAutorun(autorunExtra, final = true, first = false)
+                            runHeadlessAutorun(autorunExtra, quick, final = true, first = false)
                         }
                     }
-                } else runHeadlessAutorun(autorunExtra)
+                } else runHeadlessAutorun(autorunExtra, quick)
+                isRunningAllState.value = false
             }
         }
 
@@ -499,7 +519,8 @@ class MainActivity : ComponentActivity() {
         val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val runsDir = File(filesDir, "runs").apply { mkdirs() }
         // Scenario 3: the env pass name in the folder name too (runs/<time>-<pass>), so pulled runs say which pass.
-        val base = envPass?.let { "$timestamp-${it.name}" } ?: timestamp
+        val isQuick = results.any { it.quick }
+        val base = (envPass?.let { "$timestamp-${it.name}" } ?: timestamp) + if (isQuick) "-quick" else ""
         var runFolder = File(runsDir, base)
         var n = 2
         while (runFolder.exists()) runFolder = File(runsDir, "$base-${n++}")
@@ -515,6 +536,8 @@ class MainActivity : ComponentActivity() {
                 if (res.extra != null) put("extra", res.extra) else put("extra", JSONObject.NULL)
                 if (res.logFile != null) put("log", res.logFile.name) else put("log", JSONObject.NULL)
                 put("lastLines", JSONArray(res.lastLines))
+                put("mode", if (res.quick) "quick" else "full")
+                putPerf(res)
             }
             File(runFolder, "${res.name}.json").writeText(testObj.toString(2))
             res.logFile?.let { srcLog ->
@@ -565,6 +588,7 @@ class MainActivity : ComponentActivity() {
             put("appVersion", getAppVersion())
             put("driverType", driverTypeState.value.label)
             envPass?.let { put("envPass", EnvPasses.toJson(it, envPassSource)) }
+            put("mode", if (isQuick) "quick" else "full")
 
             val firstDevProps = parsedObj?.optJSONArray("devices")?.optJSONObject(0)?.optJSONObject("properties")
             if (firstDevProps != null) {
@@ -592,13 +616,20 @@ class MainActivity : ComponentActivity() {
             // Explicit per-test list, driven by the run's results (new suite tests need no zip/upload change).
             put("results", JSONArray().apply {
                 for (res in results) put(JSONObject().put("name", res.name).put("status", res.status)
-                    .put("durationMs", res.durationMs).put("log", res.logFile?.name ?: JSONObject.NULL))
+                    .put("durationMs", res.durationMs).put("log", res.logFile?.name ?: JSONObject.NULL).putPerf(res))
             })
             if (compliance != null) put("compliance", complianceSummary(compliance))
             sparseKbase?.let { put("sparse_kbase", sparseJson(it)) }
         }
         File(runFolder, "summary.json").writeText(summaryObj.toString(2))
         runFolder
+    }
+
+    /** What only perf tests have: time split, device state, throttle mark. */
+    private fun JSONObject.putPerf(res: TestResult): JSONObject = apply {
+        if (res.split.isNotEmpty()) put("split", JSONArray(res.split))
+        res.device?.let { put("deviceState", it.toJson()) }
+        res.unreliable?.let { put("unreliable", it) }
     }
 
     /** Compact per-report verdict for summary.json / manifest.json: title, pass, missing hard and soft names. */
@@ -770,7 +801,7 @@ class MainActivity : ComponentActivity() {
                     put("driverVersion", optVal("driverVersion"))
                     put("driverInfo", optVal("driverInfo"))
                     if (bundledMeta != null) put("bundledRelease", JSONObject().apply {
-                        for (k in listOf("id", "name", "packageVersion", "displayVersion", "sourceCommit", "buildId"))
+                        for (k in listOf("id", "name", "packageVersion", "displayVersion", "sourceCommit", "buildId", "matchesPin"))
                             put(k, bundledMeta.opt(k) ?: JSONObject.NULL)
                         put("expectedSha256", bundledMeta.optJSONObject("release")?.opt("sha256") ?: JSONObject.NULL)
                     })
@@ -882,13 +913,14 @@ class MainActivity : ComponentActivity() {
                     put("fail", summaryObj.optInt("fail", 0))
                     put("skip", summaryObj.optInt("skip", 0))
                     put("total", summaryObj.optInt("total", 0))
+                    if (summaryObj.has("mode")) put("mode", summaryObj.optString("mode"))
                     summaryObj.optJSONArray("results")?.let { put("results", it) }
                     summaryObj.optJSONObject("compliance")?.let { put("compliance", it) }
                 }
                 put("mesaDebug", JSONObject().apply {
                     put("enabled", mesaDebugEnabledState.value)
                     put("env", JSONObject().apply {
-                        buildEnv(false).filter { e ->
+                        buildEnv(false, summaryObj?.optString("mode") == "quick").filter { e ->
                             e.contains("=") && listOf("PANVK_", "PAN_MESA_", "PAN_", "MESA_", "PANDECODE_", "VK_", "PT_").any { e.startsWith(it) }
                         }.forEach { e -> put(e.substringBefore("="), e.substringAfter("=")) }
                     })
@@ -926,7 +958,7 @@ class MainActivity : ComponentActivity() {
     @Volatile private var envPass: EnvPass? = null
     @Volatile private var envPassSource = ""
 
-    private fun buildEnv(isDraw: Boolean): Array<String> {
+    private fun buildEnv(isDraw: Boolean, quick: Boolean): Array<String> {
         val envList = mutableListOf<String>()
         // Driver lines to the test log (stderr) and to logcat for the upload zip.
         envList.add("MESA_LOG=file,android")
@@ -939,10 +971,11 @@ class MainActivity : ComponentActivity() {
                 envList.add("PANDECODE_DUMP_FILE=stderr")
             }
         }
+        envList.addAll(PerfRules.budgetEnv(quick))
         envList.addAll(extraEnv)
         envPass?.let { envList.addAll(it.env) }
         if (isDraw) {
-            envList.add("PT_FPS_MS=1000")
+            envList.add("PT_FPS_MS=${PerfRules.fpsLoopMs(quick)}")
         }
         // Native.run puts these entries first in envp and getenv() returns the FIRST match, so a
         // duplicate key must be collapsed here or the default above wins over --es env (bc5 "cache ON"
@@ -960,7 +993,7 @@ class MainActivity : ComponentActivity() {
         val logFile = createLogFile("vkinfo")
         val libPath = File(applicationInfo.nativeLibraryDir, "libt_vkinfo.so").absolutePath
         val driverPath = getDriverPath(type)
-        val env = buildEnv(isDraw = false)
+        val env = buildEnv(isDraw = false, quick = false)
         val jsonFile = File(cacheDir, "vkinfo.json").apply { delete() }
         val res = Native.run(libPath, arrayOf(driverPath, jsonFile.absolutePath), env, logFile.absolutePath, 30000)
 
@@ -990,14 +1023,26 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private suspend fun executeTest(test: TestCase): TestResult = withContext(Dispatchers.IO) {
-        if (test.name == "swapchain_lifecycle") return@withContext executeSwapchainTest()
+    /** Runs one test, and puts what this run adds (quick mode, device state) in the result and at the end of its log. */
+    private suspend fun executeTest(test: TestCase, quick: Boolean): TestResult = withContext(Dispatchers.IO) {
+        // A phone whose thermal service fails still gets its test result.
+        val device = if (test.isPerf) try { DeviceState(this@MainActivity) } catch (e: Exception) { Log.w("PanProbe", "device state", e); null } else null
+        val skipped = PerfRules.quickArgs(test.name, quick).map { "QUICK ${test.name} skipped: all cases but $it*" }
+        val res = try { runTest(test, quick) } finally { try { device?.stop() } catch (e: Exception) { Log.w("PanProbe", "device state", e) } }
+        val lines = (if (quick) listOf("MODE quick") else emptyList()) + skipped + (device?.lines(test.name) ?: emptyList())
+        if (lines.isNotEmpty()) try { res.logFile?.appendText(lines.joinToString("\n", postfix = "\n")) } catch (_: Exception) {}
+        res.copy(quick = quick, split = res.split + skipped, device = device, unreliable = device?.unreliable)
+    }
+
+    private suspend fun runTest(test: TestCase, quick: Boolean): TestResult = withContext(Dispatchers.IO) {
+        if (test.name == "swapchain_lifecycle") return@withContext executeSwapchainTest(quick)
         val t0 = System.currentTimeMillis()
         val logFile = createLogFile(test.name)
         val libPath = File(applicationInfo.nativeLibraryDir, "libt_${test.name}.so").absolutePath
         val driverPath = getDriverPath(driverTypeState.value)
-        val args = (listOf(driverPath) + test.extraArgsProvider(this@MainActivity)).toTypedArray()
-        val env = buildEnv(test.isDraw)
+        val only = PerfRules.quickArgs(test.name, quick)
+        val args = (listOf(driverPath) + test.extraArgsProvider(this@MainActivity, quick) + only).toTypedArray()
+        val env = buildEnv(test.isDraw, quick)
 
         // Shader/debug logging (PANVK_DEBUG=trace, PANDECODE dumps) slows large_draw a lot: triple its timeout.
         val timeoutMs = if (test.name == "large_draw" && mesaDebugEnabledState.value) test.timeoutMs * 3 else test.timeoutMs
@@ -1016,16 +1061,22 @@ class MainActivity : ComponentActivity() {
         val fpsRegex = Regex("""FPS ([0-9.]+)""")
         val last40 = ArrayDeque<String>(40)
         val bench = mutableListOf<String>()
+        val split = mutableListOf<String>()
         // The lines that made the test fail go first in extra: the RESULT line is cut after
         // some segments, and a long BENCH list (tess_perf on v12) hid the failing check.
         val failLines = mutableListOf<String>()
+        val skipLines = mutableListOf<String>()
         val failLineRegex = Regex("""^(FAIL|MISMATCH|LEVEL_IGNORED|LOWMEM|[A-Z_]+_FAILS=[1-9])""")
         if (logFile.exists()) scanLog(logFile) { line ->
             val trimmed = line.trimStart()
             if (trimmed.startsWith("FAIL") || trimmed.startsWith("RESULT FAIL")) hasFail = true
             if (failLines.size < 8 && failLineRegex.containsMatchIn(trimmed)) failLines.add(trimmed.take(240))
             if (trimmed.startsWith("BENCH ")) bench.add(trimmed.removePrefix("BENCH "))
+            if (trimmed.startsWith("SPLIT ") || trimmed.startsWith("QUICK ")) split.add(trimmed)
             if (trimmed.startsWith("RESULT SKIP")) hasSkip = true
+            // One line per reason: fl12_1_exec skips 14 cases for 3 reasons.
+            if (trimmed.startsWith("SKIP ") && skipLines.size < 6 && skipLines.none { it.substringAfter(": ") == trimmed.take(160).substringAfter(": ") })
+                skipLines.add(trimmed.take(160))
             if (bifrost == null) bifrost = UploadLogs.bifrostMessage(line)
             if (UploadLogs.isBifrost(line)) bifrostGpu = true
             if (trimmed.startsWith("ICD device=")) sawIcd = true
@@ -1064,12 +1115,13 @@ class MainActivity : ComponentActivity() {
             durationMs = durationMs,
             logFile = logFile,
             lastLines = last40.toList(),
-            extra = ((if (status == "PASS") emptyList() else failLines + listOfNotNull(if (res != "exit:0") "exit=$res" else null)) + listOfNotNull(bifrost ?: if (bifrostGpu && (status == "FAIL" || status == "SKIP")) UploadLogs.BIFROST_TAG else null, if (vendorIcd) "VENDOR ICD: test ran on the phone's own Vulkan driver, NOT PanVK (driver .so not used)" else null) + bench)
+            split = split,
+            extra = ((if (status == "PASS") emptyList() else failLines + (if (status == "SKIP") skipLines else emptyList()) + listOfNotNull(if (res != "exit:0") "exit=$res" else null)) + listOfNotNull(bifrost ?: if (bifrostGpu && (status == "FAIL" || status == "SKIP")) UploadLogs.BIFROST_TAG else null, if (vendorIcd) "VENDOR ICD: test ran on the phone's own Vulkan driver, NOT PanVK (driver .so not used)" else null) + bench)
                 .takeIf { it.isNotEmpty() }?.joinToString(" | ")
         )
     }
 
-    private suspend fun executeSwapchainTest(): TestResult = withContext(Dispatchers.IO) {
+    private suspend fun executeSwapchainTest(quick: Boolean): TestResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
         if (hungSwapThread?.isAlive == true) {
             return@withContext TestResult(
@@ -1109,7 +1161,8 @@ class MainActivity : ComponentActivity() {
             holder.result = Native.swapchainTest(
                 getDriverPath(driverTypeState.value),
                 boundSurface,
-                logFile.absolutePath
+                logFile.absolutePath,
+                quick
             )
         }, "swapchain-test")
         thread.isDaemon = true
@@ -1139,6 +1192,7 @@ class MainActivity : ComponentActivity() {
 
         val result = holder.result ?: ""
         var hasFail = false
+        var skip: String? = null // a driver other than the selected one was loaded
         var surfaceLost = false // -ENODEV: the Android surface was destroyed mid-test (app backgrounded)
         var fps: String? = null
         var resized: String? = null
@@ -1146,10 +1200,13 @@ class MainActivity : ComponentActivity() {
         val resizedRegex = Regex("""FPS_RESIZED ([0-9.]+)""")
         val phaseRegex = Regex("""PHASE (\S+) ms=(\d+)""")
         val phases = mutableListOf<String>()
+        val split = mutableListOf<String>()
         val last40 = ArrayDeque<String>(40)
         if (logFile.exists()) scanLog(logFile) { line ->
             if (line.trimStart().startsWith("FAIL")) hasFail = true
             if (line.contains("ANativeWindow_getWidth res=-19")) surfaceLost = true
+            if (line.startsWith("SPLIT ") || line.startsWith("QUICK ")) split.add(line)
+            if (line.startsWith("SKIP ")) skip = line
             if (fps == null) fps = fpsRegex.find(line)?.groupValues?.get(1)
             if (resized == null) resized = resizedRegex.find(line)?.groupValues?.get(1)
             phaseRegex.findAll(line).forEach {
@@ -1159,9 +1216,9 @@ class MainActivity : ComponentActivity() {
             last40.addLast(line)
         }
         val status = if (hangPhase == null && result == "exit:0" && !hasFail) "PASS"
-            else if (surfaceLost && hangPhase == null) "SKIP" else "FAIL"
+            else if ((surfaceLost || skip != null) && hangPhase == null) "SKIP" else "FAIL"
         val extra = (if (hangPhase != null) "hang in $hangPhase | " else "") +
-            (if (status == "SKIP") "SKIP surface lost mid-test (app backgrounded?) | " else "") +
+            (if (skip != null) "$skip | " else if (status == "SKIP") "SKIP surface lost mid-test (app backgrounded?) | " else "") +
             "resized FPS ${resized ?: ""} | ${phases.joinToString(", ")}"
 
         refreshLogsList()
@@ -1172,6 +1229,7 @@ class MainActivity : ComponentActivity() {
             durationMs = System.currentTimeMillis() - t0,
             logFile = logFile,
             lastLines = last40.toList(),
+            split = split,
             extra = extra
         )
     }
@@ -1195,7 +1253,7 @@ class MainActivity : ComponentActivity() {
     private val glPrev = JSONArray()
 
     /** Scenario 3: one Run all per env pass (assets/env-ab.json, see EnvPasses), rc5 driver, results tagged with the pass. */
-    private suspend fun runEnvPasses(which: String) {
+    private suspend fun runEnvPasses(which: String, quick: Boolean) {
         val (passes, src) = EnvPasses.load(this, intent.getStringExtra("env_ab"))
         envPassSource = src
         say("GAMELOOP envab passes=${passes.size} source=$src")
@@ -1216,16 +1274,18 @@ class MainActivity : ComponentActivity() {
                 envPass = p
                 say("GAMELOOP pass=${p.index}/${p.count} name=${p.name} tests=${p.tests ?: "all"} env=${p.env.joinToString(";").ifEmpty { "(none)" }}")
                 Log.i("PanProbe", "PANPROBE_ENVPASS index=${p.index} name=${p.name} env=${p.env.joinToString(";")}")
-                runHeadlessAutorun(p.tests ?: which, final = p.index == p.count, first = p.index == 1)
+                runHeadlessAutorun(p.tests ?: which, quick || p.quick, final = p.index == p.count, first = p.index == 1)
             }
         } finally {
             restoreProcessEnv()
         }
     }
 
+    private val failLine = Regex("^(FAIL|SUMMARY)|DIAG|JM atom|job chain failed|fragment job failed|DEVICE_LOST")
+
     /** S0 sparse-kbase probe: its lines + VERDICT to the autorun log; the result goes to summary.json and the game loop. */
-    private suspend fun runSparseKbase() {
-        val r = executeTest(sparseKbaseTest)
+    private suspend fun runSparseKbase(quick: Boolean) {
+        val r = executeTest(sparseKbaseTest, quick)
         sparseKbase = r
         val lines = try { r.logFile?.readLines() } catch (_: Exception) { null } ?: r.lastLines
         lines.filter { it.isNotBlank() }.take(80).forEach { say("SPARSE_KBASE ${it.trim()}") }
@@ -1239,7 +1299,7 @@ class MainActivity : ComponentActivity() {
         .put("ms", r.durationMs).put("bench", r.extra ?: JSONObject.NULL).put("log", r.logFile?.name ?: JSONObject.NULL)
         .put("informational", true)
 
-    private suspend fun runHeadlessAutorun(which: String, final: Boolean = true, first: Boolean = true) {
+    private suspend fun runHeadlessAutorun(which: String, quick: Boolean, final: Boolean = true, first: Boolean = true) {
         if (!gameLoop) {
             java.io.File(filesDir, "autorun.txt").delete()
             try { java.io.File(getExternalFilesDir(null), "autorun.txt").delete() } catch (_: Exception) {}
@@ -1263,34 +1323,46 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        val modeMark = if (quick) " mode=quick" else ""
+        if (quick) say("MODE quick submit_stress_s=${PerfRules.submitStressSeconds(true)} PT_FPS_MS=${PerfRules.fpsLoopMs(true)} " +
+            PerfRules.budgetEnv(true).joinToString(" "))
         // "all", one test name, or a comma-separated list of test names.
         val wanted = which.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        val selected = if (which == "all") testCases else testCases.filter { it.name in wanted }
+        val selected = if (which == "all") testCases.filter { it.name != WAIT_LATENCY || !gameLoop || quick } else testCases.filter { it.name in wanted }
         val runResults = mutableListOf<TestResult>()
         for (test in selected) {
             withContext(Dispatchers.Main) {
                 updateTestStatus(test.name, "RUNNING")
             }
-            val res = executeTest(test)
+            val res = executeTest(test, quick)
             runResults.add(res)
             withContext(Dispatchers.Main) {
                 updateTestResult(res)
             }
-            say("RESULT ${test.name} ${res.status} mismatch=${res.mismatch} fps=${res.fps ?: "0"} ms=${res.durationMs}${if (res.extra != null) " extra=${res.extra}" else ""}${envPass?.let { " pass=${it.name}" } ?: ""}")
+            say("RESULT ${test.name} ${res.status} mismatch=${res.mismatch} fps=${res.fps ?: "0"} ms=${res.durationMs}${if (res.extra != null) " extra=${res.extra}" else ""}${envPass?.let { " pass=${it.name}" } ?: ""}${res.unreliable?.let { " unreliable=$it" } ?: ""}$modeMark")
+            res.split.forEach { say(it) }
+            res.device?.lines(test.name)?.forEach { say(it) }
+            // On some remote phones autorun.txt is the only file that can be read back.
+            if (res.status != "PASS") {
+                (try { res.logFile?.readLines() } catch (_: Exception) { null } ?: res.lastLines)
+                    .filter { failLine.containsMatchIn(it) }.take(200).forEach { say("  ${test.name}: ${it.take(300)}") }
+            }
             Log.i("PanProbe", "PANPROBE_TEST name=${test.name} status=${res.status}${envPass?.let { " pass=${it.name}" } ?: ""} msg=${oneLine(res.lastLines.lastOrNull())}")
             if (gameLoop) {
+                // Full log out now: the run folder is only written after the last test, which a hang or reboot can prevent.
+                try { res.logFile?.let { it.copyTo(File(File(getExternalFilesDir(null), "logs"), it.name), overwrite = true) } } catch (_: Exception) {}
                 if (res.status != "PASS") res.lastLines.takeLast(30).forEach { Log.i("PanProbeGameLoop", "TAIL ${test.name}: $it") }
                 writeGameLoopResult(runResults, null) // partial, survives a Test Lab timeout
             }
         }
         // After the suite, so a misbehaving kernel cannot cost the suite its results.
-        if (first && (gameLoop || which == "all" || "sparse_kbase" in wanted)) runSparseKbase()
+        if (first && (gameLoop || which == "all" || "sparse_kbase" in wanted)) runSparseKbase(quick)
         val passCount = runResults.count { it.status == "PASS" }
         val failCount = runResults.count { it.status in listOf("FAIL", "CRASH", "TIMEOUT") }
         val skipCount = runResults.count { it.status == "SKIP" }
-        say("AUTORUN DONE pass=$passCount fail=$failCount skip=$skipCount total=${selected.size} ($passCount pass / $failCount fail / $skipCount skip)")
+        say("AUTORUN DONE pass=$passCount fail=$failCount skip=$skipCount total=${selected.size} ($passCount pass / $failCount fail / $skipCount skip)$modeMark")
         val savedRun = saveRun(runResults)
-        Log.i("PanProbe", "PANPROBE_RESULT driver=$liveDriverInfo pass=$passCount fail=$failCount skip=$skipCount")
+        Log.i("PanProbe", "PANPROBE_RESULT driver=$liveDriverInfo pass=$passCount fail=$failCount skip=$skipCount$modeMark")
         try {
             if (savedRun != null) savedRun.copyRecursively(File(File(getExternalFilesDir(null), "runs"), savedRun.name), overwrite = true)
             say("EXTERNAL READY run=${savedRun?.name}")
@@ -1325,7 +1397,7 @@ class MainActivity : ComponentActivity() {
             out.put("skip", results.count { it.status == "SKIP" })
             out.put("tests", JSONArray().apply {
                 for (r in results) put(JSONObject().put("name", r.name).put("status", r.status).put("ms", r.durationMs)
-                    .put("extra", r.extra ?: JSONObject.NULL)
+                    .put("extra", r.extra ?: JSONObject.NULL).putPerf(r)
                     .apply { if (r.status != "PASS") put("tail", JSONArray(r.lastLines.takeLast(30))) })
             })
             // Driver-load + device facts from the same zip the upload sends.
@@ -1339,6 +1411,7 @@ class MainActivity : ComponentActivity() {
             }
         } catch (e: Exception) { out.put("error", e.toString()) }
         out.put("complete", run != null)
+        out.put("mode", if (results.any { it.quick }) "quick" else "full")
         out.put("driverSlot", driverTypeState.value.name)
         envPass?.let { out.put("envPass", EnvPasses.toJson(it, envPassSource)) }
         sparseKbase?.let { out.put("sparse_kbase", sparseJson(it)) }
@@ -1365,7 +1438,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startRunAll() {
+    private fun startRunAll(quick: Boolean = false) {
         if (isRunningAllState.value) return
         val drv = File(getDriverPath(driverTypeState.value))
         if (driverTypeState.value == DriverType.IMPORTED && !DriverUpdate.isAarch64So(drv)) {
@@ -1376,12 +1449,12 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, DriverUpdate.GLIBC_MSG + " Run blocked.", Toast.LENGTH_LONG).show()
             return
         }
+        isRunningAllState.value = true // before launch, or a second tap could start a second run
         lifecycleScope.launch(Dispatchers.Main) {
-            isRunningAllState.value = true
             val runResults = mutableListOf<TestResult>()
             for (test in testCases) {
                 updateTestStatus(test.name, "RUNNING")
-                val res = executeTest(test)
+                val res = executeTest(test, quick)
                 runResults.add(res)
                 updateTestResult(res)
             }
@@ -1547,11 +1620,11 @@ class MainActivity : ComponentActivity() {
                                 val rel = meta.optJSONObject("release")
                                 val text = buildString {
                                     append(meta.optString("name"))
-                                    meta.optString("driverInfo").takeIf { it.isNotEmpty() }?.let { append("\ndriverInfo: ").append(it) }
+                                    meta.optString("driverInfo").takeIf { it.isNotEmpty() }?.let { append("\ndriverInfo: ").append(withoutBuildDate(it)) }
                                     rel?.optString("sha256")?.takeIf { it.isNotEmpty() }?.let { append("\nsha256: ").append(it.take(16)).append("...") }
                                     meta.optString("buildId").takeIf { it.isNotEmpty() }?.let { append("\nbuild-id: ").append(it.take(12)) }
-                                    append("\npinned release: ").append(meta.optString("displayVersion"))
-                                    if (!meta.optBoolean("matchesPin", true)) append(" (this .so differs from the pin)")
+                                    if (meta.optBoolean("matchesPin", true)) append("\npinned release: ").append(withoutBuildDate(meta.optString("displayVersion")))
+                                    else append("\nnot the pinned release")
                                 }
                                 Text(
                                     text = text,
@@ -1629,6 +1702,20 @@ class MainActivity : ComponentActivity() {
                     Text("• TMPDIR=${context.cacheDir.absolutePath}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 }
             }
+
+            OutlinedCard(
+                onClick = {
+                    val url = "https://ko-fi.com/zenithblue"
+                    if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isFailure)
+                        Toast.makeText(context, url, Toast.LENGTH_LONG).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Support PanProbe", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                    Text("ko-fi.com/zenithblue", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 
@@ -1701,11 +1788,17 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
-                Button(
-                    enabled = !isRunningAllState.value,
-                    onClick = { startRunAll() }
-                ) {
-                    Text(if (isRunningAllState.value) "Running..." else "Run all")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        enabled = !isRunningAllState.value,
+                        onClick = { startRunAll(quick = true) }
+                    ) { Text("Quick run") }
+                    Button(
+                        enabled = !isRunningAllState.value,
+                        onClick = { startRunAll() }
+                    ) {
+                        Text(if (isRunningAllState.value) "Running..." else "Run all")
+                    }
                 }
             }
 
@@ -1722,7 +1815,7 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.weight(1f)) {
                             Text("Auto-upload after Run all", style = MaterialTheme.typography.labelLarge)
                             Text(
-                                "Results are uploaded automatically after Run all to help driver development: anonymous device + driver logs, no personal data.",
+                                "Results are uploaded automatically after Run all or Quick run to help driver development: anonymous device + driver logs, no personal data.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1745,7 +1838,7 @@ class MainActivity : ComponentActivity() {
                             "A ZIP sent only to the PanVK project's own storage (not to public file hosts): " +
                                 "test results and per-test logs, Vulkan info (properties, features, extensions, formats), " +
                                 "DXVK / Bachata S4 / vkd3d compliance reports, driver load details (bundled, imported or downloaded; " +
-                                "version, SHA-256, BuildID, load errors, kbase uAPI), a logcat excerpt of the run, device model, " +
+                                "version, SHA-256, BuildID, load errors, kbase uAPI), thermal status, battery temperature and CPU/GPU clocks around the perf tests, a logcat excerpt of the run, device model, " +
                                 "SoC/GPU and Android version. No accounts, serials, contacts or files. Single-test runs are never uploaded. " +
                                 "Nothing is sent while the switch is off.",
                             style = MaterialTheme.typography.bodySmall,
@@ -1845,7 +1938,7 @@ class MainActivity : ComponentActivity() {
                         onRunClick = {
                             coroutineScope.launch {
                                 updateTestStatus(test.name, "RUNNING")
-                                val res = executeTest(test)
+                                val res = executeTest(test, quick = false)
                                 updateTestResult(res)
                                 saveRun(listOf(res))
                                 refreshRunsList()
@@ -1896,6 +1989,8 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             TARGET_TAGS[test.name]?.forEach { TargetTag(it) }
+                            if (result.quick) StatusPill(text = "quick", tone = Tone.Warn)
+                            result.unreliable?.let { StatusPill(text = "unreliable: $it", tone = Tone.Warn) }
                         }
                         Spacer(Modifier.height(4.dp))
                         Row(
@@ -2807,15 +2902,15 @@ private val TARGET_TAGS: Map<String, List<String>> = run {
     fun t(tags: List<String>, vararg tests: String) = tests.forEach { m[it] = tags }
     t(listOf(d), "gpu_prerast_slice", "clip_cull", "multi_viewport", "fill_mode", "bc_decode", "bc_perf", "pipeline_stats",
         "vertex_stores", "gs_viewport_depth", "vs_viewport_index", "large_draw", "vmr_secondary", "csf_event",
-        "gs_tess_primitive_id", "dxvk_reqs", "swapchain_lifecycle", "workload_perf")
+        "gs_tess_primitive_id", "dxvk_reqs", "swapchain_lifecycle", "workload_perf", WAIT_LATENCY)
     t(listOf(d, s), "geometry", "tessellation", "tess_cond_state", "tess_perf")
     t(listOf(d, v), "xfb", "depth_bounds", "blend", "occlusion_query", "descriptor_model", "shader_arith",
         "depth_stencil", "draw_params", "submit_stress")
-    t(listOf(d, s, v), "robustness2", "robust_image_access2", "sampler")
+    t(listOf(d, s, v), "robustness2", "robust_image_access2", "sampler", "upstream_port", "dx12_fl12_phase0", "s0_gpu_sparse_gate", "dx12_fl12_sparse_shadow")
     t(listOf(s), "bachata_reqs")
     t(listOf(s, v), "bachata_exec", "bachata_storage_fmtless", "bachata_dynamic_render")
     t(listOf(v), "vkd3d_reqs", "vkd3d_heap", "vkd3d_timeline")
-    t(listOf(d, v), "d3d_fl")
+    t(listOf(d, v), "d3d_fl", "fl12_0_exec", "fl12_1_exec", "sparse_alias")
     m
 }
 

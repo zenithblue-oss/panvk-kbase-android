@@ -30,6 +30,16 @@ class RenderApiTest {
         return File.createTempFile("pe_", ".exe").apply { deleteOnExit(); writeBytes(out.toByteArray()) }
     }
 
+    /** A game folder: path to the imports of the program there, or null for an empty folder. */
+    private fun folder(vararg files: Pair<String, List<String>?>): File {
+        val dir = java.nio.file.Files.createTempDirectory("game").toFile()
+        for ((path, dlls) in files) File(dir, path).let { f ->
+            if (dlls == null) f.mkdirs() else { f.parentFile!!.mkdirs(); pe(dlls).copyTo(f) }
+        }
+        return dir
+    }
+    private fun detect(dir: File, exe: String) = RenderApi.detect(File(dir, exe).path)
+
     @Test fun readsImports() {
         val f = pe(listOf("KERNEL32.dll", "OPENGL32.dll"))
         assertEquals(setOf("kernel32.dll", "opengl32.dll"), PeInfo.imports(f.path))
@@ -44,6 +54,44 @@ class RenderApiTest {
         assertEquals("ddraw", RenderApi.detect(pe(listOf("DDRAW.dll")).path).api)
         assertEquals("vulkan", RenderApi.detect(pe(listOf("vulkan-1.dll")).path).api)
         assertNull(RenderApi.detect(pe(listOf("KERNEL32.dll")).path).api)
+    }
+
+    @Test fun autoGivesRenpyOpenGl() {
+        val g = folder("DDLC.exe" to listOf("KERNEL32.dll"), "lib/windows-i686/DDLC.exe" to listOf("python27.dll"), "renpy" to null, "game" to null)
+        for (exe in listOf("DDLC.exe", "lib/windows-i686/DDLC.exe")) {
+            val d = detect(g, exe)
+            assertEquals(true, RenderApi.wantsGl(RenderApi.AUTO, d))
+            assertEquals("Auto: OpenGL, Ren'Py game", d.auto)
+            assertEquals("a choice of the user stays", false, RenderApi.wantsGl(RenderApi.DXVK, d))
+        }
+        val py3 = folder("Game.exe" to listOf("KERNEL32.dll"), "lib/py3-windows-x86_64/libEGL.dll" to listOf("d3d9.dll"), "renpy" to null)
+        assertEquals("opengl", detect(py3, "Game.exe").api)
+    }
+
+    @Test fun autoLooksIntoTheGamesOwnDlls() {
+        val gl = detect(folder("Game.exe" to listOf("KERNEL32.dll", "Engine.dll"), "engine.dll" to listOf("OPENGL32.dll")), "Game.exe")
+        assertEquals("Auto: OpenGL, the game uses OpenGL", gl.auto)
+        assertEquals("not used by the program", null,
+            detect(folder("Game.exe" to listOf("KERNEL32.dll"), "other.dll" to listOf("OPENGL32.dll")), "Game.exe").api)
+    }
+
+    /** These get what they got before the look at engines and DLLs: DXVK or vkd3d-proton, and no OpenGL. */
+    @Test fun autoLeavesDirect3dGames() {
+        fun check(api: String?, exe: String, vararg files: Pair<String, List<String>?>) {
+            val d = detect(folder(*files), exe)
+            assertEquals("$exe ${files.toList()}", api, d.api)
+            assertEquals(false, RenderApi.wantsGl(RenderApi.AUTO, d))
+        }
+        val glDll = "engine.dll" to listOf("OPENGL32.dll")
+        for ((dll, api) in listOf("d3d8.dll" to "d3d8", "d3d9.dll" to "d3d9", "d3d10.dll" to "d3d10", "d3d11.dll" to "d3d11", "d3d12.dll" to "d3d12", "ddraw.dll" to "ddraw"))
+            check(api, "Game.exe", "Game.exe" to listOf(dll, "engine.dll"), glDll)
+        check(null, "Game.exe", "Game.exe" to listOf("engine.dll"), "engine.dll" to listOf("d3d9.dll", "OPENGL32.dll")) // both
+        check(null, "Game.exe", "Game.exe" to listOf("engine.dll", "gl.dll"), "engine.dll" to listOf("d3d11.dll"), "gl.dll" to listOf("OPENGL32.dll"))
+        check("d3d11", "Game.exe", "Game.exe" to listOf("UnityPlayer.dll"), "UnityPlayer.dll" to listOf("OPENGL32.dll"), "Game_Data" to null)
+        check("d3d11", "G/Binaries/Win64/Game.exe", "G/Binaries/Win64/Game.exe" to listOf("KERNEL32.dll"))
+        check(null, "Launcher.exe", "Launcher.exe" to listOf("KERNEL32.dll"), "Game.exe" to listOf("d3d9.dll"), glDll)
+        assertEquals("Auto: DXVK, the game uses Direct3D 9", RenderApi.Detected("d3d9", null).auto)
+        assertEquals("Auto: DXVK and Vulkan, the game does not say what it uses", RenderApi.Detected(null, null).auto)
     }
 
     @Test fun detectsGodotMajor() {

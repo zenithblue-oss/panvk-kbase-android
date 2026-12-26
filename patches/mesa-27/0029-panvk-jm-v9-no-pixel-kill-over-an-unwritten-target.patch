@@ -1,0 +1,43 @@
+Subject: [PATCH] panvk/jm: no forward pixel kill over an unwritten target on v9
+
+A draw whose shader has no output for a bound color target must leave that
+target as it is. On v9 such a draw could still kill the earlier fragments
+below it, and their colors in that target were lost.
+
+The fault is in our v9 job manager port (jm-v9/002), not in upstream Mesa,
+and 26.3.1 has it too. v6, v7 and v10 and later already have this condition.
+Only attachments with an image view count as bound, so a draw that writes
+all of them, or has none, keeps forward pixel kill.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 6ae3889..abb6eaa 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -5140,14 +5140,19 @@ v9_emit_malloc_vertex_job(struct panvk_cmd_buffer *cmdbuf,
+             (fs->info.fs.can_discard || fs->info.fs.writes_coverage ||
+              dyns->ms.alpha_to_coverage_enable);
+          /* FPK would discard what lies underneath; only allowed when blending
+-          * doesn't read the destination (and no alpha-to-coverage). */
++          * doesn't read the destination (and no alpha-to-coverage), and when
++          * the shader writes every bound color target: the others keep the
++          * fragments below. */
++         const uint32_t rt_mask = cmdbuf->state.gfx.render.bound_attachments &
++                                  MESA_VK_RP_ATTACHMENT_ANY_COLOR_BITS;
++         const uint32_t rt_written = color_attachment_written_mask(
++            fs, &cmdbuf->vk.dynamic_graphics_state.cal);
+          cfg.flags_0.allow_forward_pixel_to_kill =
+-            fs->info.fs.can_fpk &&
++            fs->info.fs.can_fpk && !(rt_mask & ~rt_written) &&
+             !cmdbuf->state.gfx.cb.info.any_dest_read &&
+             !dyns->ms.alpha_to_coverage_enable;
+          cfg.flags_0.allow_forward_pixel_to_be_killed = !fs->info.writes_global;
+-         cfg.flags_1.render_target_mask =
+-            color_attachment_written_mask(fs, &cmdbuf->vk.dynamic_graphics_state.cal);
++         cfg.flags_1.render_target_mask = rt_written;
+          cfg.shader.resources = cmdbuf->state.gfx.fs.desc.res_table;
+          cfg.shader.shader = panvk_priv_mem_dev_addr(fs->spd);
+          cfg.shader.thread_storage = batch->tls.gpu;

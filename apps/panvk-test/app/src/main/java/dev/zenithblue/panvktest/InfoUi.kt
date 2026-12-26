@@ -148,6 +148,12 @@ private val FORMAT_FEATURE_FLAGS = listOf(
     0x40000000L to "FSR"             // VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR
 )
 
+/**
+ * "Mesa 27.0.0-devel (git-0123456789, 2026-12-24)" without what follows the commit: a build date, and in older drivers a patch level.
+ * Only for the screen. Result files and logs keep the driver's own text.
+ */
+fun withoutBuildDate(driver: String): String = driver.replace(Regex("""(\(git-[0-9a-f]+), [^)]*\)"""), "$1)")
+
 fun parseMask(v: Any?): Long {
     return when (v) {
         is Number -> v.toLong()
@@ -1178,7 +1184,7 @@ fun DeviceHeaderCard(dev: DeviceInfo, glInfo: GlInfo? = null) {
                     if (dev.driverName != null) append(dev.driverName)
                     if (dev.driverInfo != null) {
                         if (isNotEmpty()) append(" (")
-                        append(dev.driverInfo)
+                        append(withoutBuildDate(dev.driverInfo))
                         if (dev.driverName != null) append(")")
                     }
                 }

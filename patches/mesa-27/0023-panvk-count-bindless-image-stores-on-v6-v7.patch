@@ -1,0 +1,49 @@
+Subject: [PATCH] panvk: count bindless image stores as side effects on v6/v7
+
+Bindless storage images (mutable or update-after-bind descriptors, as
+vkd3d-proton uses them) become store_global_cvt_pan in the descriptor
+lowering. The shader info is gathered only after that, and
+nir_intrinsic_writes_external_memory() does not know this intrinsic, so
+writes_memory stays false. A fragment shader that does nothing but such
+stores then counts as having no side effect: without a color target
+fs_required() is false and the draw runs without its fragment shader.
+Rasterizer ordered textures in D3D12 stay zero. Atomics and storage
+buffer writes are counted, and a compute shader always runs.
+
+Let the lowering set writes_memory and keep it over the gathering. v9 and
+later do not use this lowering and behave as before.
+
+Tested GPU: none yet.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+index 50aad83..cdc86b6 100644
+--- a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
++++ b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+@@ -1081,6 +1081,8 @@ lower_bindless_img_intrinsic(nir_builder *b, nir_intrinsic_instr *intr,
+ 
+    case nir_intrinsic_image_deref_store: {
+       nir_def *data = intr->src[3].ssa;
++      /* nir_shader_gather_info() does not count store_global_cvt_pan. */
++      b->shader->info.writes_memory = true;
+       nir_push_if(b, t.in_bounds);
+       if (data->bit_size == 64) {
+          nir_store_global(b, nir_channel(b, data, 0), t.addr, .align_mul = 8);
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index d81b89d..189cb94 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -3800,7 +3800,12 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
+     */
+    NIR_PASS(_, nir, nir_lower_global_vars_to_local);
+ 
++   /* Set by the descriptor lowering for bindless image stores on v6/v7. The
++    * gathering clears it in stages other than fragment.
++    */
++   const bool writes_memory = nir->info.writes_memory;
+    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
++   nir->info.writes_memory |= writes_memory;
+    if (PANVK_DEBUG(NIR)) {
+       mesa_logi("translated nir:");
+       nir_log_shaderi(nir);

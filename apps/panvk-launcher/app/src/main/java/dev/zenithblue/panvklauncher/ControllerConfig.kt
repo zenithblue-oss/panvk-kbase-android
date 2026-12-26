@@ -287,7 +287,7 @@ object ControllerKeys {
         "Function keys" to (1..24).map { K("F$it", kc("F$it"), "F$it") },
         "Common" to listOf(
             K("Escape", XKeycode.KEY_ESC, "Esc"), K("Tab", XKeycode.KEY_TAB, "Tab"), K("Caps_Lock", XKeycode.KEY_CAPS_LOCK, "Caps Lock", "CAPS"),
-            K("space", XKeycode.KEY_SPACE, "Space", "SPC"), K("Return", XKeycode.KEY_ENTER, "Enter", "ENT"), K("BackSpace", XKeycode.KEY_BKSP, "Backspace", "BKSP")
+            K("space", XKeycode.KEY_SPACE, "Space"), K("Return", XKeycode.KEY_ENTER, "Enter"), K("BackSpace", XKeycode.KEY_BKSP, "Backspace", "BKSP")
         ),
         "Modifiers" to listOf(
             K("Shift_L", XKeycode.KEY_SHIFT_L, "Left Shift", "SHIFT"), K("Shift_R", XKeycode.KEY_SHIFT_R, "Right Shift", "SHIFT"),

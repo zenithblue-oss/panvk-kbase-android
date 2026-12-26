@@ -16,6 +16,9 @@ Modifications (marked `panvk-launcher` in the sources):
 - `Keyboard`: inline gamepad-source check instead of `ExternalController`;
 - `GLRenderer`: rebuilds scene on surface creation, resource id points at our `R`;
 - `CursorLocker`: daemon timer plus `stop()`;
-- `TouchpadView`: screen size from `DisplayMetrics`.
+- `TouchpadView`: screen size from `DisplayMetrics`; per-finger entry points (`fingerDown/Move/Up`, `cancelFingers`) for the touch controls, cancel releases held mouse buttons, a button that `ControllerInput` holds is not released, pointer ids up to 9.
+- `InputDeviceManager`: a button press during a client's own pointer grab goes to the grabbing client (upstream: only to listeners on the grab window);
+- `XServer`: injected pointer buttons also go out as XInput2 raw events;
+- `XServerView`, `DrawableManager`: a new EGL context drops the textures of the old one, and a detached view removes its renderer's listeners (added and removed under the X locks), so a recreated activity shows the running game again.
 
 LGPL note: these files stay LGPL-2.1. Source is in this repository, so recipients can modify and rebuild the APK.

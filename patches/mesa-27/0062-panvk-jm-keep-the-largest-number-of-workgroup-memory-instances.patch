@@ -1,0 +1,68 @@
+Subject: [PATCH] panvk/jm: keep the largest number of workgroup memory instances
+
+The dispatches of a batch share one block of workgroup memory. Every job of the
+batch set the number of instances of that block anew, even one without workgroup
+memory. The kernel that prepares an indirect dispatch is such a job, so an
+indirect dispatch always had one instance per core. A small dispatch after a
+large one had the same effect. The hardware holds back groups until an instance
+is free (pan_calc_wls_instances()), so this should only cost speed: one group
+per core at once.
+
+Set the number only for a shader with workgroup memory, and keep the largest
+value of the batch.
+
+Memory: there is one block per device and heap half. A block that is too small
+is replaced, and the old one stays until the device is destroyed; sizes double
+at least, so all together stay below twice the largest. The largest possible
+block is not new, one direct dispatch with many groups already needs it. New is
+that an indirect dispatch always gets the full number of instances, because its
+size is not known. The worst case is a shader with 32 KiB and one invocation per
+group:
+  G72: 512 instances, 16 MiB per core, 288 MiB with 18 cores
+  G52: 1024 instances, 32 MiB per core, 64 MiB with 2 cores
+  G57: 1024 instances, 32 MiB per core, 96 MiB with 2 cores (core ID range 3)
+This assumes 384, 768 and 1024 threads per core, which were not read from the
+devices. The number falls with the size of the group, for 8x8 groups to about a
+64th, but not below the tasks that a core can run.
+
+v6, v7 and v9; v10 and later have their own code. No new switch.
+
+Not covered: driver kernels with workgroup memory in vertex chains (index
+minimum and maximum on v6 and v7).
+
+Several dispatches with workgroup memory stay in one batch, and their jobs can
+overlap. On a G57 (v9) with git-0fd4d9ddda, so without this patch, wls_exec
+showed no damage from that in 2 of 2 runs, with up to 6 dispatches at once on 2
+cores. v6 and v7 are not measured; PANVK_JM_DISPATCH_BATCH=0 gives every
+dispatch its own batch there.
+
+Without this patch the cases large_then_small, shared_then_bare and the indirect
+dispatches of wls_exec run one group per core at once.
+
+Tested GPU: none yet. Only the syntax is checked, for v6, v7 and v9.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+@@ -50,12 +50,16 @@
+    batch->tlsinfo.tls.size = MAX2(cs->info.tls_size, batch->tlsinfo.tls.size);
+    batch->tlsinfo.wls.size = MAX2(cs->info.wls_size, batch->tlsinfo.wls.size);
+ 
+-   if (batch->tlsinfo.wls.size) {
++   /* All jobs of the batch share the block: neither a job that does not use it
++    * (a kernel of the driver, for example) nor a smaller one may shrink it. */
++   if (cs->info.wls_size) {
+       unsigned core_id_range =
+          pan_query_core_id_range(&phys_dev->kmod.dev->props);
+-
+-      batch->tlsinfo.wls.instances = pan_calc_wls_instances(
++      unsigned instances = pan_calc_wls_instances(
+          &cs->cs.local_size, &phys_dev->kmod.dev->props, indirect ? NULL : dim);
++
++      batch->tlsinfo.wls.instances =
++         MAX2(batch->tlsinfo.wls.instances, instances);
+       batch->wls_total_size = pan_calc_total_wls_size(
+          batch->tlsinfo.wls.size, batch->tlsinfo.wls.instances, core_id_range);
+    }

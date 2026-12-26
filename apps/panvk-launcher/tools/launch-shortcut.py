@@ -79,12 +79,12 @@ def write_json(sc):
 
 def cmd_add(a):
     name = a.name or pathlib.PurePosixPath(a.add.replace('\\', '/')).stem
-    env = dict(e.split('=', 1) for e in a.env) if a.env else {'DXVK_HUD': 'full'}
+    env = dict(e.split('=', 1) for e in a.env or [])
     old = [s for s in list_shortcuts() if s.get('name', '').lower() == name.lower()]
     sc = old[0] if old else {'id': 'g' + uuid.uuid4().hex[:8], 'created': int(time.time() * 1000), 'lastPlayed': 0}
     sc.update(name=name, exe=a.add, args=a.args or '', env=env, arch=a.arch or detect_arch(a.add),
               resolution=a.res or '', driver=a.driver or '', fex=a.fex or '', audio=a.audio or '',
-              icon='auto')  # icon filled in by the app
+              hudV=1, icon='auto')  # hudV: the app keeps DXVK_HUD=full; icon filled in by the app
     write_json(sc)
     print('%s %s  %s  arch=%s' % ('updated' if old else 'added', sc['id'], name, sc['arch']))
 
@@ -132,7 +132,7 @@ def pull_logs(sc, out):
 def main():
     global SERIAL
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('-s', '--serial', default=os.environ.get('ADB_SERIAL', '192.168.1.34:40501'))
+    p.add_argument('-s', '--serial', default=os.environ.get('ADB_SERIAL'), required='ADB_SERIAL' not in os.environ)
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument('--list', action='store_true')
     g.add_argument('--add', metavar='EXE')

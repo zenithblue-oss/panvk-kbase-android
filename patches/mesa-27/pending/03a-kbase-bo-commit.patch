@@ -1,0 +1,87 @@
+pan/kmod: kbase: set the number of committed pages of a BO
+
+KBASE_IOCTL_MEM_COMMIT grows and shrinks a region in place: address and
+remaining contents stay. Probed on Mali-G57 (JM 11.38) and G615 (CSF 1.20),
+for plain and GROW_ON_GPF regions. No user yet, no behaviour change.
+Needed by 03b, 04 and 05.
+
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -641,6 +641,7 @@
+                                 PAN_KMOD_BO_FLAG_NO_MMAP |
+                                 PAN_KMOD_BO_FLAG_WB_MMAP |
+                                 PAN_KMOD_BO_FLAG_GPU_UNCACHED |
++                                PAN_KMOD_BO_FLAG_LAZY_COMMIT |
+                                 PAN_KMOD_BO_FLAG_CSF_EVENT;
+ 
+    /* NO_ZERO skips 041's clear of the committed pages.
+@@ -1854,6 +1855,31 @@
+ }
+ 
+ int
++kbase_kmod_bo_commit(struct pan_kmod_bo *bo, uint64_t size_B)
++{
++   if (bo->dev->ops != &kbase_kmod_ops)
++      return -EINVAL;
++
++   struct kbase_kmod_bo *kbase_bo =
++      container_of(bo, struct kbase_kmod_bo, base);
++   struct kbase_ioctl_mem_commit commit = {
++      .gpu_addr = kbase_bo->gpu_va,
++      .pages = DIV_ROUND_UP(MIN2(size_B, bo->size), kbase_kmod_page_size()),
++   };
++
++   if (kbase_bo->dmabuf_fd >= 0)
++      return -EINVAL;
++   if (ioctl(bo->dev->fd, KBASE_IOCTL_MEM_COMMIT, &commit)) {
++      const int err = errno;
++
++      mesa_loge("kbase: MEM_COMMIT to %" PRIu64 " pages failed: %s",
++                (uint64_t)commit.pages, strerror(err));
++      return -err;
++   }
++   return 0;
++}
++
++int
+ kbase_kmod_bo_set_evictable(struct pan_kmod_bo *bo, bool evictable)
+ {
+    struct kbase_kmod_bo *kbase_bo =
+@@ -2975,7 +3001,8 @@
+    kbase_bo->dmabuf_fd = -1;
+    kbase_bo->owns_cpu_mapping = true;
+ 
+-   uint64_t commit_pages = va_pages;
++   uint64_t commit_pages =
++      kmod_flags & PAN_KMOD_BO_FLAG_LAZY_COMMIT ? 0 : va_pages;
+    uint64_t extension = 0;
+    uint64_t alloc_flags = to_kbase_mem_flags(kmod_flags);
+    uint64_t alloc_gpu_va;
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -211,6 +211,12 @@
+  * BOs. */
+ int kbase_kmod_bo_set_evictable(struct pan_kmod_bo *bo, bool evictable);
+ 
++/* Back the first size_B bytes of a native BO with pages and free the pages
++ * after them. New pages have undefined contents. Neither the CPU nor the GPU
++ * may be using pages that are freed. The caller serializes calls for a BO.
++ * Returns 0 or a negative errno. */
++int kbase_kmod_bo_commit(struct pan_kmod_bo *bo, uint64_t size_B);
++
+ /* Prepare a device for sparse resources (kbase_sparse.h). Must precede every
+  * other allocation of the device. Returns 0 or a negative errno. */
+ int kbase_kmod_sparse_init(struct pan_kmod_dev *dev);
+--- a/src/panfrost/lib/kmod/pan_kmod.h
++++ b/src/panfrost/lib/kmod/pan_kmod.h
+@@ -145,6 +145,10 @@
+     * old contents, so a BO never sees another process's data.
+     */
+    PAN_KMOD_BO_FLAG_NO_ZERO = BITFIELD_BIT(9),
++
++   /* The BO starts without pages, kbase_kmod_bo_commit() backs them. Nothing
++    * may access the rest: it does not grow on faults. kbase only. */
++   PAN_KMOD_BO_FLAG_LAZY_COMMIT = BITFIELD_BIT(10),
+ };
+ 
+ /* Allowed group priority flags. */

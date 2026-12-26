@@ -34,16 +34,16 @@ object GameAudio {
     fun resolve(ctx: Context, perGame: String?): String =
         perGame?.takeIf { d -> drivers.any { it.first == d } } ?: defaultDriver(ctx)
 
-    private fun component(ctx: Context, d: String): InstalledContent? = when (d) {
-        PULSE -> ContentManager.current(ctx, "PulseAudio")
-        ALSA -> ContentManager.current(ctx, "ALSA")
+    private fun component(ctx: Context, d: String, game: Map<String, String> = ContainerManager.launchComponents): InstalledContent? = when (d) {
+        PULSE -> ContentManager.current(ctx, "PulseAudio", game)
+        ALSA -> ContentManager.current(ctx, "ALSA", game)
         else -> null
     }
 
     /** Installed component version shown on the launch card, e.g. "PulseAudio v17.0-2". */
-    fun describe(ctx: Context, d: String): LaunchItem {
+    fun describe(ctx: Context, d: String, game: Map<String, String> = emptyMap()): LaunchItem {
         if (d == OFF) return LaunchItem("Audio", "Off", "no audio device")
-        val c = component(ctx, d) ?: return LaunchItem("Audio", label(d), "not installed", missing = true)
+        val c = component(ctx, d, game) ?: return LaunchItem("Audio", label(d), "not installed", missing = true)
         return LaunchItem("Audio", label(d), versionLabel(c.versionName))
     }
 

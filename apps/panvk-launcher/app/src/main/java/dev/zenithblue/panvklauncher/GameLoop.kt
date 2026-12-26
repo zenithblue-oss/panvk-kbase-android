@@ -48,7 +48,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Firebase Test Lab game loop: `com.google.intent.action.TEST_LOOP`, `--ei scenario N`, results file in intent.data.
  * Runs the passes of assets/gameloop.json's scenario N (see [GameLoopMath]) unattended on a fresh install: bundled
  * components, container setup, built-in cube exes, then each pass through the same ContainerManager.runExe path as
- * the Games screen (built-in X server, DXVK HUD on). Per pass: the driver fps log (PANVK_FPS_LOG, csf-v11 233; not
+ * the Games screen (built-in X server; the DXVK HUD only if a pass sets DXVK_HUD or the setting is on). Per pass: the driver fps log (PANVK_FPS_LOG, csf-v11 233; not
  * written by drivers without it), the DXVK stats file, compositor counters, a screenshot, all session logs.
  * Results: files/gameloop/<run>/ in the external files dir (Firebase --directories-to-pull) and intent.data.
  * Then the activity finishes. The interactive launcher is not shown and not changed.
@@ -187,7 +187,7 @@ object GameLoop {
 
             prepare(ctx)
             installDrivers(ctx, cfg, ext)
-            val drv = driver(ctx, cfg)
+            val drv = driver(ctx, cfg.driver) ?: throw IllegalStateException("driver ${cfg.driver} is not installed")
             res.put("driver", JSONObject().put("id", drv.id).put("name", drv.name).put("version", drv.version)
                 .put("bundled", drv.bundled).put("libPath", drv.libPath).put("size", File(drv.libPath).length())
                 .put("sha256", sha256(File(drv.libPath)) ?: JSONObject.NULL))
@@ -221,6 +221,7 @@ object GameLoop {
 
     /** Bundled components (the launcher's first-start rule), the Wine prefix, the built-in exes. */
     private fun prepare(ctx: Context) {
+        if (ContainerManager.isRunning()) throw IllegalStateException("a Windows program is still running")
         val prefs = ctx.getSharedPreferences("components", Context.MODE_PRIVATE)
         val stamp = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
         val installed = ContentManager.list(ctx)
@@ -229,7 +230,7 @@ object GameLoop {
         var failed = false
         for (st in todo) {
             val e = st.entry
-            if (st.status == ComponentStatus.Incomplete) st.installed.forEach { ContentManager.delete(ctx, it) }
+            ContentManager.broken(st.installed).forEach { ContentManager.delete(ctx, it) }
             val asset = ContentManager.bundledAsset(ctx, e) ?: continue
             log("installing bundled ${e.name}")
             var last = -1
@@ -239,30 +240,39 @@ object GameLoop {
                 }
             }
             r.onSuccess { inst ->
-                if (st.status == ComponentStatus.UpdateAvailable)
-                    st.installed.filter { it.dir != inst.dir }.forEach { ContentManager.delete(ctx, it) }
-                if (inst.type == "VKD3D" && ContainerManager.isVkd3dEnabled(ctx)) ContainerManager.setVkd3dEnabled(ctx, true)
+                if (inst.type != "Proton") // Proton: updateProton below
+                    ContentManager.superseded(st.installed, inst, "", ComponentChoice.usedVersions(ctx, inst.type)).forEach { ContentManager.delete(ctx, it) }
                 log("installed ${inst.type}/${inst.versionName}")
             }.onFailure { failed = true; log("install of ${e.name} failed: ${it.message}") }
         }
-        if (!failed) prefs.edit().putLong("bundledInstalledFor", stamp).apply()
+        requireNoRepair(ctx)
         if (!ContainerManager.isSetup(ctx)) {
             log("setting up the Wine prefix (wineboot -u)")
             val r = ContainerManager.setup(ctx) { line -> Log.i(TAG, "setup: $line") }
             if (r.isFailure) throw IllegalStateException("container setup failed: ${r.exceptionOrNull()?.message}")
             log("Wine prefix ready")
         }
+        // Here, not in the time of the first pass.
+        val clean = ContainerManager.updateProton(ctx) { line -> Log.i(TAG, "setup: $line") }
+        if (!failed) prefs.edit().putLong("bundledInstalledFor", if (clean) stamp else -stamp).apply() // see LauncherApp
         BuiltinTests.extract(ctx)
     }
 
-    /** "bundled" (default: the driver this APK carries), "selected", or a driver id. */
-    private fun driver(ctx: Context, cfg: GameLoopMath.Config): Driver {
+    /** An automatic test never moves or rebuilds a container with user files. runExe() would do it too, so each pass checks. */
+    private fun requireNoRepair(ctx: Context) {
+        if (!ContainerRescue.needsUser(ctx.filesDir)) return
+        val msg = "the Wine container is damaged and may hold user files, the game loop does not touch it. Open PanPlay once to repair it"
+        log(msg)
+        throw IllegalStateException(msg)
+    }
+
+    /** "bundled" (default: the driver this APK carries), "selected", or a driver id. Null when it is not installed. */
+    private fun driver(ctx: Context, want: String): Driver? {
         val all = DriverManager.getDrivers(ctx)
-        val bundled = all.firstOrNull { it.bundled } ?: DriverManager.bundledDriver(ctx)
-        return when (cfg.driver) {
-            "bundled" -> bundled
-            "selected" -> DriverManager.getSelectedDriver(ctx, all)
-            else -> DriverManager.find(ctx, all, cfg.driver) ?: bundled.also { log("driver ${cfg.driver} not found, using the bundled one") }
+        return when (want) {
+            "bundled" -> all.firstOrNull { it.bundled } ?: DriverManager.bundledDriver(ctx)
+            "selected" -> DriverManager.chosen(ctx, all, "")
+            else -> DriverManager.find(ctx, all, want)
         }
     }
 
@@ -273,7 +283,13 @@ object GameLoop {
             val src = if (path.startsWith("lib:")) File(ctx.applicationInfo.nativeLibraryDir, path.removePrefix("lib:"))
                 else File(path).let { if (it.isAbsolute) it else File(ext, path) }
             if (!src.isFile) { log("installDrivers $id: ${src.path} not found"); continue }
-            val dir = File(ctx.filesDir, "drivers/$id").apply { mkdirs() }
+            val dir = File(ctx.filesDir, "drivers/$id")
+            val meta = File(dir, "meta.json")
+            // Without a readable meta.json it is what a killed run left.
+            val author = try { JSONObject(meta.readText()).optString("author") } catch (_: Exception) { null }
+            if (author != null && author != "game loop")
+                throw IllegalStateException("installDrivers $id: a driver that the user installed has this id")
+            dir.mkdirs()
             src.copyTo(File(dir, "libvulkan_panfrost.so"), overwrite = true)
             val sum = sha256(File(dir, "libvulkan_panfrost.so"))
             File(dir, "meta.json").writeText(JSONObject().put("name", "Mesa PanVK ($id)").put("packageVersion", id)
@@ -300,14 +316,20 @@ object GameLoop {
     private fun sample() = Sample(SystemClock.elapsedRealtime(), GLRenderer.framesDrawn.get(), GLRenderer.contentUpdates.get())
 
     private fun runPass(ctx: Context, cfg: GameLoopMath.Config, p: GameLoopMath.Pass, drv: Driver, out: File, work: File): JSONObject {
+        requireNoRepair(ctx)
         val r = JSONObject().put("index", p.index).put("task", p.task.id).put("title", p.task.title)
             .put("envSet", p.envSet.id).put("dir", p.label)
         val dir = File(out, p.label).apply { mkdirs() }
         val wdir = File(work, p.label).apply { mkdirs() }
-        val sc = ShortcutStore.find(ctx, p.task.shortcut)
+        val stored = ShortcutStore.find(ctx, p.task.shortcut)
             ?: return r.put("status", "fail").put("reason", "shortcut ${p.task.shortcut} not found")
-        val exePath = ShortcutStore.resolveExe(ctx, sc.exe)
+        val wantDriver = GameLoopMath.passDriver(cfg, p)
+        val pdrv = driver(ctx, wantDriver) ?: return r.put("status", "fail").put("reason", "driver $wantDriver is not installed")
+        // The pass fixes the driver and every component version. Only for this run and its reports, never saved.
+        val sc = stored.copy(driver = pdrv.id, components = GameLoopMath.passComponents(cfg, p))
+        val exePath = ShortcutStore.resolveExe(ctx, sc.exe, sc.components)
         r.put("shortcut", sc.id).put("exe", exePath)
+        if (SteamClient.isSteam(exePath)) return r.put("status", "fail").put("reason", "Steam is not tested automatically: its logs can name the account")
 
         val recording = PerfRecorder.recording(ctx)
         val ownStats = File(wdir, "dxvk-stats.csv")
@@ -315,11 +337,12 @@ object GameLoop {
         if (!recording) env["DXVK_STATS_FILE"] = "Z:" + ownStats.absolutePath
         r.put("env", JSONObject(env as Map<*, *>))
         val base = ShortcutStore.launchOptions(ctx, sc)
-        val pdrv = p.envSet.driver.takeIf { it.isNotEmpty() }?.let { id ->
-            DriverManager.find(ctx, DriverManager.getDrivers(ctx), id) ?: drv.also { log("env set ${p.envSet.id}: driver $id not found, using ${drv.id}") }
-        } ?: drv
-        if (pdrv !== drv) r.put("driver", JSONObject().put("id", pdrv.id).put("libPath", pdrv.libPath).put("sha256", sha256(File(pdrv.libPath)) ?: JSONObject.NULL))
+        if (pdrv.id != drv.id) r.put("driver", JSONObject().put("id", pdrv.id).put("libPath", pdrv.libPath).put("sha256", sha256(File(pdrv.libPath)) ?: JSONObject.NULL))
         val opts = base.copy(env = base.env + env, driverId = pdrv.id)
+        val problems = ComponentChoice.problems(ctx, opts, exePath)
+        if (problems.isNotEmpty()) return r.put("status", "fail").put("reason", problems.joinToString(" ") { it.text })
+        // Here, not in the time of the pass: the first start with another Proton creates its Windows files.
+        ContainerManager.makeReady(ctx, sc.components) { line -> Log.i(TAG, "setup: $line") }?.let { return r.put("status", "fail").put("reason", it) }
 
         val lines = Collections.synchronizedList(ArrayList<String>())
         val launcherLog = StringBuffer()
@@ -337,6 +360,7 @@ object GameLoop {
         // Never throws: an uncaught exception in any thread would kill the app (and the Firebase run).
         val watchdog = Thread({ try {
             var shotTaken = cfg.screenshotAtSec < 0
+            var recreateAt = env["PANPLAY_TEST_RECREATE_SEC"]?.toLongOrNull()
             var mapsAt = 0L
             while (!done.get()) {
                 try { Thread.sleep(250) } catch (_: InterruptedException) { break }
@@ -355,6 +379,7 @@ object GameLoop {
                 val since = now - ff
                 if (s0.get() == null && since >= cfg.warmupSec * 1000L) s0.set(sample())
                 if (s1.get() == null && since >= windowEnd) s1.set(sample())
+                if (recreateAt != null && since >= recreateAt * 1000L) { recreateAt = null; log("recreate the display activity"); XServerActivity.recreateForTest() }
                 if (!shotTaken && since >= cfg.screenshotAtSec * 1000L) {
                     shotTaken = true
                     log(if (XServerActivity.capture(shot)) "screenshot ${shot.name}" else "screenshot failed (no display view)")
@@ -371,6 +396,7 @@ object GameLoop {
         } catch (t: Throwable) { log("watchdog: $t") } }, "gameloop-watchdog")
 
         ControllerInput.config = ControllerConfig.resolve(ctx, sc.id, exePath)
+        ControllerInput.layout = TouchLayouts.resolve(ctx, sc.id)
         GameSession.set(sc, exePath)
         DisplayServer.launchOverride = sc.resolution.takeIf { Resolution.parse(it) != null }
         var code = Int.MIN_VALUE
@@ -378,6 +404,9 @@ object GameLoop {
         watchdog.start()
         com.winlator.core.XTiming.on = env["PANPLAY_XTIMING"] == "1"
         try {
+            // EGL present path: old, fence, two, two_rebind or three (BufferTurn.Mode). A wrong name fails the pass.
+            env["PANPLAY_EGL_SYNC"]?.let { com.winlator.xserver.Drawable.ahbMode = com.winlator.xserver.BufferTurn.Mode.valueOf(it.uppercase()) }
+            r.put("eglSync", com.winlator.xserver.Drawable.ahbMode.name)
             PerfRecorder.start(ctx, sc, exePath)
             code = ContainerManager.runExe(ctx, exePath, { line ->
                 launcherLog.append(line).append('\n')
@@ -393,6 +422,7 @@ object GameLoop {
             r.put("error", t.toString())
         } finally {
             com.winlator.core.XTiming.on = false
+            com.winlator.xserver.Drawable.ahbMode = com.winlator.xserver.BufferTurn.Mode.THREE
             done.set(true)
             watchdog.interrupt()
             try { watchdog.join(5000) } catch (_: Exception) {}
@@ -400,6 +430,8 @@ object GameLoop {
             DisplayServer.launchOverride = null
         }
         val wallMs = SystemClock.elapsedRealtime() - t0
+        r.put("components", JSONObject(ContainerManager.lastComponents))
+        log("pass ${p.index} used: ${ContainerManager.lastComponents.entries.joinToString { "${it.key} ${it.value}" }}")
         r.put("exit", if (code == Int.MIN_VALUE) JSONObject.NULL else code).put("wallSec", wallMs / 1000.0)
         firstFrame.get().takeIf { it > 0 }?.let { r.put("firstFrameSec", (it - t0) / 1000.0) }
 
@@ -470,7 +502,7 @@ object GameLoop {
             test.ok == false -> "test failed: ${test.line}"
             p.task.okPattern != null && test.ok != true -> "no pass line (${p.task.okPattern.pattern})"
             !harnessEnd.get() && code != 0 -> "exit code $code"
-            fps == null -> "no fps data in the window (no frames ${cfg.warmupSec}-${cfg.warmupSec + cfg.measureSec} s after the first)"
+            fps == null && !p.task.noFps -> "no fps data in the window (no frames ${cfg.warmupSec}-${cfg.warmupSec + cfg.measureSec} s after the first)"
             else -> null
         }
         r.put("status", if (reason == null) "ok" else "fail")
@@ -509,7 +541,7 @@ object GameLoop {
         val d = res.optJSONObject("device")
         appendLine("PanPlay game loop, scenario ${res.opt("scenario")} (${res.optString("scenarioName")}), run ${res.optString("runId")}")
         if (d != null) appendLine("Device: ${d.optString("manufacturer")} ${d.optString("model")} (${d.optString("device")}), SDK ${d.opt("sdk")}, SoC ${d.optString("socModel", "?")}")
-        res.optJSONObject("driver")?.let { appendLine("Driver: ${res.optString("driverInfo", it.optString("name"))}, sha256 ${it.optString("sha256").take(16)}") }
+        res.optJSONObject("driver")?.let { appendLine("Driver: ${withoutBuildDate(res.optString("driverInfo", it.optString("name")))}, sha256 ${it.optString("sha256").take(16)}") }
         res.optJSONObject("app")?.let { appendLine("App: ${it.optString("package")} ${it.optString("versionName")} (${it.opt("versionCode")})") }
         res.optJSONObject("window")?.let { appendLine("Window: ${it.opt("warmupSec")} s warm-up, ${it.opt("measureSec")} s measured, from the first frame") }
         res.optString("error").takeIf { it.isNotEmpty() }?.let { appendLine("ERROR: $it") }

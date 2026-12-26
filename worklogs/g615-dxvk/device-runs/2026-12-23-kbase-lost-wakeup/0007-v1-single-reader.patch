@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: abhay-byte <abhay02delhi@gmail.com>
+Date: Wed, 23 Dec 2026 00:00:00 +0530
+Subject: [PATCH] panvk/kbase: do not lose CSF wakeups between threads
+
+Every thread that waits for a CSF queue polls and reads the same kbase fd. The
+kernel keeps one notification counter per context: an event wakes all pollers,
+but the first read() clears the counter, and the others check again, find
+nothing and sleep until their 20 ms timeout, even if the event was theirs.
+
+On the X6 Pro (v11) this cost the D3D11 cube two frames of 20 to 24 ms a second
+with cached WSI readback. A trace of 225 such waits showed that in 224 the WSI
+present thread had read a notification when the seqno that dxvk-queue waited
+for was already reached.
+
+Now one thread at a time polls and reads. The end of its turn, by event, timeout
+or error, bumps a sequence number and wakes the other waiters, which check their
+seqno again. Callers take the sequence number before that check, so a
+notification read in between is not lost either.
+
+Tested GPU: Mali-G615 (v11), D3D11 cube, cached readback, two runs each way:
+full 20 ms waits 2.3 to 0 a second (default present path) and 0.2-0.45 to 0
+(EGL path). The average is unchanged on the EGL path but 8 to 10 % lower on the
+default path (385/400 to 362/346 fps). Superseded by the version in which the
+last thread back from poll() reads.
+Validation test: host test wake_test.py (eventfd in place of kbase)
+
+---
+ src/panfrost/lib/kmod/kbase_kmod.c           | 56 ++++++++++++++++++++++++++--
+ src/panfrost/lib/kmod/kbase_kmod.h           |  8 +++-
+ src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c |  5 ++-
+ src/panfrost/vulkan/panvk_vX_query_pool.c    | 18 ++++++---
+ 4 files changed, 77 insertions(+), 10 deletions(-)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 793fe5f23aea9bb0fe025425b6e0f88e70bdf5e6..f983b813d0d5a5aaa340d2d06dace83420f89557 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -53,6 +53,7 @@
+ #endif
+ 
+ #include "util/macros.h"
++#include "util/futex.h"
+ #include "util/os_time.h"
+ #include "util/u_atomic.h"
+ #include "util/u_math.h"
+@@ -207,6 +208,10 @@ struct kbase_kmod_dev {
+     * reading every GPU subqueue context on every submission. */
+    uint32_t csf_error;
+ 
++   /* CSF notification stream: odd while a thread polls and reads it, plus one
++    * at the start and at the end of each such turn. A futex. */
++   uint32_t csf_event_seq;
++
+    /* CS_QUEUE_GROUP_CREATE / CS_TILER_HEAP_INIT layout (ioctl size in
+     * bytes) that the kernel accepted first; 0 until then. */
+    uint32_t group_create_layout;
+@@ -1302,6 +1307,8 @@ kbase_kmod_csf_queue_kick(struct pan_kmod_dev *dev, uint64_t ringbuf_va)
+  * wakeup), their mean and longest time, and whether KCPU fence waits are on. */
+ static int kbase_kmod_csf_wait_event_raw(struct pan_kmod_dev *dev,
+                                          int64_t timeout_ns);
++static int kbase_kmod_csf_wait_event_seq(struct pan_kmod_dev *dev, uint32_t seq,
++                                         int64_t timeout_ns);
+ 
+ static struct {
+    simple_mtx_t lock;
+@@ -1338,7 +1345,8 @@ kbase_wait_stats_add(struct pan_kmod_dev *dev, uint64_t t0, int64_t timeout_ns,
+ }
+ 
+ int
+-kbase_kmod_csf_wait_event(struct pan_kmod_dev *dev, int64_t timeout_ns)
++kbase_kmod_csf_wait_event(struct pan_kmod_dev *dev, uint32_t seq,
++                          int64_t timeout_ns)
+ {
+    if (unlikely(kbase_wait_stats.on))  {
+       if (kbase_wait_stats.on < 0)
+@@ -1346,13 +1354,55 @@ kbase_kmod_csf_wait_event(struct pan_kmod_dev *dev, int64_t timeout_ns)
+             debug_get_bool_option("PANVK_KBASE_WAIT_STATS", false);
+       if (kbase_wait_stats.on) {
+          const uint64_t t0 = os_time_get_nano();
+-         int ret = kbase_kmod_csf_wait_event_raw(dev, timeout_ns);
++         int ret = kbase_kmod_csf_wait_event_seq(dev, seq, timeout_ns);
+          kbase_wait_stats_add(dev, t0, timeout_ns, ret == 0 &&
+                               os_time_get_nano() - t0 >= (uint64_t)timeout_ns);
+          return ret;
+       }
+    }
+-   return kbase_kmod_csf_wait_event_raw(dev, timeout_ns);
++   return kbase_kmod_csf_wait_event_seq(dev, seq, timeout_ns);
++}
++
++uint32_t
++kbase_kmod_csf_event_seq(struct pan_kmod_dev *dev)
++{
++   return p_atomic_read(
++      &container_of(dev, struct kbase_kmod_dev, base)->csf_event_seq);
++}
++
++/* The kernel keeps one notification counter per context. An event wakes every
++ * thread in poll(), but the first read() clears the counter, so the others find
++ * nothing pending and sleep on until their timeout, even if the event was
++ * theirs. So one thread at a time polls and reads, and the end of its turn, for
++ * whatever reason, sends the others back to check their GPU progress. */
++static int
++kbase_kmod_csf_wait_event_seq(struct pan_kmod_dev *dev, uint32_t seq,
++                              int64_t timeout_ns)
++{
++   uint32_t *cur =
++      &container_of(dev, struct kbase_kmod_dev, base)->csf_event_seq;
++
++   if (!(seq & 1)) {
++      if (p_atomic_cmpxchg(cur, seq, seq + 1) == seq) {
++         int ret = kbase_kmod_csf_wait_event_raw(dev, timeout_ns);
++
++         p_atomic_inc(cur);
++         futex_wake(cur, INT32_MAX);
++         return ret;
++      }
++
++      /* Another turn started since the caller read seq. */
++      seq++;
++   }
++
++   /* Returns at once if that turn is over: it may have read our event. */
++   const int64_t end_ns = os_time_get_nano() + timeout_ns;
++   const struct timespec end = {
++      .tv_sec = end_ns / 1000000000,
++      .tv_nsec = end_ns % 1000000000,
++   };
++   futex_wait(cur, seq, &end);
++   return 0;
+ }
+ 
+ static int
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index ef76fb3cc35ebaef527f75c26c68f74f745ec936..f67389244acec97df543009cf7357e850fe21f5a 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -158,8 +158,14 @@ int kbase_kmod_csf_queue_kick(struct pan_kmod_dev *dev, uint64_t ringbuf_va);
+ /* Block (up to timeout_ns) until the kernel has a CSF notification, then
+  * consume one notification with read().  Lets the kernel event/OOM/
+  * scheduler path make progress while userspace waits for completion.
++ * Any number of threads may wait: one of them reads, the others return when it
++ * is done.  seq is kbase_kmod_csf_event_seq() from before the caller last
++ * checked the GPU progress it waits for; the call returns at once if a
++ * notification was read since then.
+  * Returns 0 on success (event consumed or timeout), -1 on error. */
+-int kbase_kmod_csf_wait_event(struct pan_kmod_dev *dev, int64_t timeout_ns);
++int kbase_kmod_csf_wait_event(struct pan_kmod_dev *dev, uint32_t seq,
++                              int64_t timeout_ns);
++uint32_t kbase_kmod_csf_event_seq(struct pan_kmod_dev *dev);
+ 
+ /* Wait for a 64-bit CSF event object to become greater than target_minus_one
+  * using a kernel CPU queue and a sync_file fence.  The event address must
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 5911d4e7c20a8b9c864e3571df1c4e5dc51a6d80..17222564101eb5b1b9a654431038fba1366cc00e 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -1007,6 +1007,8 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+    uint64_t prev_seqno = 0xffffffffffffffffULL;
+    int prev_error_type = 0xffffffff;
+    while (true) {
++      /* Before the seqno check, see kbase_kmod_csf_wait_event(). */
++      const uint32_t event_seq = kbase_kmod_csf_event_seq(dev->kmod.dev);
+       uint64_t insert = *(volatile uint64_t *)(input_page +
+                                                 CS_USER_IO_INPUT_CS_INSERT);
+       uint64_t extract = *(volatile uint64_t *)(output_page +
+@@ -1167,7 +1169,8 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                        : -1;
+ 
+       if (cqs_ret < 0) {
+-         int error_type = kbase_kmod_csf_wait_event(dev->kmod.dev, remaining);
++         int error_type =
++            kbase_kmod_csf_wait_event(dev->kmod.dev, event_seq, remaining);
+ 
+          if (dev->debug.decode_ctx && insert > extract && error_type) {
+             // pandecode_user_msg(dev->debug.decode_ctx,
+diff --git a/src/panfrost/vulkan/panvk_vX_query_pool.c b/src/panfrost/vulkan/panvk_vX_query_pool.c
+index a75523625a91dd9e8fd599136d22b1984b4a97d4..f3c725d6432534a5f53634c4707692b74adca457 100644
+--- a/src/panfrost/vulkan/panvk_vX_query_pool.c
++++ b/src/panfrost/vulkan/panvk_vX_query_pool.c
+@@ -219,7 +219,18 @@ panvk_query_wait_for_available(struct panvk_device *dev,
+    int64_t abs_timeout_ns = os_time_get_absolute_timeout(PANVK_QUERY_TIMEOUT);
+    int64_t now;
+ 
++#if PAN_ARCH >= 10 && defined(HAVE_PAN_KMOD_KBASE)
++   const struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(dev->vk.physical);
++   const bool kbase = phys_dev->kbase_node_path[0];
++#endif
++
+    while ((now = os_time_get_nano()) < abs_timeout_ns) {
++#if PAN_ARCH >= 10 && defined(HAVE_PAN_KMOD_KBASE)
++      /* Before the availability check, see kbase_kmod_csf_wait_event(). */
++      const uint32_t event_seq =
++         kbase ? kbase_kmod_csf_event_seq(dev->kmod.dev) : 0;
++#endif
+       if (panvk_query_is_available(pool, query))
+          return VK_SUCCESS;
+ 
+@@ -234,11 +245,8 @@ panvk_query_wait_for_available(struct panvk_device *dev,
+        */
+       int64_t step_ns = MIN2(abs_timeout_ns - now, 1000000);
+ #if PAN_ARCH >= 10 && defined(HAVE_PAN_KMOD_KBASE)
+-      const struct panvk_physical_device *phys_dev =
+-         to_panvk_physical_device(dev->vk.physical);
+-
+-      if (phys_dev->kbase_node_path[0] &&
+-          kbase_kmod_csf_wait_event(dev->kmod.dev, step_ns) == 0)
++      if (kbase && kbase_kmod_csf_wait_event(dev->kmod.dev, event_seq,
++                                             step_ns) == 0)
+          continue;
+ #endif
+       os_time_sleep(MAX2(step_ns / 1000, 1));

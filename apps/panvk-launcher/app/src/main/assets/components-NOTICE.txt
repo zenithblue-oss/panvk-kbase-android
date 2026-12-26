@@ -12,28 +12,50 @@ imagefs_bionic rootfs (Android bionic userland for Wine)
   and others). No single upstream license or source manifest is published with this archive.
   sha256 368db62bfc58b72c97e5169bda9aa64d4246f07964c447e27c79a065e7e9c48b
 
-FEX 2609.1 (libarm64ecfex.dll, libwow64fex.dll)
-  License: MIT. Source: https://github.com/FEX-Emu/FEX tag FEX-2609.1 (9fbdc00bd6401aff3b32d79e78ff98b8a13e4dcf)
+FEX 2611.1 (libarm64ecfex.dll, libwow64fex.dll)
+  License: MIT. Source: https://github.com/FEX-Emu/FEX tag FEX-2611.1 (4f9c1f1e36443d22d7655477e34f51b95b685bf1)
   Built with llvm-mingw 20260922 (https://github.com/mstorsjo/llvm-mingw) by scripts/build-fex-windows.sh.
 
 Box64 WowBox64 (Box64 component, wowbox64.dll, optional 32-bit emulator per game)
-  License: MIT. Source: https://github.com/ptitSeb/box64 commit 2f47bdff3ae9b3b7fb462fea0579cd3e87551e75 (master, 2026-10-07).
+  License: MIT. Source: https://github.com/ptitSeb/box64 tag v0.4.5-2 (76a690cf67ccdfd45900751873d972954001b12c, 2026-12-03).
   Built with llvm-mingw 20260922 (https://github.com/mstorsjo/llvm-mingw) by scripts/build-box64-wow64.sh.
-  sha256 6ed76e135b1cc403731e88961f65c42652d557bac2a170563e45a1493389d225
+  sha256 ec9df3dfb27fda1ca70bf8e9475f368b79ca12a10c7b81308e9154a8add494b7
 
-DXVK 3.1.1 (+ clear-before-external-rendering patch), ARM64EC + i686
+DXVK 3.1.1 (+ clear-before-external-rendering, panplay-stats and d3d11-desc1-forced-sample-count patches), ARM64EC + i686
   License: Zlib. Source: https://github.com/doitsujin/dxvk tag v3.1.1 (b1a1c99ab52b687cf950d62c88bc2fa316b41663)
-  Patch: runtimes/dxvk/clear-before-external-rendering.patch. Built by scripts/build-dxvk.sh.
+  Patches: runtimes/dxvk/clear-before-external-rendering.patch, runtimes/dxvk/panplay-stats.patch,
+  runtimes/dxvk/d3d11-desc1-forced-sample-count.patch. Built by scripts/build-dxvk.sh.
 
 vkd3d-proton master-v3.0.1-452-g22307558 (d3d12.dll, d3d12core.dll), ARM64EC + i686
   License: LGPL-2.1-or-later. Source: https://github.com/HansKristian-Work/vkd3d-proton commit 2230755878b01993b4b82d0ac0c0624f3ab4d333
-  (22307558). Built by scripts/build-dxvk.sh, shipped as the separate VKD3D component.
+  (22307558). Patch, only in the ARM64EC d3d12core.dll: runtimes/vkd3d/coherent-readback.patch.
+  Built by scripts/build-dxvk.sh, shipped as the separate VKD3D component.
 
 Wine 11.19 i386 d3dcompiler_43.dll + wined3d.dll (assets/deps/x86, HLSL compiler with vkd3d-shader 2.1)
   License: LGPL-2.1-or-later (Wine; bundled vkd3d LGPL-2.1-or-later). Source: https://gitlab.winehq.org/wine/wine
   tag wine-11.19. Binaries from Arch Linux wine 11.19-1; only change: the 16-byte "Wine builtin DLL" DOS-stub
   tag at offset 0x40 renamed so Wine loads them as native. Original sha256 f5f517bb1f352af6e5117a238d37b19b10a0625992e416a3a0a87b27a5f60d4e
   (d3dcompiler_43), 1b9362fc31c54dbc9f949f8be9e3209c6526bc26749786e572dfa2a86f41c60f (wined3d).
+
+cnc-ddraw 7.1.0.0 (ddraw.dll in assets/deps/ddraw, DirectDraw for old games)
+  License: MIT, Copyright (c) 2022 github.com/FunkyFr3sh. Source: https://github.com/FunkyFr3sh/cnc-ddraw
+  commit 541b5de218ec3fbd6ea91e606ebfadc07c1786b0. The settings in ddraw.ini are from PanPlay.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to the following conditions:
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+    the Software.
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+    WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Microsoft Foundation Classes 14.44.35211.0 (mfc140.dll, mfc140u.dll, mfc140enu.dll in assets/deps/x64 and
+assets/deps/x86)
+  License: Microsoft's own terms; not under the MIT License of PanPlay. Copyright (c) Microsoft Corporation.
+  Unmodified files from the Microsoft Visual C++ Redistributable, for games that need them and do not bring their own.
 
 Built-in D3D12 tests (assets/builtin, extracted to files/games/builtin; sources, patches and build scripts in the
 PanVK repository under apps/panvk-launcher/tests/dx12)
@@ -65,6 +87,68 @@ vkd3d-proton gears demo (vkd3d-gears-x86_64.exe, vkd3d-gears-arm64ec.exe)
   (demos/gears.c and headers as built, the patch, the harness header, the shims and the build script) and the
   license texts (LGPL-2.1, glxgears MIT) are in tests/dx12/vkd3d-gears of the PanVK repository. Built with
   llvm-mingw 20260922.
+
+D3D12 Reserved Resources sample (d3d12-reserved-resources-x86_64.exe, d3d12-reserved-resources-arm64ec.exe,
+reserved_VSMain.cso, reserved_PSMain.cso)
+  License: MIT, Copyright (c) Microsoft Corporation (same text as the D3D12 Multithreading sample above).
+  Source: https://github.com/microsoft/DirectX-Graphics-Samples commit 0f86e460bec17ed5231549748599a91ca5093132
+  (Samples/Desktop/D3D12ReservedResources), with DirectXMath (MIT, tag jun2026, 93e6399d6d15e1e57f80b5cea04d5a8eb892d693)
+  and the PanPlay patch tests/dx12/d3d12-reserved-resources/source/d3d12reservedresources-panplay.patch. Shaders
+  compiled to DXBC with vkd3d-compiler 1.19 (build tool only). Built with llvm-mingw 20260922 (libc++/libunwind
+  statically linked, Apache-2.0 WITH LLVM-exception).
+
+vkd3d-proton test program (vkd3d-tests-x86_64.exe, vkd3d-tests-arm64ec.exe)
+  License: LGPL-2.1-or-later. Source: https://github.com/HansKristian-Work/vkd3d-proton commit
+  2230755878b01993b4b82d0ac0c0624f3ab4d333 (tests/), plus the PanPlay patch (tests/d3d12.c only). The patch, the build
+  script and the license text are in tests/dx12/vkd3d-tests of the PanVK repository. Built with llvm-mingw 20260922.
+
+Helper d3dcompiler_47.dll for the downloadable Bindless Sponza test (own code): MIT, source in tests/dx12/bindless-v1.0.
+
+Store icons in the app (ic_store_steam, ic_store_gog, ic_store_epic)
+  License: CC0-1.0. Source: Simple Icons 16.41.0, https://github.com/simple-icons/simple-icons (steam, gogdotcom, epicgames).
+  Steam is a trademark of Valve Corporation, GOG of GOG sp. z o.o., Epic Games of Epic Games, Inc. PanPlay uses the names and
+  logos only to name the store, and is not made or approved by these companies.
+
+ZeroFG 1.3.0 (frame generation, inside the app)
+  Copyright 2026 hy300leosquizz and the ZeroFG contributors. License: Apache-2.0 (text in its own entry).
+  Source: https://github.com/ZeroFGLabs/ZeroFG commit 1e4b887c535d68d94051a9603026d04f60994e0b, without changes.
+
+Libraries for the Steam library (inside the app's own code)
+  JavaSteam 1.8.0. License: MIT, Copyright (c) 2018 Long Tran (license text as above).
+  Source: https://github.com/Longi94/JavaSteam tag 1.8.0. Unchanged. Not made or approved by Valve.
+  Protocol Buffers for Java 4.31.1. License: BSD-3-Clause, Copyright 2008 Google Inc.
+  Source: https://github.com/protocolbuffers/protobuf
+    Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+    following conditions are met: Redistributions of source code must retain the above copyright notice, this list of
+    conditions and the following disclaimer. Redistributions in binary form must reproduce the above copyright notice, this
+    list of conditions and the following disclaimer in the documentation and/or other materials provided with the
+    distribution. Neither the name of Google Inc. nor the names of its contributors may be used to endorse or promote
+    products derived from this software without specific prior written permission.
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+    INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+    WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  OkHttp 5.3.2 and Okio 3.16.4 (Square, Inc.), also used for GOG and Epic. License: Apache-2.0 (text in its own entry).
+  Apache Commons Lang 3.20.0. License: Apache-2.0. Copyright 2001-2025 The Apache Software Foundation.
+  This product includes software developed at The Apache Software Foundation (https://www.apache.org/).
+
+Libraries for packed files (Steam downloads and components, inside the app)
+  XZ for Java 1.10. License: 0BSD. Source: https://github.com/tukaani-project/xz-java
+  Apache Commons Compress 1.28.0, Commons Codec 1.19.0 and Commons IO 2.20.0. License: Apache-2.0 (text in its own entry).
+  Copyright 2002-2025 The Apache Software Foundation. This product includes software developed at The Apache Software
+  Foundation (https://www.apache.org/).
+  zstd-jni 1.5.7-4. License: BSD-2-Clause, Copyright (c) 2015-present, Luben Karavelov. Source: https://github.com/luben/zstd-jni
+  Zstandard, in zstd-jni. License: BSD-3-Clause, Copyright (c) Meta Platforms, Inc. and affiliates.
+  Source: https://github.com/facebook/zstd
+    The conditions and the disclaimer of both are the ones of Protocol Buffers above. For zstd-jni without the condition on
+    names. For Zstandard the names are: neither the name Facebook, nor Meta, nor the names of its contributors.
+
+Libraries of the user interface and the language (inside the app)
+  AndroidX with Jetpack Compose and the Material icons (The Android Open Source Project), Kotlin 2.3.21, kotlinx.coroutines 1.10.2
+  and kotlinx.serialization 1.7.3 (JetBrains s.r.o. and contributors). License: Apache-2.0 (text in its own entry).
 
 For any LGPL/GPL component above, the corresponding source is available from the listed upstream at the
 listed revision.

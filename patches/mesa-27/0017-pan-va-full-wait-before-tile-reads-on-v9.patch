@@ -1,0 +1,36 @@
+Subject: [PATCH] pan/va: full wait before all tile reads on v9
+
+A fragment shader that reads a color attachment as an input attachment and
+does not write it uses load_tile_res_pan. Its LD_TILE gets the flow
+wait_resource, which only exists since v10. The assert for that is not part of
+release builds, so v9 got an encoding that it does not define and could read
+the tile before earlier fragments of the same pixel were done.
+
+Such a read on v9 now gets the full wait, like every other LD_TILE. Other
+shaders on v9 are unchanged, and so are v10 and later. v6 and v7 use another
+scheduler, which already waits for the older fragments before each LD_TILE.
+
+Tested GPU: Mali-G57 (v9), Need for Speed (D3D9) with VK_KHR_maintenance10 on,
+one pass each with the same test driver: black 2x2 blocks in 0 of 16 pictures
+with this change and in 16 of 16 with the old wait, 28.5 and 28.6 fps. v6 and
+v7 have not run this path.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/compiler/bifrost/valhall/va_insert_flow.c b/src/panfrost/compiler/bifrost/valhall/va_insert_flow.c
+index f0d8b42..38cd9e1 100644
+--- a/src/panfrost/compiler/bifrost/valhall/va_insert_flow.c
++++ b/src/panfrost/compiler/bifrost/valhall/va_insert_flow.c
+@@ -432,9 +432,10 @@ va_insert_flow_control_nops(bi_context *ctx)
+             if (ctx->inputs->is_blend)
+                break;
+ 
+-            assert(!I->wait_resource || ctx->arch >= 10);
++            /* v9 has no wait for resource reads, use the full wait there. */
++            bool wait_resource = I->wait_resource && ctx->arch >= 10;
+             bi_flow(ctx, bi_before_instr(I),
+-                    I->wait_resource ? VA_FLOW_WAIT_RESOURCE : VA_FLOW_WAIT);
++                    wait_resource ? VA_FLOW_WAIT_RESOURCE : VA_FLOW_WAIT);
+             break;
+          }
+ 

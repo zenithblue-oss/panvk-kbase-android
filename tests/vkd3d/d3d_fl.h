@@ -4,7 +4,7 @@
  *   D3D11: DXVK 3.1.1 (src/d3d11/d3d11_features.cpp:186-215, docs/panprobe-dxvk-coverage.md).
  * Pure functions over struct d3d_fl_caps (no Vulkan calls): used by d3d_fl.c (PanProbe checker) and by
  * d3d_fl_test.c (host unit test: cc -o t tests/vkd3d/d3d_fl_test.c && ./t).
- * Per-arch reachability (d3d_fl_reach): worklogs/g615-dxvk/d3d-feature-levels-2026-10-27/README.md. */
+ * The capability bits do not prove that a feature works: tests/vkd3d/fl12/ runs them. */
 #ifndef D3D_FL_H
 #define D3D_FL_H
 #include <stdio.h>
@@ -22,7 +22,9 @@ struct d3d_fl_caps {
    int residencyStandard2DBlockShape, residencyStandard3DBlockShape, residencyAlignedMipSize, residencyNonResidentStrict;
    int shaderResourceResidency, shaderResourceMinLod, samplerFilterMinmax, filterMinmaxSingleComponentFormats;
    int sparseQueue;
-   int typedUavFormats; /* of the 18 typed-UAV-load formats with STORAGE_READ_WITHOUT_FORMAT */
+   int typedUavFormats;     /* of the 18 typed-UAV-load formats: usable in vkd3d-proton (d3d_fl_vkd3d_features) */
+   int typedUavFormatsDxvk; /* the same for DXVK, which accepts optimal or linear tiling */
+   int tiledFormats, tiledFormatsTotal; /* formats FL12_0 must support tiled, and how many vkd3d-proton reports tiled */
    /* conservative raster, ROVs */
    int conservativeExt, degenerateTrianglesRasterized, fullyCoveredFragmentShaderInputVariable;
    int pixelInterlock, sampleInterlock;
@@ -60,6 +62,36 @@ struct d3d_fl_result {
    int nblock;
    struct d3d_fl_block blk[48];
 };
+
+/* Lowest D3D12 level this project accepts on a Mali arch (0 = unknown arch): 12_0 everywhere, 12_1 from v11 on (the first
+ * arch with conservative rasterization hardware). A target, not a description of the driver: do not lower it to fit one. */
+static int
+d3d_fl_expected(int arch)
+{
+   return arch >= 11 ? D12_121 : D12_120;
+}
+
+/* The verdict: expected level reached, and every format that FL12_0 requires to be tiled is. vkd3d-proton does not look at
+ * the formats when it picks the level; it only withholds D3D12_FORMAT_SUPPORT2_TILED from the application. */
+static int
+d3d_fl_tiled_formats_ok(const struct d3d_fl_caps *c)
+{
+   return c->tiledFormatsTotal > 0 && c->tiledFormats == c->tiledFormatsTotal;
+}
+
+static int
+d3d_fl_met(const struct d3d_fl_caps *c, const struct d3d_fl_result *r, int arch)
+{
+   return r->d12[d3d_fl_expected(arch)] && d3d_fl_tiled_formats_ok(c);
+}
+
+/* Tiling vkd3d-proton picks for a format (utils.c:829 vkd3d_init_formats): linear only when optimal has none of the image
+ * usage bits in `mask` and linear has some. Features come from that tiling alone, never from both. Returns 1 for linear. */
+static int
+d3d_fl_vkd3d_linear(unsigned long long optimal, unsigned long long linear, unsigned long long mask)
+{
+   return !(optimal & mask) && (linear & mask);
+}
 
 static void
 d3d_fl_block(struct d3d_fl_result *r, int api, int level, int reach, const char *cap, const char *need)
@@ -270,8 +302,8 @@ d3d_fl_eval(const struct d3d_fl_caps *c, struct d3d_fl_result *r)
          d3d_fl_block(r, 11, D11_120, R_TILED, cap, need);
       }
    }
-   if (!r->typed_uav) {
-      snprintf(cap, sizeof(cap), "TypedUAVLoadAdditionalFormats (have %d/18)", c->typedUavFormats);
+   if (c->typedUavFormatsDxvk != 18) {
+      snprintf(cap, sizeof(cap), "TypedUAVLoadAdditionalFormats (have %d/18)", c->typedUavFormatsDxvk);
       d3d_fl_block(r, 11, D11_120, R_TYPED_UAV, cap, "STORAGE_READ_WITHOUT_FORMAT on the 18 typed-UAV formats");
    }
    if (!c->conservativeExt)
@@ -312,7 +344,7 @@ d3d_fl_arch(unsigned vendor, unsigned device_id, const char *name)
 }
 
 /* Reachability of one blocking cap on Mali arch vN: "<verdict>: <why>". Verdicts: possible with driver work,
- * needs kernel, hardware cannot, unknown. The README table has the same rows with sources. */
+ * hardware cannot, unknown. State of the driver tree: 2026-12-22 (panvk_vX_physical_device.c). */
 static const char *
 d3d_fl_reach(int arch, int what)
 {
@@ -320,19 +352,23 @@ d3d_fl_reach(int arch, int what)
    case R_DEVICE:
       return "possible with driver work: see the hard items of the vkd3d/DXVK compliance sections";
    case R_UAV64:
-      return arch && arch <= 7 ? "possible with driver work: Bifrost PanVK caps storage images at 32 per stage "
-                                 "(panvk_shader.h MAX_PER_STAGE_STORAGE_IMAGES; a table-copy cost choice, not a HW limit)"
-                               : "possible with driver work: raise the per-stage UAV limit";
+      return "possible with driver work: raise the per-stage UAV limit (Bifrost PanVK has 64 since "
+             "panvk_shader.h MAX_PER_STAGE_STORAGE_IMAGES was raised; an older driver has 32)";
    case R_TILED:
-      return "needs kernel: the kbase uAPI has no map-pages-at-a-chosen-GPU-VA (bind/unbind) ioctl "
-             "(docs/KBASE-SPARSE-FEASIBILITY.md, NO-GO); then driver work: sparseResidencyAliased (panfrost/mesa#237), "
-             "residencyNonResidentStrict, shaderResourceResidency/MinLod (upstream PanVK on panthor is tier 0 too)";
+      return arch && arch < 9
+                ? "possible with driver work: kbase has no bind/unbind-at-GPU-VA ioctl, so sparse needs the shadow-tile "
+                  "emulation (panvk_sparse_shadow.c), which does not cover v6/v7"
+                : "possible with driver work: kbase has no bind/unbind-at-GPU-VA ioctl; PanVK emulates sparse with shadow "
+                  "tiles (panvk_sparse_shadow.c, default on v10+, PANVK_SPARSE_SHADOW=1 on v9), but per-resource copies "
+                  "cannot give sparseResidencyAliased; tests/vkd3d/fl12 fl12_0_exec shows which parts work";
    case R_TYPED_UAV:
       return "possible with driver work: STORAGE_READ_WITHOUT_FORMAT is a format-table entry";
    case R_ROV:
-      return "possible with driver work: no Mali driver exposes fragment shader interlock, but the per-pixel ordering "
-             "primitive exists (eldest-colour dependency slot 7: bifrost.h BIFROST_SLOT_ELDEST_COLOUR, Valhall flow "
-             "'wait' = slots 0,1,2,6,7); unproven for fragments that write no colour";
+      return arch >= 10 ? "possible with driver work: PanVK has VK_EXT_fragment_shader_interlock on v10+ (dependency slot "
+                          "wait); a driver without it is older. tests/vkd3d/fl12 fl12_1_exec shows whether it orders "
+                          "fragments"
+                        : "possible with driver work: PanVK exposes VK_EXT_fragment_shader_interlock on v10+ only; the "
+                          "eldest-colour dependency slot exists here too, unproven for fragments that write no colour";
    case R_CONS:
       return arch >= 11 ? "possible with driver work: the HW has Conservative Rast Mode (genxml v11+)"
                         : "hardware cannot: no Conservative Rast Mode before v11 (first in genxml v11.xml); only "
@@ -343,7 +379,8 @@ d3d_fl_reach(int arch, int what)
    case R_SM65:
       return "possible with driver work: float-controls denorm reporting (PanVK: 32_BIT_ONLY on v9+, ALL on v6/v7)";
    case R_VPRT:
-      return "possible with driver work: shaderOutputViewportIndex/Layer from the VS (v10+ have both in build 115)";
+      return "possible with driver work: shaderOutputLayer from the VS (PanVK has the viewport index on every arch, the "
+             "layer on v10+)";
    case R_DXR:
       return arch >= 11 ? "hardware only on Immortalis parts (RT unit: Immortalis-G715/G720/G925, Mali-G1-Ultra); "
                           "VK_KHR_ray_tracing_pipeline + ray_query do not exist in PanVK (very large driver work)"
@@ -354,7 +391,7 @@ d3d_fl_reach(int arch, int what)
    case R_MESH:
       return "hardware cannot natively (no mesh/task stage known on v6-v14); compute emulation = very large driver work";
    case R_SFB:
-      return "possible with driver work: shaderImageInt64Atomics";
+      return "possible with driver work: shaderImageInt64Atomics (PanVK has it on v9+)";
    default:
       return "possible with driver work";
    }

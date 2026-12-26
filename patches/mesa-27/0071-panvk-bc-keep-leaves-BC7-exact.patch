@@ -1,0 +1,88 @@
+Subject: [PATCH] panvk/bc: PANVK_BC_ALIAS=keep leaves BC7 exact on every arch
+
+With PANVK_BC_ALIAS=keep (0059) a BC7 image with VK_IMAGE_CREATE_ALIAS_BIT took the small
+path on v11 and later without AFRC, or with PANVK_BC_AFRC=0. There its picture is an ASTC
+4x4 LDR fit in place of the exact RGBA8 texels, and every upload runs the ASTC encoder. That
+upload is not measured on any of these GPUs. On a Mali-G57 (v9) the encoder takes 134 ms for
+2048x2048 with mips, 12.6 ms before. Such an image now stays as with "exact".
+
+Bits per texel of BC7, original blocks included (calculated, large image, without rounding
+of the levels):
+
+  GPU                        exact   keep before   keep now
+  v6 to v10                  as exact, no change
+  v11+ with AFRC             16      16 (exact)    16
+  v11+ without AFRC          40      16            40
+
+With AFRC the decoded picture is RGBA8 at a fixed rate of 8 bits per texel, so "keep" had
+nothing to gain and left BC7 alone already. That picture is lossy too. A cube map gets no
+AFRC and has about 40 with "exact" and with "keep", before and after.
+
+The price: without AFRC on v11 and later a placed BC7 texture takes 2.5 times the memory it
+took with "keep". It can be taken back when the upload is measured there.
+
+panvk_bc_alias_can_keep() had no other task and is gone. The flag stays in
+image->bc_refused, so the image never enters the small path: no ASTC format, no encoder
+started in the background, no raw store, also no lazy one, original blocks in the image,
+the reason "alias" in the memory log. A copy between two such BC7 images goes through the
+blocks and decodes them, so a write through another image on the memory of the source does
+not leave an old picture in the copy. The size query and vkCreateImage() both get this from
+panvk_image_init().
+
+PANVK_BC_ALIAS=small took BC6H and BC7 "as with keep", through the same function. So BC7
+stays exact with "small" too, which changes v11 and later without AFRC only. BC1 to BC6H do
+not change with any option. BC7 images without the flag (Direct3D 11, committed textures of
+Direct3D 12) keep their ASTC copy where they have it today: panvk_bc_bc7_astc() stays.
+
+Applies after 0069, with and without 0070.
+
+Tested GPU: none yet. Compiled as a syntax check of the changed file.
+
+Generated-by: LLM
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -1169,8 +1169,10 @@ panvk_bc_raw_lazy_mode(void)
+ }
+ 
+ /* PANVK_BC_ALIAS: BC images with VK_IMAGE_CREATE_ALIAS_BIT. exact:
+- * never on the lowmem path. keep: on it, with their raw blocks in the image.
+- * small: BC1-BC5 on it without raw blocks, others as with keep. Two images
++ * never on the lowmem path. keep: BC1-BC6H on it, with their raw blocks in
++ * the image. small: BC1-BC5 on it without raw blocks, BC6H as with keep. BC7
++ * is always exact: with AFRC it gains nothing on the lowmem path, and the
++ * upload through the ASTC encoder is slow or not measured. Two images
+  * with the same create info have the same layout, and all their data is in the
+  * memory that they share: never in a raw store, which belongs to one image. */
+ enum panvk_bc_alias_mode {
+@@ -1252,20 +1254,6 @@ panvk_bc_raw_store_wanted(const struct p
+    return size >= (uint64_t)p_atomic_read(&min_B);
+ }
+ 
+-/* BC7 with an AFRC shadow gains nothing on the lowmem path. The ASTC encoder is
+- * too slow for textures that a game streams (134 ms against 12.6 ms for
+- * 2048x2048 on the G57): off before v11 until its upload is measured. */
+-static bool
+-panvk_bc_alias_can_keep(const struct panvk_physical_device *phys_dev,
+-                        VkFormat format)
+-{
+-   const unsigned arch = pan_arch(phys_dev->kmod.dev->props.gpu_id);
+-
+-   if (format != VK_FORMAT_BC7_UNORM_BLOCK && format != VK_FORMAT_BC7_SRGB_BLOCK)
+-      return true;
+-   return arch > 10 && panvk_bc_bc7_astc(phys_dev, format);
+-}
+-
+ VkResult
+ panvk_image_init(struct panvk_image *image,
+                  const VkImageCreateInfo *pCreateInfo)
+@@ -1293,7 +1281,7 @@ panvk_image_init(struct panvk_image *ima
+       alias_mode != PANVK_BC_ALIAS_EXACT &&
+       (alias_mode == PANVK_BC_ALIAS_KEEP ||
+        image->vk.format > VK_FORMAT_BC5_SNORM_BLOCK) &&
+-      panvk_bc_alias_can_keep(phys_dev, image->vk.format);
++      image->vk.format <= VK_FORMAT_BC6H_SFLOAT_BLOCK;
+    if (alias_small || alias_keep)
+       image->bc_refused &= ~PANVK_BC_REFUSED_ALIAS;
+    /* No reason here: a view of the other sign reads texels of the image's sign

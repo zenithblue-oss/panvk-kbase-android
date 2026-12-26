@@ -13,6 +13,8 @@ public class Client {
     protected Thread pollThread;
     protected int shutdownFd;
     protected boolean connected;
+    /** panvk-launcher: the request handler returned false because the next request must wait until then (System.nanoTime). 0: it needs more data. */
+    public long heldUntil;
 
     public Client(XConnectorEpoll connector, ClientSocket clientSocket) {
         this.connector = connector;

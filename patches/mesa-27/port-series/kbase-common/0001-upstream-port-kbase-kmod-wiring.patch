@@ -1,0 +1,291 @@
+diff --git a/src/panfrost/lib/kmod/meson.build b/src/panfrost/lib/kmod/meson.build
+index 20ee6db8d..566787845 100644
+--- a/src/panfrost/lib/kmod/meson.build
++++ b/src/panfrost/lib/kmod/meson.build
+@@ -18,6 +18,10 @@ endif
+ 
+ libpankmod_lib_files = files(libpankmod_lib_code)
+ 
++if panfrost_kmds.contains('kbase')
++  libpankmod_lib_files += files('kbase_kmod.c')
++endif
++
+ libpankmod_lib = static_library(
+   'pankmod_lib',
+   [libpankmod_lib_files],
+diff --git a/src/panfrost/lib/kmod/pan_kmod.c b/src/panfrost/lib/kmod/pan_kmod.c
+index 141bb49d8..f0382014c 100644
+--- a/src/panfrost/lib/kmod/pan_kmod.c
++++ b/src/panfrost/lib/kmod/pan_kmod.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <errno.h>
+ #include <string.h>
+ #include <xf86drm.h>
+ 
+@@ -12,8 +13,15 @@
+ #include "pan_kmod.h"
+ #include "pan_kmod_backend.h"
+ 
++#if defined(HAVE_PAN_KMOD_PANFROST)
+ extern const struct pan_kmod_ops panfrost_kmod_ops;
++#endif
++#if defined(HAVE_PAN_KMOD_PANTHOR)
+ extern const struct pan_kmod_ops panthor_kmod_ops;
++#endif
++#if defined(HAVE_PAN_KMOD_KBASE)
++extern const struct pan_kmod_ops kbase_kmod_ops;
++#endif
+ #ifdef HAVE_PANFROST_VDRM
+ extern const struct pan_kmod_ops panfrost_virtio_gpu_ops;
+ extern const struct pan_kmod_ops panfrost_vpipe_ops;
+@@ -23,14 +31,24 @@ static const struct backend {
+    const char *name;
+    const struct pan_kmod_ops *ops;
+ } backends[] = {
++#if defined(HAVE_PAN_KMOD_PANFROST)
+    {
+       "panfrost",
+       &panfrost_kmod_ops,
+    },
++#endif
++#if defined(HAVE_PAN_KMOD_PANTHOR)
+    {
+       "panthor",
+       &panthor_kmod_ops,
+    },
++#endif
++#if defined(HAVE_PAN_KMOD_KBASE)
++   {
++      "kbase",
++      &kbase_kmod_ops,
++   },
++#endif
+ #ifdef HAVE_PANFROST_VDRM
+    {
+       "panfrost_virtio_gpu",
+@@ -70,6 +88,41 @@ static const struct pan_kmod_allocator default_allocator = {
+    .free = default_free,
+ };
+ 
++struct pan_kmod_dev *
++pan_kmod_dev_create_with_driver(int fd, uint32_t flags,
++                                const char *driver_name,
++                                const struct pan_kmod_driver *driver,
++                                const struct pan_kmod_allocator *allocator)
++{
++   if (!allocator)
++      allocator = &default_allocator;
++
++   if (!driver_name || !driver_name[0]) {
++      mesa_loge("invalid kernel driver name");
++      errno = EINVAL;
++      return NULL;
++   }
++
++   const struct pan_kmod_driver fallback_driver = {
++      .version = {
++         .major = 0,
++         .minor = 0,
++      },
++   };
++
++   if (!driver)
++      driver = &fallback_driver;
++
++   for (unsigned i = 0; i < ARRAY_SIZE(backends); i++) {
++      if (!strcmp(backends[i].name, driver_name))
++         return backends[i].ops->dev_create(fd, flags, allocator);
++   }
++
++   mesa_loge("kernel driver '%s' is not supported by this build", driver_name);
++   errno = ENODEV;
++   return NULL;
++}
++
+ struct pan_kmod_dev *
+ pan_kmod_dev_create(int fd, uint32_t flags,
+                     const struct pan_kmod_allocator *allocator)
+@@ -187,6 +240,15 @@ pan_kmod_flush_bo_map_syncs_locked(struct pan_kmod_dev *dev)
+    util_dynarray_clear(&dev->pending_bo_syncs.array);
+ }
+ 
++int
++pan_kmod_cs_event_signal(struct pan_kmod_dev *dev)
++{
++   if (!dev->ops->cs_event_signal)
++      return 0;
++
++   return dev->ops->cs_event_signal(dev);
++}
++
+ void
+ pan_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
+ {
+@@ -261,13 +323,28 @@ pan_kmod_queue_bo_map_sync(struct pan_kmod_bo *bo, uint64_t bo_offset,
+        MAX_PENDING_SYNC_OPS)
+       pan_kmod_flush_bo_map_syncs_locked(dev);
+ 
+-   /* Architectures that use cache_ops_null.c will always return 0 for
+-    * util_cache_granularity(). But using that result would make
+-    * pan_kmod_deferred_bo_sync be initialized with size = 0.
+-    */
+-   uint64_t granularity = util_has_cache_ops() ? util_cache_granularity() : 64;
+-   uint64_t start = bo_offset & ~(granularity - 1);
+-   uint64_t end = ALIGN_POT(bo_offset + range, granularity);
++   uint64_t start = bo_offset & ~((uint64_t)util_cache_granularity() - 1);
++   uint64_t end = ALIGN_POT(bo_offset + range, util_cache_granularity());
++
++   /* A command buffer often dirties several neighboring slices of the same
++    * mapped BO before the next submit.  Coalesce those slices here so a
++    * kernel-backed cache-sync implementation (notably kbase MEM_SYNC) does
++    * not issue one ioctl per descriptor or upload. */
++   util_dynarray_foreach(&dev->pending_bo_syncs.array,
++                         struct pan_kmod_deferred_bo_sync, sync) {
++      uint64_t sync_end = sync->start + sync->size;
++
++      if (sync->bo == bo && sync->type == type &&
++          start <= sync_end && sync->start <= end) {
++         uint64_t merged_start = MIN2(start, sync->start);
++         uint64_t merged_end = MAX2(end, sync_end);
++
++         sync->start = merged_start;
++         sync->size = merged_end - merged_start;
++         simple_mtx_unlock(&dev->pending_bo_syncs.lock);
++         return;
++      }
++   }
+ 
+    struct pan_kmod_deferred_bo_sync new_sync = {
+       .bo = bo,
+diff --git a/src/panfrost/lib/kmod/pan_kmod.h b/src/panfrost/lib/kmod/pan_kmod.h
+index e63c7c605..9844093ea 100644
+--- a/src/panfrost/lib/kmod/pan_kmod.h
++++ b/src/panfrost/lib/kmod/pan_kmod.h
+@@ -44,6 +44,11 @@
+ #include "pan_trace.h"
+ #include "perf/mali_perf.h"
+ 
++/* Maximum number of /dev/mali* device nodes to probe. */
++#if defined(HAVE_PAN_KMOD_KBASE)
++#define PAN_KBASE_MAX_NODES 8
++#endif
++
+ #if defined(__cplusplus)
+ extern "C" {
+ #endif
+@@ -130,6 +135,16 @@ enum pan_kmod_bo_flags {
+     * the KMD to force non-coherent mappings on IO coherent setup.
+     */
+    PAN_KMOD_BO_FLAG_IO_COHERENT = BITFIELD_BIT(7),
++
++   /* kbase CSF event memory monitored for cross-CSG synchronization. */
++   PAN_KMOD_BO_FLAG_CSF_EVENT = BITFIELD_BIT(8),
++
++   /* kbase: leave the committed pages as the kernel hands them out instead
++    * of clearing them in user space. Pages come zeroed from the kernel and
++    * the device pool; only pages this context freed come back with their
++    * old contents, so a BO never sees another process's data.
++    */
++   PAN_KMOD_BO_FLAG_NO_ZERO = BITFIELD_BIT(9),
+ };
+ 
+ /* Allowed group priority flags. */
+@@ -497,12 +512,34 @@ struct pan_kmod_ops {
+    /* Export buffer object. */
+    int (*bo_export)(struct pan_kmod_bo *bo);
+ 
+-   /* Map the buffer object to device memory. */
+-   void *(*bo_mmap)(struct pan_kmod_bo *bo, int prot, int flags, void *host_addr);
++   /* Map a buffer object for CPU access.
++    * This method is optional. When missing, the BO is mapped by calling
++    * mmap() on the device fd with the offset returned by
++    * bo_get_mmap_offset().
++    * Backends where the CPU mapping is established at allocation time
++    * (kbase SAME_VA) implement this to return the existing mapping.
++    * Returns MAP_FAILED on error.
++    */
++   void *(*bo_mmap)(struct pan_kmod_bo *bo, int prot, int flags,
++                    void *host_addr);
++
++   /* Unmap a CPU mapping previously returned by pan_kmod_bo_mmap().
++    * This method is optional. When missing, munmap() is called directly.
++    * Backends where the CPU mapping is owned by the BO (kbase SAME_VA)
++    * implement this as a no-op and tear the mapping down at bo_free time.
++    * Returns 0 on success, -1 otherwise.
++    */
++   int (*bo_munmap)(struct pan_kmod_bo *bo, void *host_addr, size_t size);
+ 
+    /* Flush the pending BO map syncs. */
+    int (*flush_bo_map_syncs)(struct pan_kmod_dev *dev);
+ 
++   /* Tell the kernel a CPU-side CSF event word changed, so a CSG evicted
++    * while waiting on it gets re-evaluated. Optional: NULL on backends that
++    * share one CSG and do not need the notification. Returns 0 or -1.
++    */
++   int (*cs_event_signal)(struct pan_kmod_dev *dev);
++
+    /* Wait for a buffer object to be ready for read or read/write accesses. */
+    bool (*bo_wait)(struct pan_kmod_bo *bo, int64_t timeout_ns,
+                    bool for_read_only_access);
+@@ -641,6 +678,12 @@ struct pan_kmod_dev *
+ pan_kmod_dev_create(int fd, uint32_t flags,
+                     const struct pan_kmod_allocator *allocator);
+ 
++struct pan_kmod_dev *
++pan_kmod_dev_create_with_driver(int fd, uint32_t flags,
++                                const char *driver_name,
++                                const struct pan_kmod_driver *driver,
++                                const struct pan_kmod_allocator *allocator);
++
+ void pan_kmod_dev_destroy(struct pan_kmod_dev *dev);
+ 
+ static inline struct pan_kmod_va_range
+@@ -757,6 +800,20 @@ pan_kmod_bo_mmap(struct pan_kmod_bo *bo, int prot, int flags, void *host_addr)
+    return host_addr;
+ }
+ 
++/* Unmap a CPU mapping obtained from pan_kmod_bo_mmap(). Callers must use
++ * this instead of munmap()/os_munmap(): on some backends (kbase SAME_VA)
++ * unmapping would destroy the GPU mapping too, so the backend keeps the
++ * mapping alive until the BO is freed.
++ */
++static inline int
++pan_kmod_bo_munmap(struct pan_kmod_bo *bo, void *host_addr, size_t size)
++{
++   if (bo->dev->ops->bo_munmap)
++      return bo->dev->ops->bo_munmap(bo, host_addr, size);
++
++   return os_munmap(host_addr, size);
++}
++
+ static inline bool
+ pan_kmod_can_sync_bo_map_from_userland(struct pan_kmod_dev *dev)
+ {
+@@ -770,6 +827,15 @@ void pan_kmod_queue_bo_map_sync(struct pan_kmod_bo *bo, uint64_t bo_offset,
+ 
+ void pan_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev);
+ 
++/* Notify the kernel that a CPU write to CSF event memory may have satisfied
++ * a SYNC_WAIT. Returns 0 when the backend has nothing to do or the signal
++ * was delivered, -1 when the backend reports a failure.
++ *
++ * Not inline: at -O3 a static inline sees a NULL slot on every backend the
++ * compiler can prove and deletes the call, so kbase never gets the ioctl.
++ */
++int pan_kmod_cs_event_signal(struct pan_kmod_dev *dev);
++
+ static inline void
+ pan_kmod_set_bo_label(struct pan_kmod_dev *dev, struct pan_kmod_bo *bo, const char *label)
+ {
+@@ -843,7 +909,7 @@ pan_kmod_get_dummy_object(struct pan_kmod_vm *vm)
+    simple_mtx_lock(&vm->sparse_dummy.lock);
+ 
+    if (!vm->sparse_dummy.bo) {
+-      struct pan_kmod_bo *bo = pan_kmod_bo_alloc(vm->dev, vm, PAN_PGSIZE_2M,
++      struct pan_kmod_bo *bo = pan_kmod_bo_alloc(vm->dev, NULL, PAN_PGSIZE_2M,
+                                                  PAN_KMOD_BO_FLAG_NO_MMAP);
+       if (!bo)
+          goto dummy_exit;

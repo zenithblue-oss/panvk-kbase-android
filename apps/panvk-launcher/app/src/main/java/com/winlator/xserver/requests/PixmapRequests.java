@@ -7,6 +7,7 @@ import com.winlator.xserver.Pixmap;
 import com.winlator.xserver.XClient;
 import com.winlator.xserver.errors.BadDrawable;
 import com.winlator.xserver.errors.BadIdChoice;
+import com.winlator.xserver.errors.BadPixmap;
 import com.winlator.xserver.errors.XRequestError;
 
 public abstract class PixmapRequests {
@@ -30,6 +31,8 @@ public abstract class PixmapRequests {
     }
 
     public static void freePixmap(XClient client, XInputStream inputStream, XOutputStream outputStream) throws XRequestError {
-        client.xServer.pixmapManager.freePixmap(inputStream.readInt());
+        int pixmapId = inputStream.readInt();
+        if (client.xServer.pixmapManager.getPixmap(pixmapId) == null) throw new BadPixmap(pixmapId);
+        client.xServer.pixmapManager.freePixmap(pixmapId);
     }
 }

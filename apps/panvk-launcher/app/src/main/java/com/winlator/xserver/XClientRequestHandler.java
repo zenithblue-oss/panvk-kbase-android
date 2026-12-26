@@ -5,6 +5,8 @@ import com.winlator.xconnector.RequestHandler;
 import com.winlator.xconnector.XInputStream;
 import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
+import com.winlator.xserver.errors.BadAlloc;
+import com.winlator.xserver.errors.BadImplementation;
 import com.winlator.xserver.errors.XRequestError;
 import com.winlator.xserver.extensions.Extension;
 import com.winlator.xserver.requests.AtomRequests;
@@ -35,7 +37,7 @@ public class XClientRequestHandler implements RequestHandler {
         XOutputStream outputStream = client.getOutputStream();
 
         if (xClient.isAuthenticated()) {
-            return handleNormalRequest(xClient, inputStream, outputStream);
+            return handleNormalRequest(client, xClient, inputStream, outputStream);
         }
         else return handleAuthRequest(xClient, inputStream, outputStream);
     }
@@ -148,7 +150,7 @@ public class XClientRequestHandler implements RequestHandler {
         return true;
     }
 
-    private boolean handleNormalRequest(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException {
+    private boolean handleNormalRequest(Client connection, XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException {
         if (inputStream.available() < 4) return false;
         byte opcode = inputStream.readByte();
         byte requestData = inputStream.readByte();
@@ -162,6 +164,11 @@ public class XClientRequestHandler implements RequestHandler {
         }
         else requestLength = inputStream.readInt() * 4 - 8;
         if (inputStream.available() < requestLength) return false;
+
+        if (requestLength >= 4) { // panvk-launcher: the FPS limit
+            connection.heldUntil = client.pacer.hold(opcode, requestData, inputStream.peekInt(), System.nanoTime());
+            if (connection.heldUntil != 0) return false;
+        }
 
         if (DEBUG) com.winlator.core.XLog.log("req opcode=" + opcode + " data=" + requestData + " len=" + requestLength);
         client.generateSequenceNumber();
@@ -416,9 +423,10 @@ public class XClientRequestHandler implements RequestHandler {
             client.skipRequest();
             e.sendError(client, opcode);
         }
-        catch (RuntimeException e) {
+        catch (RuntimeException | OutOfMemoryError e) { // a fault of ours: an error for this client, never the end of the app
             com.winlator.core.XLog.log("request failed opcode=" + opcode, e);
-            throw e;
+            client.skipRequest();
+            (e instanceof OutOfMemoryError ? new BadAlloc() : new BadImplementation()).sendError(client, opcode);
         }
         if (t0 != 0) com.winlator.core.XTiming.request(opcode, requestData, System.nanoTime() - t0);
 

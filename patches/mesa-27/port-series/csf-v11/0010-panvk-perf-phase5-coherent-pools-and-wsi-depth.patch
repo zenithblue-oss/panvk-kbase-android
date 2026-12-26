@@ -1,0 +1,64 @@
+From d40ccda1c055c970b8ec4c102361d46bbb490999 Mon Sep 17 00:00:00 2001
+From: abhay-byte <redacted@example.invalid>
+Date: Mon, 21 Dec 2026 11:09:09 +0000
+Subject: [PATCH] panvk: driver perf Phase 5 (B2 default ACE-Lite coherent
+ pools on CSF, WSI X11 sw pipeline depth 3)
+
+---
+ src/panfrost/lib/kmod/kbase_kmod.c |  2 +-
+ src/vulkan/wsi/wsi_common_x11.c    | 19 +++++++++++++++++--
+ 2 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index e1d838ed8..7d40b2133 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -591,7 +591,7 @@ kbase_dev_query_props(struct kbase_kmod_dev *kbase_dev,
+     * them. kbase drops the flag on a system that is not coherent; the
+     * allocation checks the returned flags per BO. CSF only for now. */
+    const bool pools_wanted =
+-      debug_get_bool_option("PANVK_KBASE_COHERENT_POOLS", false);
++      debug_get_bool_option("PANVK_KBASE_COHERENT_POOLS", true);
+    kbase_dev->coherent_pools =
+       pools_wanted && kbase_dev->is_csf &&
+       (kbase_dev->coherency_mode == DRM_PANTHOR_GPU_COHERENCY_ACE_LITE ||
+diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
+index fa4cfff29..1fc182697 100644
+--- a/src/vulkan/wsi/wsi_common_x11.c
++++ b/src/vulkan/wsi/wsi_common_x11.c
+@@ -2068,7 +2068,22 @@ x11_sw_t_frame(struct x11_swapchain *chain)
+ /* sw_defer_reply: in-flight puts, at most.  The server always has the next
+  * frame queued while it handles one, and the window lags at most one frame
+  * behind the present thread. */
+-#define X11_SW_MAX_PENDING_REPLIES 2
++#define X11_SW_MAX_PENDING_REPLIES_DEFAULT 3
++static inline unsigned
++x11_sw_max_pending_replies(void)
++{
++   static int cached = -1;
++   if (unlikely(cached < 0)) {
++      const char *e = getenv("PANVK_WSI_SW_MAX_PENDING");
++      int v = e ? atoi(e) : X11_SW_MAX_PENDING_REPLIES_DEFAULT;
++      if (v < 1)
++         v = 1;
++      if (v > 6)
++         v = 6;
++      cached = v;
++   }
++   return (unsigned)cached;
++}
+ 
+ /* 0171: which readback memory type is faster depends on the device and on
+  * the workload, not on the frame size or the CPU read alone. On the X6 Pro
+@@ -2310,7 +2325,7 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
+           * read the segment, so the copy below cannot race with it. */
+          while (chain->status >= 0 &&
+                 (image->sw_reply_pending ||
+-                 chain->sw_replies_pending >= X11_SW_MAX_PENDING_REPLIES))
++                 chain->sw_replies_pending >= x11_sw_max_pending_replies()))
+             u_cnd_monotonic_wait(&chain->thread_state_cond,
+                                  &chain->thread_state_lock);
+          if (chain->status < 0)
+-- 
+2.39.5
+

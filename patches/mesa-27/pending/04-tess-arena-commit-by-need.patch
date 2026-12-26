@@ -1,0 +1,267 @@
+panvk: commit the tessellation arenas by what the draws need
+
+Each tessellation arena was committed (and cleared) in full at the first
+tessellation draw: 72 MiB twice on v10+, 96 MiB on v9. The layout only needs
+that for a full chunk of patches at level 64.
+
+Reserve the arena, and commit from its start up to the end of the draw's
+layout, in 2 MiB steps, when the draw is recorded: before any submit that uses
+it, never on a GPU fault (which loses a draw on MediaTek CSF kernels). It only
+grows. A direct draw has a known number of patches, which now bounds the
+layout: it needs the VS region (8 MiB, 32 MiB on v9) plus at most 132 KiB
+(v9: 288 KiB) and the TCS outputs per patch. A chunk never holds more patches
+than the draw has, so the chunks do not change. Indirect draws need the whole
+layout, as before.
+
+A kernel that refuses MEM_COMMIT gets the full arena, as before.
+PANVK_TESS_ARENA_LAZY=0 commits everything at once. The prerast= field of
+PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
+
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -5516,7 +5516,7 @@
+       (te->ccw || tc->ccw) !=
+       (dyns->ts.domain_origin == VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
+    const uint32_t ps = MAX2(dyns->ts.patch_control_points, 1);
+-   const uint32_t max_patches = gpu_prerast_tess_max_patches(cmdbuf);
++   uint32_t max_patches = gpu_prerast_tess_max_patches(cmdbuf);
+ 
+    if (domain == PANVK_GPU_PRERAST_TESS_UNSET ||
+        spacing == PANVK_GPU_PRERAST_TESS_UNSET || !max_patches) {
+@@ -5526,8 +5526,15 @@
+ 
+    const bool indirect = draw->indirect.buffer_dev_addr != 0;
+    const bool indexed = draw->index.index_size != 0;
+-   if (!indirect && (draw->vertex.count < ps || !draw->instance.count))
+-      return;
++   if (!indirect) {
++      if (draw->vertex.count < ps || !draw->instance.count)
++         return;
++      /* No chunk has more patches than the draw. A smaller layout commits
++       * less of the arena. */
++      max_patches =
++         MIN2((uint64_t)max_patches,
++              (uint64_t)(draw->vertex.count / ps) * draw->instance.count);
++   }
+ 
+    /* The draw of the tessellator output, one index range per iteration. */
+    struct panvk_draw_info out = *draw;
+@@ -5606,6 +5613,11 @@
+    struct panvk_gpu_prerast_tess_layout l;
+    panvk_gpu_prerast_tess_layout(arena, dev->tess_opt.vs_region_end,
+                                  max_patches, tc->stride_el * 4, &l);
++   if (!panvk_per_arch(device_tess_arena_commit)(
++          dev, slot2, l.index + l.index_size - arena)) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return;
++   }
+ 
+     struct pan_ptr td = panvk_cmd_alloc_dev_mem(
+        cmdbuf, desc, sizeof(struct panlib_tess_draw), 16);
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -6333,19 +6333,22 @@
+  * the patches of a chunk, then an index budget shared by the chunk and the
+  * domain points of those indices. A patch has no more domain points than
+  * indices, so the heap holds the points of any run of patches that fits the
+- * index budget. Returns the patches per chunk, 0 if the arena is too small.
++ * index budget. A draw of draw_patches (UINT64_MAX: not known) gets no larger
++ * layout than its patches can fill at the maximum level. Returns the patches
++ * per chunk, 0 if the arena is too small.
+  */
+ static uint32_t
+ v9_tess_layout(uint64_t arena, uint32_t tcs_stride_B, uint32_t vs_record_stride,
+-               uint32_t patch_size, struct panvk_gpu_prerast_tess_layout *l)
++               uint32_t patch_size, uint64_t draw_patches,
++               struct panvk_gpu_prerast_tess_layout *l)
+ {
+    const uint64_t data = PANVK_GPU_PRERAST_TESS_ARENA_SIZE -
+                          PANVK_GPU_PRERAST_TESS_DATA_OFFSET - 4 * 16;
+    const uint64_t per_patch =
+       tcs_stride_B + 2 * sizeof(uint32_t) + 16 /* point alloc alignment */;
+-   const uint32_t patches = MIN3(
+-      panvk_gpu_prerast_record_capacity(vs_record_stride) / patch_size,
+-      V9_TESS_CHUNK_PATCHES, data / 2 / per_patch);
++   const uint32_t patches =
++      MIN4(panvk_gpu_prerast_record_capacity(vs_record_stride) / patch_size,
++           V9_TESS_CHUNK_PATCHES, data / 2 / per_patch, draw_patches);
+    uint64_t off = arena + PANVK_GPU_PRERAST_TESS_DATA_OFFSET;
+ 
+    if (!patches)
+@@ -6361,7 +6364,8 @@
+    const uint64_t left =
+       arena + PANVK_GPU_PRERAST_TESS_ARENA_SIZE - off - patches * 16 - 64;
+    const uint64_t indices =
+-      left / (sizeof(uint32_t) + sizeof(struct poly_tess_point));
++      MIN2(left / (sizeof(uint32_t) + sizeof(struct poly_tess_point)),
++           (uint64_t)patches * PANVK_GPU_PRERAST_TESS_MAX_INDICES);
+    if (indices < PANVK_GPU_PRERAST_TESS_MAX_INDICES)
+       return 0;
+ 
+@@ -6407,8 +6411,14 @@
+       (dyns->ts.domain_origin == VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
+    const uint32_t ps = MAX2(dyns->ts.patch_control_points, 1);
+    struct panvk_gpu_prerast_tess_layout l;
+-   const uint32_t max_patches = v9_tess_layout(
+-      arena, tc->stride_el * 4, vs->gpu_prerast.io.record_stride, ps, &l);
++   /* An empty direct draw returns below, after the state checks. */
++   const uint64_t draw_patches =
++      draw->indirect.buffer_dev_addr
++         ? UINT64_MAX
++         : MAX2((uint64_t)(draw->vertex.count / ps) * draw->instance.count, 1);
++   const uint32_t max_patches =
++      v9_tess_layout(arena, tc->stride_el * 4,
++                     vs->gpu_prerast.io.record_stride, ps, draw_patches, &l);
+ 
+    if (domain == PANVK_GPU_PRERAST_TESS_UNSET ||
+        spacing == PANVK_GPU_PRERAST_TESS_UNSET || !max_patches) {
+@@ -6420,6 +6430,11 @@
+    const bool indexed = draw->index.index_size != 0;
+    if (!indirect && (draw->vertex.count < ps || !draw->instance.count))
+       return;
++   if (!panvk_per_arch(device_tess_arena_commit)(
++          dev, false, l.index + l.index_size - arena)) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return;
++   }
+ 
+    /* The draw of the tessellator output, one index range per iteration. */
+    struct panvk_draw_info out = *draw;
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -232,6 +232,9 @@
+    /* Second tessellation arena, CSF only, at the first draw that picks it
+     * (csf-v11 tess-arenas, see device_gpu_prerast_tess_arena2()). */
+    struct panvk_priv_mem gpu_prerast_tess_arena2;
++   /* Bytes of each tessellation arena the recorded draws need, which are
++    * committed (panvk_per_arch(device_tess_arena_commit)()). */
++   uint64_t gpu_prerast_tess_commit_B[2];
+    bool gpu_prerast_wanted;
+    bool gpu_prerast_tess_wanted;
+    simple_mtx_t gpu_prerast_lock;
+@@ -577,6 +580,11 @@
+ struct panvk_priv_mem
+ panvk_per_arch(device_gpu_prerast_tess_arena2)(struct panvk_device *dev);
+ 
++/* Commit the first size_B bytes of a tessellation arena (or the second one).
++ * Every draw that uses an arena calls it when it is recorded. */
++bool panvk_per_arch(device_tess_arena_commit)(struct panvk_device *dev,
++                                              bool second, uint64_t size_B);
++
+ static inline VkResult
+ panvk_common_check_status(struct panvk_device *dev)
+ {
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -43,6 +43,9 @@
+ #include <fcntl.h>
+ #endif
+ 
++#ifdef HAVE_PAN_KMOD_KBASE
++#include "kmod/kbase_kmod.h"
++#endif
+ #include "kmod/pan_kmod.h"
+ #include "util/os_file.h"
+ #include "util/log.h"
+@@ -251,17 +254,44 @@
+           !debug_get_bool_option("PANVK_V9_PRERAST_ARENA_LAZY", true);
+ }
+ 
++#define TESS_ARENA_COMMIT_STEP (2ull * 1024 * 1024)
++
++/* commit_B: NULL to commit everything, else where to track the bytes that
++ * are committed. */
+ static struct panvk_priv_mem
+-alloc_gpu_prerast_arena(struct panvk_device *dev, uint64_t size)
++alloc_gpu_prerast_arena(struct panvk_device *dev, uint64_t size,
++                        uint64_t *commit_B)
+ {
+    uint32_t flags =
+       panvk_device_adjust_bo_flags(dev, PAN_KMOD_BO_FLAG_WB_MMAP);
+    struct panvk_priv_bo *bo;
+ 
++#ifdef HAVE_PAN_KMOD_KBASE
++   /* The decoder reads whole BOs. */
++   if (commit_B && !dev->debug.decode_ctx && !gpu_prerast_arena_eager() &&
++       debug_get_bool_option("PANVK_TESS_ARENA_LAZY", true))
++      flags |= dev->kmod.dev->props.supported_bo_flags &
++               PAN_KMOD_BO_FLAG_LAZY_COMMIT;
++#endif
++
+    if (panvk_priv_bo_create(dev, size, flags, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE,
+                             "GPU prerast arena", &bo) != VK_SUCCESS)
+       return (struct panvk_priv_mem){0};
+ 
++   if (commit_B)
++      *commit_B = size;
++#ifdef HAVE_PAN_KMOD_KBASE
++   if (flags & PAN_KMOD_BO_FLAG_LAZY_COMMIT) {
++      *commit_B = TESS_ARENA_COMMIT_STEP;
++      if (kbase_kmod_bo_commit(bo->bo, *commit_B)) {
++         /* Kernel without MEM_COMMIT: all pages from the start. */
++         panvk_priv_bo_unref(bo);
++         *commit_B = size;
++         return alloc_gpu_prerast_arena(dev, size, NULL);
++      }
++   }
++#endif
++
+    struct panvk_priv_mem mem = {.bo = (uintptr_t)bo};
+    panvk_priv_mem_write(mem, 0, struct panvk_gpu_prerast_arena, arena) {
+       memset(arena, 0, sizeof(*arena));
+@@ -284,9 +314,10 @@
+          tess ? panvk_gpu_prerast_tess_arena_size(dev->tess_opt.vs_region_end)
+               : PANVK_GPU_PRERAST_ARENA_SIZE;
+ 
+-      *mem = alloc_gpu_prerast_arena(dev, size);
++      *mem = alloc_gpu_prerast_arena(
++         dev, size, tess ? &dev->gpu_prerast_tess_commit_B[0] : NULL);
+       if (panvk_priv_mem_check_alloc(*mem))
+-         mesa_logi("panvk: gpu_prerast %s arena committed (%llu MiB)",
++         mesa_logi("panvk: gpu_prerast %s arena created (%llu MiB)",
+                    tess ? "tessellation" : "draw",
+                    (unsigned long long)(size >> 20));
+    }
+@@ -308,9 +339,10 @@
+       const uint64_t size =
+          panvk_gpu_prerast_tess_arena_size(dev->tess_opt.vs_region_end);
+ 
+-      *mem = alloc_gpu_prerast_arena(dev, size);
++      *mem = alloc_gpu_prerast_arena(dev, size,
++                                     &dev->gpu_prerast_tess_commit_B[1]);
+       if (panvk_priv_mem_check_alloc(*mem))
+-         mesa_logi("panvk: gpu_prerast second tessellation arena committed "
++         mesa_logi("panvk: gpu_prerast second tessellation arena created "
+                    "(%llu MiB)",
+                    (unsigned long long)(size >> 20));
+       else
+@@ -320,6 +352,29 @@
+    simple_mtx_unlock(&dev->gpu_prerast_lock);
+    return ret;
+ }
++
++bool
++panvk_per_arch(device_tess_arena_commit)(struct panvk_device *dev, bool second,
++                                         uint64_t size_B)
++{
++   bool ok = true;
++
++#ifdef HAVE_PAN_KMOD_KBASE
++   const struct panvk_priv_mem mem =
++      second ? dev->gpu_prerast_tess_arena2 : dev->gpu_prerast_tess_arena;
++   uint64_t *commit_B = &dev->gpu_prerast_tess_commit_B[second];
++
++   size_B = align64(size_B, TESS_ARENA_COMMIT_STEP);
++   simple_mtx_lock(&dev->gpu_prerast_lock);
++   if (size_B > *commit_B) {
++      ok = !kbase_kmod_bo_commit(panvk_priv_mem_bo(mem)->bo, size_B);
++      if (ok)
++         *commit_B = size_B;
++   }
++   simple_mtx_unlock(&dev->gpu_prerast_lock);
++#endif
++   return ok;
++}
+ #endif
+ 
+ static VkResult
