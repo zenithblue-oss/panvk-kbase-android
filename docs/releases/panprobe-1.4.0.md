@@ -39,7 +39,7 @@ Install `PanProbe-v1.4.0.apk` over 1.3.2 (Android 10 or newer, arm64). Run "Run 
 
 | file | sha256 |
 |---|---|
-| `PanProbe-v1.4.0.apk` | to be added with the final build |
+| `PanProbe-v1.4.0.apk` | `00b3d754e9a46314cacf82fd3ddd58476e3204ac4cf696bbb0dbbf82ed5dfb10` |
 
 ---
 
