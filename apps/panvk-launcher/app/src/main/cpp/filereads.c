@@ -21,6 +21,7 @@
 #define EXPORT __attribute__((visibility("default")))
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "PanPlayMem", __VA_ARGS__)
 #define BLOCK (512ul << 20) /* only the game's own large blocks, never memory of the graphics driver */
+#define LOW (64ul << 30) /* FEX reserves 512 MB for each thread too, but at the top */
 #define MIN_READ (64ul << 10)
 #define NBLOCKS 8
 
@@ -71,8 +72,8 @@ EXPORT void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off
    if (on && (flags & MAP_FIXED) && ((flags & anon) != anon || len >= BLOCK))
       forget((uintptr_t)addr, (uintptr_t)addr + len);
    void *p = (void *)syscall(__NR_mmap, addr, len, prot, flags, fd, off);
-   if (on && len >= (256ul << 20)) LOG("mmap %p %zu KB prot %x flags %x fd %d = %p", addr, len >> 10, prot, flags, fd, p);
-   if (on && p != MAP_FAILED && len >= BLOCK && len <= BLOCK + (4ul << 20) && (flags & anon) == anon) {
+   if (on && len >= (256ul << 20) && (uintptr_t)p < LOW) LOG("mmap %p %zu KB prot %x flags %x fd %d = %p", addr, len >> 10, prot, flags, fd, p);
+   if (on && p != MAP_FAILED && len >= BLOCK && len <= BLOCK + (4ul << 20) && (uintptr_t)p < LOW && (flags & anon) == anon) {
       const int saved = errno;
       remember((uintptr_t)p, (uintptr_t)p + len);
       LOG("block of %zu KB at %p", len >> 10, p);
