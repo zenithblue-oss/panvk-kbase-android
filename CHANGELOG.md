@@ -27,7 +27,7 @@
 - **Touch controls:** layouts can be edited, imported and exported, for all games and per game. Keyboard and mouse is the default.
   Game rumble can vibrate the phone.
 - **In-game menu:** a new panel beside the game with the pages Quick, Display, Controls, Performance and Session. It shows the live FPS,
-  can show and hide MangoHud, and can fill the screen. It is frosted glass over the game.
+  can show and hide MangoHud, and can fill the screen. Each setting is one short row with a switch, a choice or a button. It is frosted glass over the game.
   Its switch "Performance overlay" shows one low row, at the bottom center or at five other places, for every game and graphics API: the FPS, the CPU and RAM that the game and
   Wine use, the GPU load, the battery temperature, and a graph of the FPS of the last minute. Without a GPU load from the driver, that value
   is left out. At the top of the menu is the cover of a store game.

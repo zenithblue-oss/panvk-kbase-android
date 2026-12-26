@@ -24,12 +24,10 @@ import kotlin.math.roundToInt
 /** Width of the graph in dp. */
 private const val GRAPH = 40
 
-/** Clockwise. [side]: 0 left, 0.5 middle, 1 right. */
+/** [side]: 0 left, 0.5 middle, 1 right. */
 enum class OverlaySpot(val label: String, val side: Float, val bottom: Boolean) {
     TOP_LEFT("Top left", 0f, false), TOP("Top center", 0.5f, false), TOP_RIGHT("Top right", 1f, false),
-    BOTTOM_RIGHT("Bottom right", 1f, true), BOTTOM("Bottom center", 0.5f, true), BOTTOM_LEFT("Bottom left", 0f, true);
-
-    val next get() = entries[(ordinal + 1) % entries.size]
+    BOTTOM_RIGHT("Bottom right", 1f, true), BOTTOM("Bottom center", 0.5f, true), BOTTOM_LEFT("Bottom left", 0f, true)
 }
 
 /** The performance overlay of the app, for all games; "launcher" prefs. The overlay follows a change at once. */

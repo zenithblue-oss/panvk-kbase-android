@@ -183,13 +183,10 @@ fun DisplaySettings(
     }
 }
 
-@Composable
-fun OverlaySettings() = Group { OverlayFields() }
-
-/** Look and feel of the touch controls, in the settings and in the in-game menu. [onChange]: after every change, also while a slider moves. */
+/** Look and feel of the touch controls. The in-game menu has the same settings in its own rows. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun OverlayFields(onChange: () -> Unit = {}) {
+fun OverlaySettings() = Group {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var opacity by remember { mutableStateOf(OverlayPrefs.opacity(ctx)) }
     var size by remember { mutableStateOf(OverlayPrefs.size(ctx)) }
@@ -198,14 +195,14 @@ internal fun OverlayFields(onChange: () -> Unit = {}) {
     Column {
         Row { Text("Opacity", Modifier.weight(1f)); Text("${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
         androidx.compose.material3.Slider(
-            opacity, { opacity = it; OverlayPrefs.setOpacity(ctx, it); onChange() }, valueRange = 0.2f..1f,
+            opacity, { opacity = it; OverlayPrefs.setOpacity(ctx, it) }, valueRange = 0.2f..1f,
             modifier = Modifier.semantics { contentDescription = "Overlay opacity ${(opacity * 100).toInt()} percent" }
         )
     }
     Column {
         Row { Text("Button size", Modifier.weight(1f)); Text("${(size * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
         androidx.compose.material3.Slider(
-            size, { size = it; OverlayPrefs.setSize(ctx, it); onChange() }, valueRange = OverlayPrefs.SIZE_MIN..OverlayPrefs.SIZE_MAX,
+            size, { size = it; OverlayPrefs.setSize(ctx, it) }, valueRange = OverlayPrefs.SIZE_MIN..OverlayPrefs.SIZE_MAX,
             modifier = Modifier.semantics { contentDescription = "Overlay button size ${(size * 100).toInt()} percent" }
         )
         Text(
@@ -219,7 +216,7 @@ internal fun OverlayFields(onChange: () -> Unit = {}) {
         opts.forEachIndexed { i, (v, label) ->
             SegmentedButton(
                 selected = haptics == v,
-                onClick = { haptics = v; OverlayPrefs.setHaptics(ctx, v); onChange() },
+                onClick = { haptics = v; OverlayPrefs.setHaptics(ctx, v) },
                 shape = SegmentedButtonDefaults.itemShape(i, opts.size),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text(label) }

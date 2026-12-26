@@ -52,10 +52,8 @@ class FpsOverlayTest {
         assertEquals("a full graph starts at the left edge", 0f, graphLines(List(GRAPH_SECONDS) { 60f }, 60, 118f, 20f)[0], 0.001f)
     }
 
-    @Test fun aTapGoesThroughAllSpots() {
-        assertEquals(OverlaySpot.entries.toList(), generateSequence(OverlaySpot.TOP_LEFT) { it.next }.take(6).toList())
-        assertEquals(OverlaySpot.TOP_LEFT, OverlaySpot.BOTTOM_LEFT.next)
-    }
+    @Test fun theMenuOffersAllSpotsAsTheyLieOnTheScreen() =
+        assertEquals(OverlaySpot.entries.sortedWith(compareBy({ it.bottom }, { it.side })), PLACES.map { it.first })
 
     @Test fun staysInTheCornerWhenItIsFree() {
         val middle = Box(400f, 200f, 500f, 300f)
