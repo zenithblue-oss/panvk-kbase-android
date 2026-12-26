@@ -180,7 +180,7 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
         val free = edgeRoom(FpsOverlayPrefs.spot(context), h, area, boxes())
         // Between the touch controls at the edge if that is possible, or else over the game with everything.
         val slim = values.keys - OverlayPart.GRAPH
-        shown = listOf(11f to values.keys, 11f to slim, 10f to slim).firstOrNull { (size, row) -> ink.textSize = sp(size); ceil(rowWidth(row)) <= free }?.second
+        shown = listOf(11f to values.keys, 11f to slim, 10f to slim, 9f to slim).firstOrNull { (size, row) -> ink.textSize = sp(size); ceil(rowWidth(row)) <= free }?.second
             ?: run { ink.textSize = sp(11f); fitting(values.keys, area.r - area.l - 2 * side, gap, ::widthOf) }
         setMeasuredDimension(ceil(rowWidth(shown)).toInt(), h.toInt())
     }
@@ -205,7 +205,6 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
                 val fps = PerfMath.frames(FramePacer.frameTimes(System.nanoTime() - 1_000_000_000L))?.avgFps
                 val fg = shownFps()
                 val swap = swapKb(meminfo())
-                MemDump.tick(context)
                 post { if (reader === own) show(fps, overlayValues(fps, tenths, load.cores / cores * 100, gpu, load.rssKb, fg, swap)) }
                 Thread.sleep(1000)
             }
