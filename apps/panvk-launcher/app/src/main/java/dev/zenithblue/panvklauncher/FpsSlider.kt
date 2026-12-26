@@ -58,7 +58,8 @@ private val THUMB = 4.dp
 
 /**
  * The FPS limit from 1 to 120, 0 = off, on the page of a game and in the in-game menu. [onValue] comes when the finger or the key
- * lets go: the game must not stutter meanwhile. Left and right move by 1, held by 5. [header] shows the text it gets, with the name.
+ * lets go: the game must not stutter meanwhile. Left and right move by 1, held by 5. [modifier]: of the slider with its numbers.
+ * [header] shows the text it gets, with the name.
  */
 @Composable
 internal fun FpsSlider(value: Int, onValue: (Int) -> Unit, modifier: Modifier = Modifier, header: @Composable (String) -> Unit) = Column {
@@ -66,10 +67,10 @@ internal fun FpsSlider(value: Int, onValue: (Int) -> Unit, modifier: Modifier = 
     fun now() = moving?.let(::fpsAt) ?: value
     val text = if (now() == 0) "Off" else "${now()}"
     header(text)
-    Box {
+    Box(modifier) {
         LowSlider(
             moving ?: fpsPlace(value), { moving = it }, 1f..FPS_OFF,
-            modifier.fillMaxWidth().onPreviewKeyEvent { e ->
+            Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
                 val way = when (e.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> return@onPreviewKeyEvent false }
                 if (e.type == KeyEventType.KeyDown) moving = fpsPlace(fpsStep(now(), if (e.nativeKeyEvent.repeatCount > 0) 5 * way else way))
                 else if (moving != null) { onValue(now()); moving = null }

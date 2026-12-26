@@ -432,12 +432,10 @@ private fun screenRate(): Int {
 }
 
 @Composable
-private fun FpsLimit(fps: Int, onFps: (Int) -> Unit) = Box(Modifier.padding(horizontal = 8.dp)) {
-    FpsSlider(fps, onFps, Modifier.focusOutline()) {
-        Row(Modifier.heightIn(min = 36.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            RowName(Icons.Rounded.Speed, "FPS limit")
-            Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End)
-        }
+private fun FpsLimit(fps: Int, onFps: (Int) -> Unit) = FpsSlider(fps, onFps, Modifier.focusOutline().padding(horizontal = 8.dp)) {
+    Row(Modifier.heightIn(min = 36.dp).padding(horizontal = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        RowName(Icons.Rounded.Speed, "FPS limit")
+        Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End)
     }
 }
 
