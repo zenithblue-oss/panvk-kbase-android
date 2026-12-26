@@ -182,7 +182,7 @@ class TouchLayoutActivity : ComponentActivity() {
             onSelect = { this@TouchLayoutActivity.selected = it; if (it >= 0) settings = false } // plain "selected" is the view's
             onEdited = { history = history.edit(it) }
         }
-        val root = FrameLayout(this)
+        val root = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR } // the tools in it follow PanvkTheme
         root.setBackgroundColor(0xFF1B202B.toInt())
         intent.getStringExtra(BACKDROP)?.let { path ->
             BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 2 })?.let { b ->
@@ -250,9 +250,10 @@ class TouchLayoutActivity : ComponentActivity() {
             if (overlay.selected != i) overlay.selected = i
             if (overlay.snap != grid) overlay.snap = grid
         }
-        val panelLeft = c != null && (c.ax == 2 || c.ax == 1 && c.x > 0f)
+        // On the other side than the control. The row begins at the right in a right-to-left language.
+        val panelFirst = c != null && (c.ax == 2 || c.ax == 1 && c.x > 0f) != Lang.rtl
         Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout).padding(8.dp)) {
-            if (panelLeft) Panel { ControlPanel(selected, c) }
+            if (panelFirst) Panel { ControlPanel(selected, c) }
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                 val density = LocalDensity.current
                 var drag by remember { mutableStateOf(Offset(0f, with(density) { 56.dp.toPx() })) } // under the top row, over the empty middle
@@ -262,7 +263,7 @@ class TouchLayoutActivity : ComponentActivity() {
                     shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
                     contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 6.dp,
                     modifier = Modifier.align(Alignment.TopCenter)
-                        .offset { IntOffset(drag.x.coerceIn(-mx, mx).roundToInt(), drag.y.coerceIn(0f, my).roundToInt()) }
+                        .absoluteOffset { IntOffset(drag.x.coerceIn(-mx, mx).roundToInt(), drag.y.coerceIn(0f, my).roundToInt()) }
                         .onSizeChanged { bar = it }
                 ) {
                     Column {
@@ -289,7 +290,7 @@ class TouchLayoutActivity : ComponentActivity() {
                     }
                 }
             }
-            if (c != null && !panelLeft) Panel { ControlPanel(selected, c) }
+            if (c != null && !panelFirst) Panel { ControlPanel(selected, c) }
             if (c == null && settings) Panel { LayoutPanel(l) }
         }
         if (adding) AddDialog()

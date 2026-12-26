@@ -90,7 +90,7 @@ class XServerActivity : ComponentActivity() {
         }
         Covers.forget()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = FrameLayout(this)
+        val root = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR } // the pages in it follow PanvkTheme
         val view = XServerView(this, xs)
         xs.setRenderer(view.renderer)
         view.renderer.setFullscreen(Stretch.on) // this activity may be a new one in the same session
