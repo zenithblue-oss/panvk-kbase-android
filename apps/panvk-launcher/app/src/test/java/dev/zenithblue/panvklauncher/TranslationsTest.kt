@@ -32,7 +32,7 @@ class TranslationsTest(private val tag: String) {
 }
 
 /** New texts that the translators do not have yet. The app shows them in English. Take them out of here with their translation. */
-private val NOT_YET = setOf("memory_less", "memory_less_about")
+private val NOT_YET = setOf("memory_less_about")
 
 /** Each rule with a small wrong sample. */
 class TranslationRulesTest {
