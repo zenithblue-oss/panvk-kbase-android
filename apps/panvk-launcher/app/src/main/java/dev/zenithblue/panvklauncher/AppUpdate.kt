@@ -79,7 +79,7 @@ object AppUpdate {
             .replace(Regex("(?m)^\\|.*$"), "")
             .replace(Regex("(?m)^#{1,6} +"), "")
             .replace(Regex("(?m)^( *)[-*+] +"), "$1• ")
-            .replace(Regex("\\*\\*|`"), "")
+            .replace(Regex("\\*\\*|`"), "").replace(Regex("\\\\([*_#|<>\\[\\]])"), "$1")
             .replace(Regex("(?m)[ \\t]+$"), "").replace(Regex("\n{3,}"), "\n\n").trim()
         return if (text.length <= MAX_NOTES) text else text.take(MAX_NOTES).substringBeforeLast('\n').trimEnd() + "\n…"
     }

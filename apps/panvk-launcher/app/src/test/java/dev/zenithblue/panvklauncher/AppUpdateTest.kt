@@ -49,6 +49,7 @@ class AppUpdateTest {
 
     @Test fun plainText() {
         assertEquals("Title\n\n• One two\n  • three\n\nx < 5 and a_b", AppUpdate.plain("# Title\r\n\r\n\r\n\r\n- **One** [two](https://x.y/z)\r\n  * `three`\r\n\r\nx < 5 and a_b\r\n"))
+        assertEquals("a mark that stands for itself", "* Demo_data", AppUpdate.plain("\\* Demo\\_data"))
         assertEquals("", AppUpdate.plain("[![b](https://a/b.png)](https://c)\n<a href=\"x\"><img src=\"y\"></a>\n<!-- no\nno -->\n| a | b |\n|---|---|"))
         val long = AppUpdate.plain("- line of text\n".repeat(5000))
         assertTrue(long.length <= 6002 && long.endsWith("text\n…"))
