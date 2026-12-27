@@ -12,6 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NotificationTest {
+    init { englishTexts() }
+
     @Test fun gameDetails() {
         val used = mapOf("Proton" to "11.0-2-arm64ec", "DXVK" to "3.1.1-5", "VKD3D" to "3.0.1", "FEXCore" to "2611.1")
         fun lines(api: String) = gameLines(used, "Mesa PanVK — 27.0.0", api)

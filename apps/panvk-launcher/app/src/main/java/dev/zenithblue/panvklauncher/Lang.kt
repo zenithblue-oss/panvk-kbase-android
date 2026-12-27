@@ -148,7 +148,7 @@ object Lang {
         }.replace(QUOTED, " \u200f«")
     }
 
-    private val TOGETHER = "(?:\u2068[^\u2069]*\u2069|[A-Za-z0-9+.%-]*[A-Za-z0-9+%])".let { Regex("$it(?: $it)+") }
+    private val TOGETHER = "(?:\u2068[^\u2069]*\u2069|[A-Za-z0-9+.%\u00b0-]*[A-Za-z0-9+%])".let { Regex("$it(?: $it)+") }
     private val QUOTED = Regex("(?<=[A-Za-z0-9\u200e\u2069]) «")
     private val LATIN = Regex("\u2068[^\u2069]*\u2069|[!#-'*-~\u00b0\u2212]+") // no quotes and brackets
     private val PATH = Regex("[A-Z]:(\\\\.*)?") // the colon of a drive is a part of it
