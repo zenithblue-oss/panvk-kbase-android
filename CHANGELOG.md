@@ -5,7 +5,10 @@
 - **Performance overlay:** shows how much swap the phone uses, beside the RAM of the game. The row stays at its chosen place, under the touch controls. The performance report shows the highest value.
 - **Fallout 4 on Mali-G615 and G715:** small compressed textures take as much memory as on a PC. The page of the game has a choice for it.
 - **Data files outside the swap:** a switch on the page Graphics of every game, on by default only for Fallout 4, where up to 800 MB do not fill the swap. It helps only games that keep large parts of their files in memory, and is not tested with other games. The performance report shows how much it was.
-- **Memory:** the cover pictures of store games, up to 64 MB, leave the memory when a game starts.
+- **Memory:** the cover pictures of store games, up to 64 MB and those on the Games page, leave the memory when a game starts. Windows
+  that are drawn once, such as those behind the window of a game, have one buffer in place of three.
+- **Use less memory:** a switch in Settings, General, off by default. The menu over a game gets a plain background without blur, and
+  Android enlarges the picture of the game instead of PanPlay, so it can look a little softer or sharper.
 - **Valve's Steam program:** Proton no longer looks for a Steam outside the Windows files, which could end Steam soon after its start. When Steam closes by itself, PanPlay says so.
 - **Steam games without Steam's window:** a game that needs Steam now starts with Valve's own files and no window, which is faster and uses
   less memory. Valve does not support this way, and cloud saves are missing: they need Steam's normal window. PanPlay asks once, directly
