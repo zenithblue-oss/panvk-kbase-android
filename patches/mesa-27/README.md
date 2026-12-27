@@ -268,6 +268,15 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0074-…`: lowers fragment shader `float32` color outputs to `float16` (clamped with
+  `nir_fsat` before `nir_f2f16_rtne` so HDR values > 65504.0 cannot overflow to `+Inf` and
+  produce `NaN` during blending) per attachment on `v10+` using a `uint8_t`
+  `fs_color_f16_mask` derived from `state->cal->color_map` (falling back conservatively to
+  all attachments when `MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP` is dynamic or `cal` is
+  absent), for plain UNORM/SRGB formats with at most 8 bits per channel. Guarded with
+  `#if PAN_ARCH >= 10` (zero change to `v6`–`v9` shader code or cache keys) and skips
+  driver-internal shaders (`!nir->info.internal`). Keyed in `panvk_hash_state()`;
+  `PANVK_NO_FS_COLOR_F16=1` keeps `f32` exports.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
