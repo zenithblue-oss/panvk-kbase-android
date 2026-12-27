@@ -1,0 +1,730 @@
+From 1cad7654a819ca90adea76100416313557165ff4 Mon Sep 17 00:00:00 2001
+From: Thimsy OS <thimsy@localhost>
+Date: Tue, 1 Dec 2026 23:06:18 +0000
+Subject: [PATCH] panvk: the Anbernic RG Cube (Mali-G57, stock kbase, Arm
+ gralloc4)
+
+Purpose: Make the platform loader's swapchain (hakuX and Dolphin through
+adrenotools, the Game Driver slot) work, and run smoothly, on the Anbernic
+RG Cube: Unisoc UMS9620, Mali-G57 MC4 (v9 JM), stock kbase r40p0 UK 11.36,
+Arm reference gralloc4 with only the HIDL IMapper@4.0, vendor API < 34.
+
+1. Buffer layout. An app namespace cannot load the HIDL mapper, so
+   u_gralloc gets no metadata and android/016 refuses every
+   VkNativeBufferANDROID: vkCreateSwapchainKHR returned
+   VK_ERROR_INVALID_EXTERNAL_HANDLE (game audio, black screen). Arm gralloc
+   names the usage bits that turn AFBC off in
+   ro.vendor.arm.gralloc.no_afbc_usage_flags/_mask (0x20000000/0x60000000
+   on the Cube). When no stable-C mapper (mapper.<name>.so) exists, these
+   bits are added to the usage PanVK reports: the AHB usage query
+   (VkAndroidHardwareBufferUsageANDROID, which Android 14's loader uses for
+   swapchains) and vkGetSwapchainGrallocUsage(2)ANDROID. A native buffer or
+   AHB the mapper path refuses is then accepted as linear at offset 0 with
+   its stride, only if its usage has the no-AFBC bits, it is single-plane
+   RGB and its dma-buf is large enough. Everything else stays refused.
+2. Sync files. kbase exports sync_files through a CSF KCPU queue
+   (csf-v11/075), so on JM (v6-v9) the binary sync type has
+   import_sync_file but no export_sync_file. The runtime then offers no
+   SYNC_FD semaphore type, vkAcquireImageANDROID's import got a NULL sync
+   type and crashed in vk_sync_create. With such a type, the acquire
+   imports the native fence directly as the temporary payload of the
+   semaphore and fence, and vkQueueSignalReleaseImageANDROID waits for the
+   semaphores on the CPU and returns no release fence (-1). Devices whose
+   sync type exports sync_files keep the normal path.
+3. Host-coherent memory on ION. PanVK allocated every host-visible BO
+   from ION with ION_FLAG_CACHED, so v9 cleaned each one in full before
+   every submit (PANVK_KBASE_IMPORT_SYNC): 190 ms of every second of
+   hakuX submits in video scenes, which hitched. With ION and no IO
+   coherency, BOs without WB_MMAP are allocated without ION_FLAG_CACHED
+   (write-combined CPU mapping) and leave the per-submit clean list; a
+   dsb st before each submit drains the CPU write buffers. HOST_CACHED
+   memory keeps its explicit flush/invalidate. PANVK_KBASE_ION_UNCACHED=0
+   restores the old behaviour.
+4. Imports on JM. A dma-buf imported from outside (an app AHB, a
+   swapchain buffer) is no longer cleaned before every submit: the writer
+   keeps it coherent (AHB lock/unlock, or its own cache maintenance;
+   hakuX cleans the guest RAM pages it dirtied). Cleaning hakuX 64 MiB
+   guest RAM per submit cost 60-150 ms/s. PANVK_KBASE_IMPORT_SYNC_EXTERNAL=1
+   cleans them again. With 3 and 4, hakuX submits take 3-14 ms/s and its
+   report gate waited 0.75 s in a Halo 2 session instead of 34.9 s.
+5. No GPL on v9 by default. Its "fast" link is not fast on v9, and an app
+   that links pipelines on its render thread because the driver offers
+   fast linking stalls there. hakuX with Conker: 10 stalls in a session
+   with GPL, 0 without, a steady 60 fps; without GPL it builds whole
+   pipelines in the background, as on Arm's driver, which offers no GPL.
+   PANVK_GPL=1 turns it on; PANVK_EDS3=0 and PANVK_M5=0 turn those
+   extensions off (on Android also debug.mesa.panvk.gpl/.eds3/.m5).
+6. Occlusion query ends on v9. vkCmdEndQuery closed the current batch on
+   v9, so each query end split the render pass (fragment job, tile
+   writeback and reload). hakuX's Fable ends thousands a second and ran at
+   13-25 fps, froze once results came too late, and held 30 fps with
+   hakuX's GPU queries off. jm-v7 100 (deferred query ends: the counter is
+   turned off, availability written when the batch closes) and jm-v7 088
+   (BeginQuery without after_frag) now cover v9 too, with up to 256
+   deferred ends per batch. Fable: a steady 30 fps with queries on, no
+   freeze in 2,400+ frames and 568k visibility tests.
+
+Source/Reference: Arm gralloc4 usage properties (ro.vendor.arm.gralloc.*);
+VkNativeBufferANDROID (vk_android_native_buffer.h); vk_semaphore.c rules.
+Tested GPU: Mali-G57 MC4 (Anbernic RG Cube): hakuX runs Halo 2, Conker and Fable
+at their 30 / 60 fps, no GPU faults
+Tested Kbase UAPI: JM 11.36 (stock r40p0)
+Mesa base range: 5a07217f + prepare-rc5-tree.sh defaults (p0175)
+Dependencies: android/016, csf-v11/075
+Validation test: logcat "Arm gralloc linear swapchain buffer ... -> LINEAR",
+"Android acquire: sync_file imported", "Android present: CPU wait",
+"HOST_COHERENT BOs uncached"; hakuX's present line "submits held it" a few
+ms/s; a hakuX game shows a picture on the Cube.
+---
+ src/panfrost/lib/kmod/kbase_kmod.c            |  46 ++-
+ src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c  |   2 +-
+ src/panfrost/vulkan/jm/panvk_vX_cmd_query.c   |   8 +-
+ src/panfrost/vulkan/panvk_cmd_draw.h          |   9 +-
+ .../vulkan/panvk_vX_physical_device.c         |  17 +
+ src/vulkan/runtime/vk_android.c               | 353 +++++++++++++++++-
+ 6 files changed, 424 insertions(+), 11 deletions(-)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index aad56a3..d369c84 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -195,6 +195,11 @@ struct kbase_kmod_dev {
+    /* CSF, no IO coherency and no uncached heap: PANVK_KBASE_IMPORT_SYNC
+     * default (clean CPU-mapped imports before each submit). */
+    bool csf_import_sync;
++   /* ION (4.14/5.4 kernels), no IO coherency: BOs without WB_MMAP come from
++    * ION without ION_FLAG_CACHED (write-combined CPU mapping), so the CPU's
++    * writes reach memory without a cache clean and they skip the per-submit
++    * clean list (PANVK_KBASE_ION_UNCACHED=0: cached, cleaned per submit). */
++   bool ion_uncached;
+ 
+    /* Kernels without dma-heap (4.14/5.4 ION) use /dev/ion through the same
+     * fd field; ion_heap_mask is the system heap id mask. */
+@@ -2291,6 +2296,20 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
+       }
+    }
+ 
++   /* The same for ION (4.14/5.4 kernels): ION maps a buffer allocated
++    * without ION_FLAG_CACHED write-combined, so HOST_COHERENT BOs need no
++    * per-submit clean. Without this, v9 cleaned every such BO in full before
++    * each submit (PANVK_KBASE_IMPORT_SYNC): 190 ms/s of hakuX's submits in
++    * video scenes on the Anbernic RG Cube (Unisoc UMS9620, Mali-G57). */
++   if (kbase_dev->heap_is_ion &&
++       kbase_dev->coherency_mode == DRM_PANTHOR_GPU_COHERENCY_NONE &&
++       debug_get_bool_option("PANVK_KBASE_ION_UNCACHED", true)) {
++      kbase_dev->ion_uncached = true;
++      mesa_logi("kbase: GPU not IO-coherent, ION: HOST_COHERENT BOs uncached "
++                "(write-combined), no per-submit clean "
++                "(PANVK_KBASE_ION_UNCACHED=0 = cached and cleaned)");
++   }
++
+    if (!kbase_dev->base.props.gpu_id) {
+       mesa_loge("kbase: failed to determine GPU ID from properties");
+       if (kbase_dev->dma_heap_fd >= 0)
+@@ -2528,6 +2547,11 @@ kbase_kmod_bo_import_host(struct pan_kmod_dev *dev, void *host_ptr,
+    return &kbase_bo->base;
+ }
+ 
++/* Set by kbase_kmod_bo_alloc_dmabuf around its import: the dma-buf it just
++ * allocated from ION without ION_FLAG_CACHED (kbase_kmod_dev::ion_uncached),
++ * which needs no per-submit clean. */
++static __thread bool t_kbase_alloc_uncached;
++
+ static struct pan_kmod_bo *
+ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+                          struct pan_kmod_vm *exclusive_vm, int fd,
+@@ -2701,6 +2725,15 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+    const unsigned bo_arch = pan_arch(dev->props.gpu_id);
+    if ((kbase_dev->is_csf || bo_arch <= 9) &&
+        !kbase_bo->cpu_gpu_coherent && kbase_bo->cpu_ptr &&
++       !(t_kbase_alloc_uncached && !external_import) &&
++       /* JM: a dma-buf imported from outside (an app's AHB, a swapchain
++        * buffer) is the writer's to keep coherent: AHB lock/unlock, or the
++        * app's own cache maintenance (hakuX cleans the guest RAM pages it
++        * dirtied before the GPU reads them). Cleaning hakuX's 64 MiB guest
++        * RAM before every submit cost 60-150 ms/s on the RG Cube.
++        * PANVK_KBASE_IMPORT_SYNC_EXTERNAL=1 cleans them again. */
++       (!external_import || kbase_dev->is_csf ||
++        debug_get_bool_option("PANVK_KBASE_IMPORT_SYNC_EXTERNAL", false)) &&
+        !(kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP) &&
+        debug_get_bool_option("PANVK_KBASE_IMPORT_SYNC",
+                              kbase_dev->is_csf ? kbase_dev->csf_import_sync
+@@ -2746,11 +2779,13 @@ kbase_kmod_bo_alloc_dmabuf(struct pan_kmod_dev *dev, uint64_t size,
+       .fd_flags = O_RDWR | O_CLOEXEC,
+    };
+ 
++   const bool ion_uncached = kbase_dev->heap_is_ion && kbase_dev->ion_uncached &&
++                             !(kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP);
+    if (kbase_dev->heap_is_ion) {
+       struct kbase_ion_alloc ia = {
+          .len = alloc.len,
+          .heap_id_mask = kbase_dev->ion_heap_mask,
+-         .flags = 1, /* ION_FLAG_CACHED */
++         .flags = ion_uncached ? 0 : 1, /* ION_FLAG_CACHED */
+       };
+       if (ioctl(kbase_dev->dma_heap_fd, KBASE_ION_IOC_ALLOC, &ia)) {
+          mesa_loge("kbase: ION_IOC_ALLOC failed: %s", strerror(errno));
+@@ -2766,8 +2801,10 @@ kbase_kmod_bo_alloc_dmabuf(struct pan_kmod_dev *dev, uint64_t size,
+       return NULL;
+    }
+ 
++   t_kbase_alloc_uncached = ion_uncached;
+    struct pan_kmod_bo *bo = kbase_kmod_import_dmabuf(
+       dev, NULL, alloc.fd, alloc.len, kmod_flags, false);
++   t_kbase_alloc_uncached = false;
+    close(alloc.fd);
+    return bo;
+ }
+@@ -3928,6 +3965,13 @@ kbase_kmod_jm_clean_imports(struct pan_kmod_dev *dev)
+ {
+    struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
+ 
++   /* Write-combined CPU writes (ion_uncached BOs) must have left the CPU's
++    * write buffers before the GPU reads memory. */
++#if defined(__aarch64__)
++   if (kd->ion_uncached)
++      __asm__ volatile("dsb st" ::: "memory");
++#endif
++
+    simple_mtx_lock(&kd->nc_lock);
+    list_for_each_entry(struct kbase_kmod_bo, bo, &kd->nc_bos, nc_link) {
+       struct dma_buf_sync sync = {
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index e5239dc..68f9feb 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -95,7 +95,7 @@ static void cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf);
+ void
+ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
+ {
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+    /* jm-v7 100: availability of the occlusion queries ended in this batch,
+     * in an after_frag batch of its own so it follows the fragment job that
+     * finished counting.
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+index 4d88ee7..6b18893 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+@@ -68,7 +68,7 @@ static struct panvk_batch *
+ open_batch_flags(struct panvk_cmd_buffer *cmd, bool *had_batch,
+                  bool after_frag)
+ {
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+    /* jm-v7 100: deferred occlusion ends become available before any
+     * timestamp, copy, reset or non-deferred end that follows them.
+     */
+@@ -97,7 +97,7 @@ open_batch(struct panvk_cmd_buffer *cmd, bool *had_batch)
+    return open_batch_flags(cmd, had_batch, true);
+ }
+ 
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+ /* jm-v7 088 (review M9): BeginQuery only zeroes the reports of the query
+  * it begins, and the batch is usually the render pass batch holding the
+  * counted draws, so after_frag there turned PANVK_OVERLAP off for every
+@@ -278,7 +278,7 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
+ 
+    bool had_batch;
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+    struct panvk_batch *batch =
+       open_batch_flags(cmd, &had_batch, panvk_v7_begin_query_serial());
+ #else
+@@ -381,7 +381,7 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
+    VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
+ 
+-#if PAN_ARCH < 9
++#if PAN_ARCH <= 9
+    /* jm-v7 100: an occlusion query ended in an open batch (usually the
+     * render pass batch holding its draws) no longer splits it. Draws count
+     * through their own DCD pointer, so turning the counter off here is
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 5947c04..a0fabe8 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -194,10 +194,15 @@ struct panvk_cmd_graphics_state {
+     */
+    uint32_t v7_dirty_sets;
+    bool v7_dirty_sets_valid;
++#endif
++#if PAN_ARCH <= 9
+    /* jm-v7 100: availability words of occlusion queries ended in the
+-    * current batch, written once it closes (after its fragment job).
++    * current batch, written once it closes (after its fragment job). Also
++    * on v9 (JM): hakuX's Fable ends thousands of occlusion queries a
++    * second, and splitting the render pass batch at each end held it at
++    * 13-25 fps (30 with hakuX's queries off).
+     */
+-#define PANVK_V7_MAX_DEFERRED_QUERY_ENDS 64
++#define PANVK_V7_MAX_DEFERRED_QUERY_ENDS 256
+    uint64_t v7_query_ends[PANVK_V7_MAX_DEFERRED_QUERY_ENDS];
+    uint32_t v7_query_end_count;
+ #endif
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index e4bebf3..9e40b3c 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -254,6 +254,23 @@ panvk_per_arch(get_physical_device_extensions)(
+       .ARM_scheduling_controls = true,
+       .ARM_rasterization_order_attachment_access = PAN_ARCH >= 10,
+    };
++
++   /* Switches for the capabilities an app may take another path with:
++    * PANVK_GPL, PANVK_EDS3, PANVK_M5, on Android also debug.mesa.panvk.gpl /
++    * .eds3 / .m5.
++    *
++    * GPL is off by default on v9: its "fast" link is not fast there, and an
++    * app that links pipelines on its render thread because the driver
++    * offers fast linking stalls on it. hakuX on the Anbernic RG Cube
++    * (Mali-G57): Conker 10 stalls in a session with GPL, 0 without, and a
++    * steady 60 fps; without GPL it builds whole pipelines in the background,
++    * as on Arm's driver, which does not offer GPL. PANVK_GPL=1 turns it on. */
++   if (!debug_get_bool_option("PANVK_GPL", PAN_ARCH != 9))
++      ext->EXT_graphics_pipeline_library = false;
++   if (!debug_get_bool_option("PANVK_EDS3", true))
++      ext->EXT_extended_dynamic_state3 = false;
++   if (!debug_get_bool_option("PANVK_M5", true))
++      ext->KHR_maintenance5 = false;
+ }
+ 
+ static bool
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+index 97637ed..a00b60b 100644
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -31,8 +31,11 @@
+ #include "vk_format.h"
+ #include "vk_image.h"
+ #include "vk_log.h"
++#include "vk_fence.h"
+ #include "vk_physical_device.h"
+ #include "vk_queue.h"
++#include "vk_semaphore.h"
++#include "vk_sync.h"
+ #include "vk_util.h"
+ 
+ #include "c11/threads.h"
+@@ -51,8 +54,13 @@
+ #include <vndk/hardware_buffer.h>
+ #endif
+ 
++#include <dirent.h>
++#include <inttypes.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <unistd.h>
+ #include <sys/ioctl.h>
++#include <sys/system_properties.h>
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+ #include <linux/dma-buf.h>
+@@ -73,6 +81,154 @@ vk_android_get_ugralloc(void)
+    return _gralloc;
+ }
+ 
++/* Arm's reference gralloc (Bifrost/Valhall DDK gralloc4) names, in vendor
++ * properties, the usage bits that make it allocate without AFBC:
++ * ro.vendor.arm.gralloc.no_afbc_usage_flags and _mask, each a comma list
++ * whose first value is the one to request. A buffer whose usage has
++ * (usage & mask) == flags is allocated uncompressed and linear. Vendor API
++ * < 34 devices with this gralloc (Unisoc UMS9620 in the Anbernic RG Cube)
++ * ship only the HIDL IMapper@4.0, which an app namespace cannot load, so
++ * the layout of swapchain buffers cannot be read; asking for these bits
++ * makes the layout known instead. */
++static uint64_t vk_android_arm_no_afbc_flags, vk_android_arm_no_afbc_mask;
++
++static uint64_t
++vk_android_arm_prop_u64(const char *name)
++{
++   char v[PROP_VALUE_MAX] = "";
++   if (__system_property_get(name, v) <= 0)
++      return 0;
++   char *end = NULL;
++   uint64_t x = strtoull(v, &end, 0);
++   return end != v && (*end == '\0' || *end == ',') ? x : 0;
++}
++
++/* An AIMapper stable-C mapper (vendor API 34 and up), which u_gralloc can
++ * load: then buffer layouts are known and AFBC can stay. */
++static bool
++vk_android_has_stable_c_mapper(void)
++{
++   static const char *const dirs[] = { "/vendor/lib64/hw", "/odm/lib64/hw" };
++   for (unsigned d = 0; d < ARRAY_SIZE(dirs); d++) {
++      DIR *dir = opendir(dirs[d]);
++      if (!dir)
++         continue;
++      bool found = false;
++      for (struct dirent *e; !found && (e = readdir(dir));) {
++         size_t len = strlen(e->d_name);
++         found = len > 10 && !strncmp(e->d_name, "mapper.", 7) &&
++                 !strcmp(e->d_name + len - 3, ".so");
++      }
++      closedir(dir);
++      if (found)
++         return true;
++   }
++   return false;
++}
++
++static void
++vk_android_arm_no_afbc_once(void)
++{
++   if (vk_android_has_stable_c_mapper())
++      return;
++   uint64_t flags = vk_android_arm_prop_u64("ro.vendor.arm.gralloc.no_afbc_usage_flags");
++   uint64_t mask = vk_android_arm_prop_u64("ro.vendor.arm.gralloc.no_afbc_usage_mask");
++   /* Only private vendor bits (gralloc0/gralloc1 PRIVATE_0..3, 28-31), and
++    * flags inside the mask: anything else is not a usage we may request. */
++   if (flags && mask && (flags & ~mask) == 0 &&
++       ((flags | mask) & ~UINT64_C(0xf0000000)) == 0) {
++      vk_android_arm_no_afbc_flags = flags;
++      vk_android_arm_no_afbc_mask = mask;
++      mesa_logi("Arm gralloc: swapchain buffers request no-AFBC usage 0x%" PRIx64
++                " (mask 0x%" PRIx64 ")", flags, mask);
++   }
++}
++
++static uint64_t
++vk_android_arm_no_afbc_usage(uint64_t *mask)
++{
++   static once_flag once = ONCE_FLAG_INIT;
++   call_once(&once, vk_android_arm_no_afbc_once);
++   if (mask)
++      *mask = vk_android_arm_no_afbc_mask;
++   return vk_android_arm_no_afbc_flags;
++}
++
++static uint32_t
++vk_android_hal_format_bpp(int hal_format)
++{
++   switch (hal_format) {
++   case HAL_PIXEL_FORMAT_RGBA_8888:
++   case HAL_PIXEL_FORMAT_RGBX_8888:
++   case HAL_PIXEL_FORMAT_BGRA_8888:
++   case HAL_PIXEL_FORMAT_RGBA_1010102:
++      return 4;
++   case HAL_PIXEL_FORMAT_RGB_565:
++      return 2;
++   case HAL_PIXEL_FORMAT_RGBA_FP16:
++      return 8;
++   default:
++      return 0;
++   }
++}
++
++/* A gralloc buffer whose layout no mapper could give: accept it as linear at
++ * offset 0 with the buffer's stride only when it was allocated with Arm
++ * gralloc's no-AFBC usage (above), is a single-plane RGB format and its
++ * dma-buf is large enough. Anything else stays refused. what: "swapchain"
++ * (VkNativeBufferANDROID; the import uses data[0]) or "AHB" (the import uses
++ * the first fd with a size, as panvk_android_find_dma_buf_fd does). */
++static VkResult
++vk_android_arm_linear_layout(const char *what, int hal_format, uint32_t stride_px,
++                             uint32_t width, uint32_t height, uint32_t layers,
++                             uint64_t usage, const native_handle_t *h,
++                             VkImageDrmFormatModifierExplicitCreateInfoEXT *out,
++                             VkSubresourceLayout *out_layouts, int max_planes)
++{
++   uint64_t mask;
++   const uint64_t flags = vk_android_arm_no_afbc_usage(&mask);
++   const uint32_t bpp = vk_android_hal_format_bpp(hal_format);
++   const uint64_t pitch = (uint64_t)stride_px * bpp;
++   const bool first_fd_only = !strcmp(what, "swapchain");
++   off_t size = 0;
++
++   const char *why = NULL;
++   if (!flags)
++      why = "no Arm gralloc no-AFBC property";
++   else if ((usage & mask) != flags)
++      why = "buffer usage lacks no-AFBC";
++   else if (!bpp || !width || !height || stride_px < width || layers != 1 ||
++            max_planes < 1)
++      why = "unsupported format or size";
++   else if (!h || h->numFds < 1)
++      why = "no fd";
++   if (!why) {
++      for (int i = 0; i < (first_fd_only ? 1 : h->numFds) && size <= 0; i++)
++         size = h->data[i] >= 0 ? lseek(h->data[i], 0, SEEK_END) : -1;
++      if (size <= 0 || pitch * height > (uint64_t)size)
++         why = "dma-buf size";
++   }
++
++   static bool logged;
++   if (!logged || why) {
++      logged = true;
++      mesa_logi("Arm gralloc linear %s buffer %ux%u fmt=%d stride=%u usage=0x%" PRIx64
++                " size=%lld -> %s", what, width, height, hal_format, stride_px, usage,
++                (long long)size, why ? why : "LINEAR");
++   }
++   if (why)
++      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
++
++   memset(out, 0, sizeof(*out));
++   memset(out_layouts, 0, sizeof(*out_layouts) * max_planes);
++   out->sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT;
++   out->pPlaneLayouts = out_layouts;
++   out->drmFormatModifier = DRM_FORMAT_MOD_LINEAR;
++   out->drmFormatModifierPlaneCount = 1;
++   out_layouts[0].rowPitch = pitch;
++   return VK_SUCCESS;
++}
++
+ static int vk_android_hal_open(const struct hw_module_t *mod, const char *id,
+                                struct hw_device_t **dev);
+ 
+@@ -320,8 +476,19 @@ vk_android_get_anb_layout(
+       .pixel_stride = native_buffer->stride,
+    };
+ 
+-   return vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
+-                                            out_layouts, max_planes);
++   VkResult result = vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
++                                                       out_layouts, max_planes);
++   if (result == VK_ERROR_INVALID_EXTERNAL_HANDLE) {
++      const uint64_t usage = (uint64_t)(uint32_t)native_buffer->usage |
++                             native_buffer->usage2.consumer |
++                             native_buffer->usage2.producer | native_buffer->usage3;
++      result = vk_android_arm_linear_layout(
++         "swapchain", native_buffer->format, native_buffer->stride,
++         pCreateInfo->extent.width, pCreateInfo->extent.height,
++         pCreateInfo->arrayLayers, usage, native_buffer->handle, out,
++         out_layouts, max_planes);
++   }
++   return result;
+ }
+ 
+ VkResult
+@@ -466,9 +633,127 @@ vk_common_GetSwapchainGrallocUsageANDROID(VkDevice device, VkFormat format,
+                                           VkImageUsageFlags imageUsage,
+                                           int *grallocUsage)
+ {
+-   return setup_gralloc0_usage(format, imageUsage, grallocUsage);
++   VkResult result = setup_gralloc0_usage(format, imageUsage, grallocUsage);
++   if (result == VK_SUCCESS)
++      *grallocUsage |= (int)(uint32_t)vk_android_arm_no_afbc_usage(NULL);
++   return result;
++}
++
++/* Sync types that can import a sync_file but not export one (PanVK on kbase
++ * job-manager GPUs, Mali v6-v9: its export goes through a CSF KCPU queue).
++ * The runtime offers SYNC_FD semaphores and fences only when a type does
++ * both, so the platform loader's acquire/present (which need a sync_file in
++ * and a sync_file out) have no way through. Returns the binary type to
++ * import with, or NULL when a type can export (the normal path then works). */
++static const struct vk_sync_type *
++vk_android_import_only_sync_type(struct vk_device *device)
++{
++   const enum vk_sync_features need = VK_SYNC_FEATURE_BINARY |
++                                      VK_SYNC_FEATURE_GPU_WAIT |
++                                      VK_SYNC_FEATURE_CPU_WAIT |
++                                      VK_SYNC_FEATURE_CPU_RESET;
++   const struct vk_sync_type *import_type = NULL;
++   for (const struct vk_sync_type *const *t =
++        device->physical->supported_sync_types; t && *t; t++) {
++      if (((*t)->features & VK_SYNC_FEATURE_BINARY) && (*t)->export_sync_file)
++         return NULL;
++      if (!import_type && ((*t)->features & need) == need &&
++          (*t)->import_sync_file)
++         import_type = *t;
++   }
++   return import_type;
++}
++
++/* Imports sync_file (owned on success) as the temporary payload of a binary
++ * semaphore or a fence, as VK_*_IMPORT_TEMPORARY_BIT would. */
++static VkResult
++vk_android_import_sync_file_temporary(struct vk_device *device,
++                                      const struct vk_sync_type *type,
++                                      struct vk_sync **slot, int sync_file)
++{
++   struct vk_sync *temporary;
++   VkResult result = vk_sync_create(device, type, 0, 0, &temporary);
++   if (result != VK_SUCCESS)
++      return result;
++   result = vk_sync_import_sync_file(device, temporary, sync_file);
++   if (result != VK_SUCCESS) {
++      vk_sync_destroy(device, temporary);
++      return result;
++   }
++   close(sync_file); /* vk_sync_import_sync_file does not take ownership */
++   if (*slot)
++      vk_sync_destroy(device, *slot);
++   *slot = temporary;
++   return VK_SUCCESS;
+ }
+ 
++static VkResult
++vk_android_acquire_import_only(struct vk_device *device,
++                               const struct vk_sync_type *type,
++                               int nativeFenceFd, VkSemaphore semaphore,
++                               VkFence fence)
++{
++   VK_FROM_HANDLE(vk_semaphore, sem, semaphore);
++   VK_FROM_HANDLE(vk_fence, fen, fence);
++   VkResult result = VK_SUCCESS;
++
++   static bool logged;
++   if (!logged) {
++      logged = true;
++      mesa_logi("Android acquire: sync_file imported with %s (no sync_file export)",
++                type->features & VK_SYNC_FEATURE_TIMELINE ? "a timeline" : "a binary sync");
++   }
++
++   if (nativeFenceFd < 0) {
++      /* Already signaled: a signaled temporary payload. */
++      if (sem) {
++         struct vk_sync *s;
++         result = vk_sync_create(device, type, 0, 0, &s);
++         if (result == VK_SUCCESS)
++            result = vk_sync_signal(device, s, 0);
++         if (result == VK_SUCCESS) {
++            vk_semaphore_reset_temporary(device, sem);
++            sem->temporary = s;
++         }
++      }
++      if (result == VK_SUCCESS && fen) {
++         struct vk_sync *s;
++         result = vk_sync_create(device, type, 0, 0, &s);
++         if (result == VK_SUCCESS)
++            result = vk_sync_signal(device, s, 0);
++         if (result == VK_SUCCESS) {
++            vk_fence_reset_temporary(device, fen);
++            fen->temporary = s;
++         }
++      }
++      return result;
++   }
++
++   int sem_fd = sem ? nativeFenceFd : -1;
++   int fence_fd = fen ? (sem ? dup(nativeFenceFd) : nativeFenceFd) : -1;
++   if (!sem && !fen)
++      close(nativeFenceFd);
++   if (sem && fen && fence_fd < 0) {
++      close(nativeFenceFd);
++      return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
++   }
++
++   if (sem) {
++      result = vk_android_import_sync_file_temporary(device, type, &sem->temporary, sem_fd);
++      if (result == VK_SUCCESS)
++         sem_fd = -1;
++   }
++   if (result == VK_SUCCESS && fen) {
++      result = vk_android_import_sync_file_temporary(device, type, &fen->temporary, fence_fd);
++      if (result == VK_SUCCESS)
++         fence_fd = -1;
++   }
++   if (sem_fd >= 0)
++      close(sem_fd);
++   if (fence_fd >= 0)
++      close(fence_fd);
++   return result;
++}
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vk_common_AcquireImageANDROID(VkDevice _device,
+@@ -480,6 +765,11 @@ vk_common_AcquireImageANDROID(VkDevice _device,
+    VK_FROM_HANDLE(vk_device, device, _device);
+    VkResult result = VK_SUCCESS;
+ 
++   const struct vk_sync_type *import_only = vk_android_import_only_sync_type(device);
++   if (import_only)
++      return vk_android_acquire_import_only(device, import_only, nativeFenceFd,
++                                            semaphore, fence);
++
+    /* From https://source.android.com/devices/graphics/implement-vulkan :
+     *
+     *    "The driver takes ownership of the fence file descriptor and closes
+@@ -583,6 +873,49 @@ vk_common_QueueSignalReleaseImageANDROID(VkQueue _queue,
+       return VK_SUCCESS;
+    }
+ 
++   /* No sync_file export (see vk_android_import_only_sync_type): wait for
++    * the semaphores on the CPU and hand the compositor no fence (-1: ready).
++    * Costs a CPU wait per frame, but the buffer is complete when queued. */
++   if (vk_android_import_only_sync_type(device)) {
++      VkDevice dev_h = vk_device_to_handle(device);
++      const VkFenceCreateInfo fence_info = {
++         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
++      };
++      VkFence fence;
++      result = device->dispatch_table.CreateFence(dev_h, &fence_info, NULL, &fence);
++      if (result != VK_SUCCESS)
++         return result;
++      STACK_ARRAY(VkSemaphoreSubmitInfo, waits, waitSemaphoreCount);
++      for (uint32_t i = 0; i < waitSemaphoreCount; i++) {
++         waits[i] = (VkSemaphoreSubmitInfo){
++            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
++            .semaphore = pWaitSemaphores[i],
++            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
++         };
++      }
++      const VkSubmitInfo2 submit = {
++         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
++         .waitSemaphoreInfoCount = waitSemaphoreCount,
++         .pWaitSemaphoreInfos = waits,
++      };
++      result = device->dispatch_table.QueueSubmit2(_queue, 1, &submit, fence);
++      STACK_ARRAY_FINISH(waits);
++      if (result == VK_SUCCESS)
++         result = device->dispatch_table.WaitForFences(dev_h, 1, &fence, VK_TRUE,
++                                                       UINT64_MAX);
++      device->dispatch_table.DestroyFence(dev_h, fence, NULL);
++      static bool logged;
++      if (!logged) {
++         logged = true;
++         mesa_logi("Android present: CPU wait, no release fence (no sync_file export): %d",
++                   result);
++      }
++      if (result != VK_SUCCESS)
++         return result;
++      *pNativeFenceFd = -1;
++      return VK_SUCCESS;
++   }
++
+    result = vk_anb_semaphore_init_once(queue, device);
+    if (result != VK_SUCCESS)
+       return result;
+@@ -661,6 +994,9 @@ vk_common_GetSwapchainGrallocUsage2ANDROID(
+       *grallocProducerUsage |= GRALLOC1_PRODUCER_USAGE_GPU_RENDER_TARGET;
+    if (gralloc_usage & GRALLOC_USAGE_HW_TEXTURE)
+       *grallocConsumerUsage |= GRALLOC1_CONSUMER_USAGE_GPU_TEXTURE;
++   /* Arm gralloc's no-AFBC bits are private vendor bits (28-31), the same
++    * in gralloc0 and gralloc1 producer usage. */
++   *grallocProducerUsage |= vk_android_arm_no_afbc_usage(NULL);
+ 
+    /* for front buffer rendering */
+    if (swapchainImageUsage & VK_SWAPCHAIN_IMAGE_USAGE_SHARED_BIT_ANDROID)
+@@ -792,6 +1128,11 @@ vk_android_get_ahb_layout(
+ 
+    VkResult result = vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
+                                                        out_layouts, max_planes);
++   if (result == VK_ERROR_INVALID_EXTERNAL_HANDLE && vk_android_arm_no_afbc_usage(NULL))
++      result = vk_android_arm_linear_layout(
++         "AHB", description.format, description.stride, description.width,
++         description.height, description.layers, description.usage, handle, out,
++         out_layouts, max_planes);
+    if (result == VK_ERROR_INVALID_EXTERNAL_HANDLE)
+       result = vk_android_probe_linear_ahb(ahardware_buffer, &description,
+                                            handle, out, out_layouts, max_planes);
+@@ -992,6 +1333,12 @@ vk_image_info_to_ahb_usage(VkFormat vk_format,
+    if (force_linear)
+       ahb_usage |= AHARDWAREBUFFER_USAGE_CPU_WRITE_RARELY;
+ 
++   /* Android 14's loader takes the swapchain's gralloc usage from this query
++    * (VkAndroidHardwareBufferUsageANDROID), not from
++    * vkGetSwapchainGrallocUsage*ANDROID, so Arm gralloc's no-AFBC bits go
++    * here too: without a mapper the layout of an AFBC buffer is unknown. */
++   ahb_usage |= vk_android_arm_no_afbc_usage(NULL);
++
+    return ahb_usage;
+ }
+ 
+-- 
+2.43.0
+

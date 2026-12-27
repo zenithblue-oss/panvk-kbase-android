@@ -76,6 +76,16 @@ for p in "$ROOT"/patches/jm-v7-wip/0*.patch; do
   M=$((M+1))
   LAST="${b%%-*}"
 done
+# Arm gralloc4 devices without a reachable mapper (vendor API < 34, e.g. the
+# Anbernic RG Cube): applied last, on top of jm-v7-wip.
+G=0
+for p in "$ROOT"/patches/arm-gralloc4/0*.patch; do
+  [ -e "$p" ] || continue
+  git -C "$MESA" apply --check "$p" 2>/dev/null || {
+    echo "ARM-GRALLOC4-CONFLICT: $(basename "$p")" >&2; exit 1; }
+  git -C "$MESA" am -q "$p"
+  G=$((G+1))
+done
 # driverInfo patch level (read by bin/git_sha1_gen.py, jm-v7-wip 0154); untracked, outside the tree hash
 [ -z "${LAST:-}" ] || printf 'p%s\n' "$LAST" > "$MESA/.panvk-patchlevel"
-echo "OK base=$N jm-v7-wip=$M head=$(git -C "$MESA" rev-parse --short HEAD)"
+echo "OK base=$N jm-v7-wip=$M arm-gralloc4=$G head=$(git -C "$MESA" rev-parse --short HEAD)"
