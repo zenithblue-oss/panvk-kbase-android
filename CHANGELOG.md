@@ -1,6 +1,6 @@
 # Changelog
 
-## PanPlay 1.4.1 (not released yet)
+## PanPlay 1.4.1
 
 - **Security:** three ways for another app on the phone to use PanPlay are closed: starting a Windows program in it, changing where logs are
   uploaded (only to an address on the phone itself), and starting its test mode with a foreign driver file. Everybody with 1.4.0 should update.

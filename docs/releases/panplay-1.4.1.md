@@ -40,8 +40,8 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
 - **Stores:** PanPlay is not made or approved by Valve, Epic or GOG. You use the stores at your own risk.
 - **Languages:** the translations are made by a machine, and no native speaker has read them. Some words may be wrong. PanPlay follows the language of the phone; choose another one in Settings, General.
 - **Data files outside the swap:** many Unreal games unpack their data and gain nothing.
-- **Data files outside the swap, tests:** we have not tested this form with a game above 10 GB yet. If such a game has problems, turn the switch off.
-- **Use less memory:** in one run with one game on one tablet, PanPlay itself needed about 50 MB less, with about 4 % fewer FPS.
+- **Data files outside the swap, tests:** a 25 GB game (Resident Evil 2, Direct3D 12) ran with it on one phone without a problem, but that game hardly used it. We have not measured a gain with a large game. If a game has problems, turn the switch off.
+- **Use less memory:** measured with one game each on one tablet and one phone, PanPlay itself needed about 35 to 50 MB less. In the run on the tablet, the game had about 4 % fewer FPS.
 - **Security:** the three fixes are checked in the code, with automatic tests, and by trying them on one tablet.
 
 ## Install
