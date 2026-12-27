@@ -1,13 +1,16 @@
 # Signing the release APKs
 
-PanPlay 1.4.0 and PanProbe 1.4.0 are built as **unsigned release APKs** and signed only by the holder of the release key.
+PanPlay 1.4.1 and PanProbe 1.4.0 are built as **unsigned release APKs** and signed only by the holder of the release key.
 The key never enters this repo or the build output. Android installs an update only when the new APK is signed with
 the same certificate as the installed one. The shipped 1.2.x releases use the certificate with SHA-256
-`8b10fde8c12eff4a29e99ae669ba88854e6003178d9c3ec299254fe87c76f3bf` ([RELEASE.md](RELEASE.md)), so 1.4.0 must be
+`8b10fde8c12eff4a29e99ae669ba88854e6003178d9c3ec299254fe87c76f3bf` ([RELEASE.md](RELEASE.md)), so every new version must be
 signed with that key. An APK signed with another key installs only after an uninstall, which deletes the app's data
 (PanPlay: containers and games).
 
 ## Inputs
+
+The names below are those of 1.4.0, when both apps were released together. PanPlay 1.4.1 was released alone: use only the
+PanPlay lines, with its version and folder. `scripts/sign-release.sh` always expects both apps.
 
 `/var/tmp/panvk/release-1.4.0/`:
 
