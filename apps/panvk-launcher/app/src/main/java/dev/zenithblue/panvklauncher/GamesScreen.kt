@@ -258,7 +258,7 @@ fun GamesScreen(
             if (tests != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) { FolderHeader(listOf(Lang.s(R.string.games_builtin)), "DirectX $openDx", null, goUp) }
                 items(tests, key = { "test-${it.first.api}" }) { (test, variants) ->
-                    FolderCard(test.title, listOf(Lang.s(test.about), variants.joinToString { BuiltinTests.variantName(it) }.ifEmpty { Lang.s(R.string.common_not_installed) })) { openTest = test.api }
+                    FolderCard(test.title, listOf(Lang.s(test.about), Lang.list(variants.map { BuiltinTests.variantName(it) }).ifEmpty { Lang.s(R.string.common_not_installed) })) { openTest = test.api }
                 }
                 return@LazyVerticalGrid
             }

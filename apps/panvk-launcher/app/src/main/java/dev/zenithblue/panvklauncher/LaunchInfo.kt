@@ -53,7 +53,7 @@ object LaunchInfoResolver {
             fex = item(ctx, sc, "FEXCore", Lang.s(R.string.component_fex), "FEXCore"),
             dxvk = dxvk,
             dxvkEnabled = ContainerManager.isDxvkEnabled(ctx),
-            controller = LaunchItem(Lang.s(R.string.settings_tab_controller), ctl.name, Lang.s(R.string.game_controller_output, ctl.output)),
+            controller = LaunchItem(Lang.s(R.string.settings_tab_controller), ctl.name, Lang.s(R.string.game_controller_output, Words(ctl.outputText))),
             exePath = exe,
             exeExists = File(exe).exists(),
             arch = if (sc.arch != "auto") sc.arch else (PeInfo.arch(exe) ?: Lang.s(R.string.game_arch_unknown))

@@ -591,10 +591,10 @@ object BuiltinTests {
     fun checksText(checks: String): String =
         if (checks.startsWith("Failed: ")) Lang.s(R.string.test_broke_off, checks.removePrefix("Failed: "))
         else if (!CHECKS.matches(checks)) checks
-        else CHECK.findAll(checks).joinToString { c ->
+        else Lang.list(CHECK.findAll(checks).toList().map { c ->
             val n = c.groupValues[1].toInt()
             Lang.q(when (c.groupValues[2]) { "passed" -> R.plurals.test_passed; "failed" -> R.plurals.test_failed; "known" -> R.plurals.test_known; else -> R.plurals.test_not_offered }, n, n)
-        }
+        })
 
     private const val LOST = " + driver failure: VK_ERROR_DEVICE_LOST seen in logs"
     private val FINISHED = Regex("Finished, (\\d+) checks? failed")

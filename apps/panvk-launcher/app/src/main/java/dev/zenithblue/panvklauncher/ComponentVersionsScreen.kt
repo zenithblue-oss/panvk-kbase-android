@@ -171,7 +171,7 @@ fun ComponentProblemDialog(problems: List<ComponentChoice.Problem>, onUse: (pick
 
 /** Text of a delete dialog: who uses this version and what happens then. */
 fun deleteText(usedBy: List<String>): String = Lang.s(R.string.component_delete_files) +
-    if (usedBy.isEmpty()) "" else " " + Lang.s(R.string.component_delete_used, usedBy.joinToString())
+    if (usedBy.isEmpty()) "" else " " + Lang.s(R.string.component_delete_used, usedBy)
 
 @Composable
 fun PlainCard(content: @Composable ColumnScope.() -> Unit) {

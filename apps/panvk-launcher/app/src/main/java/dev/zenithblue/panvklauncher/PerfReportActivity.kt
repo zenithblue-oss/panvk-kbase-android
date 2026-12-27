@@ -160,7 +160,7 @@ class PerfReportActivity : ComponentActivity() {
                 Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     rows.forEach { (k, v) -> if (!v.isNullOrBlank()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(k, Modifier.weight(0.45f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(v, Modifier.weight(0.55f), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text(Lang.value(v), Modifier.weight(0.55f), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                     } }
                 }
             }

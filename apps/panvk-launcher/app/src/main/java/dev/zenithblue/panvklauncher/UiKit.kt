@@ -147,7 +147,7 @@ fun LabeledValue(label: String, value: String, modifier: Modifier = Modifier, mo
     Column(modifier = modifier) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            value,
+            Lang.value(value),
             style = MaterialTheme.typography.bodyMedium,
             fontFamily = if (mono) FontFamily.Monospace else null,
             maxLines = maxLines,
@@ -174,10 +174,10 @@ fun InfoRow(label: String, value: String, sub: String = "", subIsError: Boolean 
             modifier = Modifier.width(labelWidth.dp).padding(end = 8.dp)
         )
         Column(Modifier.weight(1f)) {
-            Text(value, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(Lang.value(value), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (sub.isNotEmpty()) {
                 Text(
-                    sub, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    Lang.value(sub), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     color = if (subIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -246,7 +246,7 @@ fun DropdownField(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(current, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(Lang.value(current), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
             }
@@ -254,7 +254,7 @@ fun DropdownField(
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { (value, text) ->
                 DropdownMenuItem(
-                    text = { Text(text) },
+                    text = { Text(Lang.value(text)) },
                     onClick = { onSelect(value); open = false },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )

@@ -64,7 +64,7 @@ object ComponentPackage {
             }
         }
         val missing = REQUIRED[type].orEmpty().filter { !File(out, it).isFile }
-        if (missing.isNotEmpty()) throw UserMessage(R.string.install_missing_files, missing.joinToString())
+        if (missing.isNotEmpty()) throw UserMessage(R.string.install_missing_files, missing)
         val list = JSONArray()
         for (d in ComponentPrefix.DIRS) for (n in dlls.orEmpty()) if (File(out, "$d/$n").isFile)
             list.put(JSONObject().put("source", "$d/$n").put("target", "\${$d}/$n"))

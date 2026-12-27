@@ -20,13 +20,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -35,9 +41,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.winlator.xserver.Drawable
 import java.io.File
 import java.time.Duration
@@ -182,6 +190,33 @@ class LangScreenTest {
         assertEquals("$minutes 55 $before Played", drawn("Played " + Lang.line(listOf("$before 55 $minutes"))))
         assertEquals("$minutes Touch: Auto xx $before", drawn("$before ${Lang.line(listOf("Touch: " + Lang.line(listOf("Auto xx"))))} $minutes"))
         assertEquals("5.7 GiB $before", drawn("$before ${Lang.line(listOf("5.7 GiB"))}"))
+        assertEquals("the reason for the marks", "${before.reversed()} 5  ·  6 ${before.reversed()}", signs("$before \u200e5  ·  \u200e6 $before"))
+        assertEquals("numbers at both sides of the dot", "${before.reversed()} 6  ·  5 ${before.reversed()}", signs(Lang.line(listOf("$before \u200e5", "\u200e6 $before"))))
+    }
+
+    /**
+     * The window of a menu gets its direction after the first layout. In a column as wide as its longest text, Compose then keeps the first layout of the texts:
+     * the short last line stays on the left. A direction in the style prevents that. When the first assertion fails, Compose is repaired and [PanvkTheme] needs no style.
+     * Not with a real menu: its endless loop for its place hangs the test. A part of [changeShowsAtOnce], because it needs changes too.
+     */
+    private fun menusInArabic() {
+        fun side(style: @Composable () -> TextStyle): String {
+            var direction by mutableStateOf(LayoutDirection.Ltr)
+            val a = show { PanvkTheme("light", false) { Surface(Modifier.fillMaxSize()) {
+                val own = style()
+                CompositionLocalProvider(LocalLayoutDirection provides direction) { Column(Modifier.width(IntrinsicSize.Max)) { Text("\u0642".repeat(20) + "\n\u0642", style = own) } }
+            } } }
+            direction = LayoutDirection.Rtl
+            idle()
+            val v = a.get().window.decorView
+            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
+            val ink = (0 until b.height).map { y -> (0 until b.width).filter { x -> android.graphics.Color.luminance(b.getPixel(x, y)) < 0.2f } }.filter { it.isNotEmpty() }
+            a.pause().stop().destroy()
+            return if (ink.last().average() < (ink.minOf { it.first() } + ink.maxOf { it.last() }) / 2) "left" else "right"
+        }
+        assertEquals("without a direction", "left", side { TextStyle(fontSize = 14.sp) })
+        for (style in listOf<@Composable () -> TextStyle>({ MaterialTheme.typography.labelLarge }, { MaterialTheme.typography.bodySmall }))
+            assertEquals("right", side(style))
     }
 
     /** Each sign from the left to the right, as Android draws it. Brackets are as in the text, Android draws them the other way round. */
@@ -204,6 +239,8 @@ class LangScreenTest {
         assertEquals("no Arabic word", "5.7 MB/s", signs(Lang.s(0, "5.7 MB")))
         Lang.raw = { _, _ -> "%1\$s / %2\$s ms" }
         assertEquals("in the order of the name", "9 ms / 8", signs(Lang.s(0, "8", "9")))
+        assertEquals("the same alone on a line", "9 ms / 8", signs(Lang.value(Lang.s(0, "8", "9"))))
+        for (value in listOf("27.0.0-devel (git-521d5e60aa)", "3.1.1-5-arm64ec", "/sdcard/Games/a.exe", "Translates Direct3D to Vulkan.")) assertEquals(value, signs(Lang.value(value)))
         Lang.raw = { _, _ -> "$before %1\$s / %2\$s MB (%3\$d%%)" }
         assertEquals("a number and its unit", ")25%( 5.00 MB / 1.25 ${before.reversed()}", signs(Lang.s(0, "1.25", "5.00", 25)))
         Lang.raw = { _, _ -> "$before Proton %1\$s $before" }
@@ -218,6 +255,20 @@ class LangScreenTest {
         assertEquals("needs no marks", "PanPlay", Lang.s(0))
         Lang.raw = { _, _ -> "$before %1\$s" }
         assertEquals("not filled in yet: a name that is stored", "$before %1\$s", Lang.s(0))
+    }
+
+    @Test fun namesInOneLine() {
+        val game = Shortcut("game-1", "Moon Garden", "/data/none/moon.exe")
+        for (tag in listOf("en", "zh-CN", "ar")) {
+            Lang.set(tag)
+            val comma = Lang.s(R.string.common_comma)
+            fun plain(s: String) = s.filter { it !in "\u200e\u200f\u2068\u2069" }
+            assertEquals(tag, "NVIDIA GeForce GT 1030${comma}2 GB", plain(ShownGpu.cardOptions.first().second).replace("\u00a0", " "))
+            assertEquals(tag, 2, plain(BuiltinTests.checksText("5 passed, 1 failed")).split(comma).size)
+            assertEquals(tag, tag == "en", ", " in BuiltinTests.checksText("5 passed, 1 failed"))
+            val output = LaunchInfoResolver.resolve(app, game).controller.version
+            assertTrue(output, "keyboard" !in output && plain(Lang.s(ControllerConfig.default(app).outputText)) in plain(output))
+        }
     }
 
     /** What goes into a file is the same in every language, and a name in a file has no marks. */
@@ -350,6 +401,7 @@ class LangScreenTest {
         assertEquals(listOf(LayoutDirection.Ltr, LayoutDirection.Rtl), seen.map { it.second })
         assertEquals("the same activity", 2, seen.map { it.first }.toSet().size)
         a.pause().stop().destroy()
+        menusInArabic()
     }
 
     @Test fun textsThatAndroidKeeps() {

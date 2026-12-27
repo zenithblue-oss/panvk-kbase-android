@@ -107,7 +107,14 @@ object Lang {
     }
 
     /** Several facts in one line, with dots or [between] them. */
-    fun line(parts: List<String>, between: String = "  ·  ") = parts.joinToString(between) { shown.isolate(it) }
+    fun line(parts: List<String>, between: String = "  ·  ") = parts.joinToString(shown.apart(between)) { shown.isolate(it) }
+    /** A name, version, path or English sentence on a line of its own. What [s] made has its marks already. */
+    fun value(s: String) = if ('\u2068' in s) s else shown.isolate(s)
+    /** Names in one line, with the comma of the language. */
+    fun list(parts: List<String>) = line(parts, s(R.string.common_comma))
+
+    /** With marks: else the numbers in "line 5 · 6 times" are one run from left to right and change their places. */
+    private fun Shown.apart(between: String) = if (rtl) "\u200f$between\u200f" else between
 
     /**
      * Isolated in a language from right to left: else "5.7 GiB" shows as "GiB 5.7". Android's StaticLayout mixes up the words of an isolated
@@ -159,7 +166,7 @@ object Lang {
     private fun Shown.arg(a: Any?): Any? = when (a) {
         is Words -> text(a)
         is UserMessage -> isolate(if (this === english) a.message!! else a.text) // the reason, after a colon
-        is List<*> -> a.joinToString(text(R.string.common_comma, null, emptyArray())) { "${arg(it)}" }
+        is List<*> -> a.joinToString(apart(text(R.string.common_comma, null, emptyArray()))) { "${arg(it)}" }
         is String -> isolate(a) // a name or a version
         else -> a
     }

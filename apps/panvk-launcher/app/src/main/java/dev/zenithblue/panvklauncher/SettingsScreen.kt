@@ -327,7 +327,7 @@ fun RecentExes(recentExes: List<String>, actionEnabled: Boolean, onRunRecentExe:
                     Column(Modifier.weight(1f)) {
                         Text(File(exePath).name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                         Text(
-                            exePath, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+                            Lang.value(exePath), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }

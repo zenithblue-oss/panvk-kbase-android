@@ -164,7 +164,7 @@ fun DriversScreen(
             title = { Text(Lang.s(R.string.drivers_delete_title)) },
             text = {
                 val users = remember(d) { ComponentChoice.usedBy(context, ComponentChoice.DRIVER, d.id) }
-                Text("${d.name} (${d.shownVersion}): " + deleteText(users) + if (d.id == selectedDriver.id) " " + Lang.s(R.string.drivers_delete_default) else "")
+                Text(Lang.value("${d.name} (${d.shownVersion})") + ": " + deleteText(users) + if (d.id == selectedDriver.id) " " + Lang.s(R.string.drivers_delete_default) else "")
             },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = null; onDeleteDriver(d) }) { Text(Lang.s(R.string.common_delete)) }
@@ -193,7 +193,7 @@ private fun DriverCard(driver: Driver, selected: Boolean, onSelect: () -> Unit, 
                 Column(Modifier.weight(1f).padding(top = 10.dp)) {
                     Text(driver.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        driver.shownVersion,
+                        Lang.value(driver.shownVersion),
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant
                     )

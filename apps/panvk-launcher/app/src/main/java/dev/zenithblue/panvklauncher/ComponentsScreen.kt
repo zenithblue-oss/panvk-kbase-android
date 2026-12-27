@@ -219,8 +219,8 @@ private fun ComponentCard(
             st.installed.forEach { c ->
                 val complete = ContentManager.isComplete(c)
                 Text(
-                    (if (st.installed.size > 1 || !complete) "${if (complete) versionLabel(c.versionName) else Lang.s(R.string.component_version_incomplete, versionLabel(c.versionName))}: " else "") +
-                        c.description.ifEmpty { "${c.type} ${c.versionName}" },
+                    (if (st.installed.size > 1 || !complete) "${if (complete) Lang.value(versionLabel(c.versionName)) else Lang.s(R.string.component_version_incomplete, versionLabel(c.versionName))}: " else "") +
+                        Lang.value(c.description.ifEmpty { "${c.type} ${c.versionName}" }),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 3, overflow = TextOverflow.Ellipsis
@@ -274,13 +274,13 @@ private fun InstalledRow(c: InstalledContent, busy: Boolean, onDelete: () -> Uni
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
-                "${c.type} ${versionLabel(c.versionName)}".let { if (complete) it else Lang.s(R.string.component_version_incomplete, it) },
+                "${c.type} ${versionLabel(c.versionName)}".let { if (complete) Lang.value(it) else Lang.s(R.string.component_version_incomplete, it) },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium
             )
             if (c.description.isNotEmpty()) {
                 Text(
-                    c.description,
+                    Lang.value(c.description),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2

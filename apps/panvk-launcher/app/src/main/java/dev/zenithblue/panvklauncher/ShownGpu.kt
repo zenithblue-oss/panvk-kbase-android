@@ -35,7 +35,7 @@ object ShownGpu {
         Card("rx460", "AMD Radeon RX 460", "Radeon(TM) RX 460 Graphics", AMD, "67ef", 4),
         Card("uhd630", "Intel UHD Graphics 630", "Intel(R) UHD Graphics 630", "8086", "3e9b", 3)
     )
-    val cardOptions get() = cards.map { it.id to "${it.label}, ${gb(it.gb)}" } + (OWN to Lang.s(R.string.gpu_own))
+    val cardOptions get() = cards.map { it.id to Lang.list(listOf(it.label, "${gb(it.gb)}")) } + (OWN to Lang.s(R.string.gpu_own))
     val memoryOptions get() = listOf(AS_CARD to Lang.s(R.string.gpu_as_card)) + listOf(1, 2, 3, 4, 6).map { "$it" to "${gb(it)}" }
     private fun gb(n: Int) = Words(R.string.unit_gb, n)
 
@@ -51,7 +51,7 @@ object ShownGpu {
     /** [card] null: the device's own. [gb] null: as the card has. [forGame]: chosen for this game, so the rules for some games do not apply. */
     data class Choice(val card: Card?, val gb: Int?, val forGame: Boolean) {
         private val parts get() = listOfNotNull(card?.label ?: Words(R.string.gpu_own), (gb ?: card?.gb)?.let(::gb))
-        val text get() = parts.joinToString()
+        val text get() = Lang.list(parts.map { "$it" })
         /** For the log. */
         val english get() = parts.joinToString { if (it is Words) it.english else "$it" }
     }

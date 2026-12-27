@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -356,6 +357,18 @@ internal fun StepperSlider(
     }
 }
 
+/** What the controls of the pad send. */
+@get:StringRes
+val ControllerConfig.outputText: Int get() {
+    val pads = ControllerConfig.IDS.count { ControllerKeys.isPad(bindings[it] ?: "") }
+    return when {
+        output == "both" -> R.string.config_out_both
+        pads == ControllerConfig.IDS.size -> R.string.config_out_pad
+        pads > 0 -> R.string.config_out_mixed
+        else -> R.string.config_out_keys
+    }
+}
+
 /** Short description for lists: "Left: WASD · Right: mouse look · keys + mouse". */
 fun ControllerConfig.summary(): String {
     fun st(s: StickConfig, left: Boolean): String {
@@ -368,14 +381,7 @@ fun ControllerConfig.summary(): String {
                 stickCaption(left).ifEmpty { listOf(d[0], d[2], d[1], d[3]).joinToString("/") { ControllerKeys.short(it) } })
         }
     }
-    val pads = ControllerConfig.IDS.count { ControllerKeys.isPad(bindings[it] ?: "") }
-    val out = when {
-        output == "both" -> R.string.config_out_both
-        pads == ControllerConfig.IDS.size -> R.string.config_out_pad
-        pads > 0 -> R.string.config_out_mixed
-        else -> R.string.config_out_keys
-    }
-    return Lang.line(listOf(st(leftStick, true), st(rightStick, false), Lang.s(out)), " · ")
+    return Lang.line(listOf(st(leftStick, true), st(rightStick, false), Lang.s(outputText)), " · ")
 }
 
 /**

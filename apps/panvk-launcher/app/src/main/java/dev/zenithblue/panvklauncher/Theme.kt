@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
@@ -127,6 +129,12 @@ fun PanvkTheme(mode: String, dynamic: Boolean, content: @Composable () -> Unit) 
         if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
     } else if (dark) DarkScheme else LightScheme
     CompositionLocalProvider(LocalLayoutDirection provides if (Lang.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        MaterialTheme(colorScheme = scheme, shapes = AppShapes, content = content)
+        // The texts of menus need their direction in the style: LangScreenTest.menusInArabic
+        val type = MaterialTheme.typography
+        fun TextStyle.fromTheRight() = copy(textDirection = TextDirection.Rtl)
+        MaterialTheme(
+            scheme, shapes = AppShapes, content = content,
+            typography = if (Lang.rtl) type.copy(labelLarge = type.labelLarge.fromTheRight(), bodySmall = type.bodySmall.fromTheRight()) else type
+        )
     }
 }

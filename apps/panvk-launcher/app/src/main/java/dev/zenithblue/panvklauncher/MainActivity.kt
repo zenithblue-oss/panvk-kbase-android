@@ -1173,7 +1173,7 @@ fun LauncherApp(
         "display" -> displayRev.let { DisplayServer.status(context) }.replaceFirstChar { it.titlecase(Lang.dates) }
         "gpu" -> ShownGpu.choice(ShownGpu.card(context), ShownGpu.memory(context)).text
         "direct3d" -> listOf("DXVK" to isDxvkEnabled, "vkd3d-proton" to isVkd3dEnabled)
-            .map { (name, on) -> Lang.s(if (on) R.string.settings_state_name_on else R.string.settings_state_name_off, name) }.let { Lang.line(it, ", ") }
+            .map { (name, on) -> Lang.s(if (on) R.string.settings_state_name_on else R.string.settings_state_name_off, name) }.let(Lang::list)
         "hud" -> if (DxvkHud.enabled(context)) Lang.s(R.string.settings_state_hud, DxvkHud.params(context)) else Lang.s(R.string.common_off)
         "mangohud" -> mango.let { if (MangoHudSettings.effective(context, null).enabled) Lang.s(R.string.common_on) else Lang.s(R.string.common_off) } // read again when its page closes
         "environment" -> when {
@@ -1182,7 +1182,7 @@ fun LauncherApp(
             isContainerSetup -> Lang.s(R.string.wine_ready)
             else -> Lang.s(R.string.wine_not_set_up)
         }
-        "recent" -> if (recentExes.isEmpty()) Lang.s(R.string.recent_none) else recentExes.take(3).joinToString { File(it).name }
+        "recent" -> if (recentExes.isEmpty()) Lang.s(R.string.recent_none) else Lang.list(recentExes.take(3).map { File(it).name })
         "log" -> if (logs.isEmpty()) Lang.s(R.string.log_none_title) else Lang.q(R.plurals.settings_state_log, logs.size, logs.size)
         "recording" -> if (PerfRecorder.gamingMode(context)) Lang.s(R.string.settings_state_gaming) else if (PerfRecorder.enabled(context)) Lang.s(R.string.settings_state_recording) else Lang.s(R.string.common_off)
         else -> ContentManager.CATALOG.firstOrNull { id == COMPONENT + it.type }?.let { e ->
