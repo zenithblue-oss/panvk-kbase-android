@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
@@ -246,6 +247,34 @@ class FirstStartScreenTest {
         with(open(Intent(Intent.ACTION_MAIN).putExtra(EXTRA_LAUNCH_SHORTCUT, "x"))) { assertNull(current()!!.page) }
         ShortcutRequests.pending.value = null
         with(open()) { assertEquals("and then by a person", FirstPage.LANGUAGE, current()!!.page) }
+    }
+
+    /** Any app can send these extras to the launcher. */
+    @Test fun extrasForAdbDoNothingInARelease() {
+        val test = "http://127.0.0.1:8080"
+        val extras = Intent(Intent.ACTION_MAIN).putExtra("run_exe", "/x.exe").putExtra("autoprobe", true).putExtra("uploadEndpoint", test).putExtra(EXTRA_LAUNCH_SHORTCUT, "x")
+        val info = app.applicationInfo
+        val flags = info.flags
+        try {
+            info.flags = flags or ApplicationInfo.FLAG_DEBUGGABLE
+            with(open(Intent(extras))) { assertNull("debug: no pages before the program", current()!!.page) }
+            assertEquals(test, resolveUploadEndpoint(app))
+            assertEquals("x", ShortcutRequests.pending.value)
+            ShortcutRequests.pending.value = null
+
+            info.flags = flags and ApplicationInfo.FLAG_DEBUGGABLE.inv()
+            assertEquals("stored by an earlier version", test, UploadPrefs.getStoredEndpoint(app))
+            assertEquals(PANVK_UPLOAD_ENDPOINT, resolveUploadEndpoint(app))
+            assertEquals(PANVK_UPLOAD_ENDPOINT, resolveUploadEndpoint(app, test))
+            UploadPrefs.setStoredEndpoint(app, null)
+            val c = open(Intent(extras))
+            with(c) {
+                assertEquals("a normal start", FirstPage.LANGUAGE, current()!!.page)
+                c.newIntent(Intent(extras))
+                assertNull(UploadPrefs.getStoredEndpoint(app))
+                assertNull(ShortcutRequests.pending.value)
+            }
+        } finally { info.flags = flags }
     }
 
     /** The real set-up without components on the storage, as after a kill: it runs by itself, fails with its reason, and stays on its page. */

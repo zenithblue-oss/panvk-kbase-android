@@ -66,26 +66,9 @@ fun isValidUploadEndpoint(endpoint: String?): Boolean {
     return protocolOk && hostOk
 }
 
-fun resolveUploadEndpoint(extraEndpoint: String?): String {
-    return if (isValidUploadEndpoint(extraEndpoint)) {
-        extraEndpoint!!
-    } else {
-        PANVK_UPLOAD_ENDPOINT
-    }
-}
-
-fun resolveUploadEndpoint(ctx: Context?, extraEndpoint: String? = null): String {
-    if (isValidUploadEndpoint(extraEndpoint)) {
-        return extraEndpoint!!
-    }
-    if (ctx != null) {
-        val stored = UploadPrefs.getStoredEndpoint(ctx)
-        if (isValidUploadEndpoint(stored)) {
-            return stored!!
-        }
-    }
-    return PANVK_UPLOAD_ENDPOINT
-}
+/** The address of the project, or in a debuggable build a test address: [extraEndpoint], else the stored one. */
+fun resolveUploadEndpoint(ctx: Context, extraEndpoint: String? = null): String =
+    (if (isDebuggable(ctx)) listOf(extraEndpoint, UploadPrefs.getStoredEndpoint(ctx)).firstOrNull { isValidUploadEndpoint(it) } else null) ?: PANVK_UPLOAD_ENDPOINT
 
 fun getAppVersion(ctx: Context): String {
     return try {

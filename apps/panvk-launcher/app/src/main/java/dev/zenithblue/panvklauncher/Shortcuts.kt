@@ -151,6 +151,9 @@ object Box64Presets {
     }
 }
 
+/** The launcher is exported, so every app can send it extras. Those that run a program or change a setting are for adb and count only in debuggable builds. */
+internal fun isDebuggable(ctx: Context) = ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
 /** Intent extra consumed by MainActivity (debug builds only): shortcut id or name. */
 const val EXTRA_LAUNCH_SHORTCUT = "dev.zenithblue.panvklauncher.LAUNCH_SHORTCUT"
 
@@ -160,8 +163,7 @@ object ShortcutRequests {
 
     fun fromIntent(ctx: Context, intent: android.content.Intent?) {
         val v = intent?.getStringExtra(EXTRA_LAUNCH_SHORTCUT) ?: return
-        // Exported activity: only honour the extra in debuggable builds.
-        if ((ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
+        if (!isDebuggable(ctx)) return
         pending.value = v
     }
 }

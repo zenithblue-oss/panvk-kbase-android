@@ -56,9 +56,10 @@ class MainActivity : ComponentActivity() {
         if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
         if (debugPages(this, intent)) return
         handleUploadEndpointIntent(intent)
-        val autoprobe = intent?.getBooleanExtra("autoprobe", false) ?: false
+        val adb = isDebuggable(this)
+        val autoprobe = adb && intent?.getBooleanExtra("autoprobe", false) == true
         // adb: am start -n dev.zenithblue.panvklauncher/.MainActivity --es run_exe /path/to/game.exe
-        val autoRunExe = intent?.getStringExtra("run_exe")
+        val autoRunExe = if (adb) intent?.getStringExtra("run_exe") else null
         ShortcutRequests.fromIntent(this, intent) // --es dev.zenithblue.panvklauncher.LAUNCH_SHORTCUT <id|name>
         DownloadsView.fromIntent(intent)
         val first = FirstStart.of(this, test = autoprobe || autoRunExe != null || ShortcutRequests.pending.value != null)
@@ -114,7 +115,7 @@ class MainActivity : ComponentActivity() {
     private fun handleUploadEndpointIntent(intent: Intent?) {
         // Debug builds only (checked in DriverUpdate): --es updateAs 0.1.0-beta.15 makes an older release look newer.
         intent?.getStringExtra("updateAs")?.let { DriverUpdate.debugInstalledAs = it.ifEmpty { null } }
-        if (intent?.hasExtra("uploadEndpoint") == true) {
+        if (isDebuggable(this) && intent?.hasExtra("uploadEndpoint") == true) {
             val extra = intent.getStringExtra("uploadEndpoint")
             if (extra.isNullOrEmpty()) {
                 UploadPrefs.setStoredEndpoint(this, null)
