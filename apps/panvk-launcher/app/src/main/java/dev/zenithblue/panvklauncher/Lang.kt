@@ -111,17 +111,40 @@ object Lang {
 
     /**
      * Isolated in a language from right to left: else "5.7 GiB" shows as "GiB 5.7". Android's StaticLayout mixes up the words of an isolated
-     * text that has another one in it, or words from right to left. So there is never one in another, and a text that starts from right to left has no marks.
+     * text that has another one in it, or words from right to left. So there is never one in another, and a text with a word from right to left has no marks.
      */
     private fun Shown.text(words: Words) = isolate(text(words.id, null, words.args))
     private fun Shown.isolate(s: String): String {
         if (!rtl) return s
-        val way = ISOLATED.replace(s, "").firstOrNull(Char::isLetter)?.directionality
-        if (way == CharDirectionality.RIGHT_TO_LEFT || way == CharDirectionality.RIGHT_TO_LEFT_ARABIC) return s
-        return "\u2068${s.filter { it != '\u2068' && it != '\u2069' }}\u2069"
+        return if (s.any { it.fromTheRight }) s else isolated(s)
     }
 
-    private val ISOLATED = Regex("\u2068[^\u2069]*\u2069")
+    private fun isolated(s: String) = "\u2068${s.filter { it != '\u2068' && it != '\u2069' }}\u2069"
+    private val Char.fromTheRight get() = Character.getDirectionality(this).let { it == Character.DIRECTIONALITY_RIGHT_TO_LEFT || it == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC } // Kotlin knows no isolates
+
+    /**
+     * Latin words and numbers in their own order in a text from right to left: else ".NET" shows as "NET.", "C:" as ":C", "10_0" as "0_10" and "1.2 GB" as "GB 1.2".
+     * An end of such a word that is no letter gets a mark; what is isolated has none. A text without a word from right to left is isolated as a whole,
+     * but not "%1$s / %2$s": such values stand in the order of their name, "average / highest".
+     * A name and its version, or a number and its unit, are one part. A quotation after a Latin word goes on from right to left.
+     */
+    private fun inOrder(text: String): String {
+        val s = TOGETHER.replace(text) { if ('\u2068' in it.value) isolated(it.value) else it.value }
+        if (s.none { it.fromTheRight }) {
+            val plain = s.isEmpty() || s.first().isLetter() && s.last().isLetterOrDigit() && '\u2068' !in s
+            return if (plain || " / " in s || s.none(Char::isLetterOrDigit)) s else isolated(s)
+        }
+        return LATIN.replace(s) { m ->
+            val word = m.value.let { if (PATH.matches(it)) it else it.trimEnd('.', ',', ':', ';', '!', '?') }
+            if (word.none(Char::isLetterOrDigit) || word[0] == '\u2068' || word[0] == '%') return@replace m.value // '%': not filled in yet
+            (if (word.first().isLetter()) "" else "\u200e") + word + (if (word.last().isLetterOrDigit()) "" else "\u200e") + m.value.substring(word.length)
+        }.replace(QUOTED, " \u200f«")
+    }
+
+    private val TOGETHER = "(?:\u2068[^\u2069]*\u2069|[A-Za-z0-9+.%-]*[A-Za-z0-9+%])".let { Regex("$it(?: $it)+") }
+    private val QUOTED = Regex("(?<=[A-Za-z0-9\u200e\u2069]) «")
+    private val LATIN = Regex("\u2068[^\u2069]*\u2069|[!#-'*-~\u00b0\u2212]+") // no quotes and brackets
+    private val PATH = Regex("[A-Z]:(\\\\.*)?") // the colon of a drive is a part of it
 
     private fun Shown.text(id: Int, count: Int?, args: Array<out Any?>): String {
         val text = when {
@@ -129,7 +152,8 @@ object Lang {
             count == null -> res.getString(id)
             else -> res.getQuantityString(id, count)
         }
-        return if (args.isEmpty()) text else String.format(format, text, *Array(args.size) { arg(args[it]) })
+        val whole = if (args.isEmpty()) text else String.format(format, text, *Array(args.size) { arg(args[it]) })
+        return if (rtl) inOrder(whole) else whole
     }
 
     private fun Shown.arg(a: Any?): Any? = when (a) {

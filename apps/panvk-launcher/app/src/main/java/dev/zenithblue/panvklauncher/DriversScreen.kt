@@ -201,7 +201,7 @@ private fun DriverCard(driver: Driver, selected: Boolean, onSelect: () -> Unit, 
                         Text(Lang.s(R.string.drivers_build, driver.buildId), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant)
                     }
                     if (driver.bundled && driver.sha256.isNotEmpty()) {
-                        Text("SHA-256 ${driver.sha256.take(12)}…", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant)
+                        Text(Lang.line(listOf("SHA-256 ${driver.sha256.take(12)}…")), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

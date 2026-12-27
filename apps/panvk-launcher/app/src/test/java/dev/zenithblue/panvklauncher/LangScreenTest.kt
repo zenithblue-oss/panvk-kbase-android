@@ -184,6 +184,42 @@ class LangScreenTest {
         assertEquals("5.7 GiB $before", drawn("$before ${Lang.line(listOf("5.7 GiB"))}"))
     }
 
+    /** Each sign from the left to the right, as Android draws it. Brackets are as in the text, Android draws them the other way round. */
+    private fun signs(text: String): String {
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, TextPaint().apply { textSize = 20f }, 2000).setTextDirection(TextDirectionHeuristics.RTL).build()
+        fun left(i: Int) = android.graphics.Path().also { layout.getSelectionPath(i, i + 1, it) }.let { p -> android.graphics.RectF().also { p.computeBounds(it, true) }.left }
+        return text.indices.filter { text[it] !in "\u2068\u2069\u200e\u200f" }.sortedBy(::left).joinToString("") { "${text[it]}" }
+    }
+
+    @Test fun latinWordsInArabicTexts() {
+        anotherLanguage()
+        val before = "\u0642\u0628\u0644"
+        for (word in listOf(".NET", "C:", "C:\\...", "10_0", "1.2 GB", "2005-2012", "-5", "X+", "/dev/mali0", "0.1%", ".wine", "60 FPS")) {
+            Lang.raw = { _, _ -> "$before $word $before" }
+            assertTrue("$word: ${signs(Lang.s(0))}", " $word " in signs(Lang.s(0)))
+        }
+        Lang.raw = { _, _ -> "$before Wine." }
+        assertEquals("the end of a sentence", ".Wine ${before.reversed()}", signs(Lang.s(0)))
+        Lang.raw = { _, _ -> "%1\$s/s" }
+        assertEquals("no Arabic word", "5.7 MB/s", signs(Lang.s(0, "5.7 MB")))
+        Lang.raw = { _, _ -> "%1\$s / %2\$s ms" }
+        assertEquals("in the order of the name", "9 ms / 8", signs(Lang.s(0, "8", "9")))
+        Lang.raw = { _, _ -> "$before %1\$s / %2\$s MB (%3\$d%%)" }
+        assertEquals("a number and its unit", ")25%( 5.00 MB / 1.25 ${before.reversed()}", signs(Lang.s(0, "1.25", "5.00", 25)))
+        Lang.raw = { _, _ -> "$before Proton %1\$s $before" }
+        assertTrue("a name and its version", " Proton 10.0-custom " in signs(Lang.s(0, "10.0-custom")))
+        Lang.raw = { _, _ -> "$before %1\$s %2\$s" }
+        assertEquals("both filled in", "DXVK 3.1.1 ${before.reversed()}", signs(Lang.s(0, "DXVK", "3.1.1")))
+        Lang.raw = { _, _ -> "$before (%1\$s)" }
+        assertEquals("a Latin name with Arabic words", ")${before.reversed()} EGL( ${before.reversed()}", signs(Lang.s(0, "EGL $before")))
+        Lang.raw = { _, _ -> "$before .NET «any CPU» $before" }
+        assertTrue("a quotation: ${signs(Lang.s(0))}", " »any CPU« .NET " in signs(Lang.s(0)))
+        Lang.raw = { _, _ -> "PanPlay" }
+        assertEquals("needs no marks", "PanPlay", Lang.s(0))
+        Lang.raw = { _, _ -> "$before %1\$s" }
+        assertEquals("not filled in yet: a name that is stored", "$before %1\$s", Lang.s(0))
+    }
+
     /** What goes into a file is the same in every language, and a name in a file has no marks. */
     @Test fun filesHaveNoLanguage() {
         val all = MangoHudSettings.Cfg(true, MangoHudSettings.GROUPS.flatMap { it.opts }.associate { it.key to it.hint.ifEmpty { "1.5" } })
@@ -200,7 +236,7 @@ class LangScreenTest {
         val name = Lang::class.java.name + "\$Shown"
         val shown = ReflectionHelpers.callConstructor(Class.forName(name), ClassParameter.from(String::class.java, "ar"), ClassParameter.from(String::class.java, "ar"), ClassParameter.from(Resources::class.java, null))
         ReflectionHelpers.getStaticField<MutableState<Any>>(Lang::class.java, "shown\$delegate").value = shown
-        Lang.raw = { id, _ -> "\u27e6$id\u27e7" }
+        Lang.raw = { id, _ -> "\u27e6\u0642$id\u27e7" }
         assertTrue(Lang.s(R.string.common_cancel).startsWith("\u27e6"))
         assertEquals("Cancel", Lang.en(R.string.common_cancel))
     }
