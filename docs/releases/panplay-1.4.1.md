@@ -51,4 +51,4 @@ Install `PanPlay-v1.4.1.apk` over 1.4.0 (Android 10 or newer, arm64). Games and 
 
 | file | sha256 |
 |---|---|
-| `PanPlay-v1.4.1.apk` | `5dbd487ebb3a1f078c86d4d877deab439706fe6f656fcf0f909a64f3790a950f` |
+| `PanPlay-v1.4.1.apk` | `e6e71d2ce03e028b6134878287290a1f37ae98b0858b081535162f2882d69cbb` |
