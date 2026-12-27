@@ -167,7 +167,7 @@ class DriverUpdate(private val ctx: Context) {
 
     var checking by mutableStateOf(false); private set
     var available by mutableStateOf<Release?>(null); private set
-    var message by mutableStateOf<String?>(null); private set
+    var message by mutableStateOf<(() -> String)?>(null); private set // a function: the language may change
     var progress by mutableStateOf<Float?>(null); private set
 
     private val prefs get() = ctx.getSharedPreferences("driver_update", Context.MODE_PRIVATE)
@@ -204,10 +204,12 @@ class DriverUpdate(private val ctx: Context) {
             }
             available = r?.takeIf { isNewer(it.version, installed) }
             prefs.edit().putString("cache", available?.toJson()?.toString()).apply()
-            message = if (available != null) null else if (r == null) Lang.s(R.string.driver_update_none, label(installed))
+            message = if (available != null) null else ({
+                if (r == null) Lang.s(R.string.driver_update_none, label(installed))
                 else Lang.s(R.string.driver_update_none_newest, label(installed), r.label)
+            })
         } catch (e: Exception) {
-            if (manual) message = Lang.s(R.string.driver_update_check_failed, e.message ?: e.javaClass.simpleName)
+            if (manual) message = { Lang.s(R.string.driver_update_check_failed, e.message ?: e.javaClass.simpleName) }
         } finally {
             checking = false
         }
@@ -216,7 +218,7 @@ class DriverUpdate(private val ctx: Context) {
     /** Download [available], verify size, SHA-256 and ELF, then hand the file to [install] (IO thread). */
     suspend fun download(install: (File, Release) -> Unit): Boolean {
         val r = available ?: return false
-        val want = r.sha256 ?: run { message = Lang.s(R.string.driver_update_refused, r.tag, ASSET); return false }
+        val want = r.sha256 ?: run { message = { Lang.s(R.string.driver_update_refused, r.tag, ASSET) }; return false }
         if (progress != null) return false
         progress = 0f
         message = null
@@ -248,10 +250,10 @@ class DriverUpdate(private val ctx: Context) {
                 if (!isAarch64So(tmp)) throw SecurityException("Not an aarch64 ELF shared object")
                 install(tmp, r)
             }
-            message = Lang.s(R.string.driver_update_done, r.label, want)
+            message = { Lang.s(R.string.driver_update_done, r.label, want) }
             true
         } catch (e: Exception) {
-            message = Lang.s(R.string.driver_update_failed, e.message ?: e.javaClass.simpleName)
+            message = { Lang.s(R.string.driver_update_failed, e.message ?: e.javaClass.simpleName) }
             false
         } finally {
             tmp.delete()
@@ -294,7 +296,7 @@ fun DriverUpdateCard(
                 Text(Lang.s(R.string.driver_update_progress, (p * 100).toInt()), style = MaterialTheme.typography.bodySmall)
             }
             if (upd.checking) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            upd.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (r != null) cs.onPrimaryContainer else cs.onSurfaceVariant) }
+            upd.message?.let { Text(it(), style = MaterialTheme.typography.bodySmall, color = if (r != null) cs.onPrimaryContainer else cs.onSurfaceVariant) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (r != null) {
                     when {
