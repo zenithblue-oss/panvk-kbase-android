@@ -929,6 +929,7 @@ fun LauncherApp(
             }
         } else {
             if (entry.url.isEmpty()) {
+                addLog(Lang.en(R.string.component_only_in_apk, Words(entry.titleId)))
                 componentError = { Lang.s(R.string.component_only_in_apk, Words(entry.titleId)) }
                 return
             }
@@ -1007,8 +1008,10 @@ fun LauncherApp(
                 val todo = if (prefs.getLong("bundledInstalledFor", 0L) == -stamp) emptyList() else withContext(Dispatchers.IO) { ContentManager.toUnpack(context) }
                 if (todo.isNotEmpty() && !first.open) SettingsView.show(SettingsTab.COMPONENTS)
                 val space = withContext(Dispatchers.IO) { ContentManager.space(context, todo) }
-                if (todo.isNotEmpty() && space.short) failed = { Lang.s(R.string.common_no_space_to_install, space.needText, space.freeText) }
-                else {
+                if (todo.isNotEmpty() && space.short) {
+                    addLog("Bundled components not installed: ${Lang.en(R.string.common_no_space_to_install, space.needText, space.freeText)}")
+                    failed = { Lang.s(R.string.common_no_space_to_install, space.needText, space.freeText) }
+                } else {
                     val bytes = ContentManager.CATALOG.associateWith { ContentManager.bundledSize(context, it) }
                     val all = bytes.values.sum().coerceAtLeast(1)
                     var done = all - todo.sumOf { bytes.getValue(it.entry) }
@@ -1051,7 +1054,7 @@ fun LauncherApp(
     LaunchedEffect(first.running) {
         if (!first.running) return@LaunchedEffect
         unpackBundled()
-        componentError?.let { why -> componentError = null; addLog("First start: ${why()}"); first.fail(why); return@LaunchedEffect }
+        componentError?.let { why -> componentError = null; first.fail(why); return@LaunchedEffect }
         first.unpacked = 1f
         val why = setupContainer(first.fix.first, first.fix.second)
         if (ContainerManager.isSetup(context)) first.succeeded()
