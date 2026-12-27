@@ -1613,13 +1613,18 @@ object ContainerManager {
         val args = o.args.let { a ->
             if (a.any { it.startsWith("--rendering-driver") }) a else a + RenderApi.godotArgs(api, det)
         }
-        launchOpts.set(o.copy(env = fo4Env + o.env + fileReadsEnv(o.env, gameExe(ctx, o, exeFile)) + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
+        val program = gameExe(ctx, o, game) // not of exeFile: that can be our program that starts Steam
+        val folder = GameFolder.find(program, o.args)?.first ?: GameFolder.of(program)
+        val runBefore = GameFolder.started(ctx, folder, System.currentTimeMillis())
+        val large = FILE_READS !in o.env && program.name.lowercase() !in FO4_EXES && GameFolder.atStart(ctx, program, o.args)
+        launchOpts.set(o.copy(env = fo4Env + o.env + fileReadsEnv(o.env, program, large, folder, runBefore) + glEnv + (if (extraOvr.isEmpty()) emptyMap() else mapOf(EXTRA_DLL_OVERRIDES to o.env[EXTRA_DLL_OVERRIDES].orEmpty() + extraOvr)), args = args))
         lastUsedApi = ""
         val t0 = System.currentTimeMillis()
         try {
             return run(ctx, listOf(exeFile.absolutePath) + args, workDir = workDir, onLine = onLine, graphics = true)
         } finally {
             launchOpts.remove()
+            GameFolder.ended(ctx, folder, t0, System.currentTimeMillis())
             swapDdraw(ctx, null)
             // Gfx logs are moved into the session folder later (SessionLogs.collect), so they are still here.
             val logs = SessionLogs.gfxLogDir(ctx).listFiles { f -> f.isFile && f.lastModified() >= t0 - 5000 }?.toList() ?: emptyList()
@@ -1649,14 +1654,15 @@ object ContainerManager {
 
     internal const val FILE_READS = "PANPLAY_FILE_READS"
 
-    /** Whether the data files that a game keeps in memory are mapped, see filereads.c: what [env] of the game says, else only for Fallout 4. */
-    internal fun fileReads(env: Map<String, String>, exe: File) = (env[FILE_READS] ?: if (exe.name.lowercase() in FO4_EXES) "1" else "0") == "1"
+    /** Whether the data files that a game keeps in memory are mapped, see filereads.c: what [env] of the game says, else for a [large] one ([GameFolder]) and Fallout 4. */
+    internal fun fileReads(env: Map<String, String>, exe: File, large: Boolean) = (env[FILE_READS] ?: if (large || exe.name.lowercase() in FO4_EXES) "1" else "0") == "1"
 
-    /** With the folder of the whole game, which is above "Binaries/Win64", "bin/x64" and the like. */
-    internal fun fileReadsEnv(env: Map<String, String>, exe: File): Map<String, String> = if (!fileReads(env, exe)) emptyMap() else mapOf(
-        FILE_READS to "1",
-        "PANPLAY_FILE_READS_DIR" to generateSequence(exe.parentFile) { it.parentFile }.first { !Regex("bin(aries|32|64)?|x64|x86|win_?(x?64|32)").matches(it.name.lowercase()) }.path
-    )
+    /** [lastRun]: see [GameFolder.started]. */
+    internal fun fileReadsEnv(env: Map<String, String>, exe: File, large: Boolean, folder: File, lastRun: String?): Map<String, String> = if (!fileReads(env, exe, large)) emptyMap() else buildMap {
+        put(FILE_READS, "1")
+        put("PANPLAY_FILE_READS_DIR", folder.path)
+        lastRun?.let { put("PANPLAY_FILE_READS_LAST", it) }
+    }
 
     internal val FO4_EXES = setOf("fallout4.exe", "fallout4launcher.exe")
 

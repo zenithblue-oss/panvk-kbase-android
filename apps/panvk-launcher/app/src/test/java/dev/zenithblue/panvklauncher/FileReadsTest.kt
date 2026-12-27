@@ -14,16 +14,20 @@ class FileReadsTest {
     private val fo4 = File("/games/F/Fallout4.exe")
     private fun own(v: String) = mapOf(ContainerManager.FILE_READS to v)
 
-    @Test fun offForAnyGameAndOnForFallout4() {
-        assertFalse(ContainerManager.fileReads(emptyMap(), game))
-        assertEquals(emptyMap<String, String>(), ContainerManager.fileReadsEnv(emptyMap(), game))
-        assertTrue(ContainerManager.fileReads(emptyMap(), fo4))
-        assertEquals(own("1") + ("PANPLAY_FILE_READS_DIR" to "/games/F"), ContainerManager.fileReadsEnv(emptyMap(), fo4))
+    @Test fun onForALargeGameAndForFallout4() {
+        fun env(exe: File, large: Boolean, lastRun: String? = null) = ContainerManager.fileReadsEnv(emptyMap(), exe, large, GameFolder.of(exe), lastRun)
+        assertFalse(ContainerManager.fileReads(emptyMap(), game, large = false))
+        assertEquals(emptyMap<String, String>(), env(game, large = false))
+        assertEquals(own("1") + ("PANPLAY_FILE_READS_DIR" to "/games/A"), env(game, large = true))
+        assertEquals(own("1") + ("PANPLAY_FILE_READS_DIR" to "/games/F"), env(fo4, large = false))
+        assertEquals("5 9", env(fo4, large = false, lastRun = "5 9")["PANPLAY_FILE_READS_LAST"])
     }
 
     @Test fun theUsersOwnValueWins() {
-        assertTrue(ContainerManager.fileReads(own("1"), game))
-        for (v in listOf("0", "", "yes")) assertFalse(v, ContainerManager.fileReads(own(v), fo4))
+        for (large in listOf(false, true)) {
+            assertTrue(ContainerManager.fileReads(own("1"), game, large))
+            for (v in listOf("0", "", "yes")) for (exe in listOf(game, fo4)) assertFalse("$v $exe", ContainerManager.fileReads(own(v), exe, large))
+        }
     }
 
     @Test fun neverInABuiltinTest() {
@@ -32,15 +36,20 @@ class FileReadsTest {
             for (exe in listOf("dxcube8", "dxcube", "d3d12-multithreading", "vkd3d-gears", "d3d11fl")) File(dir, "$exe-x86_64.exe").writeText("")
             val all = BuiltinTests.inDir(dir)
             assertTrue(all.isNotEmpty())
-            for (t in all) assertFalse(t.id, ContainerManager.fileReads(t.env, File(t.exe)))
+            for (t in all) {
+                assertFalse(t.id, ContainerManager.fileReads(t.env, File(t.exe), large = false))
+                assertEquals(t.id, false, GameFolder.large(File("/data/user/0/app/files/games/builtin", File(t.exe).name), emptyList(), limit = -1))
+            }
         } finally { dir.deleteRecursively() }
     }
 
     @Test fun folderOfTheWholeGame() {
-        fun dir(exe: String) = ContainerManager.fileReadsEnv(own("1"), File(exe))["PANPLAY_FILE_READS_DIR"]
+        fun dir(exe: String) = GameFolder.of(File(exe)).path
         assertEquals("/g/U/Game", dir("/g/U/Game/Binaries/Win64/Game-Win64-Shipping.exe"))
         assertEquals("/g/C", dir("/g/C/bin/x64/C.exe"))
         assertEquals("/g/Bingo", dir("/g/Bingo/b.exe"))
+        assertEquals("/data/user/0/app/files/games/gog/12", dir("/data/user/0/app/files/games/gog/12/Game/Retail/g.exe"))
+        assertEquals("/c/Steam/steamapps/common/Big", dir("/c/Steam/steamapps/common/Big/Game/Binaries/Win64/b.exe"))
     }
 
     @Test fun lineOfTheReport() {
