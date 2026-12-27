@@ -93,7 +93,7 @@ private fun FpsMarks(modifier: Modifier) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     fun x(fps: Int, width: Float, thumb: Float) = thumb / 2 + (fpsPlace(fps) - 1) / (FPS_OFF - 1) * (width - thumb)
     Layout(
-        { FPS_MARKS.forEach { Text(if (it == 0) Lang.s(R.string.common_off) else "$it", style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1) } },
+        { FPS_MARKS.forEach { Text(if (it == 0) Lang.s(R.string.fps_off) else "$it", style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1) } },
         modifier.fillMaxWidth().clearAndSetSemantics {}.drawBehind {
             FPS_MARKS.forEach { val at = x(it, size.width, THUMB.toPx()).let { x -> if (rtl) size.width - x else x }; drawLine(color, Offset(at, 0f), Offset(at, 4.dp.toPx()), 1.5.dp.toPx()) }
         }
