@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
         OldKeyLogs.clean(this)
         ComponentChoice.migrate(this) // before any component update, also one by the game loop
         // Firebase Test Lab game loop: the harness screen instead of the launcher (GameLoop.kt).
-        if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
+        if (GameLoop.isGameLoop(this, intent)) { startGameLoop(intent); return }
         if (debugPages(this, intent)) return
         handleUploadEndpointIntent(intent)
         val adb = isDebuggable(this)
@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
+        if (GameLoop.isGameLoop(this, intent)) { startGameLoop(intent); return }
         handleUploadEndpointIntent(intent)
         ShortcutRequests.fromIntent(this, intent)
         DownloadsView.fromIntent(intent)

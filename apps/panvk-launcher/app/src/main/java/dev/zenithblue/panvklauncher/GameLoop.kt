@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Results: files/gameloop/<run>/ in the external files dir (Firebase --directories-to-pull) and intent.data.
  * Then the activity finishes. The interactive launcher is not shown and not changed.
  *
- * Local run: adb shell am start -a com.google.intent.action.TEST_LOOP -n dev.zenithblue.panvklauncher/.MainActivity
+ * Local run (debuggable build): adb shell am start -a com.google.intent.action.TEST_LOOP -n dev.zenithblue.panvklauncher/.MainActivity
  *   --ei scenario 1 [--ei warmup_sec 5 --ei measure_sec 10] [--es gameloop_config /path/override.json]
  */
 object GameLoop {
@@ -72,7 +72,8 @@ object GameLoop {
     @Volatile private var activity: WeakReference<Activity>? = null
     @Volatile private var logFile: File? = null
 
-    fun isGameLoop(i: Intent?) = i?.action == ACTION
+    /** Debuggable builds only: any app can send this intent, and its config installs drivers. */
+    fun isGameLoop(ctx: Context, i: Intent?) = i?.action == ACTION && isDebuggable(ctx)
 
     /** From MainActivity (create or new intent). Starts the loop once; while it runs a new activity only re-attaches. */
     fun start(a: Activity, intent: Intent) {

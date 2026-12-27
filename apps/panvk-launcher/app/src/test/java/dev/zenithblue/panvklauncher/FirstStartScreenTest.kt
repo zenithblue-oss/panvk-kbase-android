@@ -263,6 +263,8 @@ class FirstStartScreenTest {
             assertEquals(test, resolveUploadEndpoint(app))
             assertEquals("x", ShortcutRequests.pending.value)
             ShortcutRequests.pending.value = null
+            val loop = Intent(GameLoop.ACTION)
+            assertTrue(GameLoop.isGameLoop(app, loop))
 
             info.flags = flags and ApplicationInfo.FLAG_DEBUGGABLE.inv()
             assertEquals("stored by an earlier version", test, UploadPrefs.getStoredEndpoint(app))
@@ -275,7 +277,11 @@ class FirstStartScreenTest {
                 c.newIntent(Intent(extras))
                 assertNull(UploadPrefs.getStoredEndpoint(app))
                 assertNull(ShortcutRequests.pending.value)
+                c.newIntent(Intent(loop))
+                assertFalse("the game loop", GameLoop.active)
             }
+            with(open(Intent(loop))) { assertEquals("a normal start", FirstPage.LANGUAGE, current()!!.page) }
+            assertFalse("the game loop", GameLoop.active)
         } finally { info.flags = flags }
     }
 
