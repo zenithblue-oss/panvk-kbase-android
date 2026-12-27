@@ -657,13 +657,13 @@ private fun isInternalMessage(msg: String): Boolean {
 }
 
 /** Why an upload failed, for the user. */
-fun friendlyUploadError(e: Throwable): String = uploadError(e).let { if (it is Words) it.text else "$it" }
+fun friendlyUploadError(e: Throwable): String = uploadError(e).let { if (it is Words) it.text else if (it is UserMessage) it.text else "$it" }
 
-/** The same as a part of another text: [Words], or what an exception or a server says. */
-private fun uploadError(e: Throwable): Any {
+/** The same as a part of another text: [Words], a [UserMessage], or what an exception or a server says. */
+internal fun uploadError(e: Throwable): Any {
     Log.w("PanVKUpload", e.message ?: "Upload error", e)
     return when {
-        e is UserMessage -> e.text
+        e is UserMessage -> e
         e is SocketTimeoutException || (e is InterruptedIOException && e.message?.contains("timeout", ignoreCase = true) == true) ->
             Words(R.string.upload_error_timeout)
         e is UnknownHostException || e is ConnectException || e is NoRouteToHostException ->

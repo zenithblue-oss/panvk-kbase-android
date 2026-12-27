@@ -2,6 +2,7 @@
 package dev.zenithblue.panvklauncher
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class CloudUploadTest {
@@ -23,6 +24,9 @@ class CloudUploadTest {
     @Test fun reasonsOfAFailure() {
         assertEquals("Upload failed. Catbox: Timed out; Gofile: HTTP 502", UserMessage(R.string.upload_both_failed, Words(R.string.upload_error_timeout), "HTTP 502").text)
         assertEquals("File size exceeds 200 MB limit (201 MiB)", UserMessage(R.string.upload_error_too_large, size(201L shl 20)).text)
+        val tooLarge = UserMessage(R.string.upload_error_too_large, size(201L shl 20))
+        assertSame("with both languages, as a part of another message", tooLarge, uploadError(tooLarge))
+        assertEquals(tooLarge.text, friendlyUploadError(tooLarge))
         assertEquals("the log line and the notice", UploadLogs.BIFROST_MSG, Lang.en(R.string.gpu_bifrost))
     }
 }
