@@ -1,13 +1,27 @@
-pan/kmod: kbase: set the number of committed pages of a BO
+From 9a23aa8d8b22305372bd4f99a17303a0a780d564 Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 16:35:00 +0200
+Subject: [PATCH] pan/kmod: kbase: set the number of committed pages of a BO
 
 KBASE_IOCTL_MEM_COMMIT grows and shrinks a region in place: address and
-remaining contents stay. Probed on Mali-G57 (JM 11.38) and G615 (CSF 1.20),
-for plain and GROW_ON_GPF regions. No user yet, no behaviour change.
-Needed by 03b, 04 and 05.
+remaining contents stay. Probed on Mali-G57 (JM 11.38), G615 (CSF 1.20),
+and G610 (CSF 1.18), for plain and GROW_ON_GPF regions.
 
+Fixes over pending draft 03a:
+- Exclude PAN_KMOD_BO_FLAG_LAZY_COMMIT from the !exclusive_vm dma-buf/AHB
+  redirect so MEM_COMMIT is never called on an imported dma-buf/AHB BO.
+- Exclude PAN_KMOD_BO_FLAG_LAZY_COMMIT from coherent-pool promotion.
+---
+ src/panfrost/lib/kmod/kbase_kmod.c | 31 +++++++++++++++++++++++++++++-
+ src/panfrost/lib/kmod/kbase_kmod.h |  6 ++++++
+ src/panfrost/lib/kmod/pan_kmod.h   |  4 ++++
+ 3 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index ccbcad0..bb5b5ff 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
-@@ -641,6 +641,7 @@
+@@ -650,6 +650,7 @@ kbase_dev_query_props(struct kbase_kmod_dev *kbase_dev,
                                  PAN_KMOD_BO_FLAG_NO_MMAP |
                                  PAN_KMOD_BO_FLAG_WB_MMAP |
                                  PAN_KMOD_BO_FLAG_GPU_UNCACHED |
@@ -15,10 +29,11 @@ Needed by 03b, 04 and 05.
                                  PAN_KMOD_BO_FLAG_CSF_EVENT;
  
     /* NO_ZERO skips 041's clear of the committed pages.
-@@ -1854,6 +1855,31 @@
+@@ -1925,6 +1926,31 @@ kbase_kmod_alias_destroy(struct pan_kmod_dev *dev, uint64_t va, uint64_t size,
+    munmap((void *)(uintptr_t)va, size * nents);
  }
  
- int
++int
 +kbase_kmod_bo_commit(struct pan_kmod_bo *bo, uint64_t size_B)
 +{
 +   if (bo->dev->ops != &kbase_kmod_ops)
@@ -43,11 +58,18 @@ Needed by 03b, 04 and 05.
 +   return 0;
 +}
 +
-+int
+ int
  kbase_kmod_bo_set_evictable(struct pan_kmod_bo *bo, bool evictable)
  {
-    struct kbase_kmod_bo *kbase_bo =
-@@ -2975,7 +3001,8 @@
+@@ -3081,6 +3107,7 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
+    if (!exclusive_vm &&
+        !(kmod_flags & (PAN_KMOD_BO_FLAG_EXECUTABLE |
+                        PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT |
++                       PAN_KMOD_BO_FLAG_LAZY_COMMIT |
+                        PAN_KMOD_BO_FLAG_CSF_EVENT))) {
+       if (kbase_dev->dma_heap_fd >= 0)
+          return kbase_kmod_bo_alloc_dmabuf(dev, size, kmod_flags);
+@@ -3102,7 +3129,8 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
     kbase_bo->dmabuf_fd = -1;
     kbase_bo->owns_cpu_mapping = true;
  
@@ -57,9 +79,19 @@ Needed by 03b, 04 and 05.
     uint64_t extension = 0;
     uint64_t alloc_flags = to_kbase_mem_flags(kmod_flags);
     uint64_t alloc_gpu_va;
+@@ -3117,6 +3145,7 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
+       (kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP) &&
+       !(kmod_flags & (PAN_KMOD_BO_FLAG_EXECUTABLE |
+                       PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT |
++                      PAN_KMOD_BO_FLAG_LAZY_COMMIT |
+                       PAN_KMOD_BO_FLAG_NO_MMAP |
+                       PAN_KMOD_BO_FLAG_GPU_UNCACHED |
+                       PAN_KMOD_BO_FLAG_CSF_EVENT));
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index 0de77ad..1568c59 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.h
 +++ b/src/panfrost/lib/kmod/kbase_kmod.h
-@@ -211,6 +211,12 @@
+@@ -217,6 +217,12 @@ void kbase_kmod_alias_destroy(struct pan_kmod_dev *dev, uint64_t va,
   * BOs. */
  int kbase_kmod_bo_set_evictable(struct pan_kmod_bo *bo, bool evictable);
  
@@ -72,9 +104,11 @@ Needed by 03b, 04 and 05.
  /* Prepare a device for sparse resources (kbase_sparse.h). Must precede every
   * other allocation of the device. Returns 0 or a negative errno. */
  int kbase_kmod_sparse_init(struct pan_kmod_dev *dev);
+diff --git a/src/panfrost/lib/kmod/pan_kmod.h b/src/panfrost/lib/kmod/pan_kmod.h
+index 9844093..a2d3a4e 100644
 --- a/src/panfrost/lib/kmod/pan_kmod.h
 +++ b/src/panfrost/lib/kmod/pan_kmod.h
-@@ -145,6 +145,10 @@
+@@ -145,6 +145,10 @@ enum pan_kmod_bo_flags {
      * old contents, so a BO never sees another process's data.
      */
     PAN_KMOD_BO_FLAG_NO_ZERO = BITFIELD_BIT(9),
@@ -85,3 +119,6 @@ Needed by 03b, 04 and 05.
  };
  
  /* Allowed group priority flags. */
+-- 
+2.98.0
+

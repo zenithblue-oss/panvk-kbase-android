@@ -268,6 +268,17 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0077-…`: `KBASE_IOCTL_MEM_COMMIT` grow/shrink in-place for BOs created with
+  `PAN_KMOD_BO_FLAG_LAZY_COMMIT`. Excludes dma-buf/AHB imports and coherent-pool
+  promotion.
+- `0078-…`: commit the tessellation arenas (`72 MiB` CSF, `96 MiB` v9 JM) on demand
+  in `2 MiB` steps instead of committing `2 x 72 MiB` up front.
+  `PANVK_TESS_ARENA_LAZY=0` disables lazy committing.
+- `0079-…`: release idle `gpu_prerast` draw and tessellation arena pages after
+  `PANVK_PRERAST_IDLE_MS` (default `10000` ms; `0` disables) freeing `8 MiB` per
+  submit. Initial Mali-G610 MC4 (`v10`, CSF uAPI `1.18`, `.so` sha256 `4e16831d…`) run:
+  PanProbe 1.4.0 **49/49 PASS**, **−202.7 MiB** after idle, **−118 MiB** peak in
+  `tess-perf`, **−52.2 MiB** peak in `d3d11scene`, VVL `0/0/0`, 0 faults.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -386,9 +397,8 @@ run them too.
 
 ## Other directories
 
-`pending/`: memory patches, **never compiled**, not part of `0001`. 02, 03a, 03b
-and 04 apply on top of `0001`; 05 does not
-(`src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c`).
+`pending/`: remaining memory patches (`02`, `03b`), **never compiled**, not part
+of `0001`. `03a`, `04` and `05` were promoted to `0077` to `0079`.
 
 `port-series/`: the earlier split of the port (2026-12-21), kept for reference.
 `0001` supersedes it; do not apply both. Order: common, android, kbase-common,

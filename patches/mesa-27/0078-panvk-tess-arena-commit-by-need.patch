@@ -1,25 +1,30 @@
-panvk: commit the tessellation arenas by what the draws need
+From b648a449db8912966e533935b4987fcde5142679 Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 16:38:00 +0200
+Subject: [PATCH] panvk: commit the tessellation arenas by what the draws need
 
-Each tessellation arena was committed (and cleared) in full at the first
-tessellation draw: 72 MiB twice on v10+, 96 MiB on v9. The layout only needs
-that for a full chunk of patches at level 64.
+Reserve the arena and commit from its start up to the end of the draw's
+layout in 2 MiB steps at record time (PANVK_TESS_ARENA_LAZY=0 restores
+full upfront commit).
 
-Reserve the arena, and commit from its start up to the end of the draw's
-layout, in 2 MiB steps, when the draw is recorded: before any submit that uses
-it, never on a GPU fault (which loses a draw on MediaTek CSF kernels). It only
-grows. A direct draw has a known number of patches, which now bounds the
-layout: it needs the VS region (8 MiB, 32 MiB on v9) plus at most 132 KiB
-(v9: 288 KiB) and the TCS outputs per patch. A chunk never holds more patches
-than the draw has, so the chunks do not change. Indirect draws need the whole
-layout, as before.
+Fixes over pending draft 04:
+- Clamp requested size to pan_kmod_bo_size(bo->bo) and guard NULL /
+  non-LAZY_COMMIT BOs in device_tess_arena_commit().
+- Track LAZY_COMMIT BOs in panvk_gpu_grow and report live committed bytes
+  in PANVK_MEM_LOG prerast= via panvk_priv_mem_committed_size().
+---
+ src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 18 +++++-
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c  | 31 ++++++---
+ src/panfrost/vulkan/panvk_device.h          |  8 +++
+ src/panfrost/vulkan/panvk_priv_bo.c         | 20 ++++--
+ src/panfrost/vulkan/panvk_vX_device.c       | 69 +++++++++++++++++++--
+ 5 files changed, 124 insertions(+), 22 deletions(-)
 
-A kernel that refuses MEM_COMMIT gets the full arena, as before.
-PANVK_TESS_ARENA_LAZY=0 commits everything at once. The prerast= field of
-PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
-
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index bbc9a28..9199410 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5516,7 +5516,7 @@
+@@ -5566,7 +5566,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        (te->ccw || tc->ccw) !=
        (dyns->ts.domain_origin == VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
     const uint32_t ps = MAX2(dyns->ts.patch_control_points, 1);
@@ -28,7 +33,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
  
     if (domain == PANVK_GPU_PRERAST_TESS_UNSET ||
         spacing == PANVK_GPU_PRERAST_TESS_UNSET || !max_patches) {
-@@ -5526,8 +5526,15 @@
+@@ -5576,8 +5576,15 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
  
     const bool indirect = draw->indirect.buffer_dev_addr != 0;
     const bool indexed = draw->index.index_size != 0;
@@ -46,7 +51,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
  
     /* The draw of the tessellator output, one index range per iteration. */
     struct panvk_draw_info out = *draw;
-@@ -5606,6 +5613,11 @@
+@@ -5656,6 +5663,11 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     struct panvk_gpu_prerast_tess_layout l;
     panvk_gpu_prerast_tess_layout(arena, dev->tess_opt.vs_region_end,
                                   max_patches, tc->stride_el * 4, &l);
@@ -58,9 +63,11 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
  
      struct pan_ptr td = panvk_cmd_alloc_dev_mem(
         cmdbuf, desc, sizeof(struct panlib_tess_draw), 16);
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 879f81c..d7c40fa 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
-@@ -6333,19 +6333,22 @@
+@@ -6636,19 +6636,22 @@ v9_tess_exact_on(void)
   * the patches of a chunk, then an index budget shared by the chunk and the
   * domain points of those indices. A patch has no more domain points than
   * indices, so the heap holds the points of any run of patches that fits the
@@ -88,7 +95,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
     uint64_t off = arena + PANVK_GPU_PRERAST_TESS_DATA_OFFSET;
  
     if (!patches)
-@@ -6361,7 +6364,8 @@
+@@ -6664,7 +6667,8 @@ v9_tess_layout(uint64_t arena, uint32_t tcs_stride_B, uint32_t vs_record_stride,
     const uint64_t left =
        arena + PANVK_GPU_PRERAST_TESS_ARENA_SIZE - off - patches * 16 - 64;
     const uint64_t indices =
@@ -98,7 +105,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
     if (indices < PANVK_GPU_PRERAST_TESS_MAX_INDICES)
        return 0;
  
-@@ -6407,8 +6411,14 @@
+@@ -6710,8 +6714,14 @@ v9_tess_draw(struct panvk_cmd_buffer *cmdbuf,
        (dyns->ts.domain_origin == VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
     const uint32_t ps = MAX2(dyns->ts.patch_control_points, 1);
     struct panvk_gpu_prerast_tess_layout l;
@@ -115,7 +122,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
  
     if (domain == PANVK_GPU_PRERAST_TESS_UNSET ||
         spacing == PANVK_GPU_PRERAST_TESS_UNSET || !max_patches) {
-@@ -6420,6 +6430,11 @@
+@@ -6723,6 +6733,11 @@ v9_tess_draw(struct panvk_cmd_buffer *cmdbuf,
     const bool indexed = draw->index.index_size != 0;
     if (!indirect && (draw->vertex.count < ps || !draw->instance.count))
        return;
@@ -127,9 +134,11 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
  
     /* The draw of the tessellator output, one index range per iteration. */
     struct panvk_draw_info out = *draw;
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 3b93f07..e249eaf 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
-@@ -232,6 +232,9 @@
+@@ -232,6 +232,9 @@ struct panvk_device {
     /* Second tessellation arena, CSF only, at the first draw that picks it
      * (csf-v11 tess-arenas, see device_gpu_prerast_tess_arena2()). */
     struct panvk_priv_mem gpu_prerast_tess_arena2;
@@ -139,7 +148,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
     bool gpu_prerast_wanted;
     bool gpu_prerast_tess_wanted;
     simple_mtx_t gpu_prerast_lock;
-@@ -577,6 +580,11 @@
+@@ -583,6 +586,11 @@ panvk_per_arch(device_gpu_prerast_arena)(struct panvk_device *dev, bool tess);
  struct panvk_priv_mem
  panvk_per_arch(device_gpu_prerast_tess_arena2)(struct panvk_device *dev);
  
@@ -151,6 +160,55 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
  static inline VkResult
  panvk_common_check_status(struct panvk_device *dev)
  {
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
+index 5f4a915..4f17a05 100644
+--- a/src/panfrost/vulkan/panvk_priv_bo.c
++++ b/src/panfrost/vulkan/panvk_priv_bo.c
+@@ -217,7 +217,8 @@ panvk_priv_bo_create_kind_labeled(struct panvk_device *dev, uint64_t size,
+    p_atomic_set(&priv_bo->refcnt, 1);
+    priv_bo->mem_kind = kind;
+    panvk_mem_account(kind, pan_kmod_bo_size(bo));
+-   if ((bo->flags & PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT) &&
++   if ((bo->flags & (PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT |
++                     PAN_KMOD_BO_FLAG_LAZY_COMMIT)) &&
+        (panvk_gpu_stats_path() || panvk_mem_report_enabled())) {
+       simple_mtx_lock(&panvk_gpu_grow.lock);
+       list_addtail(&priv_bo->grow_link, &panvk_gpu_grow.list);
+@@ -518,10 +519,16 @@ panvk_mem_proc_status(uint64_t kb[4])
+ }
+ 
+ static uint64_t
+-panvk_priv_mem_size(struct panvk_priv_mem mem)
++panvk_priv_mem_committed_size(struct panvk_priv_mem mem)
+ {
+    struct panvk_priv_bo *bo = panvk_priv_mem_bo(mem);
+-   return bo ? pan_kmod_bo_size(bo->bo) : 0;
++   if (!bo)
++      return 0;
++#ifdef HAVE_PAN_KMOD_KBASE
++   if (bo->bo->flags & PAN_KMOD_BO_FLAG_LAZY_COMMIT)
++      return kbase_kmod_bo_committed_size(bo->dev->kmod.dev, bo->bo);
++#endif
++   return pan_kmod_bo_size(bo->bo);
+ }
+ 
+ #define MIB(x) ((double)(x) / (1024.0 * 1024.0))
+@@ -553,9 +560,10 @@ panvk_mem_report(struct panvk_device *dev, bool final)
+    uint64_t b[PANVK_MEM_KIND_COUNT];
+    const uint64_t priv = panvk_mem_committed(b);
+    /* gpu_prerast arenas (csf-v11 205) are counted as misc BOs. */
+-   const uint64_t prerast = panvk_priv_mem_size(dev->gpu_prerast_arena) +
+-                            panvk_priv_mem_size(dev->gpu_prerast_tess_arena) +
+-                            panvk_priv_mem_size(dev->gpu_prerast_tess_arena2);
++   const uint64_t prerast =
++      panvk_priv_mem_committed_size(dev->gpu_prerast_arena) +
++      panvk_priv_mem_committed_size(dev->gpu_prerast_tess_arena) +
++      panvk_priv_mem_committed_size(dev->gpu_prerast_tess_arena2);
+    const uint64_t devmem = vk_memory_budget_used(pdev->memory.budget, 0);
+    const uint64_t heap_live = p_atomic_read_relaxed(&s->heap_ctx_live);
+    const uint64_t heap_init = p_atomic_read_relaxed(&s->heap_init_B);
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index f4af7a9..4079321 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -43,6 +43,9 @@
@@ -163,7 +221,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
  #include "kmod/pan_kmod.h"
  #include "util/os_file.h"
  #include "util/log.h"
-@@ -251,17 +254,44 @@
+@@ -251,17 +254,44 @@ gpu_prerast_arena_eager(void)
            !debug_get_bool_option("PANVK_V9_PRERAST_ARENA_LAZY", true);
  }
  
@@ -209,7 +267,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
     struct panvk_priv_mem mem = {.bo = (uintptr_t)bo};
     panvk_priv_mem_write(mem, 0, struct panvk_gpu_prerast_arena, arena) {
        memset(arena, 0, sizeof(*arena));
-@@ -284,9 +314,10 @@
+@@ -284,9 +314,10 @@ panvk_per_arch(device_gpu_prerast_arena)(struct panvk_device *dev, bool tess)
           tess ? panvk_gpu_prerast_tess_arena_size(dev->tess_opt.vs_region_end)
                : PANVK_GPU_PRERAST_ARENA_SIZE;
  
@@ -222,7 +280,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
                     tess ? "tessellation" : "draw",
                     (unsigned long long)(size >> 20));
     }
-@@ -308,9 +339,10 @@
+@@ -308,9 +339,10 @@ panvk_per_arch(device_gpu_prerast_tess_arena2)(struct panvk_device *dev)
        const uint64_t size =
           panvk_gpu_prerast_tess_arena_size(dev->tess_opt.vs_region_end);
  
@@ -235,7 +293,7 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
                     "(%llu MiB)",
                     (unsigned long long)(size >> 20));
        else
-@@ -320,6 +352,29 @@
+@@ -320,6 +352,33 @@ panvk_per_arch(device_gpu_prerast_tess_arena2)(struct panvk_device *dev)
     simple_mtx_unlock(&dev->gpu_prerast_lock);
     return ret;
  }
@@ -249,14 +307,18 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
 +#ifdef HAVE_PAN_KMOD_KBASE
 +   const struct panvk_priv_mem mem =
 +      second ? dev->gpu_prerast_tess_arena2 : dev->gpu_prerast_tess_arena;
++   const struct panvk_priv_bo *bo = panvk_priv_mem_bo(mem);
 +   uint64_t *commit_B = &dev->gpu_prerast_tess_commit_B[second];
 +
-+   size_B = align64(size_B, TESS_ARENA_COMMIT_STEP);
 +   simple_mtx_lock(&dev->gpu_prerast_lock);
-+   if (size_B > *commit_B) {
-+      ok = !kbase_kmod_bo_commit(panvk_priv_mem_bo(mem)->bo, size_B);
-+      if (ok)
-+         *commit_B = size_B;
++   if (bo && (bo->bo->flags & PAN_KMOD_BO_FLAG_LAZY_COMMIT)) {
++      size_B = MIN2(align64(size_B, TESS_ARENA_COMMIT_STEP),
++                    pan_kmod_bo_size(bo->bo));
++      if (size_B > *commit_B) {
++         ok = !kbase_kmod_bo_commit(bo->bo, size_B);
++         if (ok)
++            *commit_B = size_B;
++      }
 +   }
 +   simple_mtx_unlock(&dev->gpu_prerast_lock);
 +#endif
@@ -265,3 +327,6 @@ PANVK_DEBUG=mem still reports the reserved size. Needs 03a.
  #endif
  
  static VkResult
+-- 
+2.98.0
+
