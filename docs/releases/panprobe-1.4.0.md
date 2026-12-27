@@ -1,14 +1,13 @@
 # PanProbe 1.4.0
 
-<p align="center">
-  <a href="https://ko-fi.com/zenithblue"><img src="https://img.shields.io/badge/Ko--fi-Support%20this%20project-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support this project on Ko-fi"></a>
-</p>
-
 Vulkan test app for the Mesa PanVK driver on Mali GPUs. It loads the bundled driver, the system driver or an imported `.so`, shows what the driver reports, and runs **49** tests on the device.
 
 Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0), `git-521d5e60aa`. Its changes, tested GPUs and known issues are in the driver release.
 
 <table>
+<tr>
+<td align="center" colspan="4"><a href="https://ko-fi.com/zenithblue"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/kofi-logo-512.png" width="72" alt="Ko-fi icon"></a><br><a href="https://ko-fi.com/zenithblue"><img src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support this project on Ko-fi"></a><br><sub>Support this project</sub></td>
+</tr>
 <tr>
 <td align="center" width="25%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-results.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-results.png" width="195" alt="Results: 49 of 49 pass"></a><br><sub>Results: 49 of 49 pass</sub></td>
 <td align="center" width="25%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-running-wide.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-running-wide.png" width="195" alt="Tests are running"></a><br><sub>Tests are running</sub></td>

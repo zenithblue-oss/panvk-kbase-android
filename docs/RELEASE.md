@@ -49,18 +49,18 @@ After severe fault: save logs + kernel evidence, stop, reboot if needed.
 
 ## Release checklist
 
-- Every release (driver, PanPlay and PanProbe) has the Ko-fi button directly
-  below the title of the release notes, before everything else. Copy this block,
-  and check after publishing that the link is there:
+- Every release (driver, PanPlay and PanProbe) has the Ko-fi card in the first row
+  of the picture table at the top of the release notes. In the driver release it is
+  the third card beside PanPlay and PanProbe; in the app releases it has the row for
+  itself, with `colspan="<number of columns>"` in place of `width="33%"`. Copy this
+  cell, and check after publishing that the link is there:
 
   ```html
-  <p align="center">
-    <a href="https://ko-fi.com/zenithblue"><img src="https://img.shields.io/badge/Ko--fi-Support%20this%20project-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support this project on Ko-fi"></a>
-  </p>
+  <td align="center" width="33%"><a href="https://ko-fi.com/zenithblue"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/kofi-logo-512.png" width="72" alt="Ko-fi icon"></a><br><a href="https://ko-fi.com/zenithblue"><img src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support this project on Ko-fi"></a><br><sub>Support this project</sub></td>
   ```
 
 - Every release attaches, and embeds at the very top of the release notes
-  (before any text section, only the Ko-fi button comes first), the latest panvk-test screenshots and the latest
+  (before any text section), the latest panvk-test screenshots and the latest
   panvk-launcher 3D (DXVK cube, with HUD) screenshots. Give each launcher image
   its arch and API.
 - Embed only committed files, via
