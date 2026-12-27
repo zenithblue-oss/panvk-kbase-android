@@ -126,8 +126,8 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 
 | Parameter | Default | Values / Purpose |
 |---|---|---|
-| `PANVK_BC_MODE` | `lowmem` | `lowmem` (ETC2/EAC transcode for emulated BC formats, v10+) or `exact` |
-| `PANVK_BC_NATIVE` | `1` | Mesa 27 (`0072`): use hardware-supported BC1 to BC3 directly on v6 to v10 when reported by `texture_features`, including under `PANVK_BC_MODE=exact`; `0` forces emulation of every BC format |
+| `PANVK_BC_MODE` | `lowmem` | `lowmem` (ETC2/EAC transcode; explicit `lowmem` also emulates native BC1 to BC3, matching v6 to v9) or `exact` |
+| `PANVK_BC_NATIVE` | `1` | Mesa 27 (`0072`): use hardware-supported BC1 to BC3 directly on v6 to v10 when reported by `texture_features`, under default and `PANVK_BC_MODE=exact`; explicit `PANVK_BC_MODE=lowmem` or `PANVK_BC_NATIVE=0` forces emulation of every BC format |
 | `PANVK_BC_AFRC` | `16` / `24` / `32` | AFRC bitrate target for BC8 / BC12 / other formats (`0` = no AFRC). Exact BC7 on GPUs with AFRC needs `0` and `PANVK_BC_MODE=exact`: with `0` alone, BC7 is stored as ASTC, which is lossy too |
 | `PANVK_BC_ALIAS` | v7, v9 and v11 to v14: `keep`; v6 and v10: `exact` | Mesa 27, default per arch since `0069`, before it `exact`: BC images with `VK_IMAGE_CREATE_ALIAS_BIT` (placed Direct3D 12 textures). `exact`: original blocks and a decoded picture. `keep`: original blocks and the ETC2/EAC/ASTC copy, also for BC6H; BC7 stays as with `exact` on every arch (`0071`). `small`: BC1 to BC5 from `PANVK_BC_RAW_MIN` on keep only the copy, so a readback is not bit exact; BC6H as with `keep`, BC7 as with `exact`; with `PANVK_BC_RAW=store` or `plane` it means `exact` |
 | `PANVK_BC_BC6H` | v11 to v14: `astc` for unsigned images from `PANVK_BC_RAW_MIN` on, not with `PANVK_BC_RAW=plane`; others: `exact` | `astc`: unsigned BC6H as ASTC HDR, 8 bits per texel, lossy. `astc_sf`: signed too, negative values become 0. `exact`: never. Mesa 27: also on v6, v7 and v9, and the default of v11 to v14 since `0069`. On v6 `astc` also needs `PANVK_BC_BC6H_DECODE=block` |

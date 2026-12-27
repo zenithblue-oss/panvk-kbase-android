@@ -269,10 +269,11 @@ ID; `sources.lock` still pins the 26.3 series.
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
 - `0072-…`: v10 samples the BC1 to BC3 formats reported by `texture_features` natively, as
-  v6 to v9 already do (Mali-G610 MC4, mask `0xc1fe039e`, native BC `0x380`). Removes the
-  `PANVK_BC_MODE_AUTO` gate so native BC1 to BC3 stays active under `PANVK_BC_MODE=exact`,
-  and adds `PANVK_BC_NATIVE=0` to force emulation of every BC format. Also logs `native BC`
-  in the `panvk: BC emulation` startup line on v6 to v10.
+  v6 to v9 already do (Mali-G610 MC4, mask `0xc1fe039e`, native BC `0x380`). Keeps native
+  BC1 to BC3 active under default (`AUTO`) and `PANVK_BC_MODE=exact`, while preserving
+  emulation of all BC formats under explicit `PANVK_BC_MODE=lowmem` (matching v6 to v9)
+  or `PANVK_BC_NATIVE=0`. Logs `native BC` via `panvk_bc_native_mask()` (0 when emulation
+  is off) in the `panvk: BC emulation` startup line.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
