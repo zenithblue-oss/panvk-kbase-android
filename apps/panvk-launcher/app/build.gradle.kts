@@ -171,8 +171,8 @@ android {
         minSdk = 28
         // targetSdk 28: W^X (targetSdk>=29) blocks execve of wine/wineserver from app data; linker64 fails ("could not exec the wine loader"). Same as Winlator/GameNative legacy.
         targetSdk = 28
-        versionCode = 46
-        versionName = "1.4.0"
+        versionCode = 47
+        versionName = "1.4.1"
         // Firebase game loop (GameLoop.kt): com.google.test.loops = number of scenarios in assets/gameloop.json.
         manifestPlaceholders["gameLoopScenarios"] = gameLoopScenarios.toString()
         // The Stores page (StoresScreen.kt) is in every build. -Pstores=false hides it.
@@ -224,6 +224,15 @@ android {
         disable += "ExpiredTargetSdkVersion"
     }
 
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        // Else Robolectric gives its own TLS to all tests of the process, and that one waits for ever in SteamApiTest.
+        all {
+            it.systemProperty("robolectric.conscryptMode", "OFF")
+            it.maxHeapSize = "2g" // the pictures of the screen tests fill the 512 MB that Gradle gives, and MainActivity in FirstStartScreenTest reads a whole component into memory
+        }
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -250,6 +259,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20180813") // real org.json for JVM tests (android.jar's is a stub); not in the APK
+    testImplementation("org.robolectric:robolectric:4.11.1") // Android resources and pictures of pages on the PC (LangScreenTest)
 }
 
 // Bundled components (rootfs, Proton, FEX, DXVK): pinned in bundled-components.json, copied from

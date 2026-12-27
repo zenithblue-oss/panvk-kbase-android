@@ -27,6 +27,8 @@ import java.util.zip.DeflaterOutputStream
 
 /** The "store" is a map from the ID of a part to its packed bytes. No network. */
 class StoreInstallTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
     private val root get() = File(tmp.root, "game")
 
@@ -168,12 +170,12 @@ class StoreInstallTest {
     @Test fun errorTexts() {
         val kept = "The loaded files are kept."
         for (t in listOf(PartFailed(IOException("x")), java.net.UnknownHostException("host"), HttpFail(503, "part")))
-            StoreInstall.errorText(t, GogApi).let { assertTrue(it, it.startsWith("The connection to GOG failed. $kept")) }
-        assertTrue(StoreInstall.errorText(PartFailed(HttpFail(404, "part")), GogApi).endsWith("(HTTP 404: part)"))
-        assertTrue(StoreInstall.errorText(IOException("write failed: ENOSPC (No space left on device)"), GogApi).startsWith("The device ran out of free space. $kept"))
-        assertEquals("GOG sent a damaged file. Try again later.", StoreInstall.errorText(DamagedPart(), GogApi))
-        assertEquals("Sign in to GOG again. $kept", StoreInstall.errorText(UserMessage(GogApi.signInAgain), GogApi))
-        assertEquals("as it is", StoreInstall.errorText(UserMessage("as it is"), GogApi))
+            StoreInstall.errorText(t, GogApi).text.let { assertTrue(it, it.startsWith("The connection to GOG failed. $kept")) }
+        assertTrue(StoreInstall.errorText(PartFailed(HttpFail(404, "part")), GogApi).text.endsWith("(HTTP 404: part)"))
+        assertTrue(StoreInstall.errorText(IOException("write failed: ENOSPC (No space left on device)"), GogApi).text.startsWith("The device ran out of free space. $kept"))
+        assertEquals("GOG sent a damaged file. Try again later.", StoreInstall.errorText(DamagedPart(), GogApi).text)
+        assertEquals("Sign in to GOG again. $kept", StoreInstall.errorText(SignInAgain(GogApi), GogApi).text)
+        assertEquals("as it is", StoreInstall.errorText(UserMessage("as it is"), GogApi).text)
     }
 
     // ---- paths from the internet ----

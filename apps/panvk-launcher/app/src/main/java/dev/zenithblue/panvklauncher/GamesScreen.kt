@@ -1,7 +1,10 @@
 package dev.zenithblue.panvklauncher
 
 import android.graphics.BitmapFactory
-import android.text.format.DateUtils
+import android.icu.text.DateFormat
+import android.icu.text.DisplayContext
+import android.icu.text.RelativeDateTimeFormatter
+import android.icu.util.ULocale
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -106,6 +109,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.util.Date
+import kotlin.math.abs
 
 /** The search of the Games page. Outside of the page, so that opening the settings can end it. */
 object GamesSearch {
@@ -128,7 +136,6 @@ fun GamesScreen(
     busy: Boolean,
     runningName: String?,
     onStop: () -> Unit,
-    onRunExe: (String) -> Unit,
     onLaunch: (Shortcut) -> Unit,
     onSettings: () -> Unit
 ) {
@@ -206,7 +213,7 @@ fun GamesScreen(
     fun Variant(g: Shortcut, name: String) = TestCard(
         g = g.copy(name = name), busy = busy, defaultResolution = defaultResolution,
         onPlay = { onLaunch(ShortcutStore.find(ctx, g.id) ?: g) }, onOptions = { opened = g.id },
-        status = sessions[g.name]?.let { "${ago(it.optLong("time"))}: ${BuiltinTests.result(it)}" } ?: "No result stored"
+        status = sessions[g.name]?.let { Lang.s(R.string.common_label_value, ago(it.optLong("time")), BuiltinTests.result(it)) } ?: Lang.s(R.string.test_no_result)
     )
 
     val page = opened?.let { id -> (games + builtin).firstOrNull { it.id == id } }
@@ -223,9 +230,9 @@ fun GamesScreen(
                         editing = Shortcut(id = ShortcutStore.newId(), name = "", exe = "")
                     },
                     icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                    text = { Text("Add game") },
+                    text = { Text(Lang.s(R.string.games_add)) },
                     expanded = LocalConfiguration.current.screenWidthDp >= 600, // on a phone the text would lie on Play buttons
-                    modifier = Modifier.semantics { contentDescription = "Add game" }
+                    modifier = Modifier.semantics { contentDescription = Lang.s(R.string.games_add) }
                 )
             }
         }
@@ -242,16 +249,16 @@ fun GamesScreen(
             if (folder != null) {
                 val (test, variants) = folder
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    FolderHeader(listOf("Built-in tests", "DirectX $openDx"), test.title, test.about, goUp)
+                    FolderHeader(listOf(Lang.s(R.string.games_builtin), "DirectX $openDx"), test.title, Lang.s(test.about), goUp)
                 }
                 items(variants, key = { it.id }) { g -> Variant(g, BuiltinTests.variantName(g)) }
                 if (test.api == BuiltinTests.BINDLESS) item(span = { GridItemSpan(maxLineSpan) }) { BindlessTestCard(running = busy) }
                 return@LazyVerticalGrid
             }
             if (tests != null) {
-                item(span = { GridItemSpan(maxLineSpan) }) { FolderHeader(listOf("Built-in tests"), "DirectX $openDx", null, goUp) }
+                item(span = { GridItemSpan(maxLineSpan) }) { FolderHeader(listOf(Lang.s(R.string.games_builtin)), "DirectX $openDx", null, goUp) }
                 items(tests, key = { "test-${it.first.api}" }) { (test, variants) ->
-                    FolderCard(test.title, listOf(test.about, variants.joinToString { BuiltinTests.variantName(it) }.ifEmpty { "Not installed" })) { openTest = test.api }
+                    FolderCard(test.title, listOf(Lang.s(test.about), Lang.list(variants.map { BuiltinTests.variantName(it) }).ifEmpty { Lang.s(R.string.common_not_installed) })) { openTest = test.api }
                 }
                 return@LazyVerticalGrid
             }
@@ -260,7 +267,7 @@ fun GamesScreen(
             }
             if (games.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "No games yet. Tap Add game to pick a Windows .exe, or run a built-in test below.",
+                    Lang.s(R.string.games_none_yet),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
@@ -290,12 +297,12 @@ fun GamesScreen(
             }
             if (missing.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 TextButton(onClick = { showMissing = !showMissing }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (showMissing) "Hide missing (${missing.size})" else "Show missing (${missing.size})")
+                    Text(Lang.s(if (showMissing) R.string.games_hide_missing else R.string.games_show_missing, missing.size))
                 }
             }
             if (builtin.isNotEmpty() && search.isBlank()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text("Built-in tests", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                    Text(Lang.s(R.string.games_builtin), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() })
                 }
                 wide("dx") {
@@ -306,7 +313,7 @@ fun GamesScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     row.forEach { dx ->
                                         val n = versions.getValue(dx).size
-                                        Box(Modifier.weight(1f)) { FolderCard("DirectX $dx", listOf(if (n == 1) "1 test" else "$n tests")) { openDx = dx } }
+                                        Box(Modifier.weight(1f)) { FolderCard("DirectX $dx", listOf(Lang.q(R.plurals.games_tests, n, n))) { openDx = dx } }
                                     }
                                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
@@ -335,7 +342,7 @@ fun GamesScreen(
     }
 
     if (showStores) StoresPage(
-        busy, onRunExe = { showStores = false; onRunExe(it) }, onLaunch = { showStores = false; DownloadsView.open = false; refresh(); onLaunch(it) }
+        busy, onLaunch = { showStores = false; DownloadsView.open = false; refresh(); onLaunch(it) }
     ) { showStores = false; refresh() }
 
     val storeGame = remember(deleting) { deleting?.takeIf { it.store.isNotEmpty() }?.let { g -> StoreInstall.list(ctx, g.store).firstOrNull { it.id == g.storeId } } }
@@ -347,12 +354,12 @@ fun GamesScreen(
     else deleting?.let { g ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete ${g.name}?") },
-            text = { Text("Removes the shortcut only. The game files stay.") },
+            title = { Text(Lang.s(R.string.games_delete_title, g.name)) },
+            text = { Text(Lang.s(R.string.games_delete_about)) },
             confirmButton = {
-                TextButton(onClick = { ShortcutStore.delete(ctx, g); deleting = null; refresh() }) { Text("Delete") }
+                TextButton(onClick = { ShortcutStore.delete(ctx, g); deleting = null; refresh() }) { Text(Lang.s(R.string.common_delete)) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
 
@@ -388,14 +395,14 @@ private fun GamesBar(search: String, onSearch: (String) -> Unit, canSearch: Bool
                 else if (field) SearchRow(search, onSearch)
             }
         },
-        navigationIcon = { if (onlyField) IconButton(onClick = close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close the search") } },
+        navigationIcon = { if (onlyField) IconButton(onClick = close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = Lang.s(R.string.games_close_search)) } },
         actions = {
             if (canSearch && !field) {
                 IconButton(onClick = { open = true }) { Icon(Icons.Rounded.Search, contentDescription = SEARCH_GAMES) }
                 ListSwitch()
             }
             if (stores) DownloadsIcon()
-            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, contentDescription = "Settings") }
+            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, contentDescription = Lang.s(R.string.settings_title)) }
         },
         expandedHeight = searchBarHeight(),
         colors = glassBarColors()
@@ -421,38 +428,49 @@ private fun RunningBanner(name: String?, onStop: () -> Unit) {
             Icon(Icons.Rounded.SportsEsports, contentDescription = null)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("Running", style = MaterialTheme.typography.labelMedium)
+                Text(Lang.s(R.string.common_running), style = MaterialTheme.typography.labelMedium)
                 Text(name ?: "Wine", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TextButton(onClick = stop, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Stop, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("Stop")
+                Text(Lang.s(R.string.common_stop))
             }
         }
     }
 }
 
-internal fun ago(ms: Long, now: Long = System.currentTimeMillis()): CharSequence =
-    if (now - ms in 0 until DateUtils.MINUTE_IN_MILLIS) "just now" else DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
+/** "5 min. ago", "Yesterday", and after a week the date: as DateUtils.getRelativeTimeSpanString, which has only the language of the phone. */
+internal fun ago(ms: Long, now: Long = System.currentTimeMillis()): String {
+    if (now - ms in 0 until 60_000) return Lang.s(R.string.time_just_now)
+    val minutes = abs(now - ms) / 60_000
+    val from = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()); val to = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
+    if (minutes >= 7 * 24 * 60) return DateFormat.getInstanceForSkeleton(if (from.year == to.year) "MMMMd" else "yMMMMd", Lang.dates).format(Date(ms))
+    val f = RelativeDateTimeFormatter.getInstance(ULocale.forLocale(Lang.dates), null, RelativeDateTimeFormatter.Style.SHORT, DisplayContext.CAPITALIZATION_FOR_BEGINNING_OF_SENTENCE)
+    val way = if (now >= ms) RelativeDateTimeFormatter.Direction.LAST else RelativeDateTimeFormatter.Direction.NEXT
+    if (minutes < 60) return f.format(minutes.toDouble(), way, RelativeDateTimeFormatter.RelativeUnit.MINUTES)
+    if (minutes < 24 * 60) return f.format((minutes / 60).toDouble(), way, RelativeDateTimeFormatter.RelativeUnit.HOURS)
+    val days = abs(ChronoUnit.DAYS.between(from.toLocalDate(), to.toLocalDate()))
+    return if (days <= 1) f.format(way, RelativeDateTimeFormatter.AbsoluteUnit.DAY) else f.format(days.toDouble(), way, RelativeDateTimeFormatter.RelativeUnit.DAYS)
+}
 
 /** A folder of the built-in tests (a DirectX version or one test), or a page of the settings. */
 @Composable
-internal fun FolderCard(title: String, lines: List<String>, icon: ImageVector = Icons.Rounded.Folder, onOpen: () -> Unit) {
+internal fun FolderCard(title: String, lines: List<String>, icon: ImageVector = Icons.Rounded.Folder, enabled: Boolean = true, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open $title", onClick = onOpen),
+        modifier = Modifier.fillMaxWidth().clickable(enabled, onClickLabel = Lang.s(R.string.games_open_spoken, title), onClick = onOpen),
         colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
         shape = MaterialTheme.shapes.large
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = cs.primary, modifier = Modifier.size(if (icon == Icons.Rounded.Folder) 40.dp else 32.dp))
+            Icon(icon, contentDescription = null, tint = if (enabled) cs.primary else cs.onSurface.copy(alpha = 0.38f), modifier = Modifier.size(if (icon == Icons.Rounded.Folder) 40.dp else 32.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.6f))
                 lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
             }
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = cs.onSurfaceVariant)
+            if (enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = cs.onSurfaceVariant)
         }
     }
 }
@@ -462,11 +480,11 @@ internal fun FolderCard(title: String, lines: List<String>, icon: ImageVector = 
 private fun FolderHeader(parents: List<String>, title: String, about: String?, onBack: () -> Unit) {
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = Lang.s(R.string.common_back)) }
         Spacer(Modifier.width(8.dp))
         Column {
             Text(parents.joinToString("") { "$it  ›  " }, style = MaterialTheme.typography.labelMedium, color = dim,
-                modifier = Modifier.semantics { contentDescription = "In " + parents.joinToString() })
+                modifier = Modifier.semantics { contentDescription = Lang.s(R.string.games_inside_spoken, parents) })
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
             about?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = dim) }
         }
@@ -478,13 +496,13 @@ private fun FolderHeader(parents: List<String>, title: String, about: String?, o
 private fun StoresCard(onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Card(
-        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClickLabel = "Open the stores", onClick = onOpen),
+        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClickLabel = Lang.s(R.string.games_stores_spoken), onClick = onOpen),
         colors = CardDefaults.cardColors(containerColor = cs.primaryContainer, contentColor = cs.onPrimaryContainer), shape = MaterialTheme.shapes.large
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Stores", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("Get your games", style = MaterialTheme.typography.bodySmall)
+                Text(Lang.s(R.string.games_stores), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(Lang.s(R.string.games_stores_about), style = MaterialTheme.typography.bodySmall)
             }
             StoreBrand.entries.forEach { Icon(painterResource(it.icon), contentDescription = it.title, modifier = Modifier.size(26.dp)) }
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
@@ -492,7 +510,7 @@ private fun StoresCard(onOpen: () -> Unit) {
     }
 }
 
-private fun played(g: Shortcut) = if (g.lastPlayed > 0) "Played ${ago(g.lastPlayed)}" else "Never played"
+private fun played(g: Shortcut) = if (g.lastPlayed > 0) Lang.s(R.string.games_played, ago(g.lastPlayed)) else Lang.s(R.string.games_never_played)
 
 /** A game of the library: the cover of a store game, the icon of a local one. */
 @Composable
@@ -509,12 +527,12 @@ private fun GameCard(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) = GameTile(
-    title = g.name, lines = listOf(if (gamesAsList()) StoreBrand.of(g.store)?.title ?: "Own game" else "${g.arch}  ·  ${g.resolution.ifEmpty { defaultResolution }}", played(g)),
-    onOpen = onOptions, openLabel = "Open the page of ${g.name}", brand = StoreBrand.of(g.store),
+    title = g.name, lines = listOf(if (gamesAsList()) StoreBrand.of(g.store)?.title ?: Lang.s(R.string.games_own) else Lang.line(listOf(archText(g.arch), g.resolution.ifEmpty { defaultResolution })), played(g)),
+    onOpen = onOptions, openLabel = Lang.s(R.string.games_open_page_spoken, g.name), brand = StoreBrand.of(g.store),
     cover = { if (g.store.isEmpty()) IconCover(g) else Cover(g.name, g.store, g.storeId, blank = { IconCover(g) }) }
 ) {
     // Quick launch with the game's saved settings; tapping the card opens the page of the game instead.
-    val label = if (busy) "Wine is running" else "Launch ${g.name}"
+    val label = if (busy) Lang.s(R.string.games_wine_running) else Lang.s(R.string.games_launch_spoken, g.name)
     if (gamesAsList()) FilledTonalIconButton(onClick = onPlay, enabled = !busy, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.PlayArrow, contentDescription = label) }
     else FilledTonalButton(
         onClick = onPlay, enabled = !busy, contentPadding = PaddingValues(horizontal = 12.dp),
@@ -522,19 +540,19 @@ private fun GameCard(
     ) {
         Icon(Icons.Rounded.PlayArrow, contentDescription = null)
         Spacer(Modifier.width(4.dp))
-        Text("Play", maxLines = 1)
+        Text(Lang.s(R.string.common_play), maxLines = 1)
     }
     Box {
         IconButton(onClick = onOpenMenu, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Rounded.MoreVert, contentDescription = "Options for ${g.name}")
+            Icon(Icons.Rounded.MoreVert, contentDescription = Lang.s(R.string.games_menu_spoken, g.name))
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = onCloseMenu) {
-            DropdownMenuItem(text = { Text("Launch options") }, onClick = onOptions, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) }, modifier = Modifier.heightIn(min = 48.dp))
+            DropdownMenuItem(text = { Text(Lang.s(R.string.games_launch_options)) }, onClick = onOptions, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) }, modifier = Modifier.heightIn(min = 48.dp))
             val pctx = LocalContext.current
-            DropdownMenuItem(text = { Text("Last session performance") }, onClick = { onCloseMenu(); PerfReportActivity.open(pctx, game = g.name) }, leadingIcon = { Icon(Icons.Rounded.Speed, null) }, modifier = Modifier.heightIn(min = 48.dp))
-            DropdownMenuItem(text = { Text("Name and program") }, onClick = onEdit, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, modifier = Modifier.heightIn(min = 48.dp))
-            DropdownMenuItem(text = { Text("Duplicate") }, onClick = onDuplicate, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, modifier = Modifier.heightIn(min = 48.dp))
-            DropdownMenuItem(text = { Text("Delete") }, onClick = onDelete, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) }, modifier = Modifier.heightIn(min = 48.dp))
+            DropdownMenuItem(text = { Text(Lang.s(R.string.settings_performance_title)) }, onClick = { onCloseMenu(); PerfReportActivity.open(pctx, game = g.name) }, leadingIcon = { Icon(Icons.Rounded.Speed, null) }, modifier = Modifier.heightIn(min = 48.dp))
+            DropdownMenuItem(text = { Text(Lang.s(R.string.game_name_program)) }, onClick = onEdit, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, modifier = Modifier.heightIn(min = 48.dp))
+            DropdownMenuItem(text = { Text(Lang.s(R.string.game_duplicate)) }, onClick = onDuplicate, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, modifier = Modifier.heightIn(min = 48.dp))
+            DropdownMenuItem(text = { Text(Lang.s(R.string.common_delete)) }, onClick = onDelete, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) }, modifier = Modifier.heightIn(min = 48.dp))
         }
     }
 }
@@ -546,7 +564,7 @@ private fun TestCard(g: Shortcut, busy: Boolean, defaultResolution: String, onPl
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = "Open the page of ${g.name}", onClick = onOptions),
+            .clickable(onClickLabel = Lang.s(R.string.games_open_page_spoken, g.name), onClick = onOptions),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         shape = MaterialTheme.shapes.large
     ) {
@@ -556,7 +574,7 @@ private fun TestCard(g: Shortcut, busy: Boolean, defaultResolution: String, onPl
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(g.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${g.arch}  ·  $res",
+                    Lang.line(listOf(archText(g.arch), res)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -565,7 +583,7 @@ private fun TestCard(g: Shortcut, busy: Boolean, defaultResolution: String, onPl
             }
             // Quick launch with the game's saved settings; tapping the card opens the page of the game instead.
             FilledIconButton(onClick = onPlay, enabled = !busy, modifier = Modifier.size(52.dp)) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = if (busy) "Wine is running" else "Launch ${g.name}", modifier = Modifier.size(28.dp))
+                Icon(Icons.Rounded.PlayArrow, contentDescription = if (busy) Lang.s(R.string.games_wine_running) else Lang.s(R.string.games_launch_spoken, g.name), modifier = Modifier.size(28.dp))
             }
         }
     }
@@ -586,7 +604,7 @@ internal fun IconCover(g: Shortcut) {
     val icon = iconOf(g) ?: return LetterCover(g.name)
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
         // Exe icons are 32-48 px: keep them crisp instead of blowing them up.
-        Image(icon, contentDescription = "Icon of ${g.name}", filterQuality = FilterQuality.Low, modifier = Modifier.size(64.dp))
+        Image(icon, contentDescription = Lang.s(R.string.games_icon_of, g.name), filterQuality = FilterQuality.Low, modifier = Modifier.size(64.dp))
     }
 }
 
@@ -650,7 +668,7 @@ private fun ShortcutEditorSheet(
                     if (path != null) {
                         exe = path
                         if (name.isBlank()) name = File(path).nameWithoutExtension
-                    } else android.widget.Toast.makeText(ctx, ContainerManager.IMPORT_FAIL_MSG, android.widget.Toast.LENGTH_LONG).show()
+                    } else android.widget.Toast.makeText(ctx, ContainerManager.IMPORT_FAIL_MSG.text, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -661,7 +679,7 @@ private fun ShortcutEditorSheet(
         if (path != null) {
             exe = path
             if (name.isBlank()) name = File(path).nameWithoutExtension
-        } else if (uri != null) android.widget.Toast.makeText(ctx, "No game .exe found in that folder (needs All files access).", android.widget.Toast.LENGTH_LONG).show()
+        } else if (uri != null) android.widget.Toast.makeText(ctx, Lang.s(R.string.games_no_exe_in_folder), android.widget.Toast.LENGTH_LONG).show()
     }
 
     // Fresh install has no storage permission: picked /sdcard exe would be copied alone, without its DLLs/data.
@@ -682,25 +700,25 @@ private fun ShortcutEditorSheet(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(if (isNew) "Add game" else "Edit game", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text(Lang.s(if (isNew) R.string.games_add else R.string.games_edit), style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(name, { name = it }, label = { Text(Lang.s(R.string.games_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(
-                exe, { exe = it }, label = { Text("Executable (device path or C:\\...)") },
+                exe, { exe = it }, label = { Text(Lang.s(R.string.games_exe)) },
                 modifier = Modifier.fillMaxWidth(),
-                supportingText = { Text(if (importing) "Importing..." else detected?.let { "Detected: $it" } ?: "Detected: unknown / not found") }
+                supportingText = { Text(if (importing) Lang.s(R.string.games_importing) else detected?.let { Lang.s(R.string.game_detected, it) } ?: Lang.s(R.string.games_detected_nothing)) }
             )
             OutlinedButton(onClick = { pickExe() }, enabled = !importing, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Browse for .exe")
+                Text(Lang.s(R.string.games_browse))
             }
             OutlinedButton(onClick = { folderPicker.launch(null) }, enabled = !importing, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Pick game folder")
+                Text(Lang.s(R.string.games_pick_folder))
             }
             Text(
-                "All other settings are on the page of the game" + if (isNew) ", which opens next." else ". Tap its card to open it.",
+                Lang.s(if (isNew) R.string.games_other_settings_new else R.string.games_other_settings),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.common_cancel)) }
                 Button(
                     enabled = exe.isNotBlank() && !importing,
                     onClick = {
@@ -710,7 +728,7 @@ private fun ShortcutEditorSheet(
                         onSave(initial.copy(name = n, exe = exe.trim(), arch = if (same) initial.arch else "auto", icon = if (same) initial.icon else "auto"))
                     },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) { Text("Save") }
+                ) { Text(Lang.s(R.string.common_save)) }
             }
             Spacer(Modifier.height(16.dp))
         }

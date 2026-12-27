@@ -15,6 +15,7 @@ import java.io.IOException
 import java.nio.file.Files
 
 class ContainerRescueTest {
+    init { englishTexts() }
     @get:Rule val tmp = TemporaryFolder()
     private val files get() = tmp.root
     private val c get() = File(files, "container")
@@ -48,12 +49,12 @@ class ContainerRescueTest {
     private fun setup(fix: Fix = Fix.NONE, wineWorks: Boolean = true, free: Long = Long.MAX_VALUE) {
         val made = ContainerCheck.isHalfMade(c)
         val found = state().state
-        if (found == State.READY) return ContainerRescue.finish(files) { notes += it }
+        if (found == State.READY) return ContainerRescue.finish(files) { notes += it.text }
         check(found == State.UNUSED || (found == State.DAMAGED && fix != Fix.NONE)) { found }
         ContainerRescue.spaceProblem(free, found == State.DAMAGED && fix == Fix.REPAIR, proton, c)?.let { why ->
             if ((made || ContainerRescue.isPending(files)) && state().state == State.UNUSED) ContentManager.deleteTree(c)
             runCatching { ContainerRescue.putBack(files) }
-            throw IOException(why)
+            throw why
         }
         if (found == State.DAMAGED && fix == Fix.REPAIR) {
             ContainerRescue.startRepair(c)
@@ -70,7 +71,7 @@ class ContainerRescueTest {
             if (!wineWorks) return
             assertTrue(File(c, ContainerCheck.STARTED).renameTo(File(c, ContainerCheck.DONE)))
         }
-        ContainerRescue.finish(files) { notes += it }
+        ContainerRescue.finish(files) { notes += it.text }
     }
 
     private fun usedContainer(damage: String) {
@@ -106,7 +107,7 @@ class ContainerRescueTest {
 
     private fun oneByteTooLittle(space: Long, fix: Fix = Fix.NONE) {
         val e = assertThrows(IOException::class.java) { setup(fix, free = space - 1) }
-        assertEquals(ContainerRescue.noSpace(space), e.message)
+        assertEquals(ContainerRescue.noSpace(space).message, e.message)
     }
 
     @Test fun fullStorageStopsARepairAndNewWindowsFilesBeforeTheyStart() {
@@ -164,7 +165,7 @@ class ContainerRescueTest {
             assertFalse(File(c, ".wine/.update-timestamp").exists())
         }
         ContentManager.deleteTree(File(c, "$drive/windows/system32"))
-        assertTrue("your saves are kept" in state().text)
+        assertTrue("your saves are kept" in state().message.text)
     }
 
     @Test fun aRepairWithoutTheDllsThatWineStartsWithIsNotFinished() {
@@ -370,7 +371,7 @@ class ContainerRescueTest {
         val all = ContainerRescue.repairSpace(proton, c)
         put("container/$drive/windows/system32/a.dll", "12345"); put("container/$drive/windows/syswow64/b.dll", "")
         assertEquals(5L, all - ContainerRescue.repairSpace(proton, c)) // the empty one counts as missing
-        assertTrue("1.2 GB" in ContainerRescue.noSpace(ContainerRescue.SPACE) && "0.4 GB" in ContainerRescue.noSpace(320_000_000L))
+        assertTrue("1.2 GB" in ContainerRescue.noSpace(ContainerRescue.SPACE).text && "0.4 GB" in ContainerRescue.noSpace(320_000_000L).text)
     }
 
     @Test fun theContainerStaysWithItsProton() {
@@ -395,7 +396,7 @@ class ContainerRescueTest {
         assertEquals(null, ContainerManager.protonAfter(json("9.0-half"), all + proton("9.0-half", complete = false)))
         assertEquals(null, ContainerManager.protonAfter(json(ours.versionName), listOf(own)))
         assertEquals(own, ContainerManager.protonAfter(JSONObject(), listOf(own)))
-        assertTrue("10.0-custom" in ContainerRescue.protonMissing("10.0-custom", ours.versionName))
+        assertTrue("10.0-custom" in ContainerRescue.protonMissing("10.0-custom", ours.versionName).text)
 
         // After a kill the name is in the container that was put aside last.
         put("container/container.json", json("10.0-custom").toString())
@@ -437,5 +438,33 @@ class ContainerRescueTest {
         assertFalse(log("wine: created the configuration directory").let { it.late || it.writeError })
         assertTrue(log("0024:err:environ:init_peb boot event wait timed out", "exit=0").late)
         assertTrue(log("err:setupapi:install_fake_dll failed to write to a.dll", "exit=0").writeError)
+    }
+
+    /** The preference "note" as PanPlay 1.4.0 wrote it: one or more finished sentences. */
+    @Test fun storedNotes() {
+        val old = "PanPlay has made new Windows files. Your saves and settings in Documents and AppData came along.\n\nThe folder \"old-1\" of the Wine container holds what stayed behind."
+        assertEquals("unchanged", old, OldContainerNote.shown(old))
+        val note = ContainerRescue.Note("old-2", taken = false, own = true)
+        val both = OldContainerNote.joined(old, note)
+        assertEquals("$old\n\n${note.text}", OldContainerNote.shown(both))
+        assertEquals("after a kill the same comes again", both, OldContainerNote.joined(both, note))
+        assertEquals(note.text, OldContainerNote.shown("""["{\"name\":\"old-2\",\"taken\":false,\"own\":true}"]"""))
+    }
+
+    /** PanPlay 1.4.0 was killed between the sentence and the last rename: this version finishes the same old container and tells it once. */
+    @Test fun aNoteThatIsThereAsASentenceComesOnce() {
+        val left = "The folder \"old-1\" of the Wine container holds what stayed behind: games and programs on C: with the saves in their own folders, saves in " +
+            "ProgramData, and registry settings.\n\n"
+        val look = "In Settings you can open the container in the file manager, or delete this folder."
+        val own = "\"old-1\" also has files of its own in Documents or AppData, on its C: drive in \"users\" or \"users.new\" with a number. " +
+            "They were not mixed with the ones in use.\n\n"
+        for (taken in listOf(true, false)) for (hasOwn in listOf(true, false)) {
+            val old = "PanPlay has made new Windows files. " + (if (taken) "Your saves and settings in Documents and AppData came along." else "") + "\n\n" +
+                left + (if (hasOwn) own else "") + look
+            assertEquals(old, OldContainerNote.shown(OldContainerNote.joined(old, ContainerRescue.Note("old-1", taken, hasOwn))))
+            assertEquals(old, OldContainerNote.shown(OldContainerNote.joined("An older one.\n\n$old", ContainerRescue.Note("old-1", taken, hasOwn))).substringAfter("one.\n\n"))
+            val next = ContainerRescue.Note("old-10", taken, hasOwn)
+            assertEquals("another one is told", "$old\n\n${next.text}", OldContainerNote.shown(OldContainerNote.joined(old, next)))
+        }
     }
 }

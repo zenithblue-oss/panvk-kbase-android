@@ -1,7 +1,8 @@
 package dev.zenithblue.panvklauncher
 
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
@@ -18,6 +19,19 @@ import java.nio.file.StandardCopyOption
  * No Android imports: unit-tested on the JVM.
  */
 object ContainerRescue {
+    /** What is told about an old container: the folder [name] with what stayed behind. [taken]: the saves came along. [own]: it still has files of the user. */
+    data class Note(val name: String, val taken: Boolean, val own: Boolean) {
+        val message get() = UserMessage(listOfNotNull(
+            Words(if (taken) R.string.windows_new_saves_taken else R.string.windows_new), Words(R.string.windows_new_left, name),
+            if (own) Words(R.string.windows_new_own, name) else null, Words(R.string.windows_new_look)))
+        val text get() = message.text
+        /** Stored on the device: never change the names. */
+        fun toJson(): JSONObject = JSONObject().put("name", name).put("taken", taken).put("own", own)
+    }
+
+    /** One stored note for the user. Up to PanPlay 1.4.0 it is a finished sentence and no JSON. */
+    internal fun noteText(saved: String) = try { JSONObject(saved).run { Note(getString("name"), getBoolean("taken"), getBoolean("own")).text } } catch (_: JSONException) { saved }
+
     private const val ASIDE = "container.old-"
     private const val OLD = "old-"
     private const val NEW_USERS = "users.new-"
@@ -25,14 +39,12 @@ object ContainerRescue {
     const val SPACE = 1_200_000_000L
     private val REGISTRY = listOf("system.reg", "user.reg", "userdef.reg")
 
-    fun noSpace(bytes: Long) = "PanPlay needs ${(bytes + 99_999_999) / 100_000_000 / 10.0} GB of free storage for its Windows files. " +
-        "Nothing was changed. Free some space, then try again.\n\n${ContainerCheck.KEEP}"
+    fun noSpace(bytes: Long) = UserMessage(listOf(
+        Words(R.string.windows_no_space, Words(R.string.unit_gb_tenth, (bytes + 99_999_999) / 100_000_000 / 10.0)), ContainerCheck.KEEP))
 
     /** [own]: version of PanPlay's Proton, when it can be used instead. */
-    fun protonMissing(name: String, own: String?) = "These Windows files belong to Proton $name, which is missing or damaged. Nothing was deleted.\n\n" +
-        "Install Proton $name again, then try again." +
-        (if (own != null) "\n\nOr go on with PanPlay's Proton $own: from then on it uses these Windows files. Your games, saves and settings stay." else "") +
-        "\n\n${ContainerCheck.KEEP}"
+    fun protonMissing(name: String, own: String?) = UserMessage(listOfNotNull(
+        Words(R.string.windows_proton_missing, name), Words(R.string.windows_proton_install, name), own?.let { Words(R.string.windows_proton_ours, it) }, ContainerCheck.KEEP))
 
     /** Never copies: ATOMIC_MOVE fails instead. var: tests stop here, as a kill does. */
     internal var rename: (File, File) -> Unit = { from, to -> Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE) }
@@ -67,7 +79,7 @@ object ContainerRescue {
     }
 
     /** What to tell the user when [free] bytes are not enough for a repair, or for new Windows files, else null. */
-    fun spaceProblem(free: Long, repair: Boolean, wine: File, c: File): String? {
+    fun spaceProblem(free: Long, repair: Boolean, wine: File, c: File): UserMessage? {
         val space = if (repair) repairSpace(wine, c) else SPACE
         return if (free < space) noSpace(space) else null
     }
@@ -94,7 +106,7 @@ object ContainerRescue {
             reg.copyTo(tmp, overwrite = true)
             rename(tmp, copy)
         }
-        if (exists(done)) rename(done, mark) else if (!mark.createNewFile()) throw IOException("Could not write ${mark.path}")
+        if (exists(done)) rename(done, mark) else if (!mark.createNewFile()) throw UserMessage(R.string.windows_cannot_write, mark.path)
     }
 
     /** Before [fill], or an empty DLL stays: Wine cannot load it, and nothing else notices. */
@@ -105,7 +117,7 @@ object ContainerRescue {
 
     /** Moves what [to] does not have from [from] into it. Existing files stay, apart from a registry file that Wine cannot read. Links are not followed. */
     fun fill(from: File, to: File) {
-        for (f in from.listFiles() ?: throw IOException("Could not read ${from.path}")) {
+        for (f in from.listFiles() ?: throw UserMessage(R.string.windows_cannot_read, from.path)) {
             if (f.name.startsWith("._")) continue
             val dest = File(to, f.name)
             when {
@@ -117,7 +129,7 @@ object ContainerRescue {
 
     fun repaired(c: File) {
         // With DONE it would be damaged again at once, and the dialog would no longer offer new Windows files.
-        if (ContainerCheck.cannotStart(c)) throw IOException("Wine did not write all Windows files.")
+        if (ContainerCheck.cannotStart(c)) throw UserMessage(R.string.windows_wine_not_done)
         File(c, ContainerCheck.STARTED).delete()
         rename(File(c, ContainerCheck.REPAIRING), File(c, ContainerCheck.DONE))
     }
@@ -131,8 +143,8 @@ object ContainerRescue {
     /** Undoes [putAside], also the one of a run that was killed. Fails when there is none, or files/container is there again and not empty. */
     fun putBack(filesDir: File) = rename(folders(filesDir, ASIDE).last(), container(filesDir))
 
-    /** Steps 2 and 3, once files/container is ready. [note] gets the text for the user before the last rename of each old container. */
-    fun finish(filesDir: File, note: (String) -> Unit) {
+    /** Steps 2 and 3, once files/container is ready. [note] gets what the user has to know before the last rename of each old container. */
+    fun finish(filesDir: File, note: (Note) -> Unit) {
         val c = container(filesDir)
         val all = folders(filesDir, ASIDE)
         val saved = all.firstOrNull { ContainerCheck.hasUserFile(users(it)) } ?: all.firstOrNull { users(it).isDirectory }
@@ -148,18 +160,10 @@ object ContainerRescue {
             old.listFiles().orEmpty().filter { it.name.startsWith(ProtonPrefix.USERS_FROM) }
                 .forEach { f -> rename(f, File(c, f.name).takeUnless { exists(it) } ?: unused(c, f.name + "-")) }
             val to = unused(c, OLD)
-            note(text(to.name, folders(drive, NEW_USERS).isNotEmpty(), hasOwnUserFiles(old)))
+            note(Note(to.name, folders(drive, NEW_USERS).isNotEmpty(), hasOwnUserFiles(old)))
             rename(old, to)
         }
     }
-
-    private fun text(name: String, taken: Boolean, ownFiles: Boolean) = "PanPlay has made new Windows files. " +
-        (if (taken) "Your saves and settings in Documents and AppData came along." else "") + "\n\n" +
-        "The folder \"$name\" of the Wine container holds what stayed behind: games and programs on C: with the saves in their own folders, saves in " +
-        "ProgramData, and registry settings.\n\n" +
-        (if (ownFiles) "\"$name\" also has files of its own in Documents or AppData, on its C: drive in \"users\" or \"users.new\" with a number. " +
-            "They were not mixed with the ones in use.\n\n" else "") +
-        "In Settings you can open the container in the file manager, or delete this folder."
 
     /** Old containers that were put aside, for the user to look at or delete. */
     fun old(filesDir: File): List<File> = folders(container(filesDir), OLD)

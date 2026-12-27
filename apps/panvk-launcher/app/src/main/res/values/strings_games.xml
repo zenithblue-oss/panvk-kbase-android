@@ -1,0 +1,547 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of batch 4: Games page, pages of one game, tests, notification of a running game, display. -->
+<resources>
+    <!-- The Games page -->
+    <!-- Button with a plus: adds a program of the user to the games. Also the title of the page that it opens. -->
+    <string name="games_add">Add game</string>
+    <!-- In the place of the games, when there are none. "Add game" is the button games_add, and the built-in tests stand below. -->
+    <string name="games_none_yet">No games yet. Tap Add game to pick a Windows .exe, or run a built-in test below.</string>
+    <!-- Button below the games. "Missing" are games whose program file is not there now. %1$d is their number. -->
+    <string name="games_hide_missing">Hide missing (%1$d)</string>
+    <!-- Button below the games, the opposite of games_hide_missing. -->
+    <string name="games_show_missing">Show missing (%1$d)</string>
+    <!-- Heading above the folders with PanPlay's own test programs. -->
+    <string name="games_builtin">Built-in tests</string>
+    <!-- Below a folder: how many tests are in it. -->
+    <plurals name="games_tests">
+        <item quantity="one">%1$d test</item>
+        <item quantity="other">%1$d tests</item>
+    </plurals>
+    <!-- Title of a question. %1$s is the name of a game, a controller config or a touch layout. -->
+    <string name="games_delete_title">Delete %1$s?</string>
+    <!-- Below games_delete_title, and below the button Delete on the page of a game. The shortcut is only the entry in PanPlay. -->
+    <string name="games_delete_about">Removes the shortcut only. The game files stay.</string>
+    <!-- Read aloud by TalkBack, not on the screen: the arrow beside the search field. -->
+    <string name="games_close_search">Close the search</string>
+    <!-- Read aloud by TalkBack, not on the screen: what a tap on a folder or a card does. %1$s is its title. -->
+    <string name="games_open_spoken">Open %1$s</string>
+    <!-- Read aloud by TalkBack, not on the screen: the folders around the open one. %1$s is one name, or two with a comma. -->
+    <string name="games_inside_spoken">In %1$s</string>
+    <!-- Read aloud by TalkBack, not on the screen: what a tap on the card "Stores" does. -->
+    <string name="games_stores_spoken">Open the stores</string>
+    <!-- Title of the card that opens the stores Steam, GOG and Epic Games. -->
+    <string name="games_stores">Stores</string>
+    <!-- Below games_stores. -->
+    <string name="games_stores_about">Get your games</string>
+    <!-- On a tile: when the game ran last. %1$s is a finished expression from Android in your language: "5 min. ago", "Yesterday" (with a capital letter), "December 3", or time_just_now. If it does not fit after a verb, write something like "Last played: %1$s". -->
+    <string name="games_played">Played %1$s</string>
+    <!-- On a tile, in the place of games_played. -->
+    <string name="games_never_played">Never played</string>
+    <!-- On a tile, in the place of the store: the user has added this game. max 20 characters. -->
+    <string name="games_own">Own game</string>
+    <!-- Read aloud by TalkBack, not on the screen: what a tap on a game does. %1$s is its name. -->
+    <string name="games_open_page_spoken">Open the page of %1$s</string>
+    <!-- Read aloud by TalkBack, not on the screen: why the button Play is off. Wine is the program that runs Windows games. -->
+    <string name="games_wine_running">Wine is running</string>
+    <!-- Read aloud by TalkBack, not on the screen: the button Play. %1$s is the name of the game. -->
+    <string name="games_launch_spoken">Launch %1$s</string>
+    <!-- Read aloud by TalkBack, not on the screen: the button with three dots. %1$s is the name of a game, a controller config or a touch layout. -->
+    <string name="games_menu_spoken">Options for %1$s</string>
+    <!-- Entry of the menu of a game: opens its page. -->
+    <string name="games_launch_options">Launch options</string>
+    <!-- Entry of the menu of a game, and a button on its page: change its name and its program file. -->
+    <string name="game_name_program">Name and program</string>
+    <!-- Entry of the menu of a game, a controller config or a touch layout, and a button on the page of a game: makes a copy of it. -->
+    <string name="game_duplicate">Duplicate</string>
+    <!-- Read aloud by TalkBack, not on the screen: a picture. %1$s is the name of the game. -->
+    <string name="games_icon_of">Icon of %1$s</string>
+
+    <!-- Add or change a game -->
+    <!-- Title of the page. -->
+    <string name="games_edit">Edit game</string>
+    <!-- Name of a field: the name of the game, of a controller config or of a touch layout. -->
+    <string name="games_name">Name</string>
+    <!-- Name of a field: the program file of the game. A path on the phone, or on the drive C: of Windows. -->
+    <string name="games_exe">Executable (device path or C:\\...)</string>
+    <!-- Below the field, while a file is copied. -->
+    <string name="games_importing">Importing...</string>
+    <!-- What PanPlay found in the program file: a processor type such as x86_64, or a graphics interface such as Direct3D 11. -->
+    <string name="game_detected">Detected: %1$s</string>
+    <!-- Below the field, when the file is not there or is no Windows program. -->
+    <string name="games_detected_nothing">Detected: unknown / not found</string>
+    <!-- Button: choose a program file. -->
+    <string name="games_browse">Browse for .exe</string>
+    <!-- Button: choose the folder of a game, PanPlay then looks for its program. -->
+    <string name="games_pick_folder">Pick game folder</string>
+    <!-- Notice. "All files access" is a permission of Android. -->
+    <string name="games_no_exe_in_folder">No game .exe found in that folder (needs All files access).</string>
+    <!-- Below the buttons, for a new game. -->
+    <string name="games_other_settings_new">All other settings are on the page of the game, which opens next.</string>
+    <!-- Below the buttons, for a game that is there already. -->
+    <string name="games_other_settings">All other settings are on the page of the game. Tap its card to open it.</string>
+
+    <!-- The page of one game: its parts, each with a line that says what is chosen now. The lines are lists with dots between the entries: keep the entries short. -->
+    <!-- Title of a page and of the card that opens it: driver translation, Proton and similar. -->
+    <string name="game_page_compatibility">Compatibility</string>
+    <!-- Title of a page and of the card that opens it: controller and touch controls. -->
+    <string name="game_page_controls">Controls</string>
+    <!-- Title of a page and of the card that opens it, and the name of a line: sound. -->
+    <string name="game_page_audio">Audio</string>
+    <!-- Title of a page and of the card that opens it. -->
+    <string name="game_page_files">Files and logs</string>
+    <!-- Title of a page and of the card that opens it: rename, copy, delete the game. -->
+    <string name="game_page_manage">Manage</string>
+    <!-- In a line: PanPlay chooses the graphics interface. %1$s is what it takes, such as DXVK, %2$s the engine of the game, such as Unity. -->
+    <string name="game_line_auto_engine">Auto, %1$s (%2$s game)</string>
+    <!-- As game_line_auto_engine, but %2$s is a graphics interface, such as Direct3D 11. -->
+    <string name="game_line_auto">Auto, %1$s (%2$s)</string>
+    <!-- In a line: highest number of pictures per second. -->
+    <string name="game_line_limit">limit %1$d FPS</string>
+    <!-- In a line: this game has another graphics driver than the others. -->
+    <string name="game_line_own_driver">own driver</string>
+    <!-- In a line: the user typed arguments for the start of this game. -->
+    <string name="game_line_own_args">own arguments</string>
+    <!-- In a line: number of environment variables that the user set for this game. -->
+    <plurals name="game_line_variables">
+        <item quantity="one">%1$d variable</item>
+        <item quantity="other">%1$d variables</item>
+    </plurals>
+    <!-- In a line: %1$s is a program, %2$s its version, or component_none. -->
+    <string name="game_line_component">%1$s %2$s</string>
+    <!-- In a line: %1$s is the name of the layout of the touch controls. -->
+    <string name="game_line_touch">Touch: %1$s</string>
+    <!-- Below the card "Manage". -->
+    <string name="game_manage_about">Name, program, copy, delete</string>
+
+    <!-- Numbers of a game. The names are in small tiles, three side by side: max 16 characters. -->
+    <!-- When the game ran last. The value is a time, or game_not_played. -->
+    <string name="game_stat_last">Last played</string>
+    <!-- Time of all runs together. -->
+    <string name="game_stat_time">Play time</string>
+    <!-- Average number of pictures per second. -->
+    <string name="game_stat_fps">Average FPS</string>
+    <!-- The slowest hundredth of all pictures, a usual number in tests of games. -->
+    <string name="game_stat_low">1% low FPS</string>
+    <!-- Size of the game. -->
+    <string name="game_stat_size">On this device</string>
+    <!-- Value of game_stat_last for a test. -->
+    <string name="game_played_unknown">Not known</string>
+    <!-- Value of game_stat_last. -->
+    <string name="game_not_played">Not played yet</string>
+
+    <!-- What is wrong with a game, in red -->
+    <!-- %1$s is PulseAudio or ALSA. -->
+    <string name="game_audio_missing">%1$s is not installed: the game runs without sound.</string>
+    <!-- %1$s is a component, such as Wine or FEX. "Settings, Components" is the way to its page. -->
+    <string name="game_component_missing">%1$s is not installed. Install it in Settings, Components.</string>
+    <!-- The program file of the game is not there. -->
+    <string name="game_exe_missing">Executable not found on this device.</string>
+    <!-- %1$s is the name of another game, or Wine. -->
+    <string name="game_other_running">%1$s is running. Stop it first.</string>
+    <!-- Large button in the place of Play while this game runs, and a button of the notification. -->
+    <string name="game_return">Return to game</string>
+
+    <!-- Page Graphics of a game -->
+    <!-- Name of a list: size of the picture that the game draws. -->
+    <string name="game_resolution">Resolution</string>
+    <!-- Name of a list, and of a row in the menu over the game: pictures that are calculated between the real ones. max 20 characters. -->
+    <string name="game_frame_generation">Frame generation</string>
+    <!-- Name of a list: the interface that draws the pictures. -->
+    <string name="game_render_api">Render API</string>
+    <!-- Below the list, while PanPlay reads the program file. -->
+    <string name="game_detecting">Detected: scanning…</string>
+    <!-- Entry of a list: as in the settings for all games. %1$s is the value there. -->
+    <string name="game_global_value">Global (%1$s)</string>
+    <!-- %1$s is the version of DXVK. "on": it is used. -->
+    <string name="game_dxvk_on">%1$s · on</string>
+    <!-- %1$s is the version of DXVK. "off": it is not used. -->
+    <string name="game_dxvk_off">%1$s · off</string>
+    <!-- Name of a line: the graphics interface that the game asks for. -->
+    <string name="game_detected_api">Detected API</string>
+    <!-- Value of game_detected_api, while PanPlay reads the program file. -->
+    <string name="game_scanning">scanning…</string>
+    <!-- Beside the found interface: %1$s is what suits it, such as DXVK. -->
+    <string name="game_suggests">suggests %1$s</string>
+    <!-- Name of a line: the graphics interface of the last run. -->
+    <string name="game_last_api">Last run used</string>
+    <!-- Heading above lines that cannot be changed: what the next start uses. -->
+    <string name="game_in_use">In use (read-only)</string>
+    <!-- Name of a list: how new a graphics card the game sees. Direct3D 12, a name. -->
+    <string name="game_feature_level">D3D12 feature level</string>
+    <!-- First entry of that list: chosen by the program. -->
+    <string name="game_default_auto">Default (auto)</string>
+    <!-- First entry of the list for the DXVK HUD: as in the settings for all games. %1$s are codes such as fps,memory. -->
+    <string name="game_hud_default">Default (Settings: %1$s)</string>
+    <!-- As game_hud_default, when it is off there. -->
+    <string name="game_hud_default_off">Default (Settings: off)</string>
+    <!-- Switch, and a line of the performance report. The swap is the place where Android puts memory that it takes from the RAM. -->
+    <string name="game_file_reads">Data files outside the swap</string>
+    <!-- Below that switch, for a game where it is on by itself. -->
+    <string name="game_file_reads_about_on">Less swap, but only for a game that keeps large parts of its files in memory. Can cause short stutters. On by default for this game, because it is larger than 10 GB or known to need this. Turn it off if the game has problems. Applies at the next start.</string>
+    <!-- Below that switch, for all other games. -->
+    <string name="game_file_reads_about">Less swap, but only for a game that keeps large parts of its files in memory. Can cause short stutters. Not tested with most games: turn it off if the game has problems. Applies at the next start.</string>
+    <!-- In the performance report, beside game_file_reads: the switch was on, but had nothing to do. -->
+    <string name="game_file_reads_unused">This game did not use it</string>
+    <!-- Name of a list, for Fallout 4 only. Textures are the pictures on the things in the game. The rest are names of graphics chips. -->
+    <string name="game_textures">Small textures (Mali-G615, G715)</string>
+    <!-- Entry of that list: as large in memory as on a PC. -->
+    <string name="game_textures_pc">PC size, less memory (default)</string>
+    <!-- Entry of that list. -->
+    <string name="game_textures_exact">With exact copies, more memory</string>
+    <!-- Entry of the list "Steam": how a game of Steam starts. -->
+    <string name="game_steam_no_window">Without Steam\'s window (default)</string>
+    <!-- Entry of the list "Steam". -->
+    <string name="game_steam_window">Steam\'s normal window</string>
+    <!-- Below the list "Steam". Valve is the company that makes Steam. -->
+    <string name="game_steam_about">Without its window, Steam starts faster and uses less memory. Valve does not support this way, and it does not synchronize cloud saves.</string>
+    <!-- Button: opens the settings of the overlay MangoHud, only for this game. -->
+    <string name="game_mangohud">MangoHud for this game…</string>
+
+    <!-- Page Compatibility of a game -->
+    <!-- Name of a list: the program that translates games for 32-bit processors. -->
+    <string name="game_translator">32-bit translator</string>
+    <!-- Entry of that list. FEX is a name. -->
+    <string name="game_translator_fex">FEX (default)</string>
+    <!-- Below that list. -->
+    <string name="game_fex_always">64-bit games always use FEX.</string>
+    <!-- Name of a list: how exact or how fast the program Box64 works. -->
+    <string name="game_box64_mode">Box64 mode</string>
+    <!-- Name of a list: how exact or how fast the program FEX works. -->
+    <string name="game_fex_mode">FEX mode</string>
+    <!-- Name of a list and of a line: type of processor that the game is made for. -->
+    <string name="game_arch">Architecture</string>
+    <!-- Value of game_arch: PanPlay reads it from the file. Also on the card of the game, before the resolution. max 12 characters. -->
+    <string name="game_arch_auto">auto</string>
+    <!-- Value of game_arch, when the file does not say it. -->
+    <string name="game_arch_unknown">unknown</string>
+    <!-- Below the card "Game requirements" (settings_requirements_title). The rest are names. -->
+    <string name="game_requirements_about">Install .NET, Visual C++, PhysX and others, if this game needs them</string>
+    <!-- Name of a field: what the program gets at its start, such as -windowed. -->
+    <string name="game_args">Arguments</string>
+    <!-- Name of a field with several lines. KEY=VALUE is the form of a line; keep it, or translate both words. -->
+    <string name="game_env">Environment (KEY=VALUE per line)</string>
+
+    <!-- Pages Controls, Audio, Files and Manage of a game -->
+    <!-- Name of a list: PulseAudio, ALSA or off. -->
+    <string name="game_audio_driver">Audio driver</string>
+    <!-- Beside "Audio", when it is off. -->
+    <string name="game_no_audio">no audio device</string>
+    <!-- Name of a list: what the buttons of the controller do. For a game, and for one player. -->
+    <string name="game_config">Controller config</string>
+    <!-- First entry of that list: PanPlay chooses by the name of the program file. "Default" is the name of a config. -->
+    <string name="game_config_auto">Automatic (exe template or Default)</string>
+    <!-- Entry of that list: made for this game only. -->
+    <string name="game_config_own">This game\'s own config</string>
+    <!-- Entry of that list: %1$s is the name of a config that comes with PanPlay. -->
+    <string name="game_config_template">%1$s (template)</string>
+    <!-- Button: change what the buttons do. -->
+    <string name="game_config_edit">Edit controls…</string>
+    <!-- Name of a list: place and meaning of the touch controls. -->
+    <string name="game_touch_layout">Touch layout</string>
+    <!-- Title of a question. -->
+    <string name="game_config_replace_title">Replace the game\'s own config?</string>
+    <!-- Below that title. -->
+    <string name="game_config_replace_about">The controller config that was made for this game only is deleted.</string>
+    <!-- Button, short: yes to that question. -->
+    <string name="game_config_replace">Replace</string>
+    <!-- Beside "Controller": %1$s is what the game gets, such as xinput. -->
+    <string name="game_controller_output">output: %1$s</string>
+    <!-- Name of a line: path of the program file. -->
+    <string name="game_exe">Executable</string>
+    <!-- As game_exe, but the file is not there. -->
+    <string name="game_exe_not_found">Executable, not found</string>
+    <!-- Below the button "Duplicate". -->
+    <string name="game_duplicate_about">A second entry with the same settings</string>
+    <!-- Below the button "Delete", for a game from a store. -->
+    <string name="game_delete_asks">Asks first what to delete</string>
+    <!-- Name for the copy of a game: %1$s is the name of the game. Saved, so a later change of the language does not change it. -->
+    <string name="game_copy_name">%1$s (copy)</string>
+    <!-- In the place of a version: the user chose one that is gone. -->
+    <string name="game_chosen_missing">chosen version is not installed</string>
+
+    <!-- Graphics interfaces. DXVK, VKD3D, OpenGL, Zink, Vulkan and D3D8 to D3D12 are names. -->
+    <!-- Name of the first choice, in a line: PanPlay chooses by itself. max 10 characters. -->
+    <string name="api_auto">Auto</string>
+    <!-- Entry of a list. -->
+    <string name="api_auto_option">Auto (recommended)</string>
+    <!-- Entry of a list: DXVK, for Direct3D 8 to 11, which works on top of Vulkan. -->
+    <string name="api_dxvk">DXVK (D3D8-11 on Vulkan)</string>
+    <!-- Entry of a list, as api_dxvk. -->
+    <string name="api_vkd3d">VKD3D (D3D12 on Vulkan)</string>
+    <!-- Entry of a list, as api_dxvk. -->
+    <string name="api_opengl">OpenGL (Zink on Vulkan)</string>
+    <!-- Entry of a list: without another program between the game and the driver. -->
+    <string name="api_vulkan">Vulkan (native)</string>
+    <!-- What a game uses, when only its engine is known. %1$s is the engine, such as Godot. -->
+    <string name="api_unknown_engine">unknown (%1$s)</string>
+    <!-- What a game uses, when nothing is known: the program loads that part while it runs. -->
+    <string name="api_unknown">unknown (loaded at run time)</string>
+    <!-- Below the list, when "Auto" is chosen: %1$s is what PanPlay takes, %2$s the engine of the game, such as Unity. -->
+    <string name="api_why_engine">Auto: %1$s, %2$s game</string>
+    <!-- As api_why_engine, when PanPlay cannot see what the game uses. -->
+    <string name="api_why_both_engine">Auto: DXVK and Vulkan, %1$s game</string>
+    <!-- Below the list: %1$s is what PanPlay takes, %2$s what the program asks for, such as Direct3D 11. -->
+    <string name="api_why">Auto: %1$s, the game uses %2$s</string>
+    <!-- Below the list, when nothing is known. -->
+    <string name="api_why_both">Auto: DXVK and Vulkan, the game does not say what it uses</string>
+    <!-- Warning. "Components" is the page in the settings. -->
+    <string name="api_needs_mesa">OpenGL needs the Mesa-Zink component (Components).</string>
+    <!-- Warning. "Auto" and "VKD3D" are entries of the list. -->
+    <string name="api_no_gl_path">D3D12 has no OpenGL path: vkd3d runs on Vulkan only, so WineD3D-Zink cannot run it. Use Auto or VKD3D.</string>
+    <!-- Warning. "Components" is the page in the settings. -->
+    <string name="api_needs_vkd3d">vkd3d-proton is not installed (Components).</string>
+    <!-- Warning. Godot 3 is the engine of a game. -->
+    <string name="api_godot3">Godot 3 has no Vulkan renderer: choose OpenGL.</string>
+    <!-- Warning. -->
+    <string name="api_not_vulkan">This game does not use Vulkan itself.</string>
+    <!-- Warning. -->
+    <string name="api_not_opengl">This game does not use OpenGL.</string>
+    <!-- What the last run used: it asked for OpenGL and did not get it. GL is short for OpenGL. -->
+    <string name="api_gl_failed">OpenGL failed (no GL driver)</string>
+
+    <!-- The graphics card that PanPlay names to a game -->
+    <!-- Entry of a list: the graphics chip of the phone itself. -->
+    <string name="gpu_own">This device\'s own GPU</string>
+    <!-- Entry of a list of sizes: as much memory as the chosen graphics card has. -->
+    <string name="gpu_as_card">As the card has</string>
+    <!-- In the line of the page Graphics: %1$s is a graphics card, a size of memory, or both with a comma. -->
+    <string name="gpu_line">shows %1$s</string>
+    <!-- In the line of the page Graphics: the game sees the graphics chip of the phone. -->
+    <string name="gpu_line_own">shows own GPU</string>
+    <!-- As gpu_line_own. %1$s is a size of memory. -->
+    <string name="gpu_line_own_memory">shows own GPU, %1$s</string>
+    <!-- Name of a list in the settings. -->
+    <string name="gpu_card">Graphics card</string>
+    <!-- Name of a list in the settings. -->
+    <string name="gpu_memory">Memory shown to games</string>
+    <!-- Below the lists. -->
+    <string name="gpu_about">This changes what games are told, not how fast they run. Many games then choose lower settings by themselves. It counts from the next start on.</string>
+    <!-- Below the lists. -->
+    <string name="gpu_about_saved">A game that has already saved its settings keeps them until you change or reset them in the game.</string>
+    <!-- Below the lists: a problem, then what helps. -->
+    <string name="gpu_about_memory">A game says that there is too little graphics memory: choose 4 GB or 6 GB. Direct3D 10 to 12 games never see more than the device has.</string>
+    <!-- Below the lists: a problem, then what helps. -->
+    <string name="gpu_about_amd">A game crashes or draws wrong with an NVIDIA card: choose an AMD card.</string>
+    <!-- Below the lists. -->
+    <string name="gpu_about_vulkan">For Direct3D and OpenGL. Vulkan games, and games that ask Windows itself, still see this device\'s own GPU. Built-in tests always do.</string>
+    <!-- Name of a list on the page of a game. -->
+    <string name="gpu_game_card">GPU shown to the game</string>
+    <!-- Name of a list on the page of a game. -->
+    <string name="gpu_game_memory">Memory shown to the game</string>
+    <!-- First entry of both lists: as in the settings for all games. %1$s is the value there. -->
+    <string name="gpu_global">Global setting (%1$s)</string>
+    <!-- Below both lists on the page of a game. -->
+    <string name="gpu_game_about">Changes what the game is told, not its speed. If it says that there is too little graphics memory, choose 4 GB or 6 GB.</string>
+
+    <!-- How exact or how fast FEX and Box64 translate a game. TSO, SMC and NaN are technical names. DRM is copy protection. -->
+    <!-- Name of a mode. -->
+    <string name="preset_stability">Stability</string>
+    <!-- Name of a mode. -->
+    <string name="preset_compatibility">Compatibility</string>
+    <!-- Name of a mode, between "Compatibility" and "Performance". -->
+    <string name="preset_intermediate">Intermediate</string>
+    <!-- Name of a mode. -->
+    <string name="preset_performance">Performance</string>
+    <!-- Name of a mode, the fastest one. -->
+    <string name="preset_extreme">Extreme</string>
+    <!-- Name of a mode of Box64. -->
+    <string name="preset_box64_default">Box64 Default</string>
+    <!-- Name of a mode of Box64. -->
+    <string name="preset_box64_stability">Box64 Stability</string>
+    <!-- Name of a mode of Box64. -->
+    <string name="preset_box64_performance">Box64 Performance</string>
+    <!-- About preset_stability. -->
+    <string name="preset_stability_about">Full TSO, no multiblock. Slowest, safest.</string>
+    <!-- About preset_compatibility. -->
+    <string name="preset_compatibility_about">Full TSO with multiblock.</string>
+    <!-- About preset_intermediate. -->
+    <string name="preset_intermediate_about">Default. Partial TSO; good for most games.</string>
+    <!-- About preset_performance. -->
+    <string name="preset_performance_about">TSO off. Fast; multithreaded games can crash.</string>
+    <!-- About preset_extreme. -->
+    <string name="preset_extreme_about">TSO off plus fast timing. Best for old single-threaded games; multithreaded games can crash.</string>
+    <!-- About the mode "Denuvo", the name of a copy protection. "Extreme" is preset_extreme. -->
+    <string name="preset_denuvo_about">Extreme plus full SMC checks and hidden hypervisor bit. For DRM titles; slower.</string>
+    <!-- About preset_box64_stability. -->
+    <string name="preset_box64_stability_about">Strong memory model, no big blocks, safe flags. Slowest, safest.</string>
+    <!-- About preset_box64_performance. -->
+    <string name="preset_box64_performance_about">Big blocks, fast NaN/rounding, relaxed flags. Fast; may crash or glitch.</string>
+    <!-- About preset_box64_default. -->
+    <string name="preset_box64_default_about">Box64 defaults. Good starting point; 32-bit games only.</string>
+
+    <!-- PanPlay's own test programs. The names of the tests stay English. "Known" in quotes is the word that the test itself shows. -->
+    <!-- On the card of a test that did not run yet. -->
+    <string name="test_no_result">No result stored</string>
+    <!-- Kind of a test: for 32-bit processors. -->
+    <string name="test_32bit">32-bit</string>
+    <!-- Kind of a test: for 64-bit processors, of the type x86-64. -->
+    <string name="test_64bit">64-bit (x86-64)</string>
+    <!-- Warning. %1$d is the version that is needed, %2$s the one that is there. Mesa is the project of the driver. -->
+    <string name="test_driver_old">This test needs a driver with Mesa %1$d or newer. The chosen driver has Mesa %2$s, so the test will fail.</string>
+    <!-- About a test. -->
+    <string name="test_d3d8_about">Four turning blocks drawn with Direct3D 8, as a quick check that a picture appears.</string>
+    <!-- About a test. -->
+    <string name="test_d3d8scene_about">Checks 36 features of Direct3D 8, from fixed lighting to pixel shader 1.4. \"Known\" is a known limit of the driver.</string>
+    <!-- About a test. -->
+    <string name="test_d3d9_about">Four turning blocks drawn with Direct3D 9, as a quick check that a picture appears.</string>
+    <!-- About a test. -->
+    <string name="test_d3d9scene_about">Checks 37 features of Direct3D 9, with shader models 2 and 3. \"Known\" is a known limit of the driver.</string>
+    <!-- About a test. -->
+    <string name="test_d3d10_about">Four turning blocks drawn with Direct3D 10, as a quick check that a picture appears.</string>
+    <!-- About a test. -->
+    <string name="test_d3d10scene_about">Checks 46 features of Direct3D 10 and 10.1, with geometry shaders and stream output. \"Known\" is a known limit of the driver.</string>
+    <!-- About a test. -->
+    <string name="test_d3d11_about">Four turning blocks drawn with Direct3D 11, as a quick check that a picture appears.</string>
+    <!-- About a test. -->
+    <string name="test_d3d11scene_about">Checks 50 features of Direct3D 11 and 11.1, with tessellation and compute shaders. \"Known\" is a known limit of the driver.</string>
+    <!-- About a test. -->
+    <string name="test_d3d11fl_about">Checks the features of Direct3D 11 levels 10_0 to 11_1, one level after the other.</string>
+    <!-- About a test. -->
+    <string name="test_d3d12_about">Microsoft\'s sample of a room with textures and shadows, drawn by several CPU threads.</string>
+    <!-- About a test. -->
+    <string name="test_d3d12gears_about">Three turning gears. Starts fast, so it is a good first check of Direct3D 12.</string>
+    <!-- About a test. -->
+    <string name="test_d3d12fl_about">Checks the features of Direct3D 12 levels 11_0 to 12_2, one level after the other.</string>
+    <!-- About a test. -->
+    <string name="test_d3d12tiled_about">Microsoft\'s sample of a texture that is only partly in memory.</string>
+    <!-- About a test. -->
+    <string name="test_vkd3dtiled_about">vkd3d-proton\'s own checks of tiled resources. Shows no picture.</string>
+    <!-- About a test. -->
+    <string name="test_fl12_0_about">An island with one very large texture, loaded in tiles as the camera moves.</string>
+    <!-- About a test. -->
+    <string name="test_bindless_about">The Sponza scene with bindless textures. An optional download.</string>
+    <!-- About a test. -->
+    <string name="test_vkd3drov_about">vkd3d-proton\'s own checks of rasterizer ordered views. Shows no picture.</string>
+    <!-- About a test. -->
+    <string name="test_vkd3dcons_about">vkd3d-proton\'s own checks of conservative rasterization. Shows no picture.</string>
+    <!-- About a test. -->
+    <string name="test_fl12_1_about">Overlapping glass with rasterizer ordered views, and a knot made of voxels with conservative rasterization.</string>
+    <!-- About a test. -->
+    <string name="test_fl12_2_about">Mesh shaders, ray tracing, variable rate shading and sampler feedback in one scene.</string>
+
+    <!-- Result of such a test: a list with commas, such as "43 passed, 1 failed, 2 known, 3 not offered" -->
+    <!-- Checks that were right. -->
+    <plurals name="test_passed">
+        <item quantity="one">%1$d passed</item>
+        <item quantity="other">%1$d passed</item>
+    </plurals>
+    <!-- Checks that were wrong. -->
+    <plurals name="test_failed">
+        <item quantity="one">%1$d failed</item>
+        <item quantity="other">%1$d failed</item>
+    </plurals>
+    <!-- Checks that were wrong because of a known limit of the driver. -->
+    <plurals name="test_known">
+        <item quantity="one">%1$d known</item>
+        <item quantity="other">%1$d known</item>
+    </plurals>
+    <!-- Checks of something that the driver does not have. -->
+    <plurals name="test_not_offered">
+        <item quantity="one">%1$d not offered</item>
+        <item quantity="other">%1$d not offered</item>
+    </plurals>
+    <!-- The test broke off. %1$s are English words of the test itself. -->
+    <string name="test_broke_off">Failed: %1$s</string>
+    <!-- Two sentences: %1$s is the list of the results, %2$s how the program ended. -->
+    <string name="test_result_and_end">%1$s. %2$s</string>
+
+    <!-- How the last run ended -->
+    <!-- Nothing is known about a run. -->
+    <string name="end_no_run">No Wine run recorded</string>
+    <!-- The start broke off early. -->
+    <string name="end_launch_failed">Launch failed before Wine started</string>
+    <!-- The user has ended it, with EXIT in the menu over the game or with Stop. -->
+    <string name="end_by_user">User exit (overlay EXIT or Stop)</string>
+    <!-- All was right. "exit 0" is the number that the program gave back. -->
+    <string name="end_normal">Game exited normally (exit 0)</string>
+    <!-- There is no number that the program gave back. -->
+    <string name="end_aborted">Run aborted (no exit code)</string>
+    <!-- A test ran to its end, and so many of its checks were wrong. -->
+    <plurals name="end_checks_failed">
+        <item quantity="one">Finished, %1$d check failed</item>
+        <item quantity="other">Finished, %1$d checks failed</item>
+    </plurals>
+    <!-- Android or another program ended Wine. %1$s is a signal such as SIGKILL, %2$s a number. -->
+    <string name="end_killed">Crash: Wine killed by %1$s (exit %2$s)</string>
+    <!-- %1$s is the number that the program gave back. -->
+    <string name="end_abnormal">Abnormal exit (code %1$s)</string>
+    <!-- %1$s are English words from the log. -->
+    <string name="end_crash">Crash: %1$s</string>
+    <!-- %1$s is one of the sentences above. Added when the graphics driver failed too. VK_ERROR_DEVICE_LOST is the name of the error. -->
+    <string name="end_driver_failure">%1$s + driver failure: VK_ERROR_DEVICE_LOST seen in logs</string>
+
+    <!-- A test that the user can download -->
+    <!-- About it, when it is there. -->
+    <string name="bindless_installed">Installed. Play it from the list above. It runs until you stop it.</string>
+    <!-- About it, when it is not there. %1$s is a size. Sponza is the name of a well-known scene. -->
+    <string name="bindless_about">Optional 3D test, not part of the app. Shows the Sponza scene. Needs Direct3D feature level 12_0; without it, the test only shows an error box. Uses %1$s when installed.</string>
+    <!-- Who made it. -->
+    <string name="bindless_author">By Matt Pettineo (TheRealMJP), v1.0, MIT license.</string>
+    <!-- Button. %1$s is the size of the download. -->
+    <string name="bindless_download">Download (%1$s)</string>
+    <!-- Above a bar. %1$s and %2$s are sizes: loaded, and the whole file. -->
+    <string name="bindless_downloading">Downloading: %1$s of %2$s</string>
+    <!-- Above a bar. -->
+    <string name="bindless_unpacking">Checking and unpacking…</string>
+    <!-- Title of a question. -->
+    <string name="bindless_delete_title">Delete this test?</string>
+    <!-- Below that title. %1$s is a size. -->
+    <string name="bindless_delete_about">This frees %1$s. To use the test again, you download it again.</string>
+
+    <!-- The notification while a game runs, and what the game uses (also in the menu over the game) -->
+    <!-- Name of this kind of notifications, in Android's settings. -->
+    <string name="game_channel">Running game</string>
+    <!-- Small, beside the name of the app: a test and no game runs. -->
+    <string name="game_is_test">Built-in test</string>
+    <!-- Button of the notification and of the menu over the game: asks whether to end the game. Also the button that ends it in that question. max 16 characters. -->
+    <string name="game_stop">Stop game</string>
+    <!-- Name of a value, see common_label_value. -->
+    <string name="session_driver">Graphics driver</string>
+    <!-- Name of a value: for example DXVK v3.1. -->
+    <string name="session_api">Graphics API</string>
+    <!-- Name of a value: for example Proton v11.0. The container holds the Windows files. -->
+    <string name="session_proton">Container</string>
+
+    <!-- Allowed sizes of the screen of a game, below the fields for width and height -->
+    <!-- Asks for both numbers. -->
+    <string name="resolution_enter">Enter width and height</string>
+    <!-- Smallest size, width x height. -->
+    <string name="resolution_at_least">At least %1$dx%2$d</string>
+    <!-- Largest size, width x height. -->
+    <string name="resolution_at_most">At most %1$dx%2$d</string>
+    <!-- Even numbers: 2, 4, 6 and so on. -->
+    <string name="resolution_even">Use even numbers</string>
+
+    <!-- The program that shows the pictures of a game. Termux:X11 is another app, a "socket" is the place where programs meet. -->
+    <!-- Entry of a list: how a picture gets to the screen. GL is short for OpenGL. -->
+    <string name="present_default">Default (GL upload)</string>
+    <!-- Entry of a list. -->
+    <string name="present_egl">EGL (AHardwareBuffer, zero-copy)</string>
+    <!-- %1$s is one of the five states below. -->
+    <string name="display_status">Display: %1$s</string>
+    <!-- State. %1$s is a screen size. -->
+    <string name="display_builtin_running">built-in X server %1$s (running)</string>
+    <!-- State. %1$s is a screen size. -->
+    <string name="display_builtin_idle">built-in X server %1$s (idle)</string>
+    <!-- State. -->
+    <string name="display_termux_missing">Termux:X11 not installed</string>
+    <!-- State. -->
+    <string name="display_termux_idle">Termux:X11 installed, no X socket</string>
+    <!-- Error. "Graphical run": a start of a game or a program with a window. -->
+    <string name="display_not_running">Built-in X server is not running. Start a graphical run first.</string>
+    <!-- Error. %1$s are words of Android. -->
+    <string name="display_failed">Could not open display: %1$s</string>
+    <!-- Error. %1$s is the Android name of the other app. -->
+    <string name="display_termux_install">Termux:X11 (%1$s) is not installed. Install the Termux:X11 app, then start it before a graphical launch.</string>
+    <!-- Error. -->
+    <string name="display_termux_no_page">Termux:X11 is installed but has no launch activity.</string>
+    <!-- Error. %1$s are words of Android. -->
+    <string name="display_termux_failed">Could not open Termux:X11: %1$s</string>
+    <!-- Error. -->
+    <string name="display_no_screen">The game screen failed to open within 30 s. Keep PanPlay in front while a game starts.</string>
+    <!-- Two sentences: %1$s is one of the errors above. -->
+    <string name="display_not_started">%1$s The game was not started.</string>
+
+    <!-- The program of a game was picked in a place that PanPlay cannot read. "All files access" is a permission of Android and "Settings" are Android's settings: use the words that Android has for them. exe: a Windows program. -->
+    <string name="games_no_path">Game must be on accessible storage. Grant All files access in Settings and pick the exe from its real folder.</string>
+</resources>

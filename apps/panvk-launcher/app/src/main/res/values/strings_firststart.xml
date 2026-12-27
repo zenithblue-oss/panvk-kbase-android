@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The five pages of the first start: language, welcome, set-up, access, done. They come once, on a new installation. Plain and friendly, no exclamation marks. -->
+<resources>
+    <!-- Read aloud by TalkBack, not on the screen: the dots at the top. %1$d is the number of this page, %2$d is 5. -->
+    <string name="first_page_of">Page %1$d of %2$d</string>
+
+    <!-- Main button at the bottom: goes to the next page. max 26 characters. -->
+    <string name="first_next">Continue</string>
+
+    <!-- Page 1. Its title is settings_language_title. -->
+    <!-- Small line above the list of languages, only for languages other than English. max 90 characters. -->
+    <string name="first_language_note">Translated by a machine. Some words may be wrong.</string>
+
+    <!-- Page 2 -->
+    <!-- Title below the logo. max 30 characters. -->
+    <string name="first_welcome_title">Welcome to PanPlay</string>
+    <!-- Below first_welcome_title: what the app does. -->
+    <string name="first_welcome_text">PanPlay runs Windows games on Android. Add your own games, then play with touch or a controller.</string>
+    <!-- Title of a card about the graphics chip of the device. max 30 characters. -->
+    <string name="first_gpu_title">Graphics chip (GPU)</string>
+    <!-- Which graphics chips fit. "v6 to v14" are generations of Mali, the rest are names of chips: keep them all. -->
+    <string name="first_gpu_fits">PanPlay needs a Mali GPU of the generations v6 to v14, for example Mali-G52, Mali-G78, Mali-G615 or Mali-G1-Ultra. Newer ones are not fully supported yet.</string>
+    <!-- While the app looks for the graphics chip. Mostly shorter than a second. -->
+    <string name="first_gpu_looking">Looking for the GPU of this device…</string>
+    <!-- %1$s is the name of the chip that was found, for example Mali-G615 MC6. -->
+    <string name="first_gpu_name">Found on this device: %1$s</string>
+    <!-- The kind of the chip is right, its exact name is not known. -->
+    <string name="first_gpu_found">A Mali GPU was found on this device.</string>
+    <!-- Title of the same card on a device where the app cannot run games. max 30 characters. -->
+    <string name="first_gpu_none_title">No Mali GPU found</string>
+    <!-- Below first_gpu_none_title. The person can go on with the button first_next. -->
+    <string name="first_gpu_none">Games will not run on this device. You can still go on and look at the app.</string>
+
+    <!-- Page 3 -->
+    <!-- Title. max 30 characters. -->
+    <string name="first_setup_title">Set up PanPlay</string>
+    <!-- Below first_setup_title. -->
+    <string name="first_setup_text">PanPlay gets its Windows files ready. This happens once and takes some minutes.</string>
+    <!-- In place of first_setup_text when the person looks at these pages again, from the settings. -->
+    <string name="first_setup_ready">Everything is ready. Nothing is set up again.</string>
+    <!-- First of two steps: the files that came with the app are unpacked. max 40 characters. -->
+    <string name="first_step_unpack">Unpacking Windows files</string>
+    <!-- Second of two steps: Windows starts for the first time and makes its own files. max 40 characters. -->
+    <string name="first_step_prepare">Preparing Windows</string>
+    <!-- Below first_step_unpack: what is unpacked now. %1$s is the name of a component, for example component_proton. -->
+    <string name="first_unpack_part">Now: %1$s</string>
+    <!-- Below first_step_prepare, one after the other: what happens now. This one: files are copied. -->
+    <string name="first_prepare_copy">Copying system files</string>
+    <!-- The longest of these parts. -->
+    <string name="first_prepare_start">Starting Windows for the first time. This part takes the longest.</string>
+    <!-- The last of these parts. -->
+    <string name="first_prepare_settings">Saving the settings</string>
+    <!-- Read aloud by TalkBack, not on the screen: this step is over. -->
+    <string name="first_step_done">Finished</string>
+    <!-- Below the steps, counts up. %1$s is a length of time, for example 3 min 20 s. -->
+    <string name="first_elapsed">Working for %1$s</string>
+    <!-- At the bottom, before and during the set-up. "Pause": the work stands still until the person comes back. -->
+    <string name="first_keep_open">Keep PanPlay open. If you switch to another app, Android may pause the work until you return.</string>
+    <!-- One line about the storage of the device. %1$s is what the set-up needs, %2$s what is free, for example 3.1 GB and 45.2 GB. -->
+    <string name="first_space">Needs %1$s of free space. This device has %2$s.</string>
+    <!-- Title of a warning. The text is first_space_short_text. max 30 characters. -->
+    <string name="first_space_short_title">Not enough free space</string>
+    <!-- %1$s is what the set-up needs, %2$s what is free, for example 3.1 GB and 1.4 GB. The buttons are first_storage and first_check_again. -->
+    <string name="first_space_short_text">The set-up needs %1$s, but only %2$s are free. Delete or move files you do not need, then check again.</string>
+    <!-- Button: opens the page of Android about its storage. max 26 characters. -->
+    <string name="first_storage">Storage settings</string>
+    <!-- Button: looks at the free space once more. max 26 characters. -->
+    <string name="first_check_again">Check again</string>
+    <!-- Main button: starts the set-up. max 26 characters. -->
+    <string name="first_setup_start">Set up now</string>
+    <!-- Title of an error. The text below it is the reason, then first_failed_text. max 40 characters. -->
+    <string name="first_failed_title">The set-up did not finish</string>
+    <!-- Below the reason. The button is common_try_again. -->
+    <string name="first_failed_text">What is already unpacked stays. Try again, and restart the device if it fails once more.</string>
+    <!-- Small button below common_try_again, after the set-up has failed: goes into the app without it. max 32 characters. -->
+    <string name="first_open_anyway">Open PanPlay anyway</string>
+    <!-- Button: opens the log of the set-up, for a person who wants to report the error. max 26 characters. -->
+    <string name="first_log">Show the log</string>
+
+    <!-- Page 4 -->
+    <!-- Title: two permissions that the person can give now or later. max 30 characters. -->
+    <string name="first_access_title">Two more things</string>
+    <!-- The same title on a device with only one of them. max 30 characters. -->
+    <string name="first_access_title_one">One more thing</string>
+    <!-- Below the title. -->
+    <string name="first_access_text">You choose. PanPlay also works without them, and asks again when they are needed.</string>
+    <!-- The same text below first_access_title_one: about one permission. -->
+    <string name="first_access_text_one">You choose. PanPlay also works without it, and asks again when it is needed.</string>
+    <!-- Title of a card: the permission "All files access" of Android. max 30 characters. -->
+    <string name="first_files_title">Access to files</string>
+    <!-- CONSENT TEXT: why PanPlay asks for it. Translate it precisely and completely. "Download" is a folder. -->
+    <string name="first_files_text">Lets PanPlay run games from folders on your device, such as Download, or from an SD card. Android calls it access to all files.</string>
+    <!-- Title of a card: the permission of Android to show notifications. max 30 characters. -->
+    <string name="first_notes_title">Notifications</string>
+    <!-- CONSENT TEXT: why PanPlay asks for it. Translate it precisely and completely. -->
+    <string name="first_notes_text">Shows how far a game download is, and which game is running.</string>
+    <!-- In place of the button common_allow, when the permission is there. max 16 characters. -->
+    <string name="first_allowed">Allowed</string>
+    <!-- Main button: goes on without giving the permissions. max 26 characters. -->
+    <string name="first_later">Later</string>
+
+    <!-- Page 5 -->
+    <!-- Title. max 30 characters. -->
+    <string name="first_done_title">PanPlay is ready</string>
+    <!-- Below first_done_title. "Games page": the first page of the app. -->
+    <string name="first_done_text">Add a Windows game on the Games page, then start it.</string>
+    <!-- Main button: closes these pages and opens the app. max 26 characters. -->
+    <string name="first_open">Open PanPlay</string>
+</resources>

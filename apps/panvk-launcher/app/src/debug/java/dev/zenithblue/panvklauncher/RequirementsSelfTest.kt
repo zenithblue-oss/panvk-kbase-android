@@ -27,6 +27,7 @@ import java.nio.file.Files
  *
  *     adb shell am start-foreground-service -n dev.zenithblue.panvklauncher/.RequirementsSelfTest
  *     adb shell ls /sdcard/Android/data/dev.zenithblue.panvklauncher/files/reqtest-results    (run.txt is written last)
+ *     … --ez steam true    installs Valve's client in place of the entries
  *     adb shell am stopservice -n dev.zenithblue.panvklauncher/.RequirementsSelfTest          (ends it early)
  *
  * The programs in assets/reqtest are "static int Main() { return 42; }", compiled by csc for .NET Framework 4 and x64, x86 and any CPU.
@@ -83,7 +84,7 @@ class RequirementsSelfTest : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(FOLDER, "Test of the requirements", NotificationManager.IMPORTANCE_LOW))
         startForeground(77, Notification.Builder(this, FOLDER).setSmallIcon(R.drawable.ic_notification).setContentTitle("Testing the game requirements").build())
         val first = synchronized(LOCK) { !running.also { running = true } }
-        if (first) Thread({ test(applicationContext) }, "reqtest").start()
+        if (first) Thread({ test(applicationContext, intent?.getBooleanExtra("steam", false) == true) }, "reqtest").start()
         return START_NOT_STICKY
     }
 
@@ -93,7 +94,7 @@ class RequirementsSelfTest : Service() {
         super.onDestroy()
     }
 
-    private fun test(app: Context) {
+    private fun test(app: Context, steam: Boolean) {
         val out = File(app.getExternalFilesDir(null), "reqtest-results")
         val wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PanPlay:reqtest").apply { acquire(60 * 60_000L) }
         var end = "finished"
@@ -102,7 +103,7 @@ class RequirementsSelfTest : Service() {
             out.mkdirs()
             refusal(app)?.let { throw UserMessage("refused: $it") }
             synchronized(LOCK) { clean(app) }
-            run(OwnFolder(app), app.filesDir, out)
+            run(OwnFolder(app), app.filesDir, out, steam)
         } catch (t: Throwable) {
             Log.w(TAG, "failed", t)
             end = if (stopped) "stopped" else (t as? UserMessage)?.text ?: "failed: $t"
@@ -134,13 +135,14 @@ class RequirementsSelfTest : Service() {
         if (ctx.filesDir.usableSpace < KEEP) throw UserMessage("ended: less than ${mib(KEEP)} of storage are free")
     }
 
-    private fun run(own: Context, filesDir: File, out: File) {
+    private fun run(own: Context, filesDir: File, out: File, steam: Boolean) {
         own.cacheDir.mkdirs()
         // Proton and the Linux files, which a container uses but does not hold. Their programs have the real path built in, so no copy would run.
         Files.createSymbolicLink(File(own.filesDir, "contents").toPath(), File(filesDir, "contents").toPath())
         val log: (String) -> Unit = { l -> File(out, "wine.log").appendText(l + "\n") }
         ContainerManager.setup(own, onLine = log).getOrThrow()
         val prefix = File(own.filesDir, "container")
+        if (steam) return steam(own, prefix, File(out, "steam.txt"))
         for (id in ENTRIES) {
             goOn(own)
             val r = Requirements.find(id)!!
@@ -174,6 +176,23 @@ class RequirementsSelfTest : Service() {
                 Requirements.setOn(prefix, r, true)
             }
         }
+    }
+
+    /** Valve's client as [SteamClient.load] gets it, without an account. */
+    private fun steam(own: Context, prefix: File, report: File) {
+        val start = System.nanoTime()
+        fun say(l: String) = report.appendText("${(System.nanoTime() - start) / 1_000_000_000} s: $l\n")
+        SteamClient.load(own)
+        var last = ""
+        do {
+            goOn(own)
+            Thread.sleep(1000)
+            val now = SteamClient.task.progress?.first.orEmpty()
+            if (now != last) say(now.ifEmpty { "ended" })
+            last = now
+        } while (now.isNotEmpty())
+        val exe = SteamClient.installed(listOf(prefix))
+        say("error: ${SteamClient.task.error ?: "none"}, steam.exe: ${exe != null}, complete: ${exe?.parentFile?.let { SteamClient.complete(it) }}, still running: ${ContainerManager.isRunning()}")
     }
 
     private fun program(own: Context, prefix: File, name: String, log: (String) -> Unit): String {

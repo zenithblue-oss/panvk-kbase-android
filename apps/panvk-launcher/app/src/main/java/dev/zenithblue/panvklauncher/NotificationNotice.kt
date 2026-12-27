@@ -43,11 +43,11 @@ fun NotificationNotice(modifier: Modifier = Modifier) {
     if (!blocked) return
     Card(modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Notifications of PanPlay are blocked. Downloads work, but you cannot see them outside the app.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(Lang.s(R.string.notice_notifications_blocked), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = {
                 StoreDownloadService.channel(ctx) // Android has no switch for an app without a channel
                 ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Allow") }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.common_allow)) }
         }
     }
 }

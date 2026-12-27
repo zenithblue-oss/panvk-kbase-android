@@ -13,6 +13,8 @@ import org.junit.Before
 import org.junit.Test
 
 class SessionFlowTest {
+    init { englishTexts() }
+
     @Before @After fun none() { SessionFlow.view.value = null }
 
     private val phase get() = SessionFlow.view.value?.phase

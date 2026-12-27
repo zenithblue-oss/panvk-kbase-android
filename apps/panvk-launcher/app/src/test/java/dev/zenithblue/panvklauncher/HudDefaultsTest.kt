@@ -8,6 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HudDefaultsTest {
+    init { englishTexts() }
+
     @Test fun bothOverlaysAreOffUntilSomebodySwitchesThemOn() {
         assertNull(DxvkHud.resolve(DxvkHud.DEFAULT_ON, DxvkHud.DEFAULT, null))
         assertFalse(MangoHudSettings.effective(null, null).enabled)
@@ -44,6 +46,18 @@ class HudDefaultsTest {
             conf("fps_only" to "1", "font_size" to "30", "fps_color_change" to "1", "ram" to "1", "preset" to "3", "custom_text" to "Hi", "fps_metrics" to "avg"))
         assertEquals(setOf("position=top-right", "full", "legacy_layout", "horizontal_stretch", "fps", "frametime", "frame_timing", "gpu_stats", "cpu_stats", "text_outline"), conf())
         assertTrue(conf("ram" to "1", "preset" to "3", "full" to "0").containsAll(setOf("ram", "preset=3", "full=0")))
+    }
+
+    /** The file is for MangoHud: the language of the app is not in it. */
+    @Test fun mangoHudFileHasNoLanguage() {
+        val all = MangoHudSettings.Cfg(true, MangoHudSettings.GROUPS.flatMap { it.opts }.associate { it.key to it.choices.lastOrNull().orEmpty().ifEmpty { it.hint.ifEmpty { "1" } } })
+        fun files() = listOf(MangoHudSettings.Cfg(), all, MangoHudSettings.atStart(all.copy(enabled = false))).map { MangoHudSettings.confText(it) }
+        val english = files()
+        assertEquals("# Written by PanPlay at launch (MangoHud page). Edits here are overwritten.\nposition=top-right\nfull\nlegacy_layout\nhorizontal_stretch\nfps\nframetime\n" +
+            "frame_timing\ngpu_stats\ncpu_stats\ntext_outline\n", english[0])
+        assertEquals("Colour by FPS", MangoHudSettings.GROUPS.flatMap { it.opts }.first { it.key == "fps_color_change" }.let { Lang.s(it.label) })
+        Lang.raw = { _, _ -> "\u0643\u0644\u0645\u0629" }
+        assertEquals(english, files())
     }
 
     /** Off: loaded and hidden, and nothing of it changes the game. */

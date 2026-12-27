@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Same file in PanProbe (dev.zenithblue.panvktest.DriverUpdate): keep both copies in sync.
+// Same code in PanProbe (dev.zenithblue.panvktest.DriverUpdate), which has its texts in the code: keep both copies in sync.
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
@@ -59,7 +59,7 @@ class DriverUpdate(private val ctx: Context) {
         // New tags are panvk-kbase-vX; the old g615-v11-csf-v prefix stays so beta/rc1 tags still parse.
         // Versions continue 0.1.0-rcN then 0.1.0, so "-rcN" without beta sorting above betas is intended.
         private val TAG_PREFIXES = listOf("panvk-kbase-v", "g615-v11-csf-v")
-        private const val DAY_MS = 24L * 3600 * 1000
+        internal const val DAY_MS = 24L * 3600 * 1000
 
         /** Debug builds only: pretend this driver version is installed (intent extra "updateAs"). */
         @Volatile var debugInstalledAs: String? = null
@@ -126,7 +126,6 @@ class DriverUpdate(private val ctx: Context) {
                 h[18] == 183.toByte() && h[19] == 0.toByte()
         } catch (_: Exception) { false }
 
-        const val GLIBC_MSG = "This .so is built for glibc (needs libc.so.6), not Android. Use an Android (bionic) build of the driver."
         fun isGlibcBytes(b: ByteArray): Boolean = String(b, Charsets.ISO_8859_1).contains("libc.so.6")
         fun isGlibcSo(f: File): Boolean = try { isGlibcBytes(f.readBytes()) } catch (_: Exception) { false }
 
@@ -145,7 +144,7 @@ class DriverUpdate(private val ctx: Context) {
             return c
         }
 
-        private fun getText(url: String, cap: Int): String {
+        internal fun getText(url: String, cap: Int): String {
             val c = open(url)
             try {
                 val b = c.inputStream.use { it.readNBytesCompat(cap + 1) }
@@ -168,7 +167,7 @@ class DriverUpdate(private val ctx: Context) {
 
     var checking by mutableStateOf(false); private set
     var available by mutableStateOf<Release?>(null); private set
-    var message by mutableStateOf<String?>(null); private set
+    var message by mutableStateOf<(() -> String)?>(null); private set // a function: the language may change
     var progress by mutableStateOf<Float?>(null); private set
 
     private val prefs get() = ctx.getSharedPreferences("driver_update", Context.MODE_PRIVATE)
@@ -205,10 +204,12 @@ class DriverUpdate(private val ctx: Context) {
             }
             available = r?.takeIf { isNewer(it.version, installed) }
             prefs.edit().putString("cache", available?.toJson()?.toString()).apply()
-            message = if (available == null) "Up to date: ${label(installed)} installed" +
-                (r?.let { ", newest release ${it.label}" } ?: "") else null
+            message = if (available != null) null else ({
+                if (r == null) Lang.s(R.string.driver_update_none, label(installed))
+                else Lang.s(R.string.driver_update_none_newest, label(installed), r.label)
+            })
         } catch (e: Exception) {
-            if (manual) message = "Update check failed: ${e.message ?: e.javaClass.simpleName}"
+            if (manual) message = { Lang.s(R.string.driver_update_check_failed, e.message ?: e.javaClass.simpleName) }
         } finally {
             checking = false
         }
@@ -217,7 +218,7 @@ class DriverUpdate(private val ctx: Context) {
     /** Download [available], verify size, SHA-256 and ELF, then hand the file to [install] (IO thread). */
     suspend fun download(install: (File, Release) -> Unit): Boolean {
         val r = available ?: return false
-        val want = r.sha256 ?: run { message = "Refused: release ${r.tag} publishes no SHA-256 for $ASSET"; return false }
+        val want = r.sha256 ?: run { message = { Lang.s(R.string.driver_update_refused, r.tag, ASSET) }; return false }
         if (progress != null) return false
         progress = 0f
         message = null
@@ -249,10 +250,10 @@ class DriverUpdate(private val ctx: Context) {
                 if (!isAarch64So(tmp)) throw SecurityException("Not an aarch64 ELF shared object")
                 install(tmp, r)
             }
-            message = "Downloaded and verified ${r.label} (SHA-256 $want)"
+            message = { Lang.s(R.string.driver_update_done, r.label, want) }
             true
         } catch (e: Exception) {
-            message = "Download failed: ${e.message ?: e.javaClass.simpleName}"
+            message = { Lang.s(R.string.driver_update_failed, e.message ?: e.javaClass.simpleName) }
             false
         } finally {
             tmp.delete()
@@ -281,35 +282,35 @@ fun DriverUpdateCard(
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (r != null) {
-                Text("New driver available: ${r.label}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = cs.onPrimaryContainer)
-                Text("${r.tag} · %.1f MB · installed ${DriverUpdate.label(upd.installedVersion())}".format(r.size / 1048576.0),
+                Text(Lang.s(R.string.driver_update_new, r.label), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = cs.onPrimaryContainer)
+                Text(Lang.s(R.string.driver_update_facts, r.tag, r.size / 1048576.0, DriverUpdate.label(upd.installedVersion())),
                     style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer)
                 if (r.notes.isNotEmpty()) Text(r.notes, style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer, maxLines = 4)
-                if (r.sha256 == null) Text("No published SHA-256: download refused.", style = MaterialTheme.typography.bodySmall, color = cs.error)
+                if (r.sha256 == null) Text(Lang.s(R.string.driver_update_no_sum), style = MaterialTheme.typography.bodySmall, color = cs.error)
                 if (note != null && !downloaded) Text(note, style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer)
             } else {
-                Text("Driver updates", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(Lang.s(R.string.driver_update_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
             upd.progress?.let { p ->
                 LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                Text("Downloading ${(p * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                Text(Lang.s(R.string.driver_update_progress, (p * 100).toInt()), style = MaterialTheme.typography.bodySmall)
             }
             if (upd.checking) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            upd.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (r != null) cs.onPrimaryContainer else cs.onSurfaceVariant) }
+            upd.message?.let { Text(it(), style = MaterialTheme.typography.bodySmall, color = if (r != null) cs.onPrimaryContainer else cs.onSurfaceVariant) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (r != null) {
                     when {
-                        selected -> TextButton(onClick = {}, enabled = false) { Text("Active") }
-                        downloaded -> Button(onClick = onSelect) { Text("Select") }
-                        else -> Button(onClick = onDownload, enabled = r.sha256 != null && upd.progress == null) { Text("Download") }
+                        selected -> TextButton(onClick = {}, enabled = false) { Text(Lang.s(R.string.driver_update_active)) }
+                        downloaded -> Button(onClick = onSelect) { Text(Lang.s(R.string.driver_update_select)) }
+                        else -> Button(onClick = onDownload, enabled = r.sha256 != null && upd.progress == null) { Text(Lang.s(R.string.common_download)) }
                     }
                     if (r.htmlUrl.startsWith("https://")) {
                         val uri = LocalUriHandler.current
-                        TextButton(onClick = { runCatching { uri.openUri(r.htmlUrl) } }) { Text("Release notes") }
+                        TextButton(onClick = { runCatching { uri.openUri(r.htmlUrl) } }) { Text(Lang.s(R.string.driver_update_notes)) }
                     }
                 }
                 OutlinedButton(onClick = onCheck, enabled = !upd.checking && upd.progress == null) {
-                    Text(if (upd.checking) "Checking..." else "Check for updates")
+                    Text(Lang.s(if (upd.checking) R.string.driver_update_checking else R.string.driver_update_check))
                 }
             }
         }

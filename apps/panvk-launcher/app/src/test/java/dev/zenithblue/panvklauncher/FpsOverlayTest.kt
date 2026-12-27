@@ -6,8 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FpsOverlayTest {
-    private val area = Box(16f, 4f, 984f, 440f)
-    private fun place(c: OverlaySpot, vararg controls: Box) = overlayPlace(c, 90f, 16f, area, controls.toList())
+    init { englishTexts() }
 
     private fun row(v: Map<OverlayPart, String>) = v.entries.joinToString("  ") { (p, s) -> "${p.label} $s".trim() }.trim()
 
@@ -20,8 +19,20 @@ class FpsOverlayTest {
         assertEquals("not wider than its place", "RAM 10 GB", row(overlayValues(60.0, 0, 1.0, null, 10_470_000)).substringAfter("1%  "))
     }
 
+    @Test fun swapOfThePhone() {
+        val m = "MemTotal:        7495372 kB\nSwapCached:        42228 kB\nSwapTotal:       3747680 kB\nSwapFree:         706908 kB\n"
+        assertEquals(3_040_772L to 3_747_680L, swapKb(m))
+        assertNull("no swap", swapKb("SwapTotal:             0 kB\nSwapFree:              0 kB\n"))
+        assertNull("not readable", swapKb(""))
+        assertNull(swapKb("SwapTotal:       3747680 kB\n"))
+        assertEquals("FPS 60  CPU 1%  RAM 2.9 GB  SWAP 2.9 GB  BAT 34 °C", row(overlayValues(60.0, 340, 1.0, null, 3_040_772, swap = swapKb(m))))
+        assertEquals("SWAP 10 GB", row(overlayValues(60.0, 0, 1.0, null, 0, swap = 10_485_760L to 12_582_912L)).substringAfter("–  "))
+        val all = setOf(OverlayPart.FPS, OverlayPart.SWAP)
+        assertEquals(setOf(OverlayPart.FPS), fitting(all, 60f, 10f) { 50f })
+    }
+
     @Test fun aNarrowScreenLosesTheGraphFirst() {
-        val all = OverlayPart.entries.toSet() - OverlayPart.FG // 6 parts of 50 with 5 gaps of 10
+        val all = OverlayPart.entries.toSet() - OverlayPart.FG - OverlayPart.SWAP // 6 parts of 50 with 5 gaps of 10
         fun lost(max: Float) = all - fitting(all, max, 10f) { 50f }
         assertEquals(emptySet<OverlayPart>(), lost(350f))
         assertEquals(setOf(OverlayPart.GRAPH), lost(349f))
@@ -57,33 +68,11 @@ class FpsOverlayTest {
     @Test fun theMenuOffersAllSpotsAsTheyLieOnTheScreen() =
         assertEquals(OverlaySpot.entries.sortedWith(compareBy({ it.bottom }, { it.side })), PLACES.map { it.first })
 
-    @Test fun staysInTheCornerWhenItIsFree() {
-        val middle = Box(400f, 200f, 500f, 300f)
-        assertEquals(16f to 4f, place(OverlaySpot.TOP_LEFT, middle))
-        assertEquals(894f to 4f, place(OverlaySpot.TOP_RIGHT, middle))
-        assertEquals(894f to 424f, place(OverlaySpot.BOTTOM_RIGHT, middle))
-        assertEquals(16f to 424f, place(OverlaySpot.BOTTOM_LEFT, middle))
-        assertEquals(455f to 424f, place(OverlaySpot.BOTTOM, middle))
-        assertEquals(455f to 4f, place(OverlaySpot.TOP, middle))
-    }
-
-    @Test fun theMiddleGoesToTheNearerSideOfTheControls() {
-        assertEquals("beside the menu button", 520f to 4f, place(OverlaySpot.TOP, Box(470f, 0f, 520f, 40f)))
-        assertEquals(390f to 4f, place(OverlaySpot.TOP, Box(480f, 0f, 530f, 40f)))
-        assertEquals("the nearer side is not free", 600f to 424f, place(OverlaySpot.BOTTOM, Box(480f, 400f, 600f, 440f), Box(0f, 400f, 450f, 440f)))
-        assertEquals("the edge is full", 455f to 384f, place(OverlaySpot.BOTTOM, Box(0f, 400f, 1000f, 440f)))
-    }
-
-    @Test fun goesBesideTheControlsOfItsEdge() {
-        val lt = Box(7f, 8f, 69f, 46f); val lb = Box(75f, 8f, 137f, 46f); val rt = Box(931f, 8f, 993f, 46f)
-        assertEquals(137f to 4f, place(OverlaySpot.TOP_LEFT, lb, lt, rt))
-        assertEquals(841f to 4f, place(OverlaySpot.TOP_RIGHT, lb, lt, rt))
-    }
-
-    @Test fun goesPastTheControlsWhenItsEdgeIsFull() {
-        assertEquals(16f to 60f, place(OverlaySpot.TOP_LEFT, Box(0f, 0f, 1000f, 60f)))
-        assertEquals(894f to 364f, place(OverlaySpot.BOTTOM_RIGHT, Box(0f, 400f, 1000f, 440f), Box(0f, 380f, 1000f, 420f)))
-        assertEquals("beside what is in the next row", 137f to 60f, place(OverlaySpot.TOP_LEFT, Box(0f, 0f, 1000f, 60f), Box(0f, 50f, 137f, 90f)))
-        assertEquals("no free place", 16f to 4f, place(OverlaySpot.TOP_LEFT, Box(0f, 0f, 1000f, 440f)))
-    }
+    @Test fun standsAtItsSpot() = assertEquals(
+        mapOf(
+            OverlaySpot.TOP_LEFT to (16f to 4f), OverlaySpot.TOP to (455f to 4f), OverlaySpot.TOP_RIGHT to (894f to 4f),
+            OverlaySpot.BOTTOM_RIGHT to (894f to 424f), OverlaySpot.BOTTOM to (455f to 424f), OverlaySpot.BOTTOM_LEFT to (16f to 424f)
+        ),
+        OverlaySpot.entries.associateWith { overlayPlace(it, 90f, 16f, Box(16f, 4f, 984f, 440f)) }
+    )
 }

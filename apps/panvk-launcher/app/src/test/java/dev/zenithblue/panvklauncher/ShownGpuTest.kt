@@ -11,6 +11,8 @@ import java.io.File
 import java.nio.file.Files
 
 class ShownGpuTest {
+    init { englishTexts() }
+
     private val gt1030 = ShownGpu.choice("gt1030", ShownGpu.AS_CARD)
     private val own = ShownGpu.choice(ShownGpu.OWN, ShownGpu.AS_CARD)
     private val track = "dxvk.trackPipelineLifetime = False; "

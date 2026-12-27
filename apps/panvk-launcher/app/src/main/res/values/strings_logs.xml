@@ -1,0 +1,313 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Batch 9: the recorded sessions with their logs, the performance report, the upload. The reports themselves stay English, only the pages are translated. -->
+<resources>
+    <!-- How a run of a game ended: a title in a small coloured label (max 28 characters), and a sentence below it -->
+    <string name="run_not_started">Did not start</string>
+    <!-- Below run_not_started. "Launcher log" is a log file of PanPlay. -->
+    <string name="run_not_started_text">Wine was not started. The launcher log says why.</string>
+    <!-- Below run_not_started, when only the log knows the reason. %1$s is its last line, in English. -->
+    <string name="run_last_line">Last line of the log: %1$s</string>
+    <!-- Title: the game ended by an error. -->
+    <string name="run_crashed">Crashed</string>
+    <!-- Below run_crashed. Leave VK_ERROR_DEVICE_LOST as it is. -->
+    <string name="run_lost_gpu">The game ended unexpectedly. The graphics driver lost the GPU (VK_ERROR_DEVICE_LOST).</string>
+    <!-- Title: the user has ended the game with Stop. -->
+    <string name="run_stopped">Stopped by you</string>
+    <!-- Below run_crashed. -->
+    <string name="run_no_code">The run broke off without an exit code.</string>
+    <!-- Title: one of the graphics tests that come with PanPlay has ended. Its result is below. -->
+    <string name="run_test_finished">Test finished</string>
+    <!-- Below run_crashed. %1$s is what Wine wrote about the crash, in English, for example "Unhandled page fault on read access to 0000000000000010". -->
+    <string name="run_crashed_text">The game ended unexpectedly. %1$s</string>
+    <!-- Title: all is well. -->
+    <string name="run_ended">Ended normally</string>
+    <!-- Below run_crashed. An instruction of the processor. -->
+    <string name="run_sigill">The program ran an instruction that this device does not have (SIGILL).</string>
+    <!-- Below run_crashed. -->
+    <string name="run_sigabrt">The program stopped itself after an error (SIGABRT).</string>
+    <!-- Below run_crashed. %1$s is SIGSEGV or SIGBUS. -->
+    <string name="run_sigsegv">The program used memory that is not its own (%1$s).</string>
+    <!-- Below run_crashed. "It" is the program. -->
+    <string name="run_sigkill">Android or another program ended it (SIGKILL), often because the memory was full.</string>
+    <!-- Below run_crashed. %1$d is the number of the signal, a term of Linux. -->
+    <string name="run_signal">Wine was ended by signal %1$d.</string>
+    <!-- Title: a DLL that the game needs is not there. -->
+    <string name="run_missing_file">A Windows file is missing</string>
+    <!-- Below run_missing_file. %1$s is a file name such as steam_api64.dll, %2$d a number. -->
+    <string name="run_missing_dll">The program needs %1$s, which Wine could not load (exit code %2$d).</string>
+    <!-- Below run_missing_file. %1$s is a file name such as msvcp140.dll, %2$d a number, %3$s the package of Microsoft that has the file, for example Visual C++ 2015-2022,
+         %4$s the name of the page (settings_requirements_title). -->
+    <string name="run_missing_dll_known">The program needs %1$s, which Wine could not load (exit code %2$d). It belongs to %3$s. You can install that on the page \"%4$s\".</string>
+    <!-- Title. -->
+    <string name="run_error">Ended with an error</string>
+    <!-- Below run_error. %1$d is a number, it can be negative. -->
+    <string name="run_exit_code">Exit code %1$d</string>
+
+    <!-- Facts of a recorded session: a name at the start of the line, max 24 characters, and its value. The other names are session_driver, session_api and game_resolution. -->
+    <!-- How long the game ran. -->
+    <string name="run_duration">Duration</string>
+    <string name="run_average_fps">Average FPS</string>
+    <!-- The average FPS of the slowest 1% of the frames. -->
+    <string name="run_low_fps">1% low FPS</string>
+    <!-- The graphics driver, with its name and version. -->
+    <string name="run_driver">Driver</string>
+    <!-- The number with which the program ended. -->
+    <string name="run_code">Exit code</string>
+    <!-- Value of run_code: there is no number. -->
+    <string name="run_code_none">None</string>
+    <!-- Android's name for the file it writes when a program crashes. -->
+    <string name="run_tombstone">Tombstone</string>
+
+    <!-- What a log file is about: headings on the page Files of a session -->
+    <!-- The name of a program: leave it. -->
+    <string name="run_group_wine" translatable="false">Wine</string>
+    <!-- Names of two programs, only the "and" is a word. -->
+    <string name="run_group_graphics">DXVK and vkd3d-proton</string>
+    <!-- Such as Unity or Unreal. -->
+    <string name="run_group_game">Game engine</string>
+    <!-- PanPlay itself. -->
+    <string name="run_group_launcher">Launcher</string>
+    <!-- "Device" is the phone or tablet. -->
+    <string name="run_group_android">Android and device</string>
+
+    <!-- Page with the recorded sessions, and the page of one of them -->
+    <!-- Tabs side by side: max 14 characters each. -->
+    <string name="sessions_tab_overview">Overview</string>
+    <!-- Tab with the errors and warnings of the logs. max 14 characters. -->
+    <string name="sessions_tab_problems">Problems</string>
+    <!-- Tab with the log files. max 14 characters. -->
+    <string name="sessions_tab_files">Files</string>
+    <!-- Tab with the settings of the run and facts of the device. max 14 characters. -->
+    <string name="sessions_tab_details">Details</string>
+    <!-- Title of Android's list of apps to send the ZIP file with. -->
+    <string name="sessions_share_title">Share session logs</string>
+    <!-- Name of a list: shows only the sessions of one game. Also a fact in the performance report. max 24 characters. -->
+    <string name="sessions_game">Game</string>
+    <!-- First entry of the list sessions_game. -->
+    <string name="sessions_all_games">All games</string>
+    <!-- Title of the empty page. -->
+    <string name="sessions_none_title">No sessions recorded yet</string>
+    <!-- Below sessions_none_title. %1$s is the name of a switch in the settings, recording_gaming. -->
+    <string name="sessions_none_text">After a run its logs are here. %1$s in the settings turns this off, and runs with Steam are never recorded.</string>
+    <!-- Read aloud by TalkBack: button that opens the list of all sessions. -->
+    <string name="sessions_all_spoken">All sessions</string>
+    <!-- Read aloud by TalkBack: button with a bin. -->
+    <string name="sessions_delete_spoken">Delete this session</string>
+    <!-- Title of a question. -->
+    <string name="sessions_delete_title">Delete this session?</string>
+    <!-- Below sessions_delete_title. %1$s is the name of a game, %2$s date and time, for example 2026-12-26 21:30. -->
+    <string name="sessions_delete_text">The logs of %1$s from %2$s are removed from this device. This cannot be undone.</string>
+    <!-- Button: opens the dialog that asks before the logs are uploaded (upload_title). max 20 characters. -->
+    <string name="sessions_send">Send to cloud</string>
+    <!-- Button: gives the logs as one file to another app. max 20 characters. -->
+    <string name="sessions_share">Share as ZIP</string>
+    <!-- Button: opens the performance report. max 20 characters. -->
+    <string name="sessions_performance">Performance</string>
+    <!-- Below the buttons. "Us" are the makers of PanPlay. -->
+    <string name="sessions_send_about">Send the ZIP or link to the PanVK Telegram group so we can check your results.</string>
+    <!-- Title of the page Problems when it is empty. -->
+    <string name="sessions_no_problems_title">No problems found</string>
+    <string name="sessions_no_problems_text">The logs of this run have no errors or warnings.</string>
+    <!-- Heading of a list. %1$d is how many there are. -->
+    <string name="sessions_errors_title">Errors (%1$d)</string>
+    <!-- Heading of a list. %1$d is how many there are. -->
+    <string name="sessions_warnings_title">Warnings (%1$d)</string>
+    <!-- How many errors the logs have. Part of a button, with sessions_warnings behind it: "3 errors, 12 warnings". -->
+    <plurals name="sessions_errors">
+        <item quantity="one">%1$d error</item>
+        <item quantity="other">%1$d errors</item>
+    </plurals>
+    <!-- How many warnings the logs have. Alone, or behind sessions_errors. -->
+    <plurals name="sessions_warnings">
+        <item quantity="one">%1$d warning</item>
+        <item quantity="other">%1$d warnings</item>
+    </plurals>
+    <!-- Where a problem is. %1$s is a file name, %2$d the number of the line. -->
+    <string name="sessions_place">%1$s, line %2$d</string>
+    <!-- How often the same problem is in the file. Never 1 in this place. -->
+    <plurals name="sessions_times">
+        <item quantity="one">%1$d time</item>
+        <item quantity="other">%1$d times</item>
+    </plurals>
+    <!-- Read aloud by TalkBack: what a tap does. %1$s is a file name. -->
+    <string name="sessions_open_file">Open %1$s</string>
+    <!-- Headings on the page Details, each above a text from the logs -->
+    <!-- The settings of the game in PanPlay. -->
+    <string name="sessions_part_game">Shortcut</string>
+    <!-- FEX is the name of a program: leave it. -->
+    <string name="sessions_part_fex">FEX mode</string>
+    <string name="sessions_part_controller">Controller config</string>
+    <!-- The command that started Wine. -->
+    <string name="sessions_part_command">Wine command</string>
+    <!-- "Environment": the environment variables. -->
+    <string name="sessions_part_environment">Environment (as passed to Wine)</string>
+    <!-- The phone or tablet. -->
+    <string name="sessions_part_device">Device</string>
+
+    <!-- Page with the performance report of one session -->
+    <!-- Title of the page. -->
+    <string name="perf_title">Performance</string>
+    <!-- In place of the report. -->
+    <string name="perf_none">No performance sessions recorded yet.</string>
+    <!-- In place of the report. The five names are pages and switches in the settings: settings_title, settings_tab_logs, settings_recording_title, recording_perf and recording_gaming. -->
+    <string name="perf_recording_off">Recording is off (%1$s, %2$s, %3$s: %4$s is off, or %5$s is on).</string>
+    <!-- Button: gives the measured numbers as one file to another app. max 16 characters. -->
+    <string name="perf_export">Export ZIP</string>
+    <!-- While the report is read, for a moment. -->
+    <string name="perf_loading">Loading...</string>
+    <!-- Title of Android's list of apps to send the ZIP file with. -->
+    <string name="perf_share_title">Share performance report</string>
+    <!-- In red above the report. "DXVK off" is a setting of the game. "Presented": showed a picture. -->
+    <string name="perf_no_frames">No DXVK frame data (D3D12/vkd3d games, DXVK off, or the game never presented). System graphs only.</string>
+    <!-- Facts of the report: a name at the start of the line, max 36 characters (it can wrap), and its value. "Avg" is the average. -->
+    <string name="perf_avg_fps">Avg FPS</string>
+    <!-- The average FPS of the slowest 1% of the frames. -->
+    <string name="perf_low1">1% low</string>
+    <!-- The average FPS of the slowest 0.1% of the frames. -->
+    <string name="perf_low01">0.1% low</string>
+    <!-- The value is two numbers with the same sign between them, in the same order: 41.2 / 60.0. -->
+    <string name="perf_min_max_fps">Min / max FPS</string>
+    <!-- How long the frames took. The arguments are p50, p95 and p99: 50%, 95% and 99% of the frames were at most that long. The value is perf_frametime_value. -->
+    <string name="perf_frametime">Frametime %1$s / %2$s / %3$s</string>
+    <!-- Three numbers in milliseconds. -->
+    <string name="perf_frametime_value">%1$s / %2$s / %3$s ms</string>
+    <!-- How many frames took more than twice as long as the usual one. -->
+    <string name="perf_stutters">Stutters (&gt; 2x median)</string>
+    <!-- The value is perf_percent_value. -->
+    <string name="perf_gpu_load">GPU load avg / max</string>
+    <!-- Average and highest value in percent. -->
+    <string name="perf_percent_value">%1$s / %2$s %%</string>
+    <!-- How much of the processor the game used. The value is perf_cpu_value. -->
+    <string name="perf_game_cpu">Game CPU avg / max</string>
+    <!-- Average and highest value in percent of all cores of the device, and in brackets how many cores were busy on average, for example 2.4. -->
+    <string name="perf_cpu_value">%1$s / %2$s %% of device (%3$s cores avg)</string>
+    <!-- The most memory that the game had. RSS is a term of Linux. -->
+    <string name="perf_ram_peak">RAM peak (game RSS)</string>
+    <!-- The least free memory during the run. -->
+    <string name="perf_ram_free">Free RAM min</string>
+    <!-- The swap is the place where Android puts memory that it takes from the RAM. -->
+    <string name="perf_swap_peak">Swap peak (whole phone)</string>
+    <!-- The most graphics memory that the game had. -->
+    <string name="perf_vram_peak">VRAM peak (DXVK)</string>
+    <!-- The value is perf_temperature_value. -->
+    <string name="perf_battery_temp">Battery temp avg / max</string>
+    <!-- Average and highest temperature in degrees Celsius. -->
+    <string name="perf_temperature_value">%1$s / %2$s °C</string>
+    <!-- How much power the device used on average. The value is perf_milliwatt. -->
+    <string name="perf_power">Power avg</string>
+    <!-- Power in milliwatt. -->
+    <string name="perf_milliwatt">%1$d mW</string>
+    <!-- "Freq" is the clock frequency. The value is perf_mhz_value. -->
+    <string name="perf_freq">CPU freq avg / GPU freq avg</string>
+    <!-- Two frequencies. The second one can be perf_unknown. -->
+    <string name="perf_mhz_value">%1$s / %2$s MHz</string>
+    <!-- In place of a number that is not known. -->
+    <string name="perf_unknown">n/a</string>
+    <!-- The translator of x86 programs that the game used, such as FEX or Box64. -->
+    <string name="perf_emulator">Emulator</string>
+    <!-- Value of fps_limit in the report: no limit. -->
+    <string name="perf_no_limit">off</string>
+    <!-- Above a graph, behind what it shows (one of the perf_chart texts below): the average. %1$s is a number. Short. -->
+    <string name="perf_chart_avg">avg %1$s</string>
+    <!-- Above a graph, behind perf_chart_avg: the highest value. %1$s is a number. Short. -->
+    <string name="perf_chart_max">max %1$s</string>
+    <!-- What a graph shows, in front of perf_chart_avg. ms are milliseconds. -->
+    <string name="perf_chart_frametime">Frame time (ms)</string>
+    <string name="perf_chart_gpu">GPU load (%)</string>
+    <string name="perf_chart_cpu">Game CPU (% of device)</string>
+    <!-- RSS is a term of Linux: the memory that the game has. -->
+    <string name="perf_chart_ram">Game RAM RSS (MB)</string>
+    <!-- °C is degrees Celsius. -->
+    <string name="perf_chart_temp">Battery temp (°C)</string>
+
+    <!-- Upload of the logs, all in dialogs -->
+    <!-- Title of the question before anything is sent. -->
+    <string name="upload_title">Send to cloud?</string>
+    <!-- CONSENT TEXT: the user reads here what is sent, where to, who can see it and how long it stays, and agrees with the button upload_start. Translate each sentence
+         precisely and completely, leave nothing out, add nothing and soften nothing. "May not be deletable": perhaps nobody can delete them any more.
+         Leave the names catbox.moe, gofile.io, PanVK and Telegram as they are. -->
+    <string name="upload_consent">This uploads a ZIP of logs to a public file host (catbox.moe, or gofile.io as fallback) and to the PanVK project\'s own storage (deleted after 30 days). Upload details (device, GPU, driver and links) are also saved to the PanVK project database. Anyone with a link can download it. It may contain your device model, GPU info, Android version, game and app names, package names and file paths. It does not include accounts, contacts or personal files. Share the links only in the PanVK Telegram group. Files on catbox/gofile may not be deletable.</string>
+    <!-- Button: the user agrees to upload_consent and the upload starts. max 14 characters. -->
+    <string name="upload_start">Upload</string>
+    <!-- In red below upload_consent, for developers: the upload goes to another server. %1$s is its address. -->
+    <string name="upload_override">Test upload endpoint override active: %1$s</string>
+    <!-- Small button below upload_override: back to the usual server. max 20 characters. -->
+    <string name="upload_override_clear">Clear override</string>
+    <!-- Title while the file is sent. -->
+    <string name="upload_running">Uploading...</string>
+    <!-- Short notice after a tap on Cancel. -->
+    <string name="upload_cancelled">Upload cancelled</string>
+    <!-- Title: nothing was uploaded. -->
+    <string name="upload_failed_title">Upload Failed</string>
+    <!-- Title: at least one of the two uploads has a link. -->
+    <string name="upload_done_title">Upload done</string>
+    <!-- Name of the second of two places that the logs go to: the own server of the project. The first one is "catbox / gofile". -->
+    <string name="upload_storage">PanVK storage</string>
+    <!-- Below a bar. %1$s and %2$s are numbers such as 1.25: sent, and the whole file. %3$d is the part in percent. -->
+    <string name="upload_progress">Uploading %1$s / %2$s MB (%3$d%%)</string>
+    <!-- State of one upload: it is being sent. -->
+    <string name="upload_state_uploading">Uploading</string>
+    <!-- State of one upload: PanPlay loads the file again and compares it. -->
+    <string name="upload_state_verifying">Verifying</string>
+    <!-- State of one upload: the file on the server is the same as the one on the device. -->
+    <string name="upload_state_verified">Done ✓ verified</string>
+    <!-- State of one upload: sent, but not compared, because gofile gives no direct link. -->
+    <string name="upload_state_not_verified">Done (not verified, gofile)</string>
+    <!-- State of one upload: there is no server for it. -->
+    <string name="upload_state_skipped">Skipped (not configured)</string>
+    <!-- State of one upload: the file is larger than PanVK storage takes. -->
+    <string name="upload_state_too_big">Too big for project storage</string>
+    <!-- State of one upload. %1$s is the reason, one of the short texts below or an answer of the server in English. -->
+    <string name="upload_state_failed">Failed: %1$s</string>
+    <!-- Small label beside a link: the file is being compared. max 18 characters. -->
+    <string name="upload_check_running">Verifying...</string>
+    <!-- Small label beside a link: the file was not compared. max 18 characters. -->
+    <string name="upload_check_none">– not verified</string>
+    <!-- Small button beside a link, while the file is compared again. max 14 characters. -->
+    <string name="upload_retrying">Retrying...</string>
+    <!-- Below the links: the details of the upload (see upload_consent) are sent to the project. -->
+    <string name="upload_recording">Recording…</string>
+    <!-- After upload_recording. -->
+    <string name="upload_recorded">Recorded ✓</string>
+    <!-- After upload_recording: the details could not be sent. The logs are uploaded. -->
+    <string name="upload_record_failed">Record failed</string>
+    <!-- Short notice after common_copy. -->
+    <string name="upload_link_copied">Link copied to clipboard</string>
+    <!-- Title of Android's list of apps to send the links with. -->
+    <string name="upload_share_title">Share Link</string>
+    <!-- Button: opens the group in Telegram or the browser. -->
+    <string name="upload_telegram">Open Telegram group</string>
+
+    <!-- Why an upload failed. Short, on their own or behind upload_state_failed, upload_check_failed and upload_both_failed. -->
+    <string name="upload_error_timeout">Timed out</string>
+    <string name="upload_error_host">Host not reachable</string>
+    <!-- The encrypted connection (TLS). -->
+    <string name="upload_error_secure">Secure connection failed</string>
+    <string name="upload_error_network">Network error: connection lost</string>
+    <string name="upload_error_unknown">Upload failed</string>
+    <!-- The server takes no more files for a while. -->
+    <string name="upload_error_rate">rate limited</string>
+    <!-- The server expects a file of another size. -->
+    <string name="upload_error_size">size mismatch</string>
+    <!-- R2 is the name of the storage. The server gave an address that PanPlay does not trust. -->
+    <string name="upload_error_address">R2: unexpected upload URL host</string>
+    <!-- %1$s is a size, such as 214 MiB. -->
+    <string name="upload_error_too_large">File size exceeds 200 MB limit (%1$s)</string>
+    <!-- %1$s is what the server answered. -->
+    <string name="upload_error_answer">Invalid response: %1$s</string>
+    <!-- Both public file hosts failed. %1$s and %2$s are the reasons. -->
+    <string name="upload_both_failed">Upload failed. Catbox: %1$s; Gofile: %2$s</string>
+    <!-- The uploaded file could not be compared. %1$s is the reason: HTTP 404, upload_error_hash or another error. -->
+    <string name="upload_check_failed">Verify FAILED: %1$s</string>
+    <!-- For upload_check_failed: the file on the server is another one. A hash is a checksum. -->
+    <string name="upload_error_hash">hash mismatch</string>
+    <!-- The host gofile gives no address of the file itself. -->
+    <string name="upload_no_direct_link">Not verified (gofile has no direct link)</string>
+    <!-- The ZIP file that was just made is not right. %1$s is the name of a file in it. -->
+    <string name="upload_zip_bad">ZIP self-check failed: %1$s</string>
+    <!-- The ZIP file that was just made has a file too many. %1$s is its name. -->
+    <string name="upload_zip_unlisted">ZIP self-check failed: unlisted entry %1$s</string>
+
+    <!-- Notice after a game failed to start, and above the answer of the driver test. Mali Bifrost is a family of graphics chips. -->
+    <string name="gpu_bifrost">Mali Bifrost (v6/v7) is not supported yet</string>
+</resources>

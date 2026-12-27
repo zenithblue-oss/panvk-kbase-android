@@ -14,6 +14,7 @@ import java.io.File
 import java.net.URL
 
 class RequirementsTest {
+    init { englishTexts() }
     @get:Rule val tmp = TemporaryFolder()
     private val prefix get() = tmp.root
     private val stage get() = File(prefix, ".wine/drive_c/panplay-install")

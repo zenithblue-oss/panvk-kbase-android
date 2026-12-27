@@ -36,7 +36,7 @@ class EpicManifest(val files: List<StoreFile>, val exe: String, val arguments: S
         private const val MAX_PACKED = 64L shl 20
         private const val WINDOW = 1 shl 20 // of every block in the JSON form, which does not name it
         private val HEX = Regex("[0-9A-Fa-f]*")
-        private const val NEW = "This game uses a format of Epic that PanPlay does not support yet."
+        private val NEW get() = UserMessage(R.string.stores_new_format, EpicApi.label)
 
         fun parse(data: ByteArray): EpicManifest = try {
             if (data.size > 4 && buffer(data).getInt() == MAGIC) binary(data) else json(String(data))
@@ -45,7 +45,7 @@ class EpicManifest(val files: List<StoreFile>, val exe: String, val arguments: S
         catch (_: BufferUnderflowException) { damaged() }
         catch (_: IllegalArgumentException) { damaged() } // a position outside the data
 
-        private fun damaged(): Nothing = throw UserMessage("Epic sent a damaged file list. Try again later.")
+        private fun damaged(): Nothing = throw UserMessage(R.string.stores_damaged_list, EpicApi.label)
         private fun need(ok: Boolean) { if (!ok) damaged() }
 
         private fun buffer(data: ByteArray) = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
@@ -76,7 +76,7 @@ class EpicManifest(val files: List<StoreFile>, val exe: String, val arguments: S
 
         private fun chunk(version: Long, group: Int, hash: String, guid: String, sha1: ByteArray?, window: Long, packed: Long): EpicChunk {
             need(packed in 0..MAX_PACKED && window >= 0)
-            if (window > MAX_WINDOW) throw UserMessage(NEW)
+            if (window > MAX_WINDOW) throw NEW
             val folder = if (version >= 15) "ChunksV4" else if (version >= 6) "ChunksV3" else if (version >= 3) "ChunksV2" else "Chunks"
             return EpicChunk("$folder/${group.toString().padStart(2, '0')}/${hash}_$guid.chunk", sha1?.takeIf { s -> s.any { it != 0.toByte() } }, window.toInt(), packed)
         }
@@ -95,7 +95,7 @@ class EpicManifest(val files: List<StoreFile>, val exe: String, val arguments: S
             val sha1 = head.bytes(20)
             val stored = head.get().toInt()
             need(start in 37..data.size.toLong() && size in 1..MAX_LIST)
-            if (stored and ENCRYPTED != 0) throw UserMessage(NEW)
+            if (stored and ENCRYPTED != 0) throw NEW
             val plain = if (stored and PACKED != 0) unpack(data, start.toInt(), size.toInt()) else data.copyOfRange(start.toInt(), data.size)
             need(MessageDigest.getInstance("SHA-1").digest(plain).contentEquals(sha1))
             val b = buffer(plain)
@@ -107,7 +107,7 @@ class EpicManifest(val files: List<StoreFile>, val exe: String, val arguments: S
             b.section {
                 b.get()
                 version = b.uint()
-                if (b.get().toInt() != 0) throw UserMessage(NEW) // files instead of blocks
+                if (b.get().toInt() != 0) throw NEW // files instead of blocks
                 b.getInt()
                 b.text(); b.text() // name and version of the build
                 exe = b.text()
@@ -133,7 +133,7 @@ class EpicManifest(val files: List<StoreFile>, val exe: String, val arguments: S
                 b.get()
                 val n = b.count(4 + 4 + 20 + 1 + 4 + 4)
                 val names = List(n) { b.text() }
-                repeat(n) { if (b.text().isNotEmpty()) throw UserMessage("This game has a kind of file that is not supported yet.") } // a link
+                repeat(n) { if (b.text().isNotEmpty()) throw UserMessage(R.string.stores_unknown_file) } // a link
                 val sums = List(n) { hex(b.bytes(20)) }
                 b.bytes(n) // flags
                 // Tags mark optional files, such as languages. PanPlay loads all of them.
@@ -149,7 +149,7 @@ class EpicManifest(val files: List<StoreFile>, val exe: String, val arguments: S
 
         /** The older form. Its numbers are texts with three decimal digits for each byte, the lowest byte first. */
         private fun json(text: String): EpicManifest = GogApi.parse("list of files", text, "Epic") { j ->
-            if (j.optBoolean("bIsFileData")) throw UserMessage(NEW)
+            if (j.optBoolean("bIsFileData")) throw NEW
             val version = number(j.getString("ManifestFileVersion"))
             val hashes = j.getJSONObject("ChunkHashList")
             val groups = j.getJSONObject("DataGroupList")
@@ -193,7 +193,7 @@ class EpicManifest(val files: List<StoreFile>, val exe: String, val arguments: S
             val start = head.uint()
             head.position(40) // after the packed size, the ID and Epic's own checksum
             val stored = head.get().toInt()
-            if (stored and ENCRYPTED != 0) throw UserMessage(NEW)
+            if (stored and ENCRYPTED != 0) throw NEW
             if (start !in 41..data.size.toLong()) throw DamagedPart()
             val plain = if (stored and PACKED != 0) unpack(data, start.toInt(), c.window) else data.copyOfRange(start.toInt(), data.size)
             // Without a checksum in an old list, the one of the finished file finds a wrong block.

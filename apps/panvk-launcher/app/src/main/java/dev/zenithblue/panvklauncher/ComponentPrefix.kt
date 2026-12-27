@@ -75,7 +75,7 @@ object ComponentPrefix {
         free: Long = generateSequence(windows) { it.parentFile }.first { it.exists() }.usableSpace
     ): Int {
         val files = files(type, dir)
-        if (files.isEmpty()) throw IOException("${ComponentChoice.title(type)}: the package ${dir.name} has no usable DLLs")
+        if (files.isEmpty()) throw IOException("$type: the package ${dir.name} has no usable DLLs")
         val change = ArrayList<Pair<File?, File>>()
         for (d in DIRS) for (n in DLLS.getValue(type)) {
             val dst = File(windows, "$d/$n")
@@ -83,7 +83,7 @@ object ComponentPrefix {
             if (if (src == null) dst.exists() else !same(src, dst)) change += src to dst
         }
         val need = change.sumOf { it.first?.length() ?: 0L }
-        if (need > free) throw IOException("${mib(need)} of free storage are needed, ${mib(free)} are free")
+        if (need > free) throw UserMessage(R.string.install_copy_no_space, size(need, mib = true), size(free, mib = true))
         for ((src, dst) in change) {
             if (src != null) replace(src, dst)
             else if (!dst.delete()) throw IOException("Could not delete ${dst.path}")

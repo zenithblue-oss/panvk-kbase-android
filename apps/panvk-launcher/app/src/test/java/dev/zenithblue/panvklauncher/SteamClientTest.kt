@@ -12,6 +12,8 @@ import java.io.File
 import java.net.URL
 
 class SteamClientTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     @Test fun onlyValveHostsAreTrusted() {
@@ -34,6 +36,32 @@ class SteamClientTest {
         assertEquals(exe, SteamClient.installed(dirs))
         exe.delete()
         assertNull("uninstalled", SteamClient.installed(dirs))
+    }
+
+    @Test fun loadsAllFilesOfTheClientOnce() {
+        val prefix = tmp.newFolder("container")
+        val steam = File(prefix, ".wine/drive_c/Program Files (x86)/Steam")
+        val setup = File("/cache/SteamSetup.exe")
+        val ran = ArrayList<List<String>>()
+        fun run(online: Boolean) = SteamClient.install(prefix, setup, { args ->
+            ran += args
+            if (args[0] == setup.path) { steam.mkdirs(); File(steam, "Steam.exe").writeText("x") }
+            else if (online) for (f in listOf("steamclient64.dll", "package/steam_client_win32.installed")) File(steam, f).run { parentFile!!.mkdirs(); writeText("x") }
+            0
+        }) {}
+        assertTrue("not all files", "internet" in run(online = false)!!.text)
+        assertFalse(SteamClient.complete(steam))
+        assertNull(run(online = true))
+        assertTrue(SteamClient.complete(steam))
+        val start = listOf(File(steam, "Steam.exe").path, "-exitsteam")
+        assertEquals("the installer runs only once", listOf(listOf(setup.path, "/S"), start, start), ran)
+        assertTrue(SteamClient.install(tmp.newFolder("empty"), setup, { 1 }) {} != null)
+        val first = "[2026-12-26 18:39:38] Verification complete\n[2026-12-26 18:39:38] Downloading update...\n"
+        assertFalse(SteamClient.updateOver(first))
+        assertTrue(SteamClient.updateOver(first + "[2026-12-26 21:22:23] Error: Download failed: http error 0\n"))
+        val done = "$first[2026-12-26 18:40:31] Update complete, launching Steam...\n[2026-12-26 18:40:31] Shutdown\n"
+        assertFalse(SteamClient.updateOver(done))
+        assertTrue(SteamClient.updateOver("$done[2026-12-26 18:40:32] Verification complete\n"))
     }
 
     @Test fun startArgumentsPerMode() {

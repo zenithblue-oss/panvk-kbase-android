@@ -61,18 +61,16 @@ import java.util.Date
 /** Raised after every change of a global choice, so that all screens read it again. */
 val componentChoiceRev = mutableIntStateOf(0)
 
-const val BUSY_TEXT = "Stop the running game first."
+val BUSY_TEXT get() = Lang.s(R.string.common_busy)
 
 /** What the user should know about a component before choosing another version of it. */
 private fun about(type: String): String = when (type) {
-    "Proton" -> "Wine, which runs the Windows games. Each Proton gets its own Windows files, so the first start with another one takes a while. " +
-        "They share the folder C:\\users with the saves in Documents and AppData; a Proton with another Windows user name has its own folder in there. " +
-        "Registry settings, programs installed on C: and saves in ProgramData are not shared."
-    "DXVK" -> "Direct3D 8 to 11. PanPlay's build has fixes that other builds lack: with other builds, pictures may be black and performance data may be missing."
-    "VKD3D" -> "Direct3D 12."
-    "FEXCore" -> "Translates games for the Arm processor. 64-bit games always use FEX. 32-bit games use FEX or Box64."
-    "Box64" -> "Translates 32-bit games only, and only when Box64 is chosen as the 32-bit translator on the page Compatibility of the game. 64-bit games always use FEX."
-    ComponentChoice.DRIVER -> "The Vulkan driver for Mali GPUs. A downloaded driver appears on the Drivers tab and in the driver list of each game."
+    "Proton" -> Lang.s(R.string.versions_about_proton)
+    "DXVK" -> Lang.s(R.string.versions_about_dxvk)
+    "VKD3D" -> Lang.s(R.string.versions_about_vkd3d)
+    "FEXCore" -> Lang.s(R.string.versions_about_fexcore)
+    "Box64" -> Lang.s(R.string.versions_about_box64)
+    ComponentChoice.DRIVER -> Lang.s(R.string.versions_about_driver)
     else -> ""
 }
 
@@ -81,7 +79,7 @@ private fun about(type: String): String = when (type) {
 private fun VersionNotes(type: String, c: InstalledContent?) {
     val warning = c?.let { ComponentChoice.warning(type, it.versionName) }
     if (c?.source != null) Text(
-        "Not built by PanPlay. Fits: ${c.source.fits}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        Lang.s(R.string.versions_foreign, ComponentSources.shown(c.source.fits)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     if (warning != null) Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 }
@@ -93,7 +91,7 @@ fun GlobalVersionField(type: String, installed: List<InstalledContent>, enabled:
     val global = remember(componentChoiceRev.intValue) { ComponentChoice.global(ctx) }
     val selected = global[type].orEmpty()
     DropdownField(
-        label = "Version for all games",
+        label = Lang.s(R.string.versions_for_all),
         options = ComponentChoice.options(type, perGame = false, selected = selected, global = global, installed = installed,
             separate = remember(componentChoiceRev.intValue, installed) { if (type == "Proton") ContainerManager.separate(ctx) else ({ _: String -> false }) }),
         selected = selected,
@@ -120,13 +118,13 @@ fun ComponentChoiceFields(types: List<String>, selected: Map<String, String>, on
         value = list
     }
     TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Component versions" + selected.keys.count { it in types }.let { if (it == 0) "" else " ($it changed)" }, Modifier.weight(1f, fill = false))
-        Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = if (open) "Close" else "Open")
+        Text(selected.keys.count { it in types }.let { if (it == 0) Lang.s(R.string.versions_game) else Lang.q(R.plurals.versions_game_changed, it, it) }, Modifier.weight(1f, fill = false))
+        Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = Lang.s(if (open) R.string.common_collapse else R.string.common_expand))
     }
     val list = installed
     if (open && list != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Only for this game. More versions: Components, then \"Other versions\".",
+            Lang.s(R.string.versions_game_about),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         for (type in types) {
@@ -156,25 +154,24 @@ fun ComponentProblemDialog(problems: List<ComponentChoice.Problem>, onUse: (pick
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("A chosen version is missing") },
+        title = { Text(Lang.s(R.string.versions_missing_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 problems.forEach { Text(it.text) }
-                Text("You can use another version, or cancel and install the missing one again." +
-                    if (problems.any { !it.perGame }) " A setting for all games then changes for all games." else "")
+                Text(Lang.s(R.string.versions_missing_about) + if (problems.any { !it.perGame }) " " + Lang.s(R.string.versions_missing_for_all) else "")
                 for ((type, list) in options) DropdownField(
                     label = ComponentChoice.title(type), options = list, selected = picks[type] ?: ComponentChoice.OWN, onSelect = { picks = picks + (type to it) }
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onUse(picks) }, enabled = options.isNotEmpty()) { Text("Use and start") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        confirmButton = { TextButton(onClick = { onUse(picks) }, enabled = options.isNotEmpty()) { Text(Lang.s(R.string.versions_missing_use)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(Lang.s(R.string.common_cancel)) } }
     )
 }
 
 /** Text of a delete dialog: who uses this version and what happens then. */
-fun deleteText(usedBy: List<String>): String = "Its files are deleted from this device." +
-    if (usedBy.isEmpty()) "" else " It is in use by: ${usedBy.joinToString()}. These will ask for another version at their next start."
+fun deleteText(usedBy: List<String>): String = Lang.s(R.string.component_delete_files) +
+    if (usedBy.isEmpty()) "" else " " + Lang.s(R.string.component_delete_used, usedBy)
 
 @Composable
 fun PlainCard(content: @Composable ColumnScope.() -> Unit) {
@@ -188,9 +185,9 @@ fun PlainCard(content: @Composable ColumnScope.() -> Unit) {
 fun PartRow(p: HttpLoad.Part, onDelete: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) {
         Text(p.name, style = MaterialTheme.typography.bodyLarge)
-        Text("${mib(p.total)}, ${mib(p.loaded)} loaded", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(Lang.s(R.string.part_loaded, size(p.total, mib = true), size(p.loaded, mib = true)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete the loaded part of ${p.name}") }
+    IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = Lang.s(R.string.part_delete_spoken, p.name)) }
 }
 
 /** Downloads that stopped half way, with Delete. "Continue" stands at the version itself. */
@@ -203,8 +200,8 @@ fun LoadedParts(busy: Boolean) {
     }
     if (busy || parts.isEmpty()) return
     PlainCard {
-        Text("Unfinished downloads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text("Tap \"Continue\" at the version to load the rest. Unfinished downloads are deleted after a week.",
+        Text(Lang.s(R.string.part_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(Lang.s(R.string.part_about),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         for (p in parts) PartRow(p) { HttpLoad.forget(p.file); deleted++ }
     }
@@ -229,22 +226,21 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
     FullScreenDialog(onDismiss) {
         GlassPage(bar = {
             TopAppBar(
-                title = { Text("Other versions") },
-                navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
-                actions = { IconButton(onClick = { refresh++ }) { Icon(Icons.Rounded.Refresh, contentDescription = "Load the lists from GitHub again") } },
+                title = { Text(Lang.s(R.string.versions_title)) },
+                navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = Lang.s(R.string.common_back)) } },
+                actions = { IconButton(onClick = { refresh++ }) { Icon(Icons.Rounded.Refresh, contentDescription = Lang.s(R.string.versions_reload)) } },
                 colors = glassBarColors()
             )
         }) {
             PageList {
                 item {
                     DropdownField(
-                        "Component", (ComponentChoice.TYPES + ComponentChoice.DRIVER).map { it to ComponentChoice.title(it) }, type, { type = it }
+                        Lang.s(R.string.versions_component), (ComponentChoice.TYPES + ComponentChoice.DRIVER).map { it to ComponentChoice.title(it) }, type, { type = it }
                     )
                 }
                 item {
                     Text(
-                        "PanPlay's own build is the default and always stays available. Everything below comes from other projects on GitHub, " +
-                            "unless it says otherwise. PanPlay did not build or test it. " + about(type),
+                        Lang.s(R.string.versions_about) + " " + about(type),
                         style = MaterialTheme.typography.bodyMedium, color = dim
                     )
                 }
@@ -253,7 +249,7 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             BusyCard(text, fraction)
-                            OutlinedButton(onClick = { task.cancel() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                            OutlinedButton(onClick = { task.cancel() }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.common_cancel)) }
                         }
                     }
                 }
@@ -261,7 +257,7 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
                 item { LoadedParts(task.progress != null) }
 
                 if (type != ComponentChoice.DRIVER) {
-                    item { SectionTitle("Installed") }
+                    item { SectionTitle(Lang.s(R.string.versions_installed)) }
                     item {
                         PlainCard {
                             GlobalVersionField(type, installed, enabled = !running)
@@ -272,10 +268,10 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
                                     IconButton(
                                         onClick = { deleting = c to ComponentChoice.usedBy(ctx, type, c.versionName) },
                                         enabled = !running && task.progress == null
-                                    ) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete ${ComponentChoice.label(c)}") }
+                                    ) { Icon(Icons.Rounded.DeleteOutline, contentDescription = Lang.s(R.string.versions_delete_spoken, ComponentChoice.label(c))) }
                                 }
                             }
-                            if (extra.isEmpty()) Text("Only PanPlay's build is installed.", style = MaterialTheme.typography.bodySmall, color = dim)
+                            if (extra.isEmpty()) Text(Lang.s(R.string.versions_only_own), style = MaterialTheme.typography.bodySmall, color = dim)
                         }
                     }
                 }
@@ -283,13 +279,13 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
                 // A deleted Proton leaves its Windows files, because they can hold saves. This list is the way to remove them.
                 val prefixes = if (type == "Proton") ContainerManager.extraPrefixes(ctx) else emptyList()
                 if (prefixes.isNotEmpty()) {
-                    item { SectionTitle("Windows files of other Protons") }
+                    item { SectionTitle(Lang.s(R.string.versions_prefixes)) }
                     item {
                         PlainCard {
                             for (p in prefixes) Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(prefixTitle(p), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 IconButton(onClick = { deletingPrefix = p }, enabled = !running && task.progress == null) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete the Windows files of ${prefixTitle(p)}")
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = Lang.s(R.string.versions_prefix_delete_spoken, prefixTitle(p)))
                                 }
                             }
                         }
@@ -306,8 +302,8 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Show test builds", style = MaterialTheme.typography.bodyLarge)
-                            Text("Nightly and experimental builds. They are often broken: games may crash or not start.",
+                            Text(Lang.s(R.string.versions_test), style = MaterialTheme.typography.bodyLarge)
+                            Text(Lang.s(R.string.versions_test_about),
                                 style = MaterialTheme.typography.bodySmall, color = if (showTest) MaterialTheme.colorScheme.error else dim)
                         }
                         Spacer(Modifier.width(12.dp))
@@ -315,7 +311,7 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
                     }
                 }
                 if (sources.none { it.type == type }) item {
-                    Text("No other project offers a build of this component that fits PanPlay. You can add a .wcp file in Settings, Components.",
+                    Text(Lang.s(R.string.versions_no_source),
                         style = MaterialTheme.typography.bodyMedium, color = dim)
                 }
                 shown.forEach { src ->
@@ -328,47 +324,45 @@ fun ComponentVersionsPage(initialType: String, running: Boolean, onDismiss: () -
     deleting?.let { (c, users) ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete this version?") },
+            title = { Text(Lang.s(R.string.versions_delete_title)) },
             text = {
                 Text(ComponentChoice.label(c) + "\n\n" + deleteText(users) +
-                    if (c.type == "Proton") " Its Windows files stay until you delete them on this page." else "")
+                    if (c.type == "Proton") " " + Lang.s(R.string.versions_delete_prefix_stays) else "")
             },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     val app: Context = ctx.applicationContext
-                    task.start("Deleting…") {
-                        if (!ContentManager.delete(app, c)) throw UserMessage("Not deleted. A Windows program may still be running.")
+                    task.start(Lang.s(R.string.common_deleting)) {
+                        if (!ContentManager.delete(app, c)) throw UserMessage(R.string.versions_not_deleted)
                     }
-                }) { Text("Delete") }
+                }) { Text(Lang.s(R.string.common_delete)) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
     deletingPrefix?.let { p ->
         AlertDialog(
             onDismissRequest = { deletingPrefix = null },
-            title = { Text("Delete these Windows files?") },
+            title = { Text(Lang.s(R.string.versions_prefix_delete_title)) },
             text = {
-                Text("${prefixTitle(p)}\n\nThis deletes its registry settings, games and programs on its C: drive, also saves inside their folders, and saves in its ProgramData folder. " +
-                    "It cannot be undone. The shared folder C:\\users with the saves in Documents and AppData stays." +
-                    if (ProtonPrefix.ownUsers(p) == null) "" else "\n\nThis Proton has its own folder with user files, maybe also saves. PanPlay first " +
-                        "moves it to the folder \"${ProtonPrefix.USERS_FROM}${p.name}\" of the Wine container.")
+                Text("${prefixTitle(p)}\n\n" + Lang.s(R.string.versions_prefix_delete_about) +
+                    if (ProtonPrefix.ownUsers(p) == null) "" else "\n\n" + Lang.s(R.string.versions_prefix_delete_users, "${ProtonPrefix.USERS_FROM}${p.name}"))
             },
             confirmButton = {
                 TextButton(onClick = {
                     deletingPrefix = null
                     val app: Context = ctx.applicationContext
-                    task.start("Deleting…") { if (!ContainerManager.deletePrefix(app, p)) throw UserMessage("Not deleted. A Windows program may still be running.") }
-                }) { Text("Delete") }
+                    task.start(Lang.s(R.string.common_deleting)) { if (!ContainerManager.deletePrefix(app, p)) throw UserMessage(R.string.versions_not_deleted) }
+                }) { Text(Lang.s(R.string.common_delete)) }
             },
-            dismissButton = { TextButton(onClick = { deletingPrefix = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { deletingPrefix = null }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
 }
 
 private fun prefixTitle(p: File) = prefixTitle(p.name)
-internal fun prefixTitle(use: String) = if (use == ContentManager.PANPLAY) "PanPlay's Proton" else "Proton ${versionLabel(use)}"
+internal fun prefixTitle(use: String) = if (use == ContentManager.PANPLAY) Lang.s(R.string.prefix_panplay) else "Proton ${versionLabel(use)}"
 
 /** One repository: its versions, or why they cannot be shown. */
 @Composable
@@ -387,36 +381,36 @@ private fun SourceCard(src: ComponentSource, refresh: Int, showTest: Boolean, bu
     }
     PlainCard {
         Text(src.repo, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text("${src.note} Fits: ${src.fits}", style = MaterialTheme.typography.bodyMedium, color = dim)
+        Text("${ComponentSources.shown(src.note)} ${Lang.s(R.string.versions_fits, ComponentSources.shown(src.fits))}", style = MaterialTheme.typography.bodyMedium, color = dim)
         TextButton(
             onClick = { runCatching { uri.openUri("https://github.com/${src.repo}") } },
-            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Open ${src.repo} on GitHub" }
-        ) { Text("Source and license") }
+            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = Lang.s(R.string.versions_open_spoken, src.repo) }
+        ) { Text(Lang.s(R.string.versions_open)) }
         val l = list
-        if (l == null) { BusyCard("Loading the list from GitHub…"); return@PlainCard }
+        if (l == null) { BusyCard(Lang.s(R.string.versions_loading)); return@PlainCard }
         l.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         if (l.releases == null) return@PlainCard
-        if (l.note != null) Text("Showing the list of ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(l.timeMs))}.",
+        if (l.note != null) Text(Lang.s(R.string.versions_old_list, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Lang.dates).format(Date(l.timeMs))),
             style = MaterialTheme.typography.bodySmall, color = dim)
         val loaded = remember(rev, busy) { HttpLoad.parts(ctx.cacheDir).map { it.url } }
         val offers = remember(l, showTest, loaded) { ComponentSources.parseReleases(l.releases, src).filter { showTest || !it.prerelease || it.url in loaded } }
-        if (offers.isEmpty()) Text("No version that fits was found.", style = MaterialTheme.typography.bodyMedium)
+        if (offers.isEmpty()) Text(Lang.s(R.string.versions_none_fit), style = MaterialTheme.typography.bodyMedium)
         for (o in if (all) offers else offers.filterIndexed { i, o -> i < 5 || o.url in loaded }) {
             val name = ComponentSources.shortName(o.tag, o.asset)
-            val verb = if (o.url in loaded) "Continue" else "Download"
+            val started = o.url in loaded
             val there = remember(rev, o) { ComponentInstall.target(ctx, o).isDirectory }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(name + if (o.prerelease) " (test build)" else "", style = MaterialTheme.typography.bodyLarge)
-                Text("${o.date} · ${mib(o.size.coerceAtLeast(1L shl 20))} · " + if (o.sha256 != null) "checksum from GitHub" else "not verified: GitHub gives no checksum",
+                Text(if (o.prerelease) Lang.s(R.string.versions_test_build, name) else name, style = MaterialTheme.typography.bodyLarge)
+                Text(Lang.s(if (o.sha256 != null) R.string.versions_facts else R.string.versions_facts_unverified, o.date, size(o.size.coerceAtLeast(1L shl 20), mib = true)),
                     style = MaterialTheme.typography.bodySmall, color = if (o.sha256 != null) dim else MaterialTheme.colorScheme.error)
                 ComponentChoice.warning(o.type, name)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                if (there) Text("Installed", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                if (there) Text(Lang.s(R.string.common_installed), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 else Button(
                     onClick = { ComponentInstall.start(ctx, o) }, enabled = !busy,
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$verb $name" }
-                ) { Text(verb) }
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = Lang.s(if (started) R.string.component_continue else R.string.component_download, name) }
+                ) { Text(Lang.s(if (started) R.string.common_continue else R.string.common_download)) }
             }
         }
-        if (!all && offers.size > 5) TextButton(onClick = { all = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Show all ${offers.size} versions") }
+        if (!all && offers.size > 5) TextButton(onClick = { all = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.q(R.plurals.versions_show_all, offers.size, offers.size)) }
     }
 }

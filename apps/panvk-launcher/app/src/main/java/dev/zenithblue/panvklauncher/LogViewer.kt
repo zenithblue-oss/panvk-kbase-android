@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,11 +55,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -120,12 +123,12 @@ fun LogViewer(file: File, start: Int, onBack: () -> Unit) {
             val (text, n, all) = withContext(Dispatchers.IO) { copyText(l, r) }
             val safe = withContext(Dispatchers.IO) { Redact.text(text, StoreTokens.secrets(ctx)) }
             (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(file.name, safe))
-            Toast.makeText(ctx, if (n == all) "Copied" else "Copied the last $n lines. The ZIP has the whole log.", Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, if (n == all) Lang.s(R.string.common_copied) else Lang.q(R.plurals.log_copied_part, n, n), Toast.LENGTH_LONG).show()
         }
     }
 
     val short = LocalConfiguration.current.screenHeightDp < 480 // a phone in landscape: the search goes into the top bar
-    val field: @Composable (Modifier) -> Unit = { SearchField(search, { v -> search = v }, "Search this log", it.fillMaxWidth()) }
+    val field: @Composable (Modifier) -> Unit = { SearchField(search, { v -> search = v }, Lang.s(R.string.log_search), it.fillMaxWidth()) }
     GlassPage(bar = {
         TopAppBar(
             title = { if (short) field(Modifier.padding(end = 8.dp)) else Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -133,22 +136,22 @@ fun LogViewer(file: File, start: Int, onBack: () -> Unit) {
             actions = {
                 val end = !list.canScrollForward
                 IconButton(onClick = { scope.launch { list.scrollToItem(if (end) 0 else (list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } }) {
-                    Icon(if (end) Icons.Rounded.VerticalAlignTop else Icons.Rounded.VerticalAlignBottom, contentDescription = if (end) "To the start" else "To the end")
+                    Icon(if (end) Icons.Rounded.VerticalAlignTop else Icons.Rounded.VerticalAlignBottom, contentDescription = Lang.s(if (end) R.string.log_to_start else R.string.log_to_end))
                 }
-                IconToggleButton(checked = wrap, onCheckedChange = { wrap = it }) { Icon(Icons.AutoMirrored.Rounded.WrapText, contentDescription = "Wrap long lines") }
-                IconButton(onClick = { copy() }) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy the shown lines") }
+                IconToggleButton(checked = wrap, onCheckedChange = { wrap = it }) { Icon(Icons.AutoMirrored.Rounded.WrapText, contentDescription = Lang.s(R.string.log_wrap)) }
+                IconButton(onClick = { copy() }) { Icon(Icons.Rounded.ContentCopy, contentDescription = Lang.s(R.string.log_copy_shown)) }
             },
             expandedHeight = if (short) searchBarHeight() else TopAppBarDefaults.TopAppBarExpandedHeight,
             colors = glassBarColors()
         )
         if (!short) field(Modifier.padding(horizontal = 16.dp))
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            FilterChip(errors, { errors = !errors }, { Text("Errors") })
-            FilterChip(warnings, { warnings = !warnings }, { Text("Warnings") })
+            FilterChip(errors, { errors = !errors }, { Text(Lang.s(R.string.log_errors)) })
+            FilterChip(warnings, { warnings = !warnings }, { Text(Lang.s(R.string.log_warnings)) })
             if (search.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (hits.isEmpty()) "No hits" else "${hit + 1} of ${hits.size}", style = MaterialTheme.typography.labelLarge)
-                IconButton(onClick = { go(-1) }, enabled = hits.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous hit") }
-                IconButton(onClick = { go(1) }, enabled = hits.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next hit") }
+                Text(if (hits.isEmpty()) Lang.s(R.string.log_no_hits) else Lang.s(R.string.log_hit, hit + 1, hits.size), style = MaterialTheme.typography.labelLarge)
+                IconButton(onClick = { go(-1) }, enabled = hits.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = Lang.s(R.string.log_previous_hit)) }
+                IconButton(onClick = { go(1) }, enabled = hits.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = Lang.s(R.string.log_next_hit)) }
             }
         }
     }) {
@@ -156,12 +159,12 @@ fun LogViewer(file: File, start: Int, onBack: () -> Unit) {
         val r = rows
         val count = r?.size ?: l.size
         if (count == 0) Box(Modifier.fillMaxSize().padding(top = LocalBarHeight.current), contentAlignment = Alignment.Center) {
-            Text(if (l.size == 0) "This log is empty." else "No such lines in this log.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(Lang.s(if (l.size == 0) R.string.log_empty else R.string.log_no_such_lines), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val digits = "${l.size}".length
         val mark = MaterialTheme.colorScheme.secondaryContainer
         val found = SpanStyle(background = MaterialTheme.colorScheme.primaryContainer, color = MaterialTheme.colorScheme.onPrimaryContainer)
-        BoxWithConstraints {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { BoxWithConstraints { // a log, in every language
             val width = maxWidth
             val side = rememberScrollState()
             SelectionContainer {
@@ -180,7 +183,7 @@ fun LogViewer(file: File, start: Int, onBack: () -> Unit) {
                     }
                 }
             }
-        }
+        } }
     }
 }
 

@@ -2,6 +2,7 @@
 package dev.zenithblue.panvklauncher
 
 import android.content.Context
+import androidx.annotation.StringRes
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -80,59 +81,58 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.util.Locale
 
 private val ARCHES = listOf("auto", "i386", "x86_64", "arm64ec")
+internal fun archText(arch: String) = if (arch == "auto") Lang.s(R.string.game_arch_auto) else arch
 
 /** What opens from the launch page of a game. */
-enum class GamePage(val title: String, val icon: ImageVector) {
-    GRAPHICS("Graphics", Icons.Rounded.Monitor),
-    COMPATIBILITY("Compatibility", Icons.Rounded.WineBar),
-    CONTROLS("Controls", Icons.Rounded.Gamepad),
-    AUDIO("Audio", Icons.AutoMirrored.Rounded.VolumeUp),
-    FILES("Files and logs", Icons.Rounded.FolderOpen),
-    MANAGE("Manage", Icons.Rounded.Tune)
+enum class GamePage(@param:StringRes val title: Int, val icon: ImageVector) {
+    GRAPHICS(R.string.settings_tab_graphics, Icons.Rounded.Monitor),
+    COMPATIBILITY(R.string.game_page_compatibility, Icons.Rounded.WineBar),
+    CONTROLS(R.string.game_page_controls, Icons.Rounded.Gamepad),
+    AUDIO(R.string.game_page_audio, Icons.AutoMirrored.Rounded.VolumeUp),
+    FILES(R.string.game_page_files, Icons.Rounded.FolderOpen),
+    MANAGE(R.string.game_page_manage, Icons.Rounded.Tune)
 }
 
 /** A part that a start uses, with its version. */
-private fun LaunchItem.text() = "$name $version"
+private fun LaunchItem.text() = Lang.s(R.string.game_line_component, name, version)
 
 internal fun graphicsLine(g: Shortcut, detected: RenderApi.Detected?, defaultResolution: String): String {
-    fun short(api: String) = RenderApi.label(api).substringBefore(" (")
-    val api = if (g.renderApi != RenderApi.AUTO) short(g.renderApi)
-    else if (detected?.api == null) "Auto"
-    else "Auto, ${short(detected.suggested)} (${detected.engine?.let { "$it game" } ?: detected.apiLabel})"
-    return listOfNotNull(
-        api, g.resolution.ifEmpty { defaultResolution }, "limit ${g.fpsLimit} FPS".takeIf { g.fpsLimit > 0 }, "own driver".takeIf { g.driver.isNotEmpty() },
+    val api = if (g.renderApi != RenderApi.AUTO) RenderApi.name(g.renderApi)
+    else if (detected?.api == null) Lang.s(R.string.api_auto)
+    else RenderApi.name(detected.suggested).let { api -> detected.engine?.let { Lang.s(R.string.game_line_auto_engine, api, it) } ?: Lang.s(R.string.game_line_auto, api, detected.apiLabel) }
+    return Lang.line(listOfNotNull(
+        api, g.resolution.ifEmpty { defaultResolution }, if (g.fpsLimit > 0) Lang.s(R.string.game_line_limit, g.fpsLimit) else null, if (g.driver.isNotEmpty()) Lang.s(R.string.game_line_own_driver) else null,
         ShownGpu.line(g.gpu, g.gpuMemory)
-    ).joinToString("  ·  ")
+    ))
 }
 
 /** [mode]: see [Box64Presets]. */
-internal fun compatibilityLine(g: Shortcut, wine: LaunchItem, mode: String) = listOfNotNull(
-    if (Box64Presets.isBox(mode)) mode else "FEX $mode", wine.text(), "own arguments".takeIf { g.args.isNotEmpty() && !BuiltinTests.isBuiltin(g) },
-    if (g.env.isEmpty()) null else if (g.env.size == 1) "1 variable" else "${g.env.size} variables"
-).joinToString("  ·  ")
+internal fun compatibilityLine(g: Shortcut, wine: LaunchItem, mode: String) = Lang.line(listOfNotNull(
+    if (Box64Presets.isBox(mode)) Box64Presets.label(mode) else "FEX ${Box64Presets.label(mode)}", wine.text(), if (g.args.isNotEmpty() && !BuiltinTests.isBuiltin(g)) Lang.s(R.string.game_line_own_args) else null,
+    if (g.env.isEmpty()) null else Lang.q(R.plurals.game_line_variables, g.env.size, g.env.size)
+))
 
-internal fun audioLine(g: Shortcut, audio: LaunchItem) = if (g.audio.isEmpty()) "Default (${audio.name})" else audio.name
+internal fun audioLine(g: Shortcut, audio: LaunchItem) = if (g.audio.isEmpty()) Lang.s(R.string.common_default_value, audio.name) else audio.name
 
-internal fun playTimeText(sec: Long) = when {
-    sec < 60 -> "< 1 min"
-    sec < 3600 -> "${sec / 60} min"
-    else -> "${sec / 3600} h ${sec % 3600 / 60} min"
-}
+internal fun playTimeText(sec: Long) = duration(sec).toString()
 
 /** (label, value) of what is known. [report]: see [PerfRecorder.summary]. [bytes]: size on the device. */
 internal fun gameStats(played: String, playSec: Long, report: JSONObject?, bytes: Long?): List<Pair<String, String>> {
-    fun fps(key: String) = report?.optDouble(key)?.takeIf { it > 0 }?.let { String.format(Locale.US, "%.1f", it) }
+    fun fps(key: String) = report?.optDouble(key)?.takeIf { it > 0 }?.let { Lang.number("%.1f", it) }
     return listOfNotNull(
-        "Last played" to played,
-        if (playSec > 0) "Play time" to playTimeText(playSec) else null,
-        fps("avgFps")?.let { "Average FPS" to it },
-        fps("low1Fps")?.let { "1% low FPS" to it },
-        bytes?.takeIf { it > 0 }?.let { "On this device" to sizeText(it) }
+        Lang.s(R.string.game_stat_last) to played,
+        if (playSec > 0) Lang.s(R.string.game_stat_time) to playTimeText(playSec) else null,
+        fps("avgFps")?.let { Lang.s(R.string.game_stat_fps) to it },
+        fps("low1Fps")?.let { Lang.s(R.string.game_stat_low) to it },
+        bytes?.takeIf { it > 0 }?.let { Lang.s(R.string.game_stat_size) to size(it).toString() }
     )
 }
+
+/** The line of a report about the switch with the same name. No value: it was off, or the report is older. */
+internal fun fileReadsRow(report: JSONObject): Pair<String, String?> = Lang.s(R.string.game_file_reads) to
+    if (!report.has("fileReadsMb")) null else report.optLong("fileReadsMb").let { if (it > 0) "${Words(R.string.unit_mb, it)}" else Lang.s(R.string.game_file_reads_unused) }
 
 /** Whether a tap on "Play" starts the game: not for [wait] ms after the button was "Return to game", and not while a finger is still on it from then. */
 internal class PlayTap(private val wait: Long = 1000) {
@@ -177,28 +177,28 @@ fun GamePages(
     BackHandler { if (page != null) page = null else onClose() }
 
     var ctlRev by remember { mutableStateOf(0) }
-    val info = remember(g.id, g.exe, g.arch, g.components, ctlRev, busy) { LaunchInfoResolver.resolve(ctx, g) }
+    val info = remember(g.id, g.exe, g.arch, g.components, ctlRev, busy, Lang.tag) { LaunchInfoResolver.resolve(ctx, g) }
     // PE import scan + engine hint (Godot/Unity/Unreal) off the main thread; the exe can be tens of MB.
     val detected by produceState<RenderApi.Detected?>(null, info.exePath) { value = withContext(Dispatchers.IO) { RenderApi.detect(info.exePath) } }
     val mode = Box64Presets.resolve(Box64Presets.modeFor(g)).let { if (info.arch != "i386" && Box64Presets.isBox(it)) FexPresets.DEFAULT else it }
     // Old ids of the bundled driver become the current one; a driver that is gone stays chosen and is shown as missing.
     val driverId = DriverManager.find(ctx, drivers, g.driver)?.id ?: g.driver
     val driver = DriverManager.chosen(ctx, drivers, driverId) // null: not installed, the start will say so
-    val driverWarning = driver?.let { BuiltinTests.driverWarning(g, it) }
+    val driverWarning = driver?.let { BuiltinTests.driverWarning(g, it) }?.text
     val apiWarning = remember(detected, g.renderApi, g.components, busy) {
         detected?.let {
             RenderApi.warning(g.renderApi, it, ContentManager.current(ctx, RenderApi.MESA_TYPE, g.components) != null, ContentManager.current(ctx, "VKD3D", g.components) != null)
         }
-    }
-    val audio = remember(g.audio, g.components, busy) { GameAudio.describe(ctx, GameAudio.resolve(ctx, g.audio), g.components) }
-    val audioWarning = if (audio.missing) "${audio.name} is not installed: the game runs without sound." else null
+    }?.text
+    val audio = remember(g.audio, g.components, busy, Lang.tag) { GameAudio.describe(ctx, GameAudio.resolve(ctx, g.audio), g.components) }
+    val audioWarning = if (audio.missing) Lang.s(R.string.game_audio_missing, audio.name) else null
 
     GlassPage(bar = {
         TopAppBar(
             title = {
                 page?.let {
                     Column {
-                        Text(it.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(Lang.s(it.title), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(g.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -210,26 +210,26 @@ fun GamePages(
         scroll.SaveableStateProvider(page?.name ?: "") {
             when (page) {
                 null -> {
-                    val problems = remember(info, g.components) {
-                        info.missing.map { "${it.label} is not installed. Install it in Settings, Components." } +
+                    val problems = remember(info, g.components, Lang.tag) {
+                        info.missing.map { Lang.s(R.string.game_component_missing, it.label) } +
                             listOfNotNull(
-                                "Executable not found on this device.".takeIf { !info.exeExists },
-                                if (info.arch == "i386") ContainerManager.wow64Problem(ctx, g.components) else null
+                                if (!info.exeExists) Lang.s(R.string.game_exe_missing) else null,
+                                if (info.arch == "i386") ContainerManager.wow64Problem(ctx, g.components)?.text else null
                             )
                     }
-                    val touch = remember(ctlRev, page) { TouchLayouts.options(ctx, g.id).toMap()[TouchLayouts.assignment(ctx, g.id)] }
+                    val touch = remember(ctlRev, page, Lang.tag) { TouchLayouts.options(ctx, g.id).toMap()[TouchLayouts.assignment(ctx, g.id)] }
                     LaunchPage(
                         g, session.takeIf { builtin }, busy, runningName, problems, listOfNotNull(driverWarning, apiWarning, audioWarning), onStop,
                         onPlay = { onPlay(g.copy(driver = driverId, fex = mode)) }
                     ) {
                         GamePage.entries.filter { !builtin || it != GamePage.MANAGE }.forEach { p ->
-                            FolderCard(p.title, listOf(when (p) {
+                            FolderCard(Lang.s(p.title), listOf(when (p) {
                                 GamePage.GRAPHICS -> graphicsLine(g, detected, defaultResolution)
                                 GamePage.COMPATIBILITY -> compatibilityLine(g, info.wine, mode)
-                                GamePage.CONTROLS -> listOfNotNull(info.controller.name, touch?.let { "Touch: $it" }).joinToString("  ·  ")
+                                GamePage.CONTROLS -> Lang.line(listOfNotNull(info.controller.name, touch?.let { Lang.s(R.string.game_line_touch, it) }))
                                 GamePage.AUDIO -> audioLine(g, audio)
                                 GamePage.FILES -> File(info.exePath).name
-                                GamePage.MANAGE -> "Name, program, copy, delete"
+                                GamePage.MANAGE -> Lang.s(R.string.game_manage_about)
                             }), p.icon) { page = p }
                         }
                     }
@@ -237,25 +237,25 @@ fun GamePages(
                 GamePage.GRAPHICS -> PageList {
                     item {
                         SettingsCard {
-                            ResolutionField("Resolution", g.resolution, { v -> edit { it.copy(resolution = v) } }, defaultLabel = "Default ($defaultResolution)")
+                            ResolutionField(Lang.s(R.string.game_resolution), g.resolution, { v -> edit { it.copy(resolution = v) } }, defaultLabel = Lang.s(R.string.common_default_value, defaultResolution))
                             FpsLimitField(g.fpsLimit) { v ->
                                 edit { it.copy(fpsLimit = v) }
                                 if (busy && GameSession.shortcutId == g.id) FramePacer.limit = v
                             }
-                            DropdownField("Frame generation", listOf("0" to "Off", "2" to "2x", "3" to "3x", "4" to "4x"), "${g.frameGen}", { v ->
+                            DropdownField(Lang.s(R.string.game_frame_generation), listOf("0" to Lang.s(R.string.common_off), "2" to "2x", "3" to "3x", "4" to "4x"), "${g.frameGen}", { v ->
                                 edit { it.copy(frameGen = v.toInt()) }
                                 if (busy && GameSession.shortcutId == g.id) FrameGen.choose(v.toInt())
                             })
                             DropdownField(
-                                "PanVK driver", ComponentChoice.driverOptions("Default (${DriverManager.chosen(ctx, drivers, "")?.label ?: "not installed"})", drivers, driverId),
+                                Lang.s(R.string.component_driver), ComponentChoice.driverOptions(Lang.s(R.string.common_default_value, DriverManager.chosen(ctx, drivers, "")?.label ?: Lang.s(R.string.component_none)), drivers, driverId),
                                 driverId, { v -> edit { it.copy(driver = v) } }
                             )
                             driverWarning?.let { Note(it, error = true) }
-                            DropdownField("Render API", RenderApi.options, g.renderApi, { v -> edit { it.copy(renderApi = v) } })
-                            Note(detected?.let { if (g.renderApi == RenderApi.AUTO) it.auto else "Detected: ${it.text}" } ?: "Detected: scanning…")
+                            DropdownField(Lang.s(R.string.game_render_api), RenderApi.options, g.renderApi, { v -> edit { it.copy(renderApi = v) } })
+                            Note(detected?.let { if (g.renderApi == RenderApi.AUTO) it.auto else Lang.s(R.string.game_detected, it.text) } ?: Lang.s(R.string.game_detecting))
                             apiWarning?.let { Note(it, error = true) }
-                            val global = remember { DisplayServer.presentOptions.first { it.first == DisplayServer.present(ctx) }.second }
-                            DropdownField("Present path", listOf("" to "Global ($global)") + DisplayServer.presentOptions, g.present, { v -> edit { it.copy(present = v) } })
+                            val global = DisplayServer.presentOptions.first { it.first == DisplayServer.present(ctx) }.second
+                            DropdownField(Lang.s(R.string.display_path), listOf("" to Lang.s(R.string.game_global_value, global)) + DisplayServer.presentOptions, g.present, { v -> edit { it.copy(present = v) } })
                         }
                     }
                     if (!builtin) item { SettingsCard { ShownGpuFields(g) { change -> edit(change) } } }
@@ -265,11 +265,11 @@ fun GamePages(
                     }
                     item {
                         InUse {
-                            if (driver != null) InfoRow("PanVK driver", driver.label, driver.buildId.ifEmpty { withoutBuildDate(driver.driverVersion) })
-                            else InfoRow("PanVK driver", driverId.ifEmpty { DriverManager.getSelectedDriverId(ctx) }, "not installed", subIsError = true)
-                            InfoRow(info.dxvk.label, info.dxvk.name, info.dxvk.version + if (info.dxvkEnabled) " · on" else " · off", subIsError = info.dxvk.missing)
-                            InfoRow("Detected API", detected?.text ?: "scanning…", detected?.suggested?.takeIf { it != RenderApi.AUTO }?.let { "suggests " + RenderApi.label(it).substringBefore(" (") } ?: "")
-                            if (g.lastApi.isNotEmpty()) InfoRow("Last run used", g.lastApi)
+                            if (driver != null) InfoRow(Lang.s(R.string.component_driver), driver.label, driver.buildId.ifEmpty { withoutBuildDate(driver.driverVersion) })
+                            else InfoRow(Lang.s(R.string.component_driver), driverId.ifEmpty { DriverManager.getSelectedDriverId(ctx) }, Lang.s(R.string.component_none), subIsError = true)
+                            InfoRow(info.dxvk.label, info.dxvk.name, Lang.s(if (info.dxvkEnabled) R.string.game_dxvk_on else R.string.game_dxvk_off, info.dxvk.version), subIsError = info.dxvk.missing)
+                            InfoRow(Lang.s(R.string.game_detected_api), detected?.text ?: Lang.s(R.string.game_scanning), detected?.suggested?.takeIf { it != RenderApi.AUTO }?.let { Lang.s(R.string.game_suggests, RenderApi.name(it)) } ?: "")
+                            if (g.lastApi.isNotEmpty()) InfoRow(Lang.s(R.string.game_last_api), RenderApi.usedText(g.lastApi))
                         }
                     }
                 }
@@ -279,26 +279,26 @@ fun GamePages(
                             // Box64 (WowBox64) only emulates 32-bit WoW64 processes; 64-bit games always use FEX.
                             val box = Box64Presets.isBox(mode)
                             DropdownField(
-                                "32-bit translator", listOf("FEX" to "FEX (default)", "Box64" to "Box64"), if (box) "Box64" else "FEX",
+                                Lang.s(R.string.game_translator), listOf("FEX" to Lang.s(R.string.game_translator_fex), "Box64" to "Box64"), if (box) "Box64" else "FEX",
                                 { v -> edit { it.copy(fex = if (v == "Box64") Box64Presets.modes[0] else FexPresets.DEFAULT) } }, enabled = info.arch == "i386"
                             )
-                            if (info.arch != "i386") Note("64-bit games always use FEX.")
+                            if (info.arch != "i386") Note(Lang.s(R.string.game_fex_always))
                             DropdownField(
-                                if (box) "Box64 mode" else "FEX mode", (if (box) Box64Presets.modes else FexPresets.modes).map { it to it }, mode, { v -> edit { it.copy(fex = v) } }
+                                Lang.s(if (box) R.string.game_box64_mode else R.string.game_fex_mode), (if (box) Box64Presets.modes else FexPresets.modes).map { it to Box64Presets.label(it) }, mode, { v -> edit { it.copy(fex = v) } }
                             )
                             Note(if (box) Box64Presets.hint(mode) else FexPresets.hint(mode))
-                            if (!builtin) DropdownField("Architecture", ARCHES.map { it to it }, g.arch, { v -> edit { ShortcutStore.ensureMeta(ctx, it.copy(arch = v)) } })
+                            if (!builtin) DropdownField(Lang.s(R.string.game_arch), ARCHES.map { it to archText(it) }, g.arch, { v -> edit { ShortcutStore.ensureMeta(ctx, it.copy(arch = v)) } })
                         }
                     }
                     if (!builtin) item { SettingsCard { StartFields(g) { change -> edit(change) } } }
                     item { SettingsCard { ComponentChoiceFields(listOf("Proton", "FEXCore", "Box64"), g.components) { v -> edit { it.copy(components = v) } } } }
                     if (!builtin) item {
-                        FolderCard("Game requirements", listOf("Install .NET, Visual C++, PhysX and others, if this game needs them"), Icons.Rounded.Extension) { RequirementsView.show(game = g.components) }
+                        FolderCard(Lang.s(R.string.settings_requirements_title), listOf(Lang.s(R.string.game_requirements_about)), Icons.Rounded.Extension) { RequirementsView.show(game = g.components) }
                     }
                     item {
                         InUse {
                             listOf(info.rootfs, info.wine, info.fex).forEach { InfoRow(it.label, it.name, it.version, subIsError = it.missing) }
-                            InfoRow("Architecture", info.arch)
+                            InfoRow(Lang.s(R.string.game_arch), info.arch)
                         }
                     }
                 }
@@ -309,8 +309,8 @@ fun GamePages(
                 GamePage.AUDIO -> PageList {
                     item {
                         SettingsCard {
-                            val default = remember { GameAudio.label(GameAudio.defaultDriver(ctx)) }
-                            DropdownField("Audio driver", listOf("" to "Default ($default)") + GameAudio.drivers, g.audio, { v -> edit { it.copy(audio = v) } })
+                            val default = GameAudio.label(GameAudio.defaultDriver(ctx))
+                            DropdownField(Lang.s(R.string.game_audio_driver), listOf("" to Lang.s(R.string.common_default_value, default)) + GameAudio.drivers, g.audio, { v -> edit { it.copy(audio = v) } })
                             audioWarning?.let { Note(it, error = true) }
                         }
                     }
@@ -318,17 +318,17 @@ fun GamePages(
                     item { InUse { InfoRow(audio.label, audio.name, audio.version, subIsError = audio.missing) } }
                 }
                 GamePage.FILES -> PageList {
-                    item { FolderCard("Session logs", listOf("The logs of the last runs, to read and share"), Icons.Rounded.History) { SessionLogsActivity.open(ctx, game = g.name) } }
+                    item { FolderCard(Lang.s(R.string.settings_sessions_title), listOf(Lang.s(R.string.settings_sessions_about)), Icons.Rounded.History) { SessionLogsActivity.open(ctx, game = g.name) } }
                     item {
-                        FolderCard("Last session performance", listOf("FPS, frame times, load and temperatures"), Icons.Rounded.Speed) { PerfReportActivity.open(ctx, game = g.name) }
+                        FolderCard(Lang.s(R.string.settings_performance_title), listOf(Lang.s(R.string.settings_performance_about)), Icons.Rounded.Speed) { PerfReportActivity.open(ctx, game = g.name) }
                     }
-                    item { SettingsCard { LabeledValue(if (info.exeExists) "Executable" else "Executable, not found", info.exePath, maxLines = 10) } }
+                    item { SettingsCard { LabeledValue(Lang.s(if (info.exeExists) R.string.game_exe else R.string.game_exe_not_found), info.exePath, maxLines = 10) } }
                 }
                 GamePage.MANAGE -> PageList {
-                    item { FolderCard("Name and program", listOf(g.name), Icons.Rounded.Edit) { onEdit(g) } }
-                    item { FolderCard("Duplicate", listOf("A second entry with the same settings"), Icons.Rounded.ContentCopy) { onDuplicate(g) } }
+                    item { FolderCard(Lang.s(R.string.game_name_program), listOf(g.name), Icons.Rounded.Edit) { onEdit(g) } }
+                    item { FolderCard(Lang.s(R.string.game_duplicate), listOf(Lang.s(R.string.game_duplicate_about)), Icons.Rounded.ContentCopy) { onDuplicate(g) } }
                     item {
-                        FolderCard("Delete", listOf(if (g.store.isEmpty()) "Removes the shortcut only. The game files stay." else "Asks first what to delete"), Icons.Rounded.DeleteOutline) { onDelete(g) }
+                        FolderCard(Lang.s(R.string.common_delete), listOf(Lang.s(if (g.store.isEmpty()) R.string.games_delete_about else R.string.game_delete_asks)), Icons.Rounded.DeleteOutline) { onDelete(g) }
                     }
                 }
             }
@@ -354,9 +354,9 @@ private fun LaunchPage(
         if (g.store.isNotEmpty()) value = withContext(Dispatchers.IO) { StoreInstall.list(ctx, g.store).firstOrNull { it.id == g.storeId }?.let { StoreInstall.used(ctx, it) } }
     }
     val played = when {
-        BuiltinTests.isBuiltin(g) -> (session?.optLong("time") ?: report?.optLong("startMs"))?.let { ago(it).toString() } ?: "Not known"
-        g.lastPlayed > 0 -> ago(g.lastPlayed).toString()
-        else -> "Not played yet"
+        BuiltinTests.isBuiltin(g) -> (session?.optLong("time") ?: report?.optLong("startMs"))?.let { ago(it) } ?: Lang.s(R.string.game_played_unknown)
+        g.lastPlayed > 0 -> ago(g.lastPlayed)
+        else -> Lang.s(R.string.game_not_played)
     }
     val main: @Composable ColumnScope.() -> Unit = {
         val name: @Composable (Modifier) -> Unit = { m ->
@@ -373,19 +373,19 @@ private fun LaunchPage(
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { focus.requestFocus() } // for a gamepad and a keyboard; does nothing while the screen is used by touch
         Button(
-            onClick = { if (here) DisplayServer.open(ctx)?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() } else if (tap.starts) onPlay() },
+            onClick = { if (here) DisplayServer.open(ctx)?.let { Toast.makeText(ctx, it.text, Toast.LENGTH_LONG).show() } else if (tap.starts) onPlay() },
             enabled = here || !busy && problems.isEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).focusRequester(focus), interactionSource = touch
         ) {
             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text(if (here) "Return to game" else "Play", style = MaterialTheme.typography.titleLarge)
+            Text(Lang.s(if (here) R.string.game_return else R.string.common_play), style = MaterialTheme.typography.titleLarge)
         }
         if (busy) {
-            if (!here) Note("${runningName ?: "Wine"} is running. Stop it first.", error = true)
+            if (!here) Note(Lang.s(R.string.game_other_running, runningName ?: "Wine"), error = true)
             OutlinedButton(onClick = askToStop(runningName, onStop), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Stop, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Stop")
+                Text(Lang.s(R.string.common_stop))
             }
         }
         (problems + warnings).forEach { Note(it, error = true) }
@@ -431,27 +431,47 @@ private fun Note(text: String, error: Boolean = false) =
 @Composable
 private fun InUse(rows: @Composable ColumnScope.() -> Unit) = Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("In use (read-only)", Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(Lang.s(R.string.game_in_use), Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         rows()
     }
 }
 
-/** Feature level and overlays. The first two are variables of the game: "" removes one, and any other value can be typed on the page Compatibility. */
+/** Feature level, overlays, data files and the textures of Fallout 4. All but MangoHud are variables of the game: "" removes one, and any other value can be typed on the page Compatibility. */
 @Composable
 private fun Overlays(g: Shortcut, onEnv: (String, String) -> Unit) {
     val ctx = LocalContext.current
     DropdownField(
-        "D3D12 feature level", listOf("" to "Default (auto)") + listOf("11_0", "11_1", "12_0", "12_1").map { it to it },
+        Lang.s(R.string.game_feature_level), listOf("" to Lang.s(R.string.game_default_auto)) + listOf("11_0", "11_1", "12_0", "12_1").map { it to it },
         g.env["VKD3D_FEATURE_LEVEL"] ?: "", { onEnv("VKD3D_FEATURE_LEVEL", it) }
     )
     DropdownField(
-        "DXVK HUD",
-        listOf("" to "Default (Settings: ${if (DxvkHud.enabled(ctx)) DxvkHud.params(ctx) else "off"})", "0" to "Off", "full" to "full",
+        Lang.s(R.string.settings_hud_title),
+        listOf("" to (if (DxvkHud.enabled(ctx)) Lang.s(R.string.game_hud_default, DxvkHud.params(ctx)) else Lang.s(R.string.game_hud_default_off)), "0" to Lang.s(R.string.common_off), "full" to "full",
             "fps" to "fps", "fps,frametimes" to "fps,frametimes", "devinfo,fps,frametimes,gpuload,memory" to "devinfo,fps,frametimes,gpuload,memory"),
         g.env["DXVK_HUD"] ?: "", { onEnv("DXVK_HUD", it) }
     )
+    val exe = remember(g.exe) { File(ShortcutStore.resolveExe(ctx, g.exe, g.components)) }
+    val fo4 = exe.name.lowercase() in ContainerManager.FO4_EXES
+    val args = remember(g.args) { ShortcutStore.splitArgs(g.args) }
+    val large by produceState(remember(exe, args) { GameFolder.known(ctx, exe, args) == true }, exe, args) { value = withContext(Dispatchers.IO) { GameFolder.count(ctx, exe, args) } }
+    val byDefault = ContainerManager.fileReads(emptyMap(), exe, large)
+    SwitchRow(
+        Lang.s(R.string.game_file_reads), Lang.s(if (byDefault) R.string.game_file_reads_about_on else R.string.game_file_reads_about),
+        ContainerManager.fileReads(g.env, exe, large), { on -> onEnv(ContainerManager.FILE_READS, if (on == byDefault) "" else if (on) "1" else "0") }
+    )
+    if (fo4) DropdownField(
+        Lang.s(R.string.game_textures), listOf("" to Lang.s(R.string.game_textures_pc), "65536" to Lang.s(R.string.game_textures_exact)),
+        g.env["PANVK_BC_RAW_MIN"] ?: "", { onEnv("PANVK_BC_RAW_MIN", it) }
+    )
+    if (g.store == SteamApi.STORE && !SteamGames.throughSteam(g)) {
+        DropdownField(
+            "Steam", listOf("" to Lang.s(R.string.game_steam_no_window), SteamHost.WINDOW to Lang.s(R.string.game_steam_window)),
+            g.env[SteamHost.WAY] ?: "", { onEnv(SteamHost.WAY, it) }
+        )
+        Note(Lang.s(R.string.game_steam_about))
+    }
     var mango by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { mango = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("MangoHud for this game…") }
+    OutlinedButton(onClick = { mango = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.game_mangohud)) }
     if (mango) MangoHudPage(g.id, g.name) { mango = false }
 }
 
@@ -460,9 +480,9 @@ private fun Overlays(g: Shortcut, onEnv: (String, String) -> Unit) {
 private fun StartFields(g: Shortcut, edit: ((Shortcut) -> Shortcut) -> Unit) {
     var args by remember { mutableStateOf(g.args) }
     var env by remember { mutableStateOf(ShortcutStore.envText(g.env)) }
-    OutlinedTextField(args, { v -> args = v; edit { it.copy(args = v.trim()) } }, label = { Text("Arguments") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(args, { v -> args = v; edit { it.copy(args = v.trim()) } }, label = { Text(Lang.s(R.string.game_args)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(
-        env, { v -> env = v; edit { it.copy(env = ShortcutStore.parseEnv(v)) } }, label = { Text("Environment (KEY=VALUE per line)") },
+        env, { v -> env = v; edit { it.copy(env = ShortcutStore.parseEnv(v)) } }, label = { Text(Lang.s(R.string.game_env)) },
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), minLines = 2, modifier = Modifier.fillMaxWidth()
     )
 }
@@ -477,27 +497,27 @@ private fun Controls(g: Shortcut, exePath: String, choices: Boolean, rev: Int, o
     val config = remember(rev) { ControllerLibrary.assignment(ctx, g.id) }
     fun assign(ref: String) { ControllerLibrary.assign(ctx, g.id, ref); onChange() }
     if (choices) {
-        val configs = remember(rev) {
+        val configs = remember(rev, Lang.tag) {
             buildList {
-                add("" to "Automatic (exe template or Default)")
-                if (config == "own") add("own" to "This game's own config")
-                ControllerLibrary.templates(ctx).forEach { add(it.ref to "${it.config.name} (template)") }
+                add("" to Lang.s(R.string.game_config_auto))
+                if (config == "own") add("own" to Lang.s(R.string.game_config_own))
+                ControllerLibrary.templates(ctx).forEach { add(it.ref to Lang.s(R.string.game_config_template, it.config.name)) }
                 ControllerLibrary.user(ctx).forEach { add(it.ref to it.config.name) }
             }
         }
-        DropdownField("Controller config", configs, config, { if (config == "own" && it != "own") replaceOwn = it else assign(it) })
+        DropdownField(Lang.s(R.string.game_config), configs, config, { if (config == "own" && it != "own") replaceOwn = it else assign(it) })
     }
-    OutlinedButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit controls…") }
+    OutlinedButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.game_config_edit)) }
     if (choices) DropdownField(
-        "Touch layout", remember(rev) { TouchLayouts.options(ctx, g.id) }, remember(rev) { TouchLayouts.assignment(ctx, g.id) }, { TouchLayouts.assign(ctx, g.id, it); onChange() }
+        Lang.s(R.string.game_touch_layout), remember(rev, Lang.tag) { TouchLayouts.options(ctx, g.id) }, remember(rev) { TouchLayouts.assignment(ctx, g.id) }, { TouchLayouts.assign(ctx, g.id, it); onChange() }
     )
     replaceOwn?.let { ref ->
         AlertDialog(
             onDismissRequest = { replaceOwn = null },
-            title = { Text("Replace the game's own config?") },
-            text = { Text("The controller config that was made for this game only is deleted.") },
-            confirmButton = { TextButton(onClick = { assign(ref); replaceOwn = null }) { Text("Replace") } },
-            dismissButton = { TextButton(onClick = { replaceOwn = null }) { Text("Cancel") } }
+            title = { Text(Lang.s(R.string.game_config_replace_title)) },
+            text = { Text(Lang.s(R.string.game_config_replace_about)) },
+            confirmButton = { TextButton(onClick = { assign(ref); replaceOwn = null }) { Text(Lang.s(R.string.game_config_replace)) } },
+            dismissButton = { TextButton(onClick = { replaceOwn = null }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
 }

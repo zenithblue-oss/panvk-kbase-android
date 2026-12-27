@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Results: files/gameloop/<run>/ in the external files dir (Firebase --directories-to-pull) and intent.data.
  * Then the activity finishes. The interactive launcher is not shown and not changed.
  *
- * Local run: adb shell am start -a com.google.intent.action.TEST_LOOP -n dev.zenithblue.panvklauncher/.MainActivity
+ * Local run (debuggable build): adb shell am start -a com.google.intent.action.TEST_LOOP -n dev.zenithblue.panvklauncher/.MainActivity
  *   --ei scenario 1 [--ei warmup_sec 5 --ei measure_sec 10] [--es gameloop_config /path/override.json]
  */
 object GameLoop {
@@ -72,7 +72,8 @@ object GameLoop {
     @Volatile private var activity: WeakReference<Activity>? = null
     @Volatile private var logFile: File? = null
 
-    fun isGameLoop(i: Intent?) = i?.action == ACTION
+    /** Debuggable builds only: any app can send this intent, and its config installs drivers. */
+    fun isGameLoop(ctx: Context, i: Intent?) = i?.action == ACTION && isDebuggable(ctx)
 
     /** From MainActivity (create or new intent). Starts the loop once; while it runs a new activity only re-attaches. */
     fun start(a: Activity, intent: Intent) {
@@ -224,9 +225,7 @@ object GameLoop {
         if (ContainerManager.isRunning()) throw IllegalStateException("a Windows program is still running")
         val prefs = ctx.getSharedPreferences("components", Context.MODE_PRIVATE)
         val stamp = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
-        val installed = ContentManager.list(ctx)
-        val todo = ContentManager.CATALOG.map { ContentManager.stateFor(it, installed) }
-            .filter { it.status != ComponentStatus.Installed && ContentManager.bundledAsset(ctx, it.entry) != null }
+        val todo = ContentManager.toUnpack(ctx)
         var failed = false
         for (st in todo) {
             val e = st.entry
@@ -340,9 +339,9 @@ object GameLoop {
         if (pdrv.id != drv.id) r.put("driver", JSONObject().put("id", pdrv.id).put("libPath", pdrv.libPath).put("sha256", sha256(File(pdrv.libPath)) ?: JSONObject.NULL))
         val opts = base.copy(env = base.env + env, driverId = pdrv.id)
         val problems = ComponentChoice.problems(ctx, opts, exePath)
-        if (problems.isNotEmpty()) return r.put("status", "fail").put("reason", problems.joinToString(" ") { it.text })
+        if (problems.isNotEmpty()) return r.put("status", "fail").put("reason", problems.joinToString(" ") { it.english })
         // Here, not in the time of the pass: the first start with another Proton creates its Windows files.
-        ContainerManager.makeReady(ctx, sc.components) { line -> Log.i(TAG, "setup: $line") }?.let { return r.put("status", "fail").put("reason", it) }
+        ContainerManager.makeReady(ctx, sc.components) { line -> Log.i(TAG, "setup: $line") }?.let { return r.put("status", "fail").put("reason", it.message) }
 
         val lines = Collections.synchronizedList(ArrayList<String>())
         val launcherLog = StringBuffer()
@@ -553,7 +552,7 @@ object GameLoop {
             val p = ps.getJSONObject(i)
             val dr = p.optJSONObject("driverFps"); val dx = p.optJSONObject("dxvkFps"); val c = p.optJSONObject("compositor")
             appendLine(String.format(Locale.US, "%-3s %-8s %-9s %-5s %8s %7s %7s %7s %8s %8s %6s %6s %6s %8s  %s",
-                "%02d".format(p.optInt("index")), p.optString("task"), p.optString("envSet"), p.optString("status"),
+                String.format(Locale.US, "%02d", p.optInt("index")), p.optString("task"), p.optString("envSet"), p.optString("status"),
                 f1(dr?.opt("fps")), f1(dr?.opt("minIntervalFps")), f1(dr?.opt("maxIntervalFps")), f1(dr?.opt("maxFrameMs")),
                 f1(dx?.opt("avgFps")), f1(dx?.opt("low1Fps")), f1(dx?.opt("p50Ms")), f1(dx?.opt("p95Ms")), f1(dx?.opt("p99Ms")),
                 f1(c?.opt("drawnFps")), p.optString("reason").ifEmpty { p.optJSONObject("test")?.optString("line") ?: "" }))

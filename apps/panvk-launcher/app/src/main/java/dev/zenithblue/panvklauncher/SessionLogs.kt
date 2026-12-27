@@ -133,7 +133,7 @@ object SessionLogs {
         save("mesa-panvk.txt", mesa)
         val tomb = Regex("Tombstone written to:?\\s*(\\S+)|(/data/tombstones/\\S+)").find(logcat)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
 
-        // Exit reason.
+        // Exit reason. Stored in English in every language; [plainResult] and [BuiltinTests.reasonText] read it again.
         val exit = run?.exit ?: Int.MIN_VALUE
         val deviceLost = run?.deviceLost == true || lostGpu(wineLog + logcat)
         val wineCrash = run?.crash(endMs).orEmpty()
@@ -217,7 +217,7 @@ object SessionLogs {
         appendLine("\n== FEX mode ==")
         appendLine(Box64Presets.resolve(sc?.fex ?: ""))
         appendLine("\n== Controller config ==")
-        appendLine(ControllerInput.config.toJson().toString(2))
+        appendLine(ControllerInput.config.report().toString(2))
         appendLine("\n== Wine command ==")
         appendLine(run?.command?.joinToString(" ") ?: "n/a")
         appendLine("\n== Environment (as passed to Wine) ==")
@@ -422,7 +422,7 @@ object SessionLogs {
             })
             put("components", JSONObject(ContainerManager.lastComponents)) // what the start really used
             put("resolution", res)
-            put("controller", ControllerInput.config.toJson())
+            put("controller", ControllerInput.config.report())
             put("exitCode", actualExitCode)
             put("reason", reason)
             put("durationSec", durationSec)

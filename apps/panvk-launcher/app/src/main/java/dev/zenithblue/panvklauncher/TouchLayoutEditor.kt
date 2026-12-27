@@ -89,66 +89,75 @@ object TouchPresets {
     private const val RED = 0xFFF87171.toInt()
     private val faces = mapOf("A" to 0xFF4ADE80.toInt(), "B" to RED, "X" to 0xFF60A5FA.toInt(), "Y" to 0xFFFACC15.toInt())
 
-    private fun key(b: String) = (if (ControllerKeys.short(b).length > 1) pill else round.copy(w = 50f, h = 50f)).copy(bind = listOf(b))
+    private fun key(b: String) = (if (ControllerKeys.letter(b) == null) pill else round.copy(w = 50f, h = 50f)).copy(bind = listOf(b))
 
-    val groups: List<Pair<String, List<Pair<String, TouchControl>>>> = listOf(
-        "Basic" to ControlTypes.all.map { it.title to it.create() },
-        "Controller buttons" to CONTROL_ROWS.map { (id, title) ->
-            title to (if (id in faces) round.copy(color = faces[id]!!) else if (id == "L3" || id == "R3" || id.startsWith("DPAD")) round.copy(w = 48f, h = 48f)
+    val groups: List<Pair<String, List<Pair<String, TouchControl>>>> get() = listOf(
+        Lang.s(R.string.touch_group_basic) to ControlTypes.all.map { Lang.s(it.title) to it.create() },
+        Lang.s(R.string.touch_group_buttons) to CONTROL_ROWS.map { id ->
+            controlName(id) to (if (id in faces) round.copy(color = faces[id]!!) else if (id == "L3" || id == "R3" || id.startsWith("DPAD")) round.copy(w = 48f, h = 48f)
                 else if (id.length == 2) pill.copy(w = 70f, h = 50f) else pill).copy(bind = listOf("in:$id"))
         },
-        "Sticks, D-pads, triggers" to listOf(
-            "Left stick" to StickControl.create(),
-            "Right stick" to StickControl.create().copy(bind = listOf("in:RS")),
-            "Floating left stick" to StickControl.create().copy(w = 220f, h = 180f, floating = true),
-            "WASD stick" to StickControl.create().copy(bind = listOf("w", "s", "a", "d")),
-            "Mouse stick" to StickControl.create().copy(bind = listOf("mouse:y-", "mouse:y+", "mouse:x-", "mouse:x+")),
-            "Controller D-pad" to DpadControl.create(),
-            "Arrow keys" to DpadControl.create().copy(bind = listOf("Up", "Down", "Left", "Right")),
-            "Analog LT" to TriggerControl.create().copy(bind = listOf("in:LT")),
-            "Analog RT" to TriggerControl.create()
+        Lang.s(R.string.touch_group_sticks) to listOf(
+            Lang.s(R.string.pad_left_stick) to StickControl.create(),
+            Lang.s(R.string.pad_right_stick) to StickControl.create().copy(bind = listOf("in:RS")),
+            Lang.s(R.string.touch_floating_left) to StickControl.create().copy(w = 220f, h = 180f, floating = true),
+            Lang.s(R.string.touch_wasd_stick) to StickControl.create().copy(bind = listOf("w", "s", "a", "d")),
+            Lang.s(R.string.touch_mouse_stick) to StickControl.create().copy(bind = listOf("mouse:y-", "mouse:y+", "mouse:x-", "mouse:x+")),
+            Lang.s(R.string.touch_pad_dpad) to DpadControl.create(),
+            Lang.s(R.string.touch_arrow_keys) to DpadControl.create().copy(bind = listOf("Up", "Down", "Left", "Right")),
+            Lang.s(R.string.touch_analog_lt) to TriggerControl.create().copy(bind = listOf("in:LT")),
+            Lang.s(R.string.touch_analog_rt) to TriggerControl.create()
         ),
-        "Keyboard" to listOf("space", "Shift_L", "Control_L", "Alt_L", "Tab", "Escape", "Return", "e", "f", "r", "q", "c", "v", "g", "i", "m", "1", "2", "3", "4")
+        Lang.s(R.string.type_keyboard) to listOf("space", "Shift_L", "Control_L", "Alt_L", "Tab", "Escape", "Return", "e", "f", "r", "q", "c", "v", "g", "i", "m", "1", "2", "3", "4")
             .map { ControllerKeys.describe(it) to key(it) },
-        "Mouse" to listOf("mouse:left" to "mouse-left", "mouse:right" to "mouse-right", "mouse:middle" to "mouse", "mouse:wheelup" to "wheel-up", "mouse:wheeldown" to "wheel-down")
+        Lang.s(R.string.type_mouse) to listOf("mouse:left" to "mouse-left", "mouse:right" to "mouse-right", "mouse:middle" to "mouse", "mouse:wheelup" to "wheel-up", "mouse:wheeldown" to "wheel-down")
             .map { (b, icon) -> ControllerKeys.describe(b) to round.copy(bind = listOf(b), icon = icon) },
-        "PanPlay" to TouchTargets.APP.map { (b, title) -> title to round.copy(w = 30f, h = 30f, bind = listOf(b), icon = "menu", opacity = 0.6f) }
+        "PanPlay" to listOf(TouchTargets.describe(TouchTargets.MENU) to round.copy(w = 30f, h = 30f, bind = listOf(TouchTargets.MENU), icon = "menu", opacity = 0.6f))
     )
 }
 
 /** Binding choices of touch controls: those of a controller config, plus "in:" and "app:". */
 private object TouchTargets {
-    val APP = listOf("app:menu" to "In-game menu")
-    val TYPES = listOf("in" to "Controller", "keyboard" to "Keyboard", "mouse" to "Mouse", "gamepad" to "Xbox pad", "none" to "None")
-    val APP_TYPES = TYPES + ("app" to "PanPlay")
+    const val MENU = "app:menu"
+    val TYPES get() = listOf(
+        "in" to Lang.s(R.string.type_controller), "keyboard" to Lang.s(R.string.type_keyboard), "mouse" to Lang.s(R.string.type_mouse),
+        "gamepad" to Lang.s(R.string.type_xbox_pad), "none" to Lang.s(R.string.type_none)
+    )
+    val APP_TYPES get() = TYPES + ("app" to "PanPlay")
 
     fun type(b: String) = if (b.startsWith("in:")) "in" else if (b.startsWith("app:")) "app" else ControllerKeys.type(b)
-    fun defaultFor(type: String) = when (type) { "in" -> "in:A"; "app" -> "app:menu"; "gamepad" -> "pad:A"; else -> ControllerKeys.defaultFor(type) }
+    fun defaultFor(type: String) = when (type) { "in" -> "in:A"; "app" -> MENU; "gamepad" -> "pad:A"; else -> ControllerKeys.defaultFor(type) }
     fun options(type: String): List<Pair<String, List<String>>> = when (type) {
-        "in" -> listOf("" to CONTROL_ROWS.map { "in:${it.first}" })
-        "app" -> listOf("" to APP.map { it.first })
+        "in" -> listOf("" to CONTROL_ROWS.map { "in:$it" })
+        "app" -> listOf("" to listOf(MENU))
         "gamepad" -> ControllerKeys.options(type).drop(1) // not "same input": a touch control has none
         else -> ControllerKeys.options(type)
     }
-    fun describe(b: String) = (if (b.startsWith("in:")) CONTROL_ROWS.firstOrNull { it.first == b.substring(3) }?.second
-        else APP.firstOrNull { it.first == b }?.second) ?: ControllerKeys.describe(b)
+    fun describe(b: String) = when {
+        b == MENU -> Lang.s(R.string.touch_menu)
+        b.startsWith("in:") -> controlName(b.substring(3))
+        else -> ControllerKeys.describe(b)
+    }
 
     /** "Button: Space", "Stick: WASD keys, Move". */
-    fun name(c: TouchControl) = ControlTypes[c.type]!!.title + ": " +
-        (VECTORS.firstOrNull { it.second == c.bind }?.first ?: c.bind.joinToString(" + ", transform = ::describe).ifEmpty { "nothing" }) +
-        (if (c.label.isEmpty()) "" else ", ${c.label}")
+    fun name(c: TouchControl): String {
+        val type = Lang.s(ControlTypes[c.type]!!.title)
+        val sends = VECTORS.firstOrNull { it.second == c.bind }?.let { Lang.s(it.first) } ?: Lang.line(c.bind.map(::describe), " + ")
+        val name = if (sends.isEmpty()) Lang.s(R.string.touch_sends_nothing, type) else Lang.s(R.string.common_label_value, type, sends)
+        return if (c.label.isEmpty()) name else Lang.line(listOf(name, c.label), Lang.s(R.string.common_comma))
+    }
 
-    /** What a stick or d-pad can send at once, by the value of its dropdown. */
+    /** What a stick or d-pad can send at once. The value of the dropdown is the place in this list. */
     val VECTORS = listOf(
-        "Left stick" to listOf("in:LS"), "Right stick" to listOf("in:RS"), "D-pad" to listOf("in:DPAD"),
-        "WASD keys" to listOf("w", "s", "a", "d"), "Arrow keys" to listOf("Up", "Down", "Left", "Right"),
-        "Mouse movement" to listOf("mouse:y-", "mouse:y+", "mouse:x-", "mouse:x+")
+        R.string.pad_left_stick to listOf("in:LS"), R.string.pad_right_stick to listOf("in:RS"), R.string.pad_dpad to listOf("in:DPAD"),
+        R.string.touch_wasd_keys to listOf("w", "s", "a", "d"), R.string.touch_arrow_keys to listOf("Up", "Down", "Left", "Right"),
+        R.string.touch_mouse_movement to listOf("mouse:y-", "mouse:y+", "mouse:x-", "mouse:x+")
     )
 }
 
 private val SWATCHES = listOf(
-    "White" to 0xFFFFFF, "Grey" to 0x94A3B8, "Red" to 0xF87171, "Orange" to 0xFB923C, "Yellow" to 0xFACC15, "Lime" to 0xA3E635,
-    "Green" to 0x4ADE80, "Teal" to 0x2DD4BF, "Blue" to 0x60A5FA, "Indigo" to 0x818CF8, "Purple" to 0xC084FC, "Pink" to 0xF472B6
+    R.string.colour_white to 0xFFFFFF, R.string.colour_grey to 0x94A3B8, R.string.colour_red to 0xF87171, R.string.colour_orange to 0xFB923C, R.string.colour_yellow to 0xFACC15, R.string.colour_lime to 0xA3E635,
+    R.string.colour_green to 0x4ADE80, R.string.colour_teal to 0x2DD4BF, R.string.colour_blue to 0x60A5FA, R.string.colour_indigo to 0x818CF8, R.string.colour_purple to 0xC084FC, R.string.colour_pink to 0xF472B6
 )
 
 /**
@@ -170,7 +179,7 @@ class TouchLayoutActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "Edit touch layout"
+        title = Lang.s(R.string.menu_layout_edit)
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
@@ -182,7 +191,7 @@ class TouchLayoutActivity : ComponentActivity() {
             onSelect = { this@TouchLayoutActivity.selected = it; if (it >= 0) settings = false } // plain "selected" is the view's
             onEdited = { history = history.edit(it) }
         }
-        val root = FrameLayout(this)
+        val root = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR } // the tools in it follow PanvkTheme
         root.setBackgroundColor(0xFF1B202B.toInt())
         intent.getStringExtra(BACKDROP)?.let { path ->
             BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 2 })?.let { b ->
@@ -225,7 +234,7 @@ class TouchLayoutActivity : ComponentActivity() {
             if (intent.getBooleanExtra(ASSIGN, false) && saved != ref) TouchLayouts.assign(this, intent.getStringExtra(GAME), saved)
             finish()
         } catch (e: IOException) {
-            Toast.makeText(this, "Not saved: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, Lang.s(R.string.touch_not_saved, e.message), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -250,9 +259,10 @@ class TouchLayoutActivity : ComponentActivity() {
             if (overlay.selected != i) overlay.selected = i
             if (overlay.snap != grid) overlay.snap = grid
         }
-        val panelLeft = c != null && (c.ax == 2 || c.ax == 1 && c.x > 0f)
+        // On the other side than the control. The row begins at the right in a right-to-left language.
+        val panelFirst = c != null && (c.ax == 2 || c.ax == 1 && c.x > 0f) != Lang.rtl
         Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout).padding(8.dp)) {
-            if (panelLeft) Panel { ControlPanel(selected, c) }
+            if (panelFirst) Panel { ControlPanel(selected, c) }
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                 val density = LocalDensity.current
                 var drag by remember { mutableStateOf(Offset(0f, with(density) { 56.dp.toPx() })) } // under the top row, over the empty middle
@@ -262,45 +272,45 @@ class TouchLayoutActivity : ComponentActivity() {
                     shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
                     contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 6.dp,
                     modifier = Modifier.align(Alignment.TopCenter)
-                        .offset { IntOffset(drag.x.coerceIn(-mx, mx).roundToInt(), drag.y.coerceIn(0f, my).roundToInt()) }
+                        .absoluteOffset { IntOffset(drag.x.coerceIn(-mx, mx).roundToInt(), drag.y.coerceIn(0f, my).roundToInt()) }
                         .onSizeChanged { bar = it }
                 ) {
                     Column {
                         FlowRow(Modifier.padding(4.dp)) {
-                            Icon(Icons.Rounded.DragIndicator, "Drag to move the toolbar", Modifier.size(48.dp).pointerInput(mx, my) {
+                            Icon(Icons.Rounded.DragIndicator, Lang.s(R.string.touch_drag_toolbar), Modifier.size(48.dp).pointerInput(mx, my) {
                                 detectDragGestures { _, d -> drag = Offset((drag.x + d.x).coerceIn(-mx, mx), (drag.y + d.y).coerceIn(0f, my)) }
                             }.padding(12.dp))
-                            Tool(Icons.Rounded.Close, "Close editor") { close() }
-                            Tool(Icons.AutoMirrored.Rounded.Undo, "Undo", history.canUndo) { step(history.undo()) }
-                            Tool(Icons.AutoMirrored.Rounded.Redo, "Redo", history.canRedo) { step(history.redo()) }
-                            Tool(Icons.Rounded.Add, "Add control", l.controls.size < TouchLayout.MAX_CONTROLS) { adding = true }
-                            Tool(Icons.Rounded.ContentCopy, "Duplicate control", c != null && l.controls.size < TouchLayout.MAX_CONTROLS) {
+                            Tool(Icons.Rounded.Close, Lang.s(R.string.config_close)) { close() }
+                            Tool(Icons.AutoMirrored.Rounded.Undo, Lang.s(R.string.touch_undo), history.canUndo) { step(history.undo()) }
+                            Tool(Icons.AutoMirrored.Rounded.Redo, Lang.s(R.string.touch_redo), history.canRedo) { step(history.redo()) }
+                            Tool(Icons.Rounded.Add, Lang.s(R.string.touch_add), l.controls.size < TouchLayout.MAX_CONTROLS) { adding = true }
+                            Tool(Icons.Rounded.ContentCopy, Lang.s(R.string.touch_duplicate), c != null && l.controls.size < TouchLayout.MAX_CONTROLS) {
                                 fun d(a: Int) = if (a == 2) -20f else 20f // away from the edge
                                 c?.let { add(it.copy(x = it.x + d(it.ax), y = it.y + d(it.ay))) }
                             }
-                            Tool(Icons.Rounded.DeleteOutline, "Delete control", c != null) { setControls(l.controls.filterIndexed { n, _ -> n != i }); selected = -1 }
-                            Tool(if (snap) Icons.Rounded.GridOn else Icons.Rounded.GridOff, if (snap) "Grid snap on" else "Grid snap off") { snap = !snap }
-                            Tool(Icons.Rounded.Tune, "Layout settings") { settings = !settings; selected = -1 }
-                            Tool(Icons.Rounded.RestartAlt, "Undo all changes", l != initial) { step(history.edit(initial)) }
-                            Tool(Icons.Rounded.Save, "Save layout") { save() }
+                            Tool(Icons.Rounded.DeleteOutline, Lang.s(R.string.touch_delete), c != null) { setControls(l.controls.filterIndexed { n, _ -> n != i }); selected = -1 }
+                            Tool(if (snap) Icons.Rounded.GridOn else Icons.Rounded.GridOff, Lang.s(if (snap) R.string.touch_grid_on else R.string.touch_grid_off)) { snap = !snap }
+                            Tool(Icons.Rounded.Tune, Lang.s(R.string.touch_settings)) { settings = !settings; selected = -1 }
+                            Tool(Icons.Rounded.RestartAlt, Lang.s(R.string.touch_undo_all), l != initial) { step(history.edit(initial)) }
+                            Tool(Icons.Rounded.Save, Lang.s(R.string.touch_save)) { save() }
                         }
-                        if (shared) Hint("Other games use this layout. Saving changes it for them too.")
-                        if (l.controls.none { "app:menu" in it.bind }) Hint("No menu button in this layout. In a game, the Back key opens the menu.")
+                        if (shared) Hint(Lang.s(R.string.touch_shared))
+                        if (l.controls.none { "app:menu" in it.bind }) Hint(Lang.s(R.string.touch_no_menu))
                     }
                 }
             }
-            if (c != null && !panelLeft) Panel { ControlPanel(selected, c) }
+            if (c != null && !panelFirst) Panel { ControlPanel(selected, c) }
             if (c == null && settings) Panel { LayoutPanel(l) }
         }
         if (adding) AddDialog()
         if (leaving) AlertDialog(
             onDismissRequest = { leaving = false },
-            title = { Text("Save changes?") },
-            text = { Text("\"${l.name}\" has unsaved changes.") },
-            confirmButton = { TextButton(onClick = { leaving = false; save() }) { Text("Save") } },
+            title = { Text(Lang.s(R.string.touch_save_title)) },
+            text = { Text(Lang.s(R.string.touch_unsaved, l.name)) },
+            confirmButton = { TextButton(onClick = { leaving = false; save() }) { Text(Lang.s(R.string.common_save)) } },
             dismissButton = {
-                TextButton(onClick = { leaving = false }) { Text("Keep editing") }
-                TextButton(onClick = { finish() }) { Text("Discard") }
+                TextButton(onClick = { leaving = false }) { Text(Lang.s(R.string.touch_keep_editing)) }
+                TextButton(onClick = { finish() }) { Text(Lang.s(R.string.touch_discard)) }
             }
         )
     }
@@ -323,15 +333,15 @@ class TouchLayoutActivity : ComponentActivity() {
     @Composable
     private fun PanelTitle(text: String, onClose: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        IconButton(onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close panel") }
+        IconButton(onClose) { Icon(Icons.Rounded.Close, contentDescription = Lang.s(R.string.touch_close_panel)) }
     }
 
     /** Opens a dialog to type a value; [clean] returns null while the text is not valid. A dialog, so the keyboard does not resize the layout behind it. */
     @Composable
-    private fun TextRow(label: String, value: String, shown: String, clean: (String) -> String?, onChange: (String) -> Unit) {
+    private fun TextRow(label: String, value: String, clean: (String) -> String?, shown: String = Lang.s(R.string.common_label_value, label, value), onChange: (String) -> Unit) {
         var open by remember { mutableStateOf(false) }
         OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("$label: $shown", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(shown, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (open) {
             var text by remember { mutableStateOf(value) }
@@ -339,8 +349,8 @@ class TouchLayoutActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { open = false },
                 text = { OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = true, isError = v == null) },
-                confirmButton = { TextButton(enabled = v != null, onClick = { open = false; onChange(v!!) }) { Text("OK") } },
-                dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } }
+                confirmButton = { TextButton(enabled = v != null, onClick = { open = false; onChange(v!!) }) { Text(Lang.s(R.string.common_ok)) } },
+                dismissButton = { TextButton(onClick = { open = false }) { Text(Lang.s(R.string.common_cancel)) } }
             )
         }
     }
@@ -356,21 +366,21 @@ class TouchLayoutActivity : ComponentActivity() {
 
     @Composable
     private fun OpacitySlider(value: Float, onChange: (Float) -> Unit) =
-        StepperSlider("Opacity", value, 0.1f..1f, 0.05f, "${(value * 100).roundToInt()}%", false, ::seal, onChange)
+        StepperSlider(Lang.s(R.string.controls_opacity), value, 0.1f..1f, 0.05f, Lang.s(R.string.unit_percent, (value * 100).roundToInt()), false, ::seal, onChange)
 
     private fun seal() { history = history.seal() }
 
     @Composable
     private fun LayoutPanel(l: TouchLayout) {
-        PanelTitle("Layout settings") { settings = false }
-        TextRow("Name", l.name, l.name, { it.trim().take(60).ifEmpty { null } }) { history = history.edit(l.copy(name = it)) }
-        StepperSlider("Scale", l.scale, TouchLayout.SCALE_MIN..TouchLayout.SCALE_MAX, 0.05f, "${(l.scale * 100).roundToInt()}%", false, ::seal) {
+        PanelTitle(Lang.s(R.string.touch_settings)) { settings = false }
+        TextRow(Lang.s(R.string.games_name), l.name, { it.trim().take(60).ifEmpty { null } }) { history = history.edit(l.copy(name = it)) }
+        StepperSlider(Lang.s(R.string.touch_scale), l.scale, TouchLayout.SCALE_MIN..TouchLayout.SCALE_MAX, 0.05f, Lang.s(R.string.unit_percent, (l.scale * 100).roundToInt()), false, ::seal) {
             history = history.edit(l.copy(scale = it), "scale")
         }
         OpacitySlider(l.opacity) { history = history.edit(l.copy(opacity = it), "opacity") }
-        Text("The overlay opacity and size in Settings apply on top of these.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(Lang.s(R.string.touch_settings_about), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         // The canvas is one view, so this list is how a screen reader (or a hidden control) gets selected.
-        Text("Controls", style = MaterialTheme.typography.labelLarge)
+        Text(Lang.s(R.string.touch_controls), style = MaterialTheme.typography.labelLarge)
         l.controls.forEachIndexed { n, c ->
             TextButton(onClick = { selected = n; settings = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(TouchTargets.name(c), Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -383,40 +393,41 @@ class TouchLayoutActivity : ComponentActivity() {
         fun set(n: TouchControl, key: String? = null) = setControls(history.now.controls.toMutableList().also { it[i] = n }, key?.let { "$i $it" })
         val vector = c.type == "stick" || c.type == "dpad"
         val app = c.bind.singleOrNull()?.startsWith("app:") == true
-        PanelTitle(ControlTypes[c.type]!!.title) { selected = -1 }
+        PanelTitle(Lang.s(ControlTypes[c.type]!!.title)) { selected = -1 }
 
-        Text("Sends", style = MaterialTheme.typography.labelLarge)
+        Text(Lang.s(R.string.touch_sends), style = MaterialTheme.typography.labelLarge)
         if (vector) VectorBinding(c) { set(c.copy(bind = it)) }
         else {
             c.bind.forEachIndexed { n, b ->
                 TargetPicker(
-                    b, false, "Input ${n + 1}", if (c.type == "button" && c.bind.size == 1) TouchTargets.APP_TYPES else TouchTargets.TYPES, TouchTargets.type(b),
+                    b, false, Lang.s(R.string.touch_input, n + 1), if (c.type == "button" && c.bind.size == 1) TouchTargets.APP_TYPES else TouchTargets.TYPES, TouchTargets.type(b),
                     TouchTargets::defaultFor, TouchTargets::options, TouchTargets::describe, stacked = true
                 ) { v -> set(c.copy(bind = c.bind.toMutableList().also { it[n] = v })) }
                 if (c.bind.size > 1) TextButton(onClick = { set(c.copy(bind = c.bind.filterIndexed { k, _ -> k != n })) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Remove ${TouchTargets.describe(b)}")
+                    Text(Lang.s(R.string.touch_remove_input, TouchTargets.describe(b)))
                 }
             }
             if (!app && c.bind.size < 4) TextButton(onClick = { set(c.copy(bind = c.bind + "space")) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (c.bind.isEmpty()) "Add input" else "Press another input with it")
+                Text(Lang.s(if (c.bind.isEmpty()) R.string.touch_add_input else R.string.touch_add_another))
             }
         }
         if (c.type == "button" && !app) {
-            Text("When tapped", style = MaterialTheme.typography.labelLarge)
-            Chips(listOf("hold" to "Hold", "toggle" to "Toggle", "turbo" to "Turbo"), c.mode) { set(c.copy(mode = it)) }
+            Text(Lang.s(R.string.touch_when_tapped), style = MaterialTheme.typography.labelLarge)
+            Chips(listOf("hold" to Lang.s(R.string.touch_hold), "toggle" to Lang.s(R.string.touch_toggle), "turbo" to Lang.s(R.string.touch_turbo)), c.mode) { set(c.copy(mode = it)) }
         }
-        if (c.type == "stick") Toggle("Floating (centre follows the finger)", c.floating, false) { set(c.copy(floating = it).let { n -> if (n.square) n.copy(w = minOf(n.w, n.h), h = minOf(n.w, n.h)) else n }) }
+        if (c.type == "stick") Toggle(Lang.s(R.string.touch_floating), c.floating, false) { set(c.copy(floating = it).let { n -> if (n.square) n.copy(w = minOf(n.w, n.h), h = minOf(n.w, n.h)) else n }) }
 
         if (c.type != "dpad") {
-            TextRow("Label", c.label, c.label.ifEmpty { "automatic" }, { it.trim().take(16) }) { set(c.copy(label = it)) }
+            val label = Lang.s(R.string.touch_label)
+            TextRow(label, c.label, { it.trim().take(16) }, if (c.label.isEmpty()) Lang.s(R.string.touch_label_automatic) else Lang.s(R.string.common_label_value, label, c.label)) { set(c.copy(label = it)) }
             IconRow(c.icon) { set(c.copy(icon = it)) }
         }
-        Text("Colour", style = MaterialTheme.typography.labelLarge)
+        Text(Lang.s(R.string.touch_colour), style = MaterialTheme.typography.labelLarge)
         FlowRow {
             SWATCHES.forEach { (name, rgb) ->
                 val on = c.color and 0xFFFFFF == rgb
                 Box(
-                    Modifier.size(48.dp).selectable(on, role = Role.RadioButton) { set(c.copy(color = rgb or (0xFF shl 24))) }.semantics { contentDescription = name },
+                    Modifier.size(48.dp).selectable(on, role = Role.RadioButton) { set(c.copy(color = rgb or (0xFF shl 24))) }.semantics { contentDescription = Lang.s(name) },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(Modifier.size(32.dp).background(Color(rgb or (0xFF shl 24)), CircleShape)
@@ -425,30 +436,31 @@ class TouchLayoutActivity : ComponentActivity() {
             }
         }
         val hex = "#%06X".format(c.color and 0xFFFFFF)
-        TextRow("Colour code", hex, hex, { t -> t.trim().removePrefix("#").takeIf { it.matches(Regex("[0-9A-Fa-f]{6}")) } }) { set(c.copy(color = it.toInt(16) or (0xFF shl 24))) }
+        TextRow(Lang.s(R.string.touch_colour_code), hex, { t -> t.trim().removePrefix("#").takeIf { it.matches(Regex("[0-9A-Fa-f]{6}")) } }) { set(c.copy(color = it.toInt(16) or (0xFF shl 24))) }
 
         if (!vector) {
-            Text("Shape", style = MaterialTheme.typography.labelLarge)
-            Chips(listOf("round" to "Round", "pill" to "Pill", "rect" to "Square"), c.shape) {
+            Text(Lang.s(R.string.touch_shape), style = MaterialTheme.typography.labelLarge)
+            Chips(listOf("round" to Lang.s(R.string.touch_round), "pill" to Lang.s(R.string.touch_pill), "rect" to Lang.s(R.string.touch_square)), c.shape) {
                 set(c.copy(shape = it).let { n -> if (n.square) n.copy(w = maxOf(n.w, n.h), h = maxOf(n.w, n.h)) else n })
             }
         }
-        if (c.square) SizeSlider("Size", c.w) { set(c.copy(w = it, h = it), "size") }
+        if (c.square) SizeSlider(Lang.s(R.string.touch_size), c.w) { set(c.copy(w = it, h = it), "size") }
         else {
-            SizeSlider("Width", c.w) { set(c.copy(w = it), "w") }
-            SizeSlider("Height", c.h) { set(c.copy(h = it), "h") }
+            SizeSlider(Lang.s(R.string.ui_resolution_width), c.w) { set(c.copy(w = it), "w") }
+            SizeSlider(Lang.s(R.string.ui_resolution_height), c.h) { set(c.copy(h = it), "h") }
         }
         OpacitySlider(c.opacity) { set(c.copy(opacity = it), "opacity") }
-        Toggle("Haptic feedback", c.haptic, false) { set(c.copy(haptic = it)) }
+        Toggle(Lang.s(R.string.touch_haptic), c.haptic, false) { set(c.copy(haptic = it)) }
     }
 
     @Composable
     private fun VectorBinding(c: TouchControl, onChange: (List<String>) -> Unit) {
-        val known = TouchTargets.VECTORS.firstOrNull { it.second == c.bind }?.first ?: "custom"
-        DropdownField("Sends", TouchTargets.VECTORS.map { it.first to it.first } + ("custom" to "Four separate inputs"), known, { v ->
-            if (v != known) onChange(TouchTargets.VECTORS.firstOrNull { it.first == v }?.second ?: List(4) { "none" })
+        val known = TouchTargets.VECTORS.indexOfFirst { it.second == c.bind } // -1: four separate inputs
+        DropdownField(Lang.s(R.string.touch_sends), TouchTargets.VECTORS.mapIndexed { n, (title, _) -> "$n" to Lang.s(title) } + ("-1" to Lang.s(R.string.touch_four_inputs)), "$known", { v ->
+            if (v != "$known") onChange(TouchTargets.VECTORS.getOrNull(v.toInt())?.second ?: List(4) { "none" })
         })
-        if (known == "custom") listOf("Up", "Down", "Left", "Right").forEachIndexed { n, dir ->
+        if (known < 0) listOf(R.string.touch_up, R.string.touch_down, R.string.touch_left, R.string.touch_right).forEachIndexed { n, id ->
+            val dir = Lang.s(id)
             Text(dir, style = MaterialTheme.typography.labelLarge)
             TargetPicker(c.bind[n], false, dir, TouchTargets.TYPES, TouchTargets.type(c.bind[n]), TouchTargets::defaultFor, TouchTargets::options, TouchTargets::describe, stacked = true) { v ->
                 onChange(c.bind.toMutableList().also { it[n] = v })
@@ -461,11 +473,11 @@ class TouchLayoutActivity : ComponentActivity() {
         var open by remember { mutableStateOf(false) }
         OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             TouchIcons.vector(value)?.let { Icon(it, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
-            Text("Icon: ${value.ifEmpty { "none" }}")
+            Text(if (value.isEmpty()) Lang.s(R.string.touch_icon_none) else Lang.s(R.string.touch_icon_named, TouchIcons.title(value)))
         }
         if (open) AlertDialog(
             onDismissRequest = { open = false },
-            title = { Text("Icon") },
+            title = { Text(Lang.s(R.string.touch_icon)) },
             text = {
                 FlowRow(Modifier.verticalScroll(rememberScrollState())) {
                     (listOf("") + TouchIcons.names).forEach { n ->
@@ -474,18 +486,18 @@ class TouchLayoutActivity : ComponentActivity() {
                             Modifier.size(56.dp).selectable(on, role = Role.RadioButton) { onChange(n); open = false }
                                 .background(if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
-                        ) { Icon(TouchIcons.vector(n) ?: Icons.Rounded.Block, contentDescription = n.ifEmpty { "No icon" }) }
+                        ) { Icon(TouchIcons.vector(n) ?: Icons.Rounded.Block, contentDescription = if (n.isEmpty()) Lang.s(R.string.touch_no_icon) else TouchIcons.title(n)) }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { open = false }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { open = false }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
 
     @Composable
     private fun AddDialog() = AlertDialog(
         onDismissRequest = { adding = false },
-        title = { Text("Add control") },
+        title = { Text(Lang.s(R.string.touch_add)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 TouchPresets.groups.forEach { (group, items) ->
@@ -496,7 +508,7 @@ class TouchLayoutActivity : ComponentActivity() {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } }
+        confirmButton = { TextButton(onClick = { adding = false }) { Text(Lang.s(R.string.common_cancel)) } }
     )
 
     companion object {

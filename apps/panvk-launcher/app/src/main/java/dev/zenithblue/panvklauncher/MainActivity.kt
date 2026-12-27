@@ -34,10 +34,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -52,13 +54,16 @@ class MainActivity : ComponentActivity() {
         OldKeyLogs.clean(this)
         ComponentChoice.migrate(this) // before any component update, also one by the game loop
         // Firebase Test Lab game loop: the harness screen instead of the launcher (GameLoop.kt).
-        if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
+        if (GameLoop.isGameLoop(this, intent)) { startGameLoop(intent); return }
+        if (debugPages(this, intent)) return
         handleUploadEndpointIntent(intent)
-        val autoprobe = intent?.getBooleanExtra("autoprobe", false) ?: false
+        val adb = isDebuggable(this)
+        val autoprobe = adb && intent?.getBooleanExtra("autoprobe", false) == true
         // adb: am start -n dev.zenithblue.panvklauncher/.MainActivity --es run_exe /path/to/game.exe
-        val autoRunExe = intent?.getStringExtra("run_exe")
+        val autoRunExe = if (adb) intent?.getStringExtra("run_exe") else null
         ShortcutRequests.fromIntent(this, intent) // --es dev.zenithblue.panvklauncher.LAUNCH_SHORTCUT <id|name>
         DownloadsView.fromIntent(intent)
+        val first = FirstStart.of(this, test = autoprobe || autoRunExe != null || ShortcutRequests.pending.value != null)
         setContent {
             var themeMode by remember { mutableStateOf(UiPrefs.theme(this@MainActivity)) }
             var dynamicColor by remember { mutableStateOf(UiPrefs.dynamic(this@MainActivity)) }
@@ -69,6 +74,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     LauncherApp(
+                        first = first,
                         autoprobe = autoprobe,
                         autoRunExe = autoRunExe,
                         themeMode = themeMode,
@@ -84,7 +90,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (GameLoop.isGameLoop(intent)) { startGameLoop(intent); return }
+        if (GameLoop.isGameLoop(this, intent)) { startGameLoop(intent); return }
         handleUploadEndpointIntent(intent)
         ShortcutRequests.fromIntent(this, intent)
         DownloadsView.fromIntent(intent)
@@ -92,8 +98,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Covers.back(this)
         // Android's question about notifications comes with the first channel: here, not over a game and not in a start by adb.
-        if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true) GameService.channel(this)
+        if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true && !FirstStart.asks(this)) {
+            GameService.channel(this)
+            if (!ContainerManager.isRunning() && GameSession.starts.get() == 0 && SessionFlow.view.value == null && ShortcutRequests.pending.value == null && !WhatsNew.shouldShow(this))
+                lifecycleScope.launch { AppUpdate.check(this@MainActivity, manual = false) }
+        }
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -110,7 +121,8 @@ class MainActivity : ComponentActivity() {
     private fun handleUploadEndpointIntent(intent: Intent?) {
         // Debug builds only (checked in DriverUpdate): --es updateAs 0.1.0-beta.15 makes an older release look newer.
         intent?.getStringExtra("updateAs")?.let { DriverUpdate.debugInstalledAs = it.ifEmpty { null } }
-        if (intent?.hasExtra("uploadEndpoint") == true) {
+        if (isDebuggable(this)) intent?.getStringExtra("appUpdateAs")?.let { AppUpdate.debugInstalledAs = it.ifEmpty { null } } // the same for PanPlay itself: --es appUpdateAs 1.3.0
+        if (isDebuggable(this) && intent?.hasExtra("uploadEndpoint") == true) {
             val extra = intent.getStringExtra("uploadEndpoint")
             if (extra.isNullOrEmpty()) {
                 UploadPrefs.setStoredEndpoint(this, null)
@@ -132,8 +144,16 @@ object StorageAccess {
     )
 
     fun granted(ctx: Context): Boolean =
-        if (Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
+        if (Build.VERSION.SDK_INT >= 30) try {
+            android.os.Environment.isExternalStorageManager()
+        } catch (_: IndexOutOfBoundsException) { false } // Android has no storage volume for us at this moment and does not expect it
         else legacyPerms.all { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
+
+    /**
+     * Android 9 and 10 answer a request without a dialog after "Don't ask again". They say so only by having no rationale, which is
+     * also so before the first question: so not [before] the request, not [after] it, and [answers] with a no.
+     */
+    fun refusedForGood(before: Boolean, after: Boolean, answers: Map<String, Boolean>) = !before && !after && answers.containsValue(false)
 
     /** API 30+: open All files access settings; below: [legacy] runs the runtime-permission request. */
     fun request(ctx: Context, legacy: () -> Unit) {
@@ -148,7 +168,7 @@ object StorageAccess {
 }
 
 /** Asked before a start. [onSkip]: also offers "Start anyway". */
-private class StartQuestion(val title: String, val text: String, val yes: String, val onYes: () -> Unit, val onSkip: (() -> Unit)? = null)
+private class StartQuestion(val title: String, val text: String, val yes: String, val onYes: () -> Unit, val skip: String = Lang.s(R.string.common_start_anyway), val onSkip: (() -> Unit)? = null)
 
 /** A start that needs a version which is not installed. [retry] gets the game as it is saved after the user's answer. */
 private class BlockedStart(val sc: Shortcut?, val problems: List<ComponentChoice.Problem>, val retry: (Shortcut?) -> Unit)
@@ -156,6 +176,7 @@ private class BlockedStart(val sc: Shortcut?, val problems: List<ComponentChoice
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LauncherApp(
+    first: FirstStart,
     autoprobe: Boolean,
     autoRunExe: String? = null,
     themeMode: String = "dark",
@@ -179,13 +200,13 @@ fun LauncherApp(
     var isProbing by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     val driverUpdate = remember { DriverUpdate(context) }
-    LaunchedEffect(Unit) { driverUpdate.check(manual = false) }
+    LaunchedEffect(first.open) { if (!first.open) driverUpdate.check(manual = false) }
     var installedComponents by remember { mutableStateOf(ContentManager.list(context)) }
     var isComponentBusy by remember { mutableStateOf(false) }
-    var componentProgressText by remember { mutableStateOf<String?>(null) }
+    var componentProgress by remember { mutableStateOf<(() -> String)?>(null) } // read at display, in the language of that moment
     var lastComputedSha256 by remember { mutableStateOf<String?>(null) }
     var busyEntryType by remember { mutableStateOf<String?>(null) }
-    var componentError by remember { mutableStateOf<String?>(null) }
+    var componentError by remember { mutableStateOf<(() -> String)?>(null) }
     LaunchedEffect(ComponentInstall.task.revision) {
         installedComponents = withContext(Dispatchers.IO) { ContentManager.list(context) }
         drivers = DriverManager.getDrivers(context)
@@ -202,6 +223,7 @@ fun LauncherApp(
     var updateText by remember { mutableStateOf<String?>(null) }
     var noProton by remember { mutableStateOf(false) }
     var question by remember { mutableStateOf<StartQuestion?>(null) }
+    var afterSteam by remember { mutableStateOf<(() -> Unit)?>(null) } // the start that waits for the files of Valve's client
     var isContainerSetup by remember { mutableStateOf(ContainerManager.isSetup(context)) }
     var recentExes by remember { mutableStateOf(ContainerManager.recentExes(context)) }
 
@@ -235,14 +257,14 @@ fun LauncherApp(
     LaunchedEffect(Unit) {
         while (true) {
             isWineRunning = ContainerManager.isRunning()
-            updateText = ContainerManager.updateText
+            updateText = ContainerManager.updateText?.text
             delay(500)
         }
     }
 
-    /** Makes the container, or does with a damaged one what the user has chosen. */
-    suspend fun setupContainer(fix: Fix, ours: Boolean = false) {
-        if (isSettingUp) return
+    /** Makes the container, or does with a damaged one what the user has chosen. Returns why it failed. */
+    suspend fun setupContainer(fix: Fix, ours: Boolean = false): Throwable? {
+        if (isSettingUp) return null
         isSettingUp = true
         try {
             // The app was closed and opened again meanwhile. A repair also needs components that are not just being replaced.
@@ -260,35 +282,42 @@ fun LauncherApp(
                     addLog("Container setup failed: ${result.exceptionOrNull()?.message}")
                 }
             }
+            return result.exceptionOrNull()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // the activity is gone, not the set-up: the next activity goes on with it
         } catch (t: Throwable) {
-            if (t !is kotlinx.coroutines.CancellationException) {
-                addLog("Container setup failed: ${t.message}")
-            }
+            addLog("Container setup failed: ${t.message}")
+            return t
         } finally {
             isSettingUp = false
             isContainerSetup = ContainerManager.isSetup(context)
         }
     }
 
-    ContainerProblemDialog(onFix = { fix, ours -> scope.launch { setupContainer(fix, ours) } })
-    OldContainerDialog(ready = isContainerSetup && !isSettingUp)
+    // The pages of the first start show a failure themselves, unless there is something to choose.
+    if (!first.open || ((ContainerProblem.found?.state == ContainerCheck.State.DAMAGED || ContainerProblem.instead != null) && !first.running))
+        ContainerProblemDialog(onFix = { fix, ours -> if (first.open) first.begin(fix, ours) else scope.launch { setupContainer(fix, ours) } })
+    OldContainerDialog(ready = isContainerSetup && !isSettingUp && !first.open)
 
     LaunchedEffect(hasProton, hasImagefs) {
-        if (hasProton && hasImagefs && !ContainerManager.isSetup(context)) setupContainer(Fix.NONE)
+        if (!first.open && hasProton && hasImagefs && !ContainerManager.isSetup(context)) setupContainer(Fix.NONE)
     }
 
-    /** False, with the reason on screen, while Wine must not start and no component may be replaced or deleted. */
+    /** Why Wine must not start and no component may be replaced or deleted now. */
+    fun notIdle(): Words? = when {
+        ContainerManager.updating -> ContainerManager.updateText ?: ContainerManager.UPDATING
+        // Also when the app was opened again meanwhile, and while components unpack for the first setup.
+        isSettingUp || ContainerManager.isSettingUp() || (isComponentBusy && !isContainerSetup) -> ContainerManager.WAIT
+        isComponentBusy -> Words(R.string.start_components_busy)
+        isWineRunning || GameSession.starts.get() > 0 || ContainerManager.isRunning() -> Words(R.string.common_busy)
+        else -> null
+    }
+
+    /** False, with the reason of [notIdle] on screen. */
     fun wineIdle(): Boolean {
-        val why = when {
-            ContainerManager.updating -> ContainerManager.updateText ?: ContainerManager.UPDATING
-            // Also when the app was opened again meanwhile, and while components unpack for the first setup.
-            isSettingUp || ContainerManager.isSettingUp() || (isComponentBusy && !isContainerSetup) -> ContainerManager.WAIT
-            isComponentBusy -> "PanPlay is installing components. Try again when it is done."
-            isWineRunning || GameSession.starts.get() > 0 || ContainerManager.isRunning() -> "Stop the running game first"
-            else -> return true
-        }
-        addLog(why)
-        android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_LONG).show()
+        val why = notIdle() ?: return true
+        addLog(why.english)
+        android.widget.Toast.makeText(context, why.text, android.widget.Toast.LENGTH_LONG).show()
         return false
     }
 
@@ -308,8 +337,8 @@ fun LauncherApp(
                 if (id != null && !SessionFlow.holds(id)) return@post // cancelled
                 if (why == null) retry(!failed) else {
                     SessionFlow.drop()
-                    addLog(why)
-                    android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_LONG).show()
+                    addLog(why.message!!)
+                    android.widget.Toast.makeText(context, why.text, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -327,7 +356,7 @@ fun LauncherApp(
         if (anyway) return true
         if (ContainerManager.updateFailed(context, game)) {
             SessionFlow.drop()
-            question = StartQuestion("Windows files are not up to date", ContainerManager.UPDATE_FAILED, "Try again",
+            question = StartQuestion(Lang.s(R.string.start_not_updated_title), ContainerManager.UPDATE_FAILED.text, Lang.s(R.string.common_try_again),
                 onYes = { updateThen(true, game, page, retry) }, onSkip = { retry(true) })
             return false
         }
@@ -347,16 +376,14 @@ fun LauncherApp(
             if (withContext(Dispatchers.IO) { ContainerManager.hasOwnUsers(context, opts.components) }) {
                 if (id != null && !SessionFlow.holds(id)) return@launch // cancelled
                 SessionFlow.drop()
-                question = StartQuestion("This Proton has its own user files",
-                    "Its Windows files have a users folder of their own, maybe also with saves, so PanPlay cannot use the shared one.\n\n" +
-                        "PanPlay can move that folder into the Wine container, as \"${ProtonPrefix.USERS_FROM}\" and the Proton version, and then use the " +
-                        "shared folder C:\\users. Nothing is deleted. In Settings you can open the Wine container in the file manager.",
-                    "Move and continue", onYes = {
+                question = StartQuestion(Lang.s(R.string.start_own_users_title),
+                    Lang.s(R.string.start_own_users_text, ProtonPrefix.USERS_FROM, Words(R.string.settings_title)),
+                    Lang.s(R.string.start_own_users_move), onYes = {
                         scope.launch {
                             val why = withContext(Dispatchers.IO) { runCatching { ContainerManager.moveOwnUsers(context, opts.components) }.exceptionOrNull() }
                             if (why == null) whenUsable(sc, exe, retry, page, start) else {
                                 addLog("The folder was not moved: ${why.message}")
-                                android.widget.Toast.makeText(context, "The folder was not moved: ${why.message}", android.widget.Toast.LENGTH_LONG).show()
+                                android.widget.Toast.makeText(context, Lang.s(R.string.start_not_moved, why as? UserMessage ?: why.message), android.widget.Toast.LENGTH_LONG).show()
                             }
                         }
                     })
@@ -368,9 +395,9 @@ fun LauncherApp(
             if (id != null && !SessionFlow.holds(id)) return@launch // cancelled
             if (problems.isNotEmpty() || notice != null) SessionFlow.drop()
             if (problems.isNotEmpty()) {
-                problems.forEach { addLog(it.text) }
+                problems.forEach { addLog(it.english) }
                 blocked = BlockedStart(sc, problems, retry)
-            } else if (notice != null) question = StartQuestion("First start with another Proton", notice, "Continue", onYes = { if (wineIdle()) start() })
+            } else if (notice != null) question = StartQuestion(Lang.s(R.string.start_new_proton_title), notice.text, Lang.s(R.string.start_continue), onYes = { if (wineIdle()) start() })
             else if (wineIdle()) start() else SessionFlow.drop() // asked again: something else may have started meanwhile
         }
     }
@@ -403,10 +430,10 @@ fun LauncherApp(
         isWineRunning = true
         runningName = "wine reg import"
         scope.launch(Dispatchers.IO) {
-            val msg = try { ContainerManager.importReg(context, uri) { postLog(it) } } catch (t: Throwable) { "Registry import failed: ${t.message}" }
+            val msg = try { ContainerManager.importReg(context, uri) { postLog(it) } } catch (t: Throwable) { Words(R.string.tools_reg_failed, t.message) }
             mainHandler.post {
-                addLog(msg)
-                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                addLog(msg.english)
+                android.widget.Toast.makeText(context, msg.text, android.widget.Toast.LENGTH_LONG).show()
                 isWineRunning = ContainerManager.isRunning()
                 isContainerSetup = ContainerManager.isSetup(context)
             }
@@ -418,12 +445,14 @@ fun LauncherApp(
         whenUsable(null, null, { importReg(uri, anyway) }) { startImportReg(uri) }
     }
 
-    fun startWineExe(exePath: String, sc: Shortcut?, signIn: Boolean = true) {
+    /** [window]: a game that needs Steam starts through Steam's normal window. */
+    fun startWineExe(exePath: String, sc: Shortcut?, signIn: Boolean = true, window: Boolean = false) {
         sc?.let { BuiltinTests.driverWarning(it, DriverManager.chosen(context, drivers, it.driver) ?: selectedDriver) }?.let {
-            addLog(it)
-            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+            addLog(it.english)
+            android.widget.Toast.makeText(context, it.text, android.widget.Toast.LENGTH_LONG).show()
         }
         isWineRunning = true
+        question = null // of an earlier start
         val name = sc?.name ?: File(exePath).nameWithoutExtension
         runningName = name
         val session = SessionFlow.begin(name, sc)
@@ -434,15 +463,19 @@ fun LauncherApp(
             val launcherLog = StringBuffer()
             var launched = false
             var refused = false
-            var lastLine = "" // why a start that never got to Wine has failed
+            var lastLine = ""
+            var why: String? = null // a start that never got to Wine has failed
+            var steam: Pair<String, LaunchOptions>? = null
+            var hostState: Pair<SteamHost.State, String>? = null
+            var hostHangs = false
             val noReport = SteamClient.isSteam(exePath) || SteamStart.needsSteam(context, exePath) // the logs can name the account: never a session report
             val gaming = PerfRecorder.gamingMode(context) || noReport // skips session report; wine run log still written
             try {
                 // PanVK drives Mali kbase only; warn (not block, an imported driver may differ) when no Mali node exists.
-                if (!File("/dev/mali0").exists() && !File("/dev/mali").exists()) {
-                    val w = "Warning: no Mali GPU device (/dev/mali0). PanVK needs a Mali GPU; Vulkan will likely fail on this device."
+                if (!hasMali()) {
+                    val w = Lang.en(R.string.start_no_mali)
                     launcherLog.append(w).append('\n')
-                    mainHandler.post { addLog(w); android.widget.Toast.makeText(context, w, android.widget.Toast.LENGTH_LONG).show() }
+                    mainHandler.post { addLog(w); android.widget.Toast.makeText(context, Lang.s(R.string.start_no_mali), android.widget.Toast.LENGTH_LONG).show() }
                 }
                 // Controller mapping (shortcut file, exe preset or default) must be set before Wine/X server start.
                 ControllerInput.config = ControllerConfig.resolve(context, sc?.id, exePath)
@@ -459,54 +492,64 @@ fun LauncherApp(
                     if (!BuiltinTests.isBuiltin(sc)) ShortcutStore.save(context, sc.copy(lastPlayed = System.currentTimeMillis()))
                     mainHandler.post { addLog("Launch shortcut '${sc.name}' (${sc.id})") }
                 }
-                val options = sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()
-                val steam = if (signIn) SteamStart.prepare(context, exePath, options) { postLog(it) } else null
+                val options = (sc?.let { ShortcutStore.launchOptions(context, it) } ?: LaunchOptions()).let { if (window) it.copy(env = it.env + (SteamHost.WAY to SteamHost.WINDOW)) else it }
+                if (signIn) steam = SteamStart.prepare(context, exePath, options) { postLog(it) }
                 if (!SessionFlow.stopped) {
                     launched = true
                     PerfRecorder.start(context, sc, exePath)
-                    ContainerManager.runExe(context, steam?.first ?: exePath, { line ->
+                    // The program ends by itself when Steam does not answer. This is for a Wine that hangs before it runs.
+                    val watch = if (steam != null) scope.launch(Dispatchers.IO) {
+                        SessionFlow.view.first { it?.load == LoadStep.STEAM }
+                        delay(210_000) // more than both limits of the program together
+                        if (hostState?.first.let { it == null || it < SteamHost.State.READY }) { hostHangs = true; ContainerManager.stop(context) }
+                    } else null
+                    try { ContainerManager.runExe(context, steam?.first ?: exePath, { line ->
+                        SteamHost.state(line)?.let {
+                            hostState = it
+                            if (it.first == SteamHost.State.SIGNING_IN) SessionFlow.step(LoadStep.SIGN_IN)
+                            if (it.first == SteamHost.State.READY) SessionFlow.step(LoadStep.GAME)
+                        }
                         if (!gaming) launcherLog.append(line).append('\n')
                         lastLine = line
                         postLog(line)
-                    }, (steam?.second ?: options).copy(signIn = signIn))
+                    }, (steam?.second ?: options).copy(signIn = signIn)) } finally { watch?.cancel() }
+                    why = ContainerManager.refused?.text
                 }
             } catch (e: SignInNeeded) {
                 refused = true
                 mainHandler.post {
-                    question = StartQuestion("Epic did not sign the game in",
-                        "${e.message}\n\nEpic signs this game in at every start. Without that it may not start, or run without its online functions.",
-                        if (e.signedOut) "Sign in" else "Try again",
+                    question = StartQuestion(Lang.s(R.string.start_epic_title),
+                        "${e.text}\n\n${Lang.s(R.string.start_epic_text)}",
+                        Lang.s(if (e.signedOut) R.string.stores_sign_in else R.string.common_try_again),
                         onYes = { if (e.signedOut) context.startActivity(Intent(context, EpicApi.signInPage)) else if (wineIdle()) startWineExe(exePath, sc) },
                         onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
                 }
             } catch (e: SteamNeeded) {
                 refused = true
                 mainHandler.post {
-                    question = StartQuestion("This game needs Steam", e.message.orEmpty(), if (e.install) "Install Steam" else "Start Steam",
-                        onYes = {
-                            scope.launch {
-                                val entry = if (e.install) null else withContext(Dispatchers.IO) { SteamClient.entry(context) }
-                                if (e.install) {
-                                    android.widget.Toast.makeText(context, "Downloading Valve's installer…", android.widget.Toast.LENGTH_LONG).show()
-                                    SteamClient.download(context)
-                                    snapshotFlow { SteamClient.task.progress }.first { it == null }
-                                }
-                                val exe = entry?.exe ?: SteamClient.setup(context).takeIf { e.install && it.isFile }?.path
-                                if (exe != null) { if (wineIdle()) startWineExe(exe, entry) }
-                                else android.widget.Toast.makeText(context, SteamClient.task.error ?: "Steam did not start.", android.widget.Toast.LENGTH_LONG).show()
-                            }
+                    val again = { if (wineIdle()) startWineExe(exePath, sc) }
+                    question = when (e.need) {
+                        SteamNeeded.Need.ANSWER -> StartQuestion(SteamHost.TITLE, SteamHost.QUESTION, Lang.s(R.string.steam_host_allow),
+                            onYes = { SteamHost.answer(context, true); again() }, skip = Lang.s(R.string.common_not_now), onSkip = { SteamHost.answer(context, false); again() })
+                        SteamNeeded.Need.SIGN_IN -> StartQuestion(Lang.s(R.string.start_steam_title), e.text, Lang.s(R.string.stores_sign_in),
+                            onYes = { context.startActivity(Intent(context, SteamApi.signInPage)) })
+                        SteamNeeded.Need.ONLINE -> StartQuestion(Lang.s(R.string.start_offline_title), e.text, Lang.s(R.string.common_try_again), onYes = again)
+                        SteamNeeded.Need.INSTALL -> StartQuestion(Lang.s(R.string.start_steam_title), e.text, Lang.s(R.string.start_continue),
+                            onYes = { SteamClient.load(context); afterSteam = again })
+                        SteamNeeded.Need.START -> StartQuestion(Lang.s(R.string.start_steam_title), e.text, Lang.s(R.string.start_steam_button), onYes = {
+                            scope.launch { withContext(Dispatchers.IO) { SteamClient.entry(context) }?.let { if (wineIdle()) startWineExe(it.exe, it) } }
                         }, onSkip = { if (wineIdle()) startWineExe(exePath, sc, signIn = false) })
+                    }
                 }
             } catch (t: Throwable) {
                 launcherLog.append("Run error: ${t.message}\n")
-                lastLine = t.message ?: "$t"
+                why = (t as? UserMessage)?.text ?: t.message ?: "$t"
                 mainHandler.post { addLog("Run error: ${t.message}") }
             } finally {
                 val endMs = System.currentTimeMillis() // the next line can take some seconds
                 PerfRecorder.finish(context)
                 DisplayServer.launchOverride = null
                 GameSession.starts.decrementAndGet() // after what the next start sets again
-                if (exePath == SteamClient.setup(context).path) SteamClient.entry(context)
                 // The time, and the render API the run really used (DXVK/vkd3d logs, GL loads), shown on the page of the game.
                 if (sc != null && launched && !refused && !BuiltinTests.isBuiltin(sc)) ShortcutStore.find(context, sc.id)?.let {
                     ShortcutStore.save(context, it.copy(lastApi = ContainerManager.lastUsedApi.ifEmpty { it.lastApi }, playSec = it.playSec + (endMs - startMs) / 1000))
@@ -515,19 +558,35 @@ fun LauncherApp(
                     isWineRunning = ContainerManager.isRunning()
                     isContainerSetup = ContainerManager.isSetup(context)
                 }
-                UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, m, android.widget.Toast.LENGTH_LONG).show() } }
+                UploadLogs.bifrostFromLogcat()?.let { m -> mainHandler.post { addLog(m); android.widget.Toast.makeText(context, Lang.s(R.string.gpu_bifrost), android.widget.Toast.LENGTH_LONG).show() } }
                 // Game returned (exit, crash or driver failure): what the exit page does now.
                 val app = context.applicationContext
                 val collect = { SessionLogs.collect(app, sc, exePath, startMs, launcherLog.toString(), launched, endMs) }
                 val run = ContainerManager.lastRun?.takeIf { it.startMs >= startMs - 1000 && "wineboot" !in it.command } // that one only updates the Windows files
                 val checks = if (sc != null && BuiltinTests.isBuiltin(sc)) run?.let { r -> runCatching { BuiltinTests.checks(r.logFile.readText()) }.getOrNull() } else null
-                val result = plainResult(run != null, run?.deviceLost == true, SessionFlow.stopped, run?.exit?.takeIf { it != Int.MIN_VALUE },
-                    checks.orEmpty(), lastLine, run?.crash(endMs).orEmpty(), run?.missing().orEmpty())
+                val bySteam = steam?.first ?: exePath
+                val host = File(bySteam).name == SteamHost.EXE
+                val problem = if (host && run != null && (hostHangs || !SessionFlow.stopped)) SteamHost.problem(if (hostHangs) SteamHost.State.FAILED to "timeout" else hostState) else null
+                if (problem != null) {
+                    refused = true
+                    mainHandler.post {
+                        question = StartQuestion(Lang.s(R.string.start_failed_title), problem.text, problem.repair.label, onYes = {
+                            when (problem.repair) {
+                                SteamHost.Repair.SIGN_IN -> context.startActivity(Intent(context, SteamApi.signInPage))
+                                SteamHost.Repair.AGAIN -> if (wineIdle()) startWineExe(exePath, sc)
+                                SteamHost.Repair.WINDOW -> if (wineIdle()) startWineExe(exePath, sc, window = true) // only this time: the page of the game has the lasting choice
+                            }
+                        })
+                    }
+                }
+                val closed = if (!host && !SessionFlow.stopped && run != null && File(bySteam.replace('\\', '/')).name.equals("steam.exe", true)) SteamStart.closed((endMs - run.startMs) / 1000) else null
+                val result = if (closed != null) RunResult(Lang.s(R.string.start_steam_closed_title), closed, bad = true) else plainResult(run != null, run?.deviceLost == true, SessionFlow.stopped, run?.exit?.takeIf { it != Int.MIN_VALUE },
+                    checks.orEmpty(), why ?: lastLine.ifEmpty { null }?.let { Lang.s(R.string.run_last_line, it) }.orEmpty(), run?.crash(endMs).orEmpty(), run?.missing().orEmpty())
                 val silent = refused || ContainerProblem.open || GameService.swiped // not over the dialog
                 when (afterSession(!gaming, silent, SessionFlow.stopped, run != null, result.bad)) {
                     AfterSession.BACK -> SessionFlow.clear(session)
                     AfterSession.RESULT -> SessionFlow.result(
-                        session, if (noReport) result.copy(detail = result.detail + "\nThere are no logs of a start with Steam, because they can name your account.") else result,
+                        session, if (noReport) result.copy(detail = result.detail + "\n" + Lang.s(R.string.start_steam_no_logs)) else result,
                         collect.takeIf { !noReport }
                     )
                     AfterSession.LOGS -> try {
@@ -646,7 +705,7 @@ fun LauncherApp(
                         runWineExe(resolvedPath)
                     }
                 } else {
-                    mainHandler.post { addLog("Failed to import URI: $uri. ${ContainerManager.IMPORT_FAIL_MSG}") }
+                    mainHandler.post { addLog("Failed to import URI: $uri. ${ContainerManager.IMPORT_FAIL_MSG.english}") }
                 }
             }
         }
@@ -687,7 +746,7 @@ fun LauncherApp(
 
     // Startup prompt (once per app open) + re-check when returning from Settings.
     LaunchedEffect(Unit) {
-        if (!StoragePromptState.askedThisProcess && !StorageAccess.granted(context)) {
+        if (!first.open && !StoragePromptState.askedThisProcess && !StorageAccess.granted(context) && !FirstStart.finished(context)) {
             StoragePromptState.askedThisProcess = true
             showStorageDialog = true
         }
@@ -706,20 +765,20 @@ fun LauncherApp(
     if (showStorageDialog) {
         AlertDialog(
             onDismissRequest = { showStorageDialog = false; pendingStoragePath = null },
-            title = { Text("Allow access to all files") },
-            text = { Text("Games stored on your phone (Download, Games, SD card) need All files access so Wine can read the game's DLLs and data. Without it launching fails with exit code 53.") },
+            title = { Text(Lang.s(R.string.start_storage_title)) },
+            text = { Text(Lang.s(R.string.start_storage_text)) },
             confirmButton = {
                 TextButton(onClick = {
                     showStorageDialog = false
                     StorageAccess.request(context) { storagePermissionLauncher.launch(StorageAccess.legacyPerms) }
-                }) { Text("Grant") }
+                }) { Text(Lang.s(R.string.start_storage_grant)) }
             },
             dismissButton = {
-                TextButton(onClick = { showStorageDialog = false; pendingStoragePath = null }) { Text("Not now") }
+                TextButton(onClick = { showStorageDialog = false; pendingStoragePath = null }) { Text(Lang.s(R.string.common_not_now)) }
             }
         )
     }
-    WhatsNewDialog(enabled = !showStorageDialog)
+    if (!first.open) WhatsNewDialog(enabled = !showStorageDialog)
 
     fun runExeWithPermission(path: String, sc: Shortcut? = null, anyway: Boolean = false) {
         val appFiles = context.filesDir.absolutePath
@@ -747,8 +806,8 @@ fun LauncherApp(
                     "FAIL exception: ${t}"
                 }
                 val bifrost = if (result.startsWith("FAIL")) withContext(Dispatchers.IO) { UploadLogs.bifrostFromLogcat() } else null
-                probeResult = if (bifrost != null) "$bifrost\n\n$result" else result
-                addLog("Probe (${driver.name}):\n$probeResult")
+                probeResult = if (bifrost != null) "${Lang.s(R.string.gpu_bifrost)}\n\n$result" else result
+                addLog("Probe (${driver.name}):\n${if (bifrost != null) "$bifrost\n\n$result" else result}")
                 Log.i("PanVKLauncher", result)
             } finally {
                 isProbing = false
@@ -777,8 +836,8 @@ fun LauncherApp(
 
     // adb / script: LAUNCH_SHORTCUT intent extra (debug builds). Waits for container setup + idle Wine.
     val shortcutReq = ShortcutRequests.pending.value
-    LaunchedEffect(shortcutReq, isContainerSetup, isSettingUp, isComponentBusy) {
-        if (shortcutReq != null && isContainerSetup && !isSettingUp && !isComponentBusy) {
+    LaunchedEffect(shortcutReq, isContainerSetup, isSettingUp, isComponentBusy, first.open) {
+        if (!first.open && shortcutReq != null && isContainerSetup && !isSettingUp && !isComponentBusy) {
             ShortcutRequests.pending.value = null
             val sc = ShortcutStore.find(context, shortcutReq)
             if (sc == null) addLog("Shortcut not found: $shortcutReq")
@@ -828,7 +887,7 @@ fun LauncherApp(
     ) { uri ->
         if (isComponentBusy || uri == null) return@rememberLauncherForActivityResult
         isComponentBusy = true
-        componentProgressText = "Copying local file..."
+        componentProgress = { Lang.s(R.string.component_copying) }
         scope.launch {
             try {
                 addLog("Copying local .wcp from $uri...")
@@ -838,7 +897,7 @@ fun LauncherApp(
                     addLog("Local file copied: ${file.name}")
                     addLog("UNVERIFIED sha256=$sha256")
                     addLog("Installing component...")
-                    componentProgressText = "Installing..."
+                    componentProgress = { Lang.s(R.string.component_installing) }
                     try {
                         val installResult = ContentManager.install(context, file)
                         installResult.onSuccess { installed ->
@@ -858,13 +917,13 @@ fun LauncherApp(
                 }
             } finally {
                 isComponentBusy = false
-                componentProgressText = null
+                componentProgress = null
             }
         }
     }
 
-    /** Installs [st] from the APK when bundled, else downloads it. Caller holds isComponentBusy. */
-    suspend fun installEntry(st: ComponentState) {
+    /** Installs [st] from the APK when bundled, else downloads it. Caller holds isComponentBusy. [onPart]: percent of a bundled one. */
+    suspend fun installEntry(st: ComponentState, onPart: (Int) -> Unit = {}) {
         val entry = st.entry
         busyEntryType = entry.type
         componentError = null
@@ -873,33 +932,37 @@ fun LauncherApp(
         val asset = ContentManager.bundledAsset(context, entry)
         val installResult = if (asset != null) {
             addLog("Installing bundled ${entry.name}...")
-            componentProgressText = "Installing bundled ${entry.title}..."
+            componentProgress = { Lang.s(R.string.component_installing_bundled, Words(entry.titleId)) }
             ContentManager.installAsset(context, asset, rootfs = (entry.type == "imagefs")) { pct ->
-                mainHandler.post { componentProgressText = "Installing bundled ${entry.title}: $pct%" }
+                onPart(pct)
+                mainHandler.post { componentProgress = { Lang.s(R.string.component_installing_bundled_part, Words(entry.titleId), pct) } }
             }
         } else {
             if (entry.url.isEmpty()) {
-                componentError = "${entry.title} ships only inside the full PanPlay APK"
+                addLog(Lang.en(R.string.component_only_in_apk, Words(entry.titleId)))
+                componentError = { Lang.s(R.string.component_only_in_apk, Words(entry.titleId)) }
                 return
             }
             addLog("Downloading ${entry.name}...")
-            componentProgressText = "Downloading 0.0 MB..."
+            componentProgress = { Lang.s(R.string.downloads_loading) }
             var total = -1L
             val (file, sha256) = ContentManager.download(
                 context = context,
                 url = entry.url,
                 expectedSha256 = entry.sha256,
-                onProgress = { bytes -> componentProgressText = "Downloading ${mib(bytes)}" + if (total > 0) " of ${mib(total)}" else "" },
+                onProgress = { bytes ->
+                    componentProgress = { if (total > 0) Lang.s(R.string.component_downloading_of, size(bytes, true), size(total, true)) else Lang.s(R.string.component_downloading, size(bytes, true)) }
+                },
                 onSize = { total = it }
             ).getOrElse { err ->
-                componentError = downloadError(err)
+                componentError = { downloadError(err) }
                 addLog("Download failed: ${err.message}")
                 return
             }
             lastComputedSha256 = sha256
             addLog(if (entry.sha256 != null) "SHA-256 (verified): $sha256" else "UNVERIFIED sha256=$sha256")
             addLog("Installing ${entry.name}...")
-            componentProgressText = "Installing..."
+            componentProgress = { Lang.s(R.string.component_installing) }
             try {
                 ContentManager.install(context, file, rootfs = (entry.type == "imagefs"))
             } finally {
@@ -917,7 +980,7 @@ fun LauncherApp(
             installedComponents = updatedList
             addLog("Installed component: ${installed.type}/${installed.versionName}")
         }.onFailure { err ->
-            componentError = "Install failed: ${err.message}"
+            componentError = { Lang.s(R.string.component_install_failed, err as? UserMessage ?: err.message) }
             addLog("Installation failed: ${err.message}")
         }
     }
@@ -932,42 +995,80 @@ fun LauncherApp(
                 isWineRunning = ContainerManager.isRunning()
                 isComponentBusy = false
                 busyEntryType = null
-                componentProgressText = null
+                componentProgress = null
             }
         }
     }
 
-    // First start after each install/update: unpack bundled components that are missing, broken or older.
-    // Once per APK install, so a component the user removes stays removed until the next update.
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            ContentManager.staging(context.filesDir) // deletes what a killed app left there
-            HttpLoad.cleanUp(context.cacheDir)
-            ContentManager.list(context).forEach { ContentManager.ours(it) } // hashes files once, so that canStart need not
-        }
+    /**
+     * First start after each install/update: unpack bundled components that are missing, broken or older.
+     * Once per APK install, so a component the user removes stays removed until the next update.
+     */
+    suspend fun unpackBundled() {
         val prefs = context.getSharedPreferences("components", Context.MODE_PRIVATE)
         val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
-        if (prefs.getLong("bundledInstalledFor", 0L) == stamp || isComponentBusy) return@LaunchedEffect
+        if (prefs.getLong("bundledInstalledFor", 0L) == stamp || isComponentBusy) return
         // A game that an intent started keeps its components until it ends.
         while (isWineRunning || isSettingUp || ContainerManager.isRunning()) delay(500)
-        if (isComponentBusy) return@LaunchedEffect
-        val todo = ContentManager.CATALOG.map { ContentManager.stateFor(it, installedComponents) }
-            .filter { prefs.getLong("bundledInstalledFor", 0L) != -stamp && it.status != ComponentStatus.Installed && ContentManager.bundledAsset(context, it.entry) != null }
-        if (todo.isNotEmpty()) SettingsView.show(SettingsTab.COMPONENTS)
+        if (isComponentBusy) return
         isComponentBusy = true
+        var failed: (() -> String)? = null
         val clean = try {
-            todo.forEach { installEntry(it) }
+            FirstStart.unpacking.withLock { // the activity before this one may still unpack
+                val todo = if (prefs.getLong("bundledInstalledFor", 0L) == -stamp) emptyList() else withContext(Dispatchers.IO) { ContentManager.toUnpack(context) }
+                if (todo.isNotEmpty() && !first.open) SettingsView.show(SettingsTab.COMPONENTS)
+                val space = withContext(Dispatchers.IO) { ContentManager.space(context, todo) }
+                if (todo.isNotEmpty() && space.short) {
+                    addLog("Bundled components not installed: ${Lang.en(R.string.common_no_space_to_install, space.needText, space.freeText)}")
+                    failed = { Lang.s(R.string.common_no_space_to_install, space.needText, space.freeText) }
+                } else {
+                    val bytes = ContentManager.CATALOG.associateWith { ContentManager.bundledSize(context, it) }
+                    val all = bytes.values.sum().coerceAtLeast(1)
+                    var done = all - todo.sumOf { bytes.getValue(it.entry) }
+                    first.unpacked = done.toFloat() / all
+                    for (st in todo) {
+                        val size = bytes.getValue(st.entry)
+                        first.part = Words(st.entry.titleId)
+                        installEntry(st) { pct -> first.unpacked = (done + size * pct / 100f) / all }
+                        done += size
+                        failed = failed ?: componentError // the next component would clear it
+                        if (first.open && failed != null) break
+                    }
+                }
+            }
             // Also without anything to install: the app may have been killed before the old Proton was deleted.
             withContext(Dispatchers.IO) { ContainerManager.updateProton(context) { postLog(it) } }
         } finally {
             isWineRunning = ContainerManager.isRunning() // the poll is late, and a waiting intent starts as soon as this is over
             isComponentBusy = false
             busyEntryType = null
-            componentProgressText = null
+            componentProgress = null
         }
         installedComponents = ContentManager.list(context)
+        componentError = failed
         // Negative: all is installed, only the Proton update is not finished. Then nothing the user removed comes back.
-        if (componentError == null) prefs.edit().putLong("bundledInstalledFor", if (clean) stamp else -stamp).apply()
+        if (failed == null) prefs.edit().putLong("bundledInstalledFor", if (clean) stamp else -stamp).apply()
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            ContentManager.staging(context.filesDir) // deletes what a killed app left there
+            HttpLoad.cleanUp(context.cacheDir)
+            ContentManager.list(context).forEach { ContentManager.ours(it) } // hashes files once, so that canStart need not
+        }
+        snapshotFlow { first.open }.first { !it } // an update of the app can come while its pages are open
+        if (first.failed == null) unpackBundled() // else the person has just seen why it does not work: again at the next start
+    }
+
+    // The set-up of a new installation: first all components, then the container.
+    LaunchedEffect(first.running) {
+        if (!first.running) return@LaunchedEffect
+        unpackBundled()
+        componentError?.let { why -> componentError = null; first.fail(why); return@LaunchedEffect }
+        first.unpacked = 1f
+        val why = setupContainer(first.fix.first, first.fix.second)
+        if (ContainerManager.isSetup(context)) first.succeeded()
+        else first.fail { (why as? UserMessage)?.text ?: why?.message.orEmpty() }
     }
 
     fun deleteComponent(c: InstalledContent) {
@@ -995,37 +1096,43 @@ fun LauncherApp(
     }
 
     question?.let { q ->
+        QuestionDialog(q.title, q.text, q.yes, q.onYes, q.skip, q.onSkip) { question = null }
+    }
+
+    afterSteam?.let { start ->
+        val task = SteamClient.task
+        LaunchedEffect(task.progress == null) {
+            if (task.progress != null) return@LaunchedEffect
+            afterSteam = null
+            val there = withContext(Dispatchers.IO) { SteamClient.installed(context)?.parentFile?.let { SteamClient.complete(it) } == true }
+            if (there) start()
+            else task.error?.let { why -> task.error = null; question = StartQuestion(Lang.s(R.string.start_steam_files_title), why, Lang.s(R.string.common_try_again), onYes = { SteamClient.load(context); afterSteam = start }) }
+        }
         AlertDialog(
-            onDismissRequest = { question = null },
-            title = { Text(q.title) },
-            text = { Text(q.text) },
-            confirmButton = {
-                TextButton(onClick = {
-                    question = null
-                    q.onYes()
-                }) { Text(q.yes) }
-            },
-            dismissButton = {
-                Row {
-                    q.onSkip?.let { skip -> TextButton(onClick = { question = null; skip() }) { Text("Start anyway") } }
-                    TextButton(onClick = { question = null }) { Text("Cancel") }
+            onDismissRequest = {},
+            title = { Text(Lang.s(R.string.start_steam_ready_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(task.progress?.first.orEmpty() + "\n" + Lang.s(R.string.start_steam_ready_text))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-            }
+            },
+            confirmButton = { TextButton(onClick = { afterSteam = null; SteamClient.cancel(context) }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
 
     if (noProton) AlertDialog(
         onDismissRequest = { noProton = false },
-        title = { Text("Wine is missing or damaged") },
-        text = { Text("Games need Wine (Proton). PanPlay can install it again. Your games, saves and settings stay. If you have another Proton, you can choose it in Settings, Components instead.") },
+        title = { Text(Lang.s(R.string.start_no_wine_title)) },
+        text = { Text(Lang.s(R.string.start_no_wine_text, Words(R.string.settings_title), Words(R.string.settings_tab_components))) },
         confirmButton = {
             TextButton(onClick = {
                 noProton = false
                 SettingsView.show(SettingsTab.COMPONENTS)
                 downloadComponent(ContentManager.stateFor(ContentManager.CATALOG.first { it.type == "Proton" }, ContentManager.list(context)))
-            }) { Text("Install") }
+            }) { Text(Lang.s(R.string.req_install)) }
         },
-        dismissButton = { TextButton(onClick = { noProton = false }) { Text("Not now") } }
+        dismissButton = { TextButton(onClick = { noProton = false }) { Text(Lang.s(R.string.common_not_now)) } }
     )
 
     blocked?.let { b ->
@@ -1044,12 +1151,12 @@ fun LauncherApp(
                     withContext(Dispatchers.IO) { ComponentChoice.replace(context, b.sc, b.problems, picks) }
                 } catch (e: UserMessage) {
                     // No start without our build: the DLLs of the missing version may still be in the prefix.
-                    startError = listOfNotNull(e.text, componentError).joinToString("\n\n")
+                    startError = listOfNotNull(e.text, componentError?.invoke()).joinToString("\n\n")
                     return@launch
                 } finally {
                     isComponentBusy = false
                     busyEntryType = null
-                    componentProgressText = null
+                    componentProgress = null
                 }
                 selectedDriverId = DriverManager.getSelectedDriverId(context)
                 componentChoiceRev.intValue++
@@ -1061,52 +1168,69 @@ fun LauncherApp(
     startError?.let {
         AlertDialog(
             onDismissRequest = { startError = null },
-            title = { Text("Not started") },
+            title = { Text(Lang.s(R.string.start_not_started)) },
             text = { Text(it) },
-            confirmButton = { TextButton(onClick = { startError = null }) { Text("OK") } }
+            confirmButton = { TextButton(onClick = { startError = null }) { Text(Lang.s(R.string.common_ok)) } }
         )
     }
 
     val wineBusy = isWineRunning || isSettingUp
-    val running = if (isSettingUp) "Setting up container" else updateText ?: runningName ?: GameSession.name.ifEmpty { null } // this activity may be newer than the game
+    val running = if (isSettingUp) Lang.s(R.string.wine_setting_up_name) else updateText ?: runningName ?: GameSession.name.ifEmpty { null } // this activity may be newer than the game
     val wineReady = !isWineRunning && !isSettingUp && isContainerSetup
     var mango by remember { mutableStateOf(false) }
 
     /** What the card of a settings page says. Null: its description. */
     @Composable
     fun stateOf(id: String): String? = when (id) {
+        "language" -> Lang.ALL.first { it.tag == Lang.tag }.name.let { if (Lang.choice.isEmpty()) Lang.s(R.string.settings_language_phone, it) else it }
         "audio" -> GameAudio.drivers.first { it.first == GameAudio.defaultDriver(context) }.second
-        "overlay" -> "Opacity ${(OverlayPrefs.opacity(context) * 100).toInt()}%, size ${(OverlayPrefs.size(context) * 100).toInt()}%, haptics ${OverlayPrefs.haptics(context)}"
-        "layouts" -> remember { TouchLayouts.options(context, null).toMap()[TouchLayouts.assignment(context, null)] }?.let { "For all games: $it" }
-        "configs" -> remember { ControllerLibrary.user(context).size }.let { if (it == 0) "Templates only" else "$it of your own" }
-        "display" -> displayRev.let { DisplayServer.describe(context) }.removePrefix("Display: ").replaceFirstChar { it.uppercase() }
+        "overlay" -> Lang.s(when (OverlayPrefs.haptics(context)) {
+            "off" -> R.string.settings_state_overlay_off
+            "strong" -> R.string.settings_state_overlay_strong
+            else -> R.string.settings_state_overlay_light
+        }, (OverlayPrefs.opacity(context) * 100).toInt(), (OverlayPrefs.size(context) * 100).toInt())
+        "layouts" -> remember(Lang.tag) { TouchLayouts.options(context, null).toMap()[TouchLayouts.assignment(context, null)] }?.let { Lang.s(R.string.settings_state_layout, it) }
+        "configs" -> remember { ControllerLibrary.user(context).size }.let { if (it == 0) Lang.s(R.string.settings_state_configs_none) else Lang.q(R.plurals.settings_state_configs, it, it) }
+        "display" -> displayRev.let { DisplayServer.status(context) }.replaceFirstChar { it.titlecase(Lang.dates) }
         "gpu" -> ShownGpu.choice(ShownGpu.card(context), ShownGpu.memory(context)).text
-        "direct3d" -> "DXVK ${if (isDxvkEnabled) "on" else "off"}, vkd3d-proton ${if (isVkd3dEnabled) "on" else "off"}"
-        "hud" -> if (DxvkHud.enabled(context)) "On: ${DxvkHud.params(context)}" else "Off"
-        "mangohud" -> mango.let { if (MangoHudSettings.effective(context, null).enabled) "On" else "Off" } // read again when its page closes
+        "direct3d" -> listOf("DXVK" to isDxvkEnabled, "vkd3d-proton" to isVkd3dEnabled)
+            .map { (name, on) -> Lang.s(if (on) R.string.settings_state_name_on else R.string.settings_state_name_off, name) }.let(Lang::list)
+        "hud" -> if (DxvkHud.enabled(context)) Lang.s(R.string.settings_state_hud, DxvkHud.params(context)) else Lang.s(R.string.common_off)
+        "mangohud" -> mango.let { if (MangoHudSettings.effective(context, null).enabled) Lang.s(R.string.common_on) else Lang.s(R.string.common_off) } // read again when its page closes
         "environment" -> when {
-            isSettingUp -> "Setting up container..."
-            isWineRunning -> "Running"
-            isContainerSetup -> "Container ready"
-            else -> "Container not set up"
+            isSettingUp -> Lang.s(R.string.wine_setting_up)
+            isWineRunning -> Lang.s(R.string.common_running)
+            isContainerSetup -> Lang.s(R.string.wine_ready)
+            else -> Lang.s(R.string.wine_not_set_up)
         }
-        "recent" -> if (recentExes.isEmpty()) "No recent executables" else recentExes.take(3).joinToString { File(it).name }
-        "log" -> if (logs.isEmpty()) "No log entries yet" else "${logs.size} lines"
-        "recording" -> if (PerfRecorder.gamingMode(context)) "Gaming mode on" else if (PerfRecorder.enabled(context)) "Performance recording on" else "Off"
+        "update" -> AppUpdate.message?.invoke()
+        "recent" -> if (recentExes.isEmpty()) Lang.s(R.string.recent_none) else Lang.list(recentExes.take(3).map { File(it).name })
+        "log" -> if (logs.isEmpty()) Lang.s(R.string.log_none_title) else Lang.q(R.plurals.settings_state_log, logs.size, logs.size)
+        "recording" -> if (PerfRecorder.gamingMode(context)) Lang.s(R.string.settings_state_gaming) else if (PerfRecorder.enabled(context)) Lang.s(R.string.settings_state_recording) else Lang.s(R.string.common_off)
         else -> ContentManager.CATALOG.firstOrNull { id == COMPONENT + it.type }?.let { e ->
             val st = remember(installedComponents) { ContentManager.stateFor(e, installedComponents) }
             when (st.status) {
-                ComponentStatus.NotInstalled -> "Not installed"
-                ComponentStatus.Incomplete -> "Incomplete, reinstall to repair"
-                ComponentStatus.UpdateAvailable -> "${versionLabel(st.installedVersion ?: "")}, update to ${versionLabel(e.versionName)}"
+                ComponentStatus.NotInstalled -> Lang.s(R.string.common_not_installed)
+                ComponentStatus.Incomplete -> Lang.s(R.string.settings_state_incomplete)
+                ComponentStatus.UpdateAvailable -> Lang.s(R.string.settings_state_update, versionLabel(st.installedVersion ?: ""), versionLabel(e.versionName))
                 ComponentStatus.Installed -> versionLabel(ContentManager.current(context, e.type, emptyMap(), installedComponents)?.versionName ?: st.installedVersion ?: "")
             }
         }
     }
 
+    fun openLink(url: String) {
+        if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.isFailure)
+            android.widget.Toast.makeText(context, url, android.widget.Toast.LENGTH_LONG).show()
+    }
+
     val pages = rememberSaveableStateHolder() // the games keep their scroll position
     val covered = SessionFlow.view.collectAsState().value?.let { it.phase != SessionPhase.PLAYING } == true
-    Crossfade(SettingsView.open, if (covered) Modifier.clearAndSetSemantics {} else Modifier, label = "page") { settings ->
+    var again by remember { mutableStateOf<FirstStart?>(null) } // lost with the activity: then the settings are there again
+    val pagesNow = if (first.open) first else again?.takeIf { it.open }
+    if (pagesNow != null) FirstStartPages(pagesNow, remember { FirstPhone(context) }, logs) {
+        if (!pagesNow.again) WhatsNew.markSeen(context)
+        pagesNow.finish()
+    } else Crossfade(SettingsView.open, if (covered) Modifier.clearAndSetSemantics {} else Modifier, label = "page") { settings ->
         if (!settings) pages.SaveableStateProvider("games") {
             GamesScreen(
                 drivers = drivers,
@@ -1114,7 +1238,6 @@ fun LauncherApp(
                 busy = wineBusy,
                 runningName = running,
                 onStop = { stopWine() },
-                onRunExe = { runExeWithPermission(it) },
                 onLaunch = { runShortcut(it) },
                 onSettings = { SettingsView.open = true }
             )
@@ -1122,22 +1245,24 @@ fun LauncherApp(
             running = wineBusy,
             state = { stateOf(it) },
             top = buildMap {
-                if (hasComponentsState(updateText ?: componentProgressText, componentError))
-                    put(SettingsTab.COMPONENTS) { ComponentsState(isComponentBusy, updateText ?: componentProgressText, componentError) { componentError = null } }
+                if (hasComponentsState(updateText ?: componentProgress?.invoke(), componentError?.invoke()))
+                    put(SettingsTab.COMPONENTS) { ComponentsState(isComponentBusy, updateText ?: componentProgress?.invoke(), componentError?.invoke()) { componentError = null } }
                 put(SettingsTab.CONTROLLER) { PlayersCard() }
+                put(SettingsTab.GENERAL) { AppearanceSettings(themeMode, onThemeMode, dynamicColor, onDynamicColor) }
                 put(SettingsTab.ABOUT) { AboutCard() }
             },
             actions = mapOf(
                 "mangohud" to { mango = true },
+                "first" to { if (wineIdle() && isContainerSetup) again = FirstStart.showAgain() },
+                "update" to { if (wineIdle()) scope.launch { AppUpdate.check(context, manual = true) } },
                 "sessions" to { SessionLogsActivity.open(context) },
                 "performance" to { PerfReportActivity.open(context) }
-            ) + SETTINGS_LINKS.mapValues { (_, url) ->
-                { if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.isFailure)
-                    android.widget.Toast.makeText(context, url, android.widget.Toast.LENGTH_LONG).show() }
-            },
+            ) + SETTINGS_LINKS.mapValues { (_, url) -> { openLink(url) } },
+            // They say that everything is ready, so there must be finished Windows files.
+            off = { id -> if (id != "first") null else notIdle()?.text ?: if (isContainerSetup) null else Lang.s(R.string.wine_not_set_up) },
             bar = { page ->
                 if (page == "log") {
-                    IconButton(onClick = { SessionLogsActivity.open(context) }) { Icon(Icons.Rounded.History, contentDescription = "Open session logs") }
+                    IconButton(onClick = { SessionLogsActivity.open(context) }) { Icon(Icons.Rounded.History, contentDescription = Lang.s(R.string.menu_logs_spoken)) }
                     LogActions(logs) { logs.clear() }
                 }
             }
@@ -1208,7 +1333,7 @@ fun LauncherApp(
                     isRunning = isWineRunning,
                     onOpenDisplay = {
                         val err = DisplayServer.open(context)
-                        if (err != null) addLog(err) else addLog("Opened display")
+                        if (err != null) addLog(err.english) else addLog("Opened display")
                     },
                     onOpenScreen = { openScreen() }
                 )
@@ -1229,7 +1354,7 @@ fun LauncherApp(
                 "recent" -> RecentExes(recentExes, wineReady) { path -> runExeWithPermission(path) }
                 "log" -> LogsScreen(logs)
                 "recording" -> RecordingSettings()
-                "appearance" -> AppearanceSettings(themeMode, onThemeMode, dynamicColor, onDynamicColor)
+                "language" -> LanguageSettings { openLink(SETTINGS_LINKS.getValue("github")) }
                 "new" -> PageList { whatsNew() }
                 else -> ComponentsScreen(
                     page = page,
@@ -1237,8 +1362,8 @@ fun LauncherApp(
                     installedList = installedComponents,
                     busy = isComponentBusy,
                     busyEntryType = busyEntryType,
-                    progressText = updateText ?: componentProgressText,
-                    errorText = componentError,
+                    progressText = updateText ?: componentProgress?.invoke(),
+                    errorText = componentError?.invoke(),
                     running = wineBusy,
                     onDismissError = { componentError = null },
                     onInstallLocalClick = { componentImportLauncher.launch(arrayOf("*/*")) },
@@ -1249,5 +1374,7 @@ fun LauncherApp(
         }
     }
     if (mango) MangoHudPage(null, null) { mango = false }
+    if (pagesNow == null && !wineBusy && GameSession.starts.get() == 0 && !showStorageDialog && ShortcutRequests.pending.value == null && SessionFlow.view.collectAsState().value == null)
+        AppUpdateDialog { openLink(it) }
     SessionPages()
 }

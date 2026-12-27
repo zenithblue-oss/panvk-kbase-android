@@ -127,7 +127,7 @@ object StoreDemo {
         delay(3000)
         val first = d.done * 100 / total
         for (i in first..100) {
-            q.report(LoadProgress(d.key, LoadProgress.LOADING, total * i / 100, total, total * (i - first) / 100))
+            q.report(LoadProgress(d.key, LoadStage.LOADING, total * i / 100, total, total * (i - first) / 100))
             delay(700)
         }
     }.apply {

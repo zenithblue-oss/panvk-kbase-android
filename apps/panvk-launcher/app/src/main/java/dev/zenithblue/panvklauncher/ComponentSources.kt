@@ -107,8 +107,23 @@ object ComponentSources {
     /** [releases]: null when there is no list at all. [note]: a problem to show next to it. */
     class Listing(val releases: JSONArray?, val timeMs: Long, val note: String?)
 
-    fun rateLimitNote(resetSec: Long?): String = "GitHub allows 60 requests an hour without a login, and they are used up. Try again " +
-        (if (resetSec == null) "later." else "after ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(resetSec * 1000))}.")
+    fun rateLimitNote(resetSec: Long?): String = if (resetSec == null) Lang.s(R.string.sources_limit)
+        else Lang.s(R.string.sources_limit_until, DateFormat.getTimeInstance(DateFormat.SHORT, Lang.dates).format(Date(resetSec * 1000)))
+
+    /**
+     * What stands under "fits" and "note" in component-sources.json. The English sentence is the key, because installed versions keep it
+     * in their [ContentSource.FILE]. After a change of one, the old sentence is shown in English.
+     */
+    internal val SENTENCES = listOf(
+        R.string.sources_fits_both, R.string.sources_fits_32_slow_64, R.string.sources_fits_32, R.string.sources_fits_mali, R.string.sources_fits_g57,
+        R.string.sources_fits_g57_device, R.string.sources_note_gamenative, R.string.sources_note_dxvk, R.string.sources_note_dxvk_gplasync,
+        R.string.sources_note_dxvk_sarek, R.string.sources_note_dxvk_official, R.string.sources_note_variants, R.string.sources_note_vkd3d,
+        R.string.sources_note_vkd3d_official, R.string.sources_note_fex, R.string.sources_note_box64, R.string.sources_note_box64_nightly,
+        R.string.sources_note_panplay_driver, R.string.sources_note_third_party_driver
+    )
+
+    /** [english] in the language of the app, or as it is: a sentence of another version of PanPlay. */
+    fun shown(english: String): String = SENTENCES.firstOrNull { Lang.en(it) == english }?.let { Lang.s(it) } ?: english
 
     /** The releases for [src]: from the cache while it is younger than 6 hours, else from GitHub. [force]: ask GitHub now. */
     suspend fun load(ctx: Context, src: ComponentSource, force: Boolean): Listing = withContext(Dispatchers.IO) {
@@ -140,18 +155,18 @@ object ComponentSources {
             if (old != null && oldTag.isNotEmpty()) c.setRequestProperty("If-None-Match", oldTag)
             val code = c.responseCode
             when {
-                c.url.protocol != "https" -> failed("The connection was not encrypted, so it was refused.")
+                c.url.protocol != "https" -> failed(Lang.s(R.string.sources_not_encrypted))
                 code == 304 && old != null -> save(old, oldTag)
                 code == 200 -> save(reduce(c.inputStream.use { readCapped(it) }), c.getHeaderField("ETag") ?: "")
                 code == 429 || (code == 403 && c.getHeaderField("X-RateLimit-Remaining") == "0") ->
                     failed(rateLimitNote(c.getHeaderField("X-RateLimit-Reset")?.toLongOrNull()))
-                code == 404 -> failed("This release list does not exist any more.")
-                else -> failed("GitHub did not send the list (HTTP $code). Try again later.")
+                code == 404 -> failed(Lang.s(R.string.sources_gone))
+                else -> failed(Lang.s(R.string.sources_http, code))
             }
         } catch (e: IOException) {
-            failed(downloadError(e).takeIf { it.startsWith("The connection") } ?: "The list could not be loaded. (${e.message})")
+            failed(if (noConnection(e)) downloadError(e) else Lang.s(R.string.sources_failed, e.message))
         } catch (_: org.json.JSONException) {
-            failed("GitHub sent a list that PanPlay cannot read.")
+            failed(Lang.s(R.string.sources_unreadable))
         } finally { c?.disconnect() }
     }
 

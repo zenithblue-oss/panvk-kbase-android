@@ -64,7 +64,7 @@ object DisplayServer {
      */
     const val PRESENT_DEFAULT = "default"
     const val PRESENT_EGL = "egl"
-    val presentOptions = listOf(PRESENT_DEFAULT to "Default (GL upload)", PRESENT_EGL to "EGL (AHardwareBuffer, zero-copy)")
+    val presentOptions get() = listOf(PRESENT_DEFAULT to Lang.s(R.string.present_default), PRESENT_EGL to Lang.s(R.string.present_egl))
 
     fun present(ctx: Context): String = if (prefs(ctx).getString("display_present", PRESENT_EGL) == PRESENT_DEFAULT) PRESENT_DEFAULT else PRESENT_EGL
 
@@ -79,19 +79,22 @@ object DisplayServer {
         else -> present(ctx) == PRESENT_EGL
     }
 
-    fun describe(ctx: Context): String {
+    fun describe(ctx: Context) = Lang.s(R.string.display_status, status(ctx))
+
+    /** Without a word in front of it. */
+    fun status(ctx: Context): String {
         if (mode(ctx) == Mode.BUILTIN) {
-            val state = if (BuiltinXServer.isRunning()) "running" else "idle"
-            return "Display: built-in X server ${effectiveResolution(ctx)} ($state)"
+            return Lang.s(if (BuiltinXServer.isRunning()) R.string.display_builtin_running else R.string.display_builtin_idle, effectiveResolution(ctx))
         }
-        if (!isInstalled(ctx)) return "Display: Termux:X11 not installed"
+        if (!isInstalled(ctx)) return Lang.s(R.string.display_termux_missing)
         val live = findLive(ctx)
-        return if (live != null) "Display: ${live.first} @ ${live.second}"
-        else "Display: Termux:X11 installed, no X socket"
+        return if (live != null) "${live.first} @ ${live.second}"
+        else Lang.s(R.string.display_termux_idle)
     }
 
-    fun openBuiltin(ctx: Context): String? {
-        if (!BuiltinXServer.isRunning()) return "Built-in X server is not running. Start a graphical run first."
+    /** Why it did not open, or null. */
+    fun openBuiltin(ctx: Context): Words? {
+        if (!BuiltinXServer.isRunning()) return Words(R.string.display_not_running)
         return try {
             ctx.startActivity(
                 Intent(ctx, XServerActivity::class.java)
@@ -100,23 +103,24 @@ object DisplayServer {
             )
             null
         } catch (t: Throwable) {
-            "Could not open display: ${t.message}"
+            Words(R.string.display_failed, t.message)
         }
     }
 
-    fun open(ctx: Context): String? {
+    /** Why it did not open, or null. */
+    fun open(ctx: Context): Words? {
         if (mode(ctx) == Mode.BUILTIN) return openBuiltin(ctx)
         if (!isInstalled(ctx)) {
-            return "Termux:X11 ($PACKAGE) is not installed. Install the Termux:X11 app, then start it before a graphical launch."
+            return Words(R.string.display_termux_install, PACKAGE)
         }
         val intent = ctx.packageManager.getLaunchIntentForPackage(PACKAGE)
-            ?: return "Termux:X11 is installed but has no launch activity."
+            ?: return Words(R.string.display_termux_no_page)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             ctx.startActivity(intent)
             null
         } catch (t: Throwable) {
-            "Could not open Termux:X11: ${t.message}"
+            Words(R.string.display_termux_failed, t.message)
         }
     }
 
@@ -124,11 +128,11 @@ object DisplayServer {
         if (mode(ctx) == Mode.BUILTIN) {
             val session = BuiltinXServer.start(ctx, effectiveResolution(ctx), useShm(ctx), eglPresent(ctx, present), onLine) ?: return null
             val err = openBuiltin(ctx) ?: if (BuiltinXServer.awaitScreen(30)) null
-                else "The game screen failed to open within 30 s. Keep PanPlay in front while a game starts."
+                else Words(R.string.display_no_screen)
             if (err != null) {
-                val msg = "$err The game was not started."
-                onLine(msg)
-                ctx.mainExecutor.execute { android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() }
+                val msg = Words(R.string.display_not_started, err)
+                onLine(msg.english)
+                ctx.mainExecutor.execute { android.widget.Toast.makeText(ctx, msg.text, android.widget.Toast.LENGTH_LONG).show() }
                 BuiltinXServer.stop()
                 return null
             }
@@ -159,7 +163,7 @@ object DisplayServer {
         }
         val (display, path) = live
         val openErr = open(ctx)
-        if (openErr != null) onLine(openErr)
+        if (openErr != null) onLine(openErr.english)
         else onLine("Termux:X11 activity opened (surface and input).")
         val env = linkedMapOf(
             "DISPLAY" to ":$display",

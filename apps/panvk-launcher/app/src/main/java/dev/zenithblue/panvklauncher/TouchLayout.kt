@@ -85,7 +85,7 @@ data class TouchLayout(
         fun fromJson(j: JSONObject): TouchLayout {
             val a = j.getJSONArray("controls")
             return TouchLayout(
-                j.optString("name").trim().take(60).ifEmpty { "Layout" },
+                j.optString("name").trim().take(60).ifEmpty { Lang.s(R.string.touch_unnamed) },
                 (0 until a.length()).asSequence().mapNotNull { a.optJSONObject(it)?.let(TouchControl::fromJson) }.take(MAX_CONTROLS).toList(),
                 j.num("scale", 1f, SCALE_MIN, SCALE_MAX), j.num("opacity", 1f, 0.1f, 1f),
                 j.num("madeW", 640f, 50f, 10000f), j.num("madeH", 360f, 50f, 10000f)

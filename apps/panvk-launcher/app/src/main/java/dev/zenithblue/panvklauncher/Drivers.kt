@@ -25,7 +25,11 @@ data class Driver(
     val source: ContentSource? = null
 ) {
     /** "Mesa PanVK — 26.3.0-devel (git-0123456789)" style one-liner for dropdowns and the launch card. */
-    val label: String get() = if (version.isEmpty()) name else "$name — $version"
+    val label: String get() = if (version.isEmpty()) name else "$name — $shownVersion"
+    /** [version] itself goes into the reports, so it is English. */
+    val shownVersion get() = if (version == UNKNOWN) Lang.s(R.string.drivers_version_unknown) else version
+
+    companion object { const val UNKNOWN = "unknown" }
 }
 
 /**
@@ -51,7 +55,7 @@ object DriverManager {
         val m = bundledMeta(context)
         val lib = context.applicationInfo.nativeLibraryDir + "/libvulkan_panfrost.so"
         if (m == null) {
-            return Driver(LEGACY_BUNDLED_ID, "PanVK (bundled)", "Bundled Panfrost Vulkan driver", "Mesa / PanVK", "unknown", lib, true)
+            return Driver(LEGACY_BUNDLED_ID, "PanVK (bundled)", "Bundled Panfrost Vulkan driver", "Mesa / PanVK", Driver.UNKNOWN, lib, true)
         }
         val commit = m.optString("sourceCommit", "")
         val series = m.optString("patchSeriesId", "").removePrefix("sha256:")
@@ -141,10 +145,10 @@ object DriverManager {
 
                     val name = json.optString("name", dir.name)
                     val description = json.optString("description", "")
-                    val author = json.optString("author", "Unknown")
+                    val author = json.optString("author", "")
                     val pkgVer = json.optString("packageVersion", "")
                     val drvVer = json.optString("driverVersion", "")
-                    val version = pkgVer.ifEmpty { withoutBuildDate(drvVer) }.ifEmpty { "unknown" }
+                    val version = pkgVer.ifEmpty { withoutBuildDate(drvVer) }.ifEmpty { Driver.UNKNOWN }
 
                     list.add(
                         Driver(
@@ -255,7 +259,7 @@ object DriverManager {
             }
 
             File(tempDir, ContentSource.FILE).delete() // only the download page may say where a driver comes from
-            if (DriverUpdate.isGlibcSo(libFile)) throw IllegalArgumentException(DriverUpdate.GLIBC_MSG)
+            if (DriverUpdate.isGlibcSo(libFile)) throw UserMessage(R.string.drivers_glibc)
 
             val rawName = metaJson.optString("name", "driver")
             var sanitized = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "driver" }
@@ -287,10 +291,10 @@ object DriverManager {
             val finalLibFile = File(targetDir, libraryName)
             val name = metaJson.optString("name", targetDir.name)
             val description = metaJson.optString("description", "")
-            val author = metaJson.optString("author", "Unknown")
+            val author = metaJson.optString("author", "")
             val pkgVer = metaJson.optString("packageVersion", "")
             val drvVer = metaJson.optString("driverVersion", "")
-            val version = pkgVer.ifEmpty { withoutBuildDate(drvVer) }.ifEmpty { "unknown" }
+            val version = pkgVer.ifEmpty { withoutBuildDate(drvVer) }.ifEmpty { Driver.UNKNOWN }
 
             val driver = Driver(
                 id = targetDir.name,

@@ -22,6 +22,8 @@ import java.util.zip.DeflaterOutputStream
 
 /** All names, numbers and addresses here are invented. */
 class GogApiTest {
+    init { englishTexts() }
+
     private val hash = "ab12" + "0".repeat(28)
 
     private fun zlib(b: ByteArray) = ByteArrayOutputStream().also { o -> DeflaterOutputStream(o).use { it.write(b) } }.toByteArray()

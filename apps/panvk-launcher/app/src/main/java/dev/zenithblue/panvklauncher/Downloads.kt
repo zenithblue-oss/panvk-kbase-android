@@ -2,6 +2,7 @@
 package dev.zenithblue.panvklauncher
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,8 +32,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 
-fun mib(bytes: Long) = "${(bytes + (1 shl 19)) shr 20} MiB"
-
 /** One background download or deletion with progress, error text and Cancel. Outlives the screen that started it. */
 class DownloadTask {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -59,23 +58,39 @@ class DownloadTask {
 
     fun cancel() {
         if (job == null) return
-        progress = "Cancelling…" to null
+        progress = Lang.s(R.string.download_cancelling) to null
         job?.cancel()
     }
 }
 
 /** A failure that already has a text for the user. */
-open class UserMessage(val text: String) : IOException(text)
+open class UserMessage private constructor(english: String, private val shown: () -> String) : IOException(english) {
+    /** In the language of the app at the time of reading. [message] stays English, for the logs. */
+    val text: String get() = shown()
+
+    constructor(@StringRes id: Int, vararg args: Any?) : this(Lang.en(id, *args), { Lang.s(id, *args) })
+
+    /** A finished sentence that has no id yet. */
+    constructor(text: String) : this(text, { text })
+
+    /** Several paragraphs. Each of the [parts] is [Words], another [UserMessage], or a text that is the same in every language. */
+    constructor(parts: List<Any>) : this(
+        parts.joinToString("\n\n") { if (it is Words) it.english else if (it is UserMessage) it.message!! else "$it" },
+        { parts.joinToString("\n\n") { if (it is Words) it.text else if (it is UserMessage) it.text else "$it" } }
+    )
+}
+
+/** The server was not reached, or it stopped in the middle. Messages of exceptions are English in every language. */
+internal fun noConnection(t: Throwable) = t.message?.startsWith("The connection ended") == true ||
+    t is java.net.UnknownHostException || t is java.net.SocketException || t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException
 
 fun downloadError(t: Throwable): String = when {
     t is UserMessage -> t.text
-    t is SecurityException -> "The downloaded file is not the expected one, so it was deleted. Try again later. (${t.message})"
-    t.message?.contains("ENOSPC") == true -> "The device ran out of free space. Nothing was installed."
-    t.message?.startsWith("HTTP error") == true -> "GitHub did not send the file. Try again later. (${t.message})"
-    t.message?.startsWith("The connection ended") == true ||
-    t is java.net.UnknownHostException || t is java.net.SocketException || t is java.net.SocketTimeoutException || t is javax.net.ssl.SSLException ->
-        "The connection to GitHub failed. Check your internet connection and try again."
-    else -> "The download could not be installed. (${t.message ?: t.javaClass.simpleName})"
+    t is SecurityException -> Lang.s(R.string.download_wrong_file, t.message)
+    t.message?.contains("ENOSPC") == true -> Lang.s(R.string.download_disk_full)
+    t.message?.startsWith("HTTP error") == true -> Lang.s(R.string.download_not_sent, "GitHub", t.message)
+    noConnection(t) -> Lang.s(R.string.download_no_connection)
+    else -> Lang.s(R.string.download_not_installed, t.message ?: t.javaClass.simpleName)
 }
 
 /**
@@ -139,7 +154,7 @@ object HttpLoad {
         url: URL, part: File, sha256: String?, onlyHttps: Boolean = true, readTimeoutMs: Int = 30_000, waitMs: Long = 2_000,
         onSize: (Long) -> Unit = {}, onProgress: (Long) -> Unit = {}
     ): String = coroutineScope {
-        if (!active.add(part.path)) throw UserMessage("This file is already being downloaded.")
+        if (!active.add(part.path)) throw UserMessage(R.string.download_running)
         val open = AtomicReference<HttpURLConnection?>()
         // A blocking read does not notice a cancel. Closing its connection from here ends it at once.
         val closer = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { open.get()?.disconnect() } }
@@ -149,7 +164,7 @@ object HttpLoad {
             // Without the tag nobody can continue it.
             if (t is CancellationException || t is SecurityException || readTag(part) == null) forget(part)
             throw if (t.message?.contains("ENOSPC") == true && part.length() > 0)
-                UserMessage("The device ran out of free space. The loaded part (${mib(part.length())}) is kept: free some space, then tap Continue.") else t
+                UserMessage(R.string.download_disk_full_part, size(part.length(), mib = true)) else t
         } finally {
             closer.cancel()
             active.remove(part.path)
@@ -174,7 +189,7 @@ object HttpLoad {
                 job.ensureActive() // a closed connection after a cancel is not a failure
                 if (e is PartGone || e is FileNotFoundException) {
                     forget(part)
-                    if (++gone > 2) throw UserMessage("The device deleted the loaded part during the download. Free some storage and try again.")
+                    if (++gone > 2) throw UserMessage(R.string.download_part_gone)
                 } else {
                     if (part.length() - most >= PROGRESS) { most = part.length(); failed = 0 }
                     if (++failed >= TRIES || e is UserMessage || e.message?.contains("ENOSPC") == true) throw e
@@ -208,7 +223,7 @@ object HttpLoad {
         for (hop in 0..5) {
             if (onlyHttps && at.protocol != "https") throw SecurityException("Not an https address: $at")
             // Many files on GitHub have no checksum, so the address is their only protection.
-            if (onlyHttps && (url.host == "github.com" && !isGitHub(at) || SteamClient.isValve(url) && !SteamClient.isValve(at))) throw UserMessage("The download led to another website (${at.host}), so it was refused.")
+            if (onlyHttps && (url.host == "github.com" && !isGitHub(at) || SteamClient.isValve(url) && !SteamClient.isValve(at))) throw UserMessage(R.string.download_other_site, at.host)
             val c = at.openConnection() as HttpURLConnection
             open.set(c)
             try {
@@ -243,9 +258,9 @@ object HttpLoad {
                 } else {
                     val e = "HTTP error $code: ${c.responseMessage}"
                     throw if (code >= 500 || code == 408 || code == 429) IOException(e)
-                    else UserMessage("${if (isGitHub(url)) "GitHub" else url.host} did not send the file. Try again later. ($e)")
+                    else UserMessage(R.string.download_not_sent, if (isGitHub(url)) "GitHub" else url.host, e)
                 }
-                if (total > MAX) throw SecurityException("larger than ${mib(MAX)}")
+                if (total > MAX) throw SecurityException("larger than ${MAX shr 20} MiB")
                 if (part.length() != have) throw PartGone()
                 onSize(total)
                 c.inputStream.use { i ->
@@ -255,7 +270,7 @@ object HttpLoad {
                             val n = i.read(buf)
                             if (n < 0) break
                             have += n
-                            if (have > MAX) throw SecurityException("larger than ${mib(MAX)}")
+                            if (have > MAX) throw SecurityException("larger than ${MAX shr 20} MiB")
                             o.write(buf, 0, n)
                             onProgress(have)
                         }
@@ -290,7 +305,7 @@ object SafeZip {
                             val n = i.read(buf)
                             if (n < 0) break
                             total += n
-                            if (total > maxBytes) throw SecurityException("more than ${mib(maxBytes)} unpacked")
+                            if (total > maxBytes) throw SecurityException("more than ${maxBytes shr 20} MiB unpacked")
                             o.write(buf, 0, n)
                         }
                     }

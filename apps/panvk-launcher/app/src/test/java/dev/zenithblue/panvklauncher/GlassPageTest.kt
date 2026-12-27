@@ -42,10 +42,11 @@ class GlassPageTest {
 
     @Test
     fun theSystemBlursOnlyWhenItCanAndMay() {
-        assertEquals(Glass.SYSTEM, glassWay(supported = true, on = true, picture = false))
-        assertEquals(Glass.PICTURE, glassWay(supported = false, on = true, picture = true)) // Lenovo TB336FU
-        assertEquals(Glass.PICTURE, glassWay(supported = true, on = false, picture = true)) // battery saver
-        assertEquals(Glass.DARK, glassWay(supported = false, on = true, picture = false))
+        assertEquals(Glass.SYSTEM, glassWay(supported = true, on = true, picture = false, less = false))
+        assertEquals(Glass.PICTURE, glassWay(supported = false, on = true, picture = true, less = false)) // Lenovo TB336FU
+        assertEquals(Glass.PICTURE, glassWay(supported = true, on = false, picture = true, less = false)) // battery saver
+        assertEquals(Glass.DARK, glassWay(supported = false, on = true, picture = false, less = false))
+        for (can in listOf(true, false)) assertEquals("Use less memory", Glass.DARK, glassWay(supported = can, on = true, picture = true, less = true))
         assertTrue(windowTint(Glass.DARK) > windowTint(Glass.PICTURE))
     }
 

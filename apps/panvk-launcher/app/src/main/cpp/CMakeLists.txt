@@ -48,6 +48,14 @@ target_compile_options(padshim PRIVATE -O2 -fvisibility=hidden)
 target_link_options(padshim PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--as-needed")
 target_link_libraries(padshim PRIVATE log dl)
 
+# LD_PRELOAD shim: data files that a game keeps in memory, as mappings instead of in the swap.
+add_library(filereads SHARED
+    filereads.c
+)
+target_compile_options(filereads PRIVATE -O2 -fvisibility=hidden)
+target_link_options(filereads PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--as-needed")
+target_link_libraries(filereads PRIVATE log)
+
 # libGL.so.1 stand-in for the imagefs libgstgl (winegstreamer -> WMA decoder); Containers.glxStubDir links it.
 add_library(glxstub SHARED
     glxstub.c

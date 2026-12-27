@@ -21,19 +21,22 @@ object RenderApi {
     const val CNC = "cnc-ddraw"
     const val MESA_TYPE = "Mesa-Zink"
 
-    val options = listOf(
-        AUTO to "Auto (recommended)",
-        DXVK to "DXVK (D3D8-11 on Vulkan)",
-        VKD3D to "VKD3D (D3D12 on Vulkan)",
+    val options get() = listOf(
+        AUTO to Lang.s(R.string.api_auto_option),
+        DXVK to Lang.s(R.string.api_dxvk),
+        VKD3D to Lang.s(R.string.api_vkd3d),
         // Zink path for DirectX: D3D9-11 via WineD3D -> OpenGL -> Zink -> PanVK. D3D12 has no GL path (vkd3d is Vulkan only).
         WINED3D to "WineD3D-Zink (D3D9-11 → OpenGL → Zink → PanVK)",
-        OPENGL to "OpenGL (Zink on Vulkan)",
-        VULKAN to "Vulkan (native)",
+        OPENGL to Lang.s(R.string.api_opengl),
+        VULKAN to Lang.s(R.string.api_vulkan),
         CNC to "cnc-ddraw (DirectDraw)"
     )
 
     fun norm(s: String) = if (options.any { it.first == s }) s else AUTO
-    fun label(s: String) = options.firstOrNull { it.first == s }?.second ?: s
+    /** Without the explanation of [options]. */
+    fun name(s: String) = when (s) {
+        AUTO -> Lang.s(R.string.api_auto); DXVK -> "DXVK"; VKD3D -> "VKD3D"; WINED3D -> "WineD3D-Zink"; OPENGL -> "OpenGL"; VULKAN -> "Vulkan"; CNC -> "cnc-ddraw"; else -> s
+    }
 
     /** What the exe talks to (from its imports) plus an optional engine hint. [api] is one of the ids below. */
     data class Detected(val api: String?, val engine: String?) {
@@ -50,15 +53,17 @@ object RenderApi {
             "d3d12" -> "Direct3D 12"; "d3d11" -> "Direct3D 11"; "d3d10" -> "Direct3D 10"; "d3d9" -> "Direct3D 9"
             "d3d8" -> "Direct3D 8"; "ddraw" -> "DirectDraw"; "opengl" -> "OpenGL"; "vulkan" -> "Vulkan"; else -> null
         }
-        val text: String get() = when {
-            apiLabel != null && engine != null -> "$apiLabel ($engine)"
-            apiLabel != null -> apiLabel!!
-            engine != null -> "unknown ($engine)"
-            else -> "unknown (loaded at run time)"
-        }
+        private val known get() = if (engine == null) apiLabel else apiLabel?.let { "$it ($engine)" }
+        private val unknown get() = if (engine != null) Words(R.string.api_unknown_engine, engine) else Words(R.string.api_unknown)
+        val text: String get() = known ?: unknown.text
+        /** For the log. */
+        val english: String get() = known ?: unknown.english
         /** What AUTO does with this game and why. */
-        val auto: String get() = "Auto: " + (if (api == null) "DXVK and Vulkan" else label(suggested).substringBefore(" (")) + ", " +
-            (engine?.let { "$it game" } ?: apiLabel?.let { "the game uses $it" } ?: "the game does not say what it uses")
+        val auto: String get() = when {
+            api == null -> if (engine != null) Lang.s(R.string.api_why_both_engine, engine) else Lang.s(R.string.api_why_both)
+            engine != null -> Lang.s(R.string.api_why_engine, name(suggested), engine)
+            else -> Lang.s(R.string.api_why, name(suggested), apiLabel)
+        }
     }
 
     /** Newest API first: a game importing d3d11 and opengl32 is a D3D11 game that keeps a GL fallback. Input: lower-case DLL names. */
@@ -159,15 +164,20 @@ object RenderApi {
     }
 
     /** Why [api] cannot work for the detected game, or null. */
-    fun warning(api: String, det: Detected, mesaInstalled: Boolean, vkd3dInstalled: Boolean): String? = when {
-        wantsGl(api, det) && !mesaInstalled -> "OpenGL needs the Mesa-Zink component (Components)."
-        api == WINED3D && det.api == "d3d12" -> "D3D12 has no OpenGL path: vkd3d runs on Vulkan only, so WineD3D-Zink cannot run it. Use Auto or VKD3D."
-        api == VKD3D && !vkd3dInstalled -> "vkd3d-proton is not installed (Components)."
-        api == VULKAN && det.engine == "Godot 3" -> "Godot 3 has no Vulkan renderer: choose OpenGL."
-        api == VULKAN && det.api != null && det.api != "vulkan" && det.engine != "Godot 4" -> "This game does not use Vulkan itself."
-        api == OPENGL && det.api != null && det.api != "opengl" && det.engine != "Godot 4" -> "This game does not use OpenGL."
+    fun warning(api: String, det: Detected, mesaInstalled: Boolean, vkd3dInstalled: Boolean): Words? = when {
+        wantsGl(api, det) && !mesaInstalled -> Words(R.string.api_needs_mesa)
+        api == WINED3D && det.api == "d3d12" -> Words(R.string.api_no_gl_path)
+        api == VKD3D && !vkd3dInstalled -> Words(R.string.api_needs_vkd3d)
+        api == VULKAN && det.engine == "Godot 3" -> Words(R.string.api_godot3)
+        api == VULKAN && det.api != null && det.api != "vulkan" && det.engine != "Godot 4" -> Words(R.string.api_not_vulkan)
+        api == OPENGL && det.api != null && det.api != "opengl" && det.engine != "Godot 4" -> Words(R.string.api_not_opengl)
         else -> null
     }
+
+    /** Stored in shortcuts and session.json: never change it. */
+    private const val GL_FAILED = "OpenGL failed (no GL driver)"
+    /** What [used] has stored, for the user. All of it are names, except the failure. */
+    fun usedText(stored: String) = stored.split(" + ").joinToString(" + ") { if (it == GL_FAILED) Lang.s(R.string.api_gl_failed) else it }
 
     /**
      * The API a finished run actually used, from what it left behind: DXVK per-DLL logs (d3d8/9/10core/11 are written when
@@ -185,7 +195,7 @@ object RenderApi {
             val wd = Regex("(?i)loaddll:.*wined3d\\.dll").containsMatchIn(runLog)
             val err = Regex("(?i):err:wgl:.*(OpenGL support is disabled|Failed to load)").containsMatchIn(runLog)
             if (gl && !err) parts += if (wd) "WineD3D (OpenGL via Zink)" else "OpenGL (Zink)"
-            else if (err) parts += "OpenGL failed (no GL driver)"
+            else if (err) parts += GL_FAILED
         }
         if (cncSwapped) parts += "cnc-ddraw"
         return parts.joinToString(" + ")

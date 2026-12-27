@@ -18,7 +18,7 @@ object GameAudio {
     const val OFF = "off"
     /** Measured on the TB336FU (see runtimes/audio/README.md): ALSA has no server process and less latency. */
     const val DEFAULT = ALSA
-    val drivers = listOf(PULSE to "PulseAudio", ALSA to "ALSA", OFF to "Off")
+    val drivers get() = listOf(PULSE to "PulseAudio", ALSA to "ALSA", OFF to Lang.s(R.string.common_off))
     fun label(d: String) = drivers.firstOrNull { it.first == d }?.second ?: d
     private const val KEY = "audio_driver"
     /** AAudio buffer in bursts (256 frames at 48 kHz here) for both drivers; 0 = AAudio's default (2048 frames, 43 ms). */
@@ -42,9 +42,10 @@ object GameAudio {
 
     /** Installed component version shown on the launch card, e.g. "PulseAudio v17.0-2". */
     fun describe(ctx: Context, d: String, game: Map<String, String> = emptyMap()): LaunchItem {
-        if (d == OFF) return LaunchItem("Audio", "Off", "no audio device")
-        val c = component(ctx, d, game) ?: return LaunchItem("Audio", label(d), "not installed", missing = true)
-        return LaunchItem("Audio", label(d), versionLabel(c.versionName))
+        val title = Lang.s(R.string.game_page_audio)
+        if (d == OFF) return LaunchItem(title, label(d), Lang.s(R.string.game_no_audio))
+        val c = component(ctx, d, game) ?: return LaunchItem(title, label(d), Lang.s(R.string.component_none), missing = true)
+        return LaunchItem(title, label(d), versionLabel(c.versionName))
     }
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "audio")

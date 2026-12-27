@@ -8,6 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BuiltinTestsTest {
+    init { englishTexts() }
+
     private val withX86 = listOf("i686", "x86_64", "arm64ec")
     private val only64 = listOf("x86_64", "arm64ec")
     private val exes = mapOf(
@@ -24,6 +26,16 @@ class BuiltinTestsTest {
     }
 
     private val bindless = Shortcut(id = "builtin-bindless-x86_64", name = "b", exe = "/b.exe", arch = "x86_64")
+
+    /** The labels of 1.4.0 are in session logs and find a shortcut: never another language, never a new wording. */
+    @Test fun labelsAreUnchanged() = assertEquals(
+        listOf(
+            "Cube · D3D8", "D3D8 · 3D scene", "Cube · D3D9", "D3D9 · 3D scene", "Cube · D3D10", "D3D10 · 3D scene", "Cube · D3D11", "D3D11 · 3D scene",
+            "D3D11 · Feature levels", "D3D12 · SquidRoom", "D3D12 · Gears", "D3D12 · Feature levels", "D3D12 · Reserved resources (12_0)",
+            "D3D12 · Tiled tests (12_0)", "D3D12 · 3D island, tiled (12_0)", "D3D12 · Bindless Sponza (12_0)", "D3D12 · ROV tests (12_1)",
+            "D3D12 · Conservative raster tests (12_1)", "D3D12 · 3D glass and voxels (12_1)", "D3D12 · 3D Ultimate test (12_2)"
+        ), BuiltinTests.TESTS.map { it.label }
+    )
 
     /** Ids and names of 1.4.0: the game loop, the saved choices and the session logs use them. */
     @Test fun idsNamesAndArgumentsAreUnchanged() {
@@ -116,5 +128,19 @@ class BuiltinTestsTest {
         assertEquals("45 passed. R", result(139, "45 passed"))
         assertEquals("45 passed. R", result(null, "45 passed"))
         assertEquals("45 passed. R", result(0, "45 passed", lost = true))
+    }
+
+    /** "checks" and "reason" of a session.json, as PanPlay 1.4.0 wrote them. In English nothing changes. */
+    @Test fun storedResults() {
+        for (c in listOf("45 passed", "43 passed, 1 failed, 2 known, 3 not offered", "Failed: hang during=GEOMETRY SHADER", "36 of 36 passed", ""))
+            assertEquals(c, BuiltinTests.checksText(c))
+        val lost = " + driver failure: VK_ERROR_DEVICE_LOST seen in logs"
+        for (r in listOf("No Wine run recorded", "Launch failed before Wine started", "User exit (overlay EXIT or Stop)", "Finished, 1 check failed", "Finished, 12 checks failed",
+            "Crash: Unhandled page fault on read access to 0000000000000010", "Game exited normally (exit 0)", "Crash: Wine killed by SIGSEGV (exit 139)",
+            "Run aborted (no exit code)", "Abnormal exit (code 53)", "Launch failed: no driver")) for (end in listOf("", lost)) assertEquals(r + end, BuiltinTests.reasonText(r + end))
+        val old = JSONObject("""{"exit":1,"reason":"Finished, 1 check failed","checks":"43 passed, 1 failed"}""")
+        assertEquals("43 passed, 1 failed", BuiltinTests.result(old))
+        assertEquals(RunResult("Test finished", "43 passed, 1 failed", ok = true), plainResult(old))
+        assertTrue(plainResult(JSONObject("""{"exit":null,"reason":"No Wine run recorded"}""")).bad)
     }
 }

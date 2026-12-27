@@ -32,6 +32,8 @@ object OverlayPrefs {
     fun setSize(c: Context, v: Float) = p(c).edit().putFloat("overlay_size", v.coerceIn(SIZE_MIN, SIZE_MAX)).apply()
     /** off | light | strong */
     fun haptics(c: Context) = p(c).getString("overlay_haptics", "light") ?: "light"
+    /** The stored values with their texts. */
+    val hapticLevels get() = listOf("off" to Lang.s(R.string.common_off), "light" to Lang.s(R.string.controls_haptics_light), "strong" to Lang.s(R.string.controls_haptics_strong))
     fun setHaptics(c: Context, v: String) = p(c).edit().putString("overlay_haptics", v).apply()
     /** Vibration the game asks for (XInput rumble). */
     fun gameRumble(c: Context) = p(c).getBoolean("game_rumble", true)
@@ -77,8 +79,6 @@ class TouchOverlayView(context: Context) : View(context), TouchEngine.Host {
     var hidden: Boolean
         get() = engine.hidden
         set(v) { engine.hidden = v; invalidate() }
-    /** Where the controls are now, px. */
-    val shownBoxes get() = if (hidden) emptyList() else engine.lives.map { it.box }
 
     init { loadPrefs() }
 
@@ -111,7 +111,7 @@ class TouchOverlayView(context: Context) : View(context), TouchEngine.Host {
 
     private fun captions() {
         val cfg = preview ?: ControllerSlots.config(ControllerSlots.touchSlot())
-        for (l in engine.lives) { l.caption = ControlTypes.caption(l.c, cfg); l.icon = TouchIcons.path(l.c.icon) }
+        for (l in engine.lives) { l.caption = ControlTypes.caption(l.c, cfg); l.letters = ControlTypes.letters(l.c, l.caption); l.icon = TouchIcons.path(l.c.icon) }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { editFit = 0f; rebuild() }

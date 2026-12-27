@@ -69,27 +69,31 @@ internal object EpicPage {
         val link = page.value?.link ?: return
         page.update { it?.run { Page(this.link, false, quiet, seen) } }
         val opened = runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link).normalizeScheme()).addCategory(Intent.CATEGORY_BROWSABLE)) }.isSuccess
-        if (!opened) Toast.makeText(ctx, "No browser could be opened.", Toast.LENGTH_LONG).show()
+        if (!opened) Toast.makeText(ctx, Lang.s(R.string.epic_page_no_browser), Toast.LENGTH_LONG).show()
     }
 
     /** After the game. */
     fun forget() { page.value = null }
 }
 
-/** The notice over the game and over its loading page. A window of its own, so the game goes on but gets no input meanwhile. */
-internal fun epicPageNotice(ctx: Context, game: SurfaceView) = ComposeView(ctx).apply {
+/** The link that the notice asks about now. It waits while the menu is open, also with its question about stopping: a tap meant for those must not open the browser. */
+internal fun linkToAsk(page: EpicPage.Page?, phase: SessionPhase?, menuOpen: Boolean): String? =
+    page?.takeIf { it.ask && !menuOpen && (phase == SessionPhase.LOADING || phase == SessionPhase.PLAYING) }?.link
+
+/** The notice over the game and over its loading page. A window of its own, so the game goes on but gets no input meanwhile. [menuOpen]: see [linkToAsk]. */
+internal fun epicPageNotice(ctx: Context, game: SurfaceView, menuOpen: () -> Boolean) = ComposeView(ctx).apply {
     setContent {
         val page by EpicPage.page.collectAsState()
         val session by SessionFlow.view.collectAsState()
         val loading = session?.phase == SessionPhase.LOADING
-        val link = page?.takeIf { (loading || session?.phase == SessionPhase.PLAYING) && it.ask }?.link
+        val link = linkToAsk(page, session?.phase, menuOpen())
         if (link != null) PanvkTheme(mode = "dark", dynamic = UiPrefs.dynamic(ctx)) {
             // Not while the loading page covers the game: it is not in the picture.
-            val picture by produceState<Bitmap?>(null, loading) { if (!loading && !systemBlurs(ctx)) value = glassPicture(game) }
+            val picture by produceState<Bitmap?>(null, loading) { if (!loading) value = glassFor(ctx, game) }
             CompositionLocalProvider(LocalGlassPicture provides picture) {
                 GameQuestion(
-                    "Epic needs your approval", "The game asks for this page. It is also in the menu, under Session.",
-                    "Open in browser", { EpicPage.open(ctx) }, "Not now", { EpicPage.notNow() },
+                    Lang.s(R.string.menu_epic), Lang.s(R.string.epic_page_about, Words(R.string.menu_page_session)),
+                    Lang.s(R.string.epic_page_open), { EpicPage.open(ctx) }, Lang.s(R.string.common_not_now), { EpicPage.notNow() },
                     MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, strong = EpicPage.host(link),
                     tapBeside = false // it can appear while the user taps in the game
                 )

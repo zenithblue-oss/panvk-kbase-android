@@ -22,6 +22,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class ComponentManagerTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val own = ContentManager.catalogVersion("DXVK")!!
@@ -85,6 +87,23 @@ class ComponentManagerTest {
         assertTrue("third party" in ComponentChoice.label(content("dxvk-3.2.1_1", source = third)))
     }
 
+    @Test fun sentencesOfTheChoice() {
+        val now = "v" + ContentManager.catalogVersion("DXVK")
+        val import = content("9.9-custom")
+        val all = listOf(content(own), import)
+        fun texts(perGame: Boolean, global: String = "", selected: String = "", separate: Boolean = false, type: String = "DXVK") =
+            ComponentChoice.options(type, perGame, selected, mapOf(type to global), all, { separate }).map { it.second }
+        assertEquals(listOf("PanPlay build (now $now) (default)", "v$own · PanPlay build, stays on this version", "v9.9-custom · imported by you"), texts(false))
+        assertEquals(listOf("Global setting: PanPlay build", "PanPlay build (now $now)"), texts(true).take(2))
+        assertEquals("Global setting: v1.2 (not installed)", texts(true, "1.2")[0])
+        assertEquals("v1.3 (not installed)", texts(true, selected = "1.3").last())
+        assertEquals("Global setting: PanPlay build, separate Windows files", texts(true, separate = true, type = "Proton")[0])
+        fun problem(want: String, perGame: Boolean) = ComponentChoice.problem(ComponentChoice.Pick("FEXCore", want, perGame, null))!!.text
+        assertEquals("FEX translator: PanPlay's own build is chosen for this game, but it is not installed or its files are damaged.", problem(ComponentChoice.OWN, true))
+        assertEquals("FEX translator: v2612 is chosen for all games, but it is not installed or its files are damaged.", problem("2612", false))
+        assertEquals("Its files are deleted from this device. It is in use by: A, B. These will ask for another version at their next start.", deleteText(listOf("A", "B")))
+    }
+
     // ---- updates
 
     @Test fun updateKeepsChosenImportedAndDownloadedVersions() {
@@ -145,7 +164,8 @@ class ComponentManagerTest {
     }
 
     @Test fun ourBuildIsNotUsedWhenItsInstallationFailed() {
-        val problems = listOf(ComponentChoice.Problem("DXVK", true, ""), ComponentChoice.Problem("VKD3D", false, ""), ComponentChoice.Problem(ComponentChoice.DRIVER, true, ""))
+        val none = Words(R.string.component_driver)
+        val problems = listOf(ComponentChoice.Problem("DXVK", true, none), ComponentChoice.Problem("VKD3D", false, none), ComponentChoice.Problem(ComponentChoice.DRIVER, true, none))
         val import = content("9.9-custom")
         assertEquals(listOf("DXVK", "VKD3D"), ComponentChoice.withoutOwn(problems, listOf(import)))
         val broken = content(own); File(broken.dir, "system32/dxgi.dll").delete()
@@ -235,6 +255,13 @@ class ComponentManagerTest {
     }
 
     // ---- release lists
+
+    /** Else they stay English in every language. */
+    @Test fun sentencesOfTheSourcesAreInTheResources() {
+        val known = ComponentSources.SENTENCES.map { Lang.en(it) }
+        assertEquals(known.toSet(), sources.flatMap { listOf(it.fits, it.note) }.toSet())
+        assertEquals("a sentence of another version", ComponentSources.shown("a sentence of another version"))
+    }
 
     private val sources by lazy { ComponentSources.parseSources(File("src/main/assets/component-sources.json").readText()) }
 

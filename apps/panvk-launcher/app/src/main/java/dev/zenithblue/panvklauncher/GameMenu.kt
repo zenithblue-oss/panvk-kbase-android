@@ -3,6 +3,7 @@ package dev.zenithblue.panvklauncher
 
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,6 +59,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
@@ -79,6 +81,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
@@ -91,11 +94,12 @@ import com.winlator.xserver.FramePacer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class MenuPage(val title: String, val icon: ImageVector) {
-    QUICK("Quick", Icons.Rounded.Bolt), DISPLAY("Display", Icons.Rounded.Monitor), CONTROLS("Controls", Icons.Rounded.SportsEsports),
-    PERFORMANCE("Performance", Icons.Rounded.Speed), SESSION("Session", Icons.Rounded.Info)
+private enum class MenuPage(@param:StringRes val title: Int, val icon: ImageVector) {
+    QUICK(R.string.menu_page_quick, Icons.Rounded.Bolt), DISPLAY(R.string.menu_page_display, Icons.Rounded.Monitor), CONTROLS(R.string.menu_page_controls, Icons.Rounded.SportsEsports),
+    PERFORMANCE(R.string.menu_page_performance, Icons.Rounded.Speed), SESSION(R.string.menu_page_session, Icons.Rounded.Info)
 }
 
 /** The picture fills the screen and loses its shape. Counts for the running session only. */
@@ -117,7 +121,7 @@ internal val PLACES = listOf(
 
 /** "1:02:03" or "2:03". */
 internal fun runningTime(ms: Long): String = (ms.coerceAtLeast(0) / 1000).let { s ->
-    if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    if (s >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60)
 }
 
 /** FPS of the last second and the slowest 1 % of the last ten, null while no picture comes. */
@@ -127,7 +131,7 @@ private fun measured(now: Long = System.nanoTime()): Pair<PerfMath.Frames, PerfM
 }
 
 /** Why there is no frame generation in this session, null: there can be. Off the main thread, see [FrameGen.missing]. */
-private fun noFrameGen(): String? = if (!Drawable.eglPresent) "Needs present path EGL" else FrameGen.missing()
+@StringRes private fun noFrameGen(): Int? = if (!Drawable.eglPresent) R.string.framegen_needs_egl else FrameGen.missing()
 
 /**
  * The in-game menu: a panel over the running game, with a column of pages at its left. Resume and Stop are always there, Stop
@@ -238,15 +242,18 @@ fun GameMenu(
                     Column(Modifier.weight(1f)) {
                         Text(GameSession.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            listOfNotNull(perf?.let { "${it.first.avgFps.roundToInt()} FPS" }, fg?.let { "FG $it" }, if (fps > 0) "limit $fps" else null).joinToString("  ·  "),
+                            Lang.line(listOfNotNull(perf?.let { Lang.s(R.string.fps_value, it.first.avgFps.roundToInt()) }, fg?.let { Lang.s(R.string.menu_fg, it) }, if (fps > 0) Lang.s(R.string.menu_limit, fps) else null)),
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
-                    HeadButton(Icons.Rounded.PlayArrow, "Resume", cs.primaryContainer, cs.onPrimaryContainer, Modifier.focusRequester(first), onClick = onDismiss)
-                    HeadButton(Icons.Rounded.Stop, "Stop game", cs.surfaceContainerHighest, cs.error, text = if (width < 420.dp) null else "Stop") { onAskStop(true) }
+                    HeadButton(Icons.Rounded.PlayArrow, Lang.s(R.string.menu_resume), cs.primaryContainer, cs.onPrimaryContainer, Modifier.focusRequester(first), onClick = onDismiss)
+                    HeadButton(Icons.Rounded.Stop, Lang.s(R.string.game_stop), cs.surfaceContainerHighest, cs.error, text = if (width < 420.dp) null else Lang.s(R.string.common_stop)) { onAskStop(true) }
                 }
                 HorizontalDivider(color = cs.outlineVariant)
-                Row(Modifier.weight(1f).drawBehind { drawLine(cs.outlineVariant, Offset(TABS.toPx(), 0f), Offset(TABS.toPx(), size.height), 1.dp.toPx()) }) {
+                Row(Modifier.weight(1f).drawBehind {
+                    val x = if (layoutDirection == LayoutDirection.Rtl) size.width - TABS.toPx() else TABS.toPx()
+                    drawLine(cs.outlineVariant, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                }) {
                     Column(Modifier.width(TABS).verticalScroll(rememberScrollState()).padding(4.dp).selectableGroup()) {
                         MenuPage.entries.forEach { p -> PageTab(p, p == page, Modifier.focusRequester(tabs[p.ordinal])) { page = p } }
                     }
@@ -314,8 +321,8 @@ internal fun GameQuestion(
 @Composable
 private fun QuickPage(hidden: Boolean, onHide: (Boolean) -> Unit, onKeyboard: () -> Unit, frames: @Composable () -> Unit) = MenuCard {
     frames()
-    MenuSwitch(Icons.Rounded.TouchApp, "Touch controls", !hidden) { onHide(!it) }
-    MenuRow(Icons.Rounded.Keyboard, "Keyboard") { MenuButton("Show keyboard", onKeyboard) { Text("Show") } }
+    MenuSwitch(Icons.Rounded.TouchApp, Lang.s(R.string.menu_touch), !hidden) { onHide(!it) }
+    MenuRow(Icons.Rounded.Keyboard, Lang.s(R.string.menu_keyboard), small = true) { MenuButton(Lang.s(R.string.menu_keyboard_spoken), onKeyboard) { Text(Lang.s(R.string.menu_keyboard_show)) } }
     OverlayRows(place = false)
     MangoHudRows(level = false)
 }
@@ -325,11 +332,11 @@ private fun DisplayPage(onStretch: (Boolean) -> Unit, fpsLimit: @Composable () -
     var stretch by remember { mutableStateOf(Stretch.on) }
     MenuCard {
         fpsLimit()
-        MenuSwitch(Icons.Rounded.Fullscreen, "Fill the screen", stretch) { stretch = it; onStretch(it) }
+        MenuSwitch(Icons.Rounded.Fullscreen, Lang.s(R.string.menu_stretch), stretch) { stretch = it; onStretch(it) }
     }
     MenuCard {
-        BuiltinXServer.xServer?.screenInfo?.let { InfoLine("Resolution", "${it.width}x${it.height}") }
-        InfoLine("Screen", "${screenRate()} Hz")
+        BuiltinXServer.xServer?.screenInfo?.let { InfoLine(Lang.s(R.string.game_resolution), "${it.width}x${it.height}") }
+        InfoLine(Lang.s(R.string.menu_screen), "${Words(R.string.menu_hz, screenRate())}")
     }
 }
 
@@ -339,13 +346,13 @@ private fun ControlsPage(
 ) {
     val ctx = LocalContext.current
     MenuCard {
-        MenuSwitch(Icons.Rounded.TouchApp, "Touch controls", !hidden) { onHide(!it) }
+        MenuSwitch(Icons.Rounded.TouchApp, Lang.s(R.string.menu_touch), !hidden) { onHide(!it) }
         PickRow(
-            Icons.Rounded.SpaceDashboard, "Layout", remember(rev) { TouchLayouts.options(ctx, id) }, remember(rev) { TouchLayouts.assignment(ctx, id) },
-            "Edit touch layout", onEditLayout
+            Icons.Rounded.SpaceDashboard, Lang.s(R.string.menu_layout), remember(rev, Lang.tag) { TouchLayouts.options(ctx, id) }, remember(rev) { TouchLayouts.assignment(ctx, id) },
+            Lang.s(R.string.menu_layout_edit), onEditLayout
         ) { TouchLayouts.assign(ctx, id, it); reload() }
         if (remember(rev) { padMissing() })
-            Text(PAD_RESTART, Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Text(Lang.s(R.string.menu_pad_restart), Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
     MenuCard {
         val pad = remember(rev) { TouchLayouts.padRef(ctx) }
@@ -353,31 +360,31 @@ private fun ControlsPage(
         var size by remember { mutableFloatStateOf(OverlayPrefs.size(ctx)) }
         var haptics by remember { mutableStateOf(OverlayPrefs.haptics(ctx)) }
         var rumble by remember { mutableStateOf(OverlayPrefs.gameRumble(ctx)) }
-        SliderRow(Icons.Rounded.Opacity, "Opacity", "${(opacity * 100).toInt()}%", opacity, 0.2f..1f) { opacity = it; OverlayPrefs.setOpacity(ctx, it); onControlsChanged() }
-        SliderRow(Icons.Rounded.OpenInFull, "Button size", "${(size * 100).toInt()}%", size, OverlayPrefs.SIZE_MIN..OverlayPrefs.SIZE_MAX) {
+        SliderRow(Icons.Rounded.Opacity, Lang.s(R.string.controls_opacity), Lang.s(R.string.unit_percent, (opacity * 100).toInt()), opacity, 0.2f..1f) { opacity = it; OverlayPrefs.setOpacity(ctx, it); onControlsChanged() }
+        SliderRow(Icons.Rounded.OpenInFull, Lang.s(R.string.controls_size), Lang.s(R.string.unit_percent, (size * 100).toInt()), size, OverlayPrefs.SIZE_MIN..OverlayPrefs.SIZE_MAX) {
             size = it; OverlayPrefs.setSize(ctx, it)
             if (TouchLayouts.padRef(ctx) != pad) reload() else onControlsChanged() // the automatic pad depends on the size
         }
-        ChoiceRow(Icons.Rounded.Fingerprint, "Haptics", listOf("off", "light", "strong"), haptics, { it.replaceFirstChar(Char::uppercase) }) {
+        ChoiceRow(Icons.Rounded.Fingerprint, Lang.s(R.string.menu_haptics), OverlayPrefs.hapticLevels.map { it.first }, haptics, { OverlayPrefs.hapticLevels.toMap()[it] ?: it }) {
             haptics = it; OverlayPrefs.setHaptics(ctx, it); onControlsChanged()
         }
-        MenuSwitch(Icons.Rounded.Vibration, "Game vibration", rumble) { rumble = it; OverlayPrefs.setGameRumble(ctx, it) }
+        MenuSwitch(Icons.Rounded.Vibration, Lang.s(R.string.controls_rumble), rumble) { rumble = it; OverlayPrefs.setGameRumble(ctx, it) }
     }
     MenuCard {
         repeat(PLAYERS) { s ->
             val slot = ControllerSlots.slot(s)
-            slot.owner?.let { InfoLine("Player ${s + 1}", if (slot.connected) it.name else "${it.name}, not connected") }
+            slot.owner?.let { InfoLine(Lang.s(R.string.common_player, s + 1), if (slot.connected) it.name else Lang.s(R.string.menu_not_connected, it.name)) }
         }
         if (id == null) return@MenuCard
         val ref = remember(rev) { ControllerLibrary.assignment(ctx, id) }
-        val options = remember(rev) {
+        val options = remember(rev, Lang.tag) {
             buildList {
-                add("" to "Automatic")
-                if (ref == "own") add("own" to "This game's own config")
+                add("" to Lang.s(R.string.common_automatic))
+                if (ref == "own") add("own" to Lang.s(R.string.game_config_own))
                 ControllerLibrary.all(ctx).forEach { add(it.ref to it.config.name) }
             }
         }
-        PickRow(Icons.Rounded.SportsEsports, "Controller", options, ref, "Edit controller config ${remember(rev) { ControllerInput.config.name }}", onEditConfig) {
+        PickRow(Icons.Rounded.SportsEsports, Lang.s(R.string.settings_tab_controller), options, ref, Lang.s(R.string.menu_config_edit, remember(rev) { ControllerInput.config.name }), onEditConfig) {
             ControllerLibrary.assign(ctx, id, it); reload()
         }
     }
@@ -388,10 +395,10 @@ private fun PerformancePage(game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMat
     val ctx = LocalContext.current
     MenuCard {
         Row {
-            Stat("FPS", perf?.first?.avgFps?.roundToInt()?.toString())
-            if (fg != null) Stat("FG", fg)
-            Stat("1% low", perf?.second?.low1?.roundToInt()?.toString())
-            Stat("Frame, ms", perf?.first?.p50Ms?.let { "%.1f".format(it) })
+            Stat(Lang.s(R.string.overlay_fps), perf?.first?.avgFps?.roundToInt()?.toString())
+            if (fg != null) Stat(Lang.s(R.string.overlay_fg), fg)
+            Stat(Lang.s(R.string.menu_low), perf?.second?.low1?.roundToInt()?.toString())
+            Stat(Lang.s(R.string.menu_frame_ms), perf?.first?.p50Ms?.let { Lang.number("%.1f", it) })
         }
     }
     MenuCard {
@@ -399,8 +406,8 @@ private fun PerformancePage(game: Shortcut?, perf: Pair<PerfMath.Frames, PerfMat
         MangoHudRows(level = true)
     }
     MenuCard {
-        InfoLine("DXVK HUD", remember { DxvkHud.resolve(ctx, game?.env?.get("DXVK_HUD")) } ?: "Off")
-        sessionLines(game).filter { !it.startsWith("Container") }.forEach { SessionLine(it) }
+        InfoLine(Lang.s(R.string.settings_hud_title), remember { DxvkHud.resolve(ctx, game?.env?.get("DXVK_HUD")) } ?: Lang.s(R.string.common_off))
+        sessionLines(game).filter { it.first != GameLine.PROTON }.forEach { InfoLine(Lang.s(it.first.title), it.second) }
     }
 }
 
@@ -412,13 +419,13 @@ private fun SessionPage(game: Shortcut?) {
     }
     MenuCard {
         if (EpicPage.page.collectAsState().value != null)
-            MenuRow(Icons.Rounded.Info, "Epic needs your approval") { MenuButton("Open Epic's page in the browser", { EpicPage.open(ctx) }) { Text("Open") } }
-        MenuRow(Icons.Rounded.History, "Session logs") { MenuButton("Open session logs", { SessionLogsActivity.open(ctx) }) { Text("Open") } }
+            MenuRow(Icons.Rounded.Info, Lang.s(R.string.menu_epic), small = true) { MenuButton(Lang.s(R.string.menu_epic_spoken), { EpicPage.open(ctx) }) { Text(Lang.s(R.string.common_open)) } }
+        MenuRow(Icons.Rounded.History, Lang.s(R.string.settings_sessions_title), small = true) { MenuButton(Lang.s(R.string.menu_logs_spoken), { SessionLogsActivity.open(ctx) }) { Text(Lang.s(R.string.common_open)) } }
     }
     MenuCard {
-        InfoLine("Running for", time)
-        InfoLine("Program", GameSession.exePath.substringAfterLast('/'))
-        sessionLines(game).filter { it.startsWith("Graphics driver") }.forEach { SessionLine(it) }
+        InfoLine(Lang.s(R.string.menu_running_for), time)
+        InfoLine(Lang.s(R.string.menu_program), GameSession.exePath.substringAfterLast('/'))
+        sessionLines(game).filter { it.first == GameLine.DRIVER }.forEach { InfoLine(Lang.s(it.first.title), it.second) }
         remember { ContainerManager.lastComponents - ComponentChoice.DRIVER }.forEach { (type, version) ->
             if (version != "none") InfoLine(ComponentChoice.title(type), versionLabel(version))
         }
@@ -427,18 +434,15 @@ private fun SessionPage(game: Shortcut?) {
 
 /** The lines of the notification of the running game. */
 @Composable
-private fun sessionLines(game: Shortcut?): List<String> {
+private fun sessionLines(game: Shortcut?): List<Pair<GameLine, String>> {
     val ctx = LocalContext.current
-    return produceState(emptyList<String>()) {
+    return produceState(emptyList<Pair<GameLine, String>>(), Lang.tag) {
         value = withContext(Dispatchers.IO) {
             val driver = DriverManager.chosen(ctx, DriverManager.getDrivers(ctx), game?.driver ?: "")?.label.orEmpty()
             gameLines(ContainerManager.lastComponents, driver, RenderApi.norm(game?.renderApi ?: RenderApi.AUTO))
         }
     }.value
 }
-
-@Composable
-private fun SessionLine(line: String) = InfoLine(line.substringBefore(": ", "Graphics API"), line.substringAfter(": "))
 
 // ---- parts ---------------------------------------------------------------------------------------------------------
 
@@ -451,7 +455,7 @@ private fun screenRate(): Int {
 @Composable
 private fun FpsLimit(fps: Int, onFps: (Int) -> Unit) = FpsSlider(fps, onFps, Modifier.focusOutline().padding(horizontal = 8.dp)) {
     Row(Modifier.heightIn(min = 36.dp).padding(horizontal = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        RowName(Icons.Rounded.Speed, "FPS limit")
+        RowName(Icons.Rounded.Speed, Lang.s(R.string.fps_limit))
         Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End)
     }
 }
@@ -463,14 +467,14 @@ private fun FrameGenRows(onFactor: (Int) -> Unit, onQuality: (Int) -> Unit) {
     var state by remember { mutableStateOf(now()) }
     LaunchedEffect(Unit) { while (true) { delay(500); state = now() } }
     val (factor, quality, hint) = state
-    val no by produceState<String?>(null) { while (true) { value = withContext(Dispatchers.IO) { noFrameGen() }; delay(500) } }
+    val no by produceState<Int?>(null) { while (true) { value = withContext(Dispatchers.IO) { noFrameGen() }; delay(500) } }
     no?.let {
-        return MenuRow(Icons.Rounded.Animation, "Frame generation") {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return MenuRow(Icons.Rounded.Animation, Lang.s(R.string.game_frame_generation)) {
+            Text(Lang.s(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    ChoiceRow(Icons.Rounded.Animation, "Frame generation", listOf(0, 2, 3, 4), factor, { if (it == 0) "Off" else "${it}x" }, note = hint) { onFactor(it); state = now() }
-    if (factor > 1) ChoiceRow(Icons.Rounded.AutoAwesome, "FG quality", listOf(1, 2, 3), quality, { listOf("Fast", "Balanced", "High")[it - 1] }) { onQuality(it); state = now() }
+    ChoiceRow(Icons.Rounded.Animation, Lang.s(R.string.game_frame_generation), listOf(0, 2, 3, 4), factor, { if (it == 0) Lang.s(R.string.common_off) else "${it}x" }, note = hint?.let { Lang.s(it) }) { onFactor(it); state = now() }
+    if (factor > 1) ChoiceRow(Icons.Rounded.AutoAwesome, Lang.s(R.string.framegen_quality), listOf(1, 2, 3), quality, { Lang.s(listOf(R.string.framegen_fast, R.string.framegen_balanced, R.string.framegen_high)[it - 1]) }) { onQuality(it); state = now() }
 }
 
 /** The performance overlay, with [place] also where it is. */
@@ -479,8 +483,8 @@ private fun OverlayRows(place: Boolean) {
     val ctx = LocalContext.current
     var on by remember { mutableStateOf(FpsOverlayPrefs.on(ctx)) }
     var spot by remember { mutableStateOf(FpsOverlayPrefs.spot(ctx)) }
-    MenuSwitch(Icons.Rounded.BarChart, "Performance overlay", on) { on = it; FpsOverlayPrefs.setOn(ctx, it) }
-    if (place && on) ChoiceRow(Icons.Rounded.Place, "Overlay place", PLACES.map { it.first }, spot, { it.label }, fill = true, icon = PLACES.toMap()::getValue) {
+    MenuSwitch(Icons.Rounded.BarChart, Lang.s(R.string.menu_overlay), on) { on = it; FpsOverlayPrefs.setOn(ctx, it) }
+    if (place && on) ChoiceRow(Icons.Rounded.Place, Lang.s(R.string.menu_overlay_place), PLACES.map { it.first }, spot, { it.label }, fill = true, icon = PLACES.toMap()::getValue) {
         spot = it; FpsOverlayPrefs.setSpot(ctx, it)
     }
 }
@@ -489,10 +493,10 @@ private fun OverlayRows(place: Boolean) {
 @Composable
 private fun MangoHudRows(level: Boolean) {
     val live = MangoHudSettings.live ?: return MenuRow(Icons.Rounded.QueryStats, "MangoHud") {
-        Text("Not installed", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(Lang.s(R.string.common_not_installed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     MenuSwitch(Icons.Rounded.QueryStats, "MangoHud", live.shown) { live.set(shown = it) }
-    if (level && live.shown) ChoiceRow(Icons.Rounded.Tune, "MangoHud level", listOf(false, true), live.fpsOnly, { if (it) "FPS only" else "My settings" }) { live.set(fpsOnly = it) }
+    if (level && live.shown) ChoiceRow(Icons.Rounded.Tune, Lang.s(R.string.menu_mangohud_level), listOf(false, true), live.fpsOnly, { Lang.s(if (it) R.string.menu_mangohud_fps else R.string.menu_mangohud_mine) }) { live.set(fpsOnly = it) }
 }
 
 /** [SettingsCard] with less space, for the low screen of a phone in landscape. */
@@ -507,29 +511,29 @@ private val SHAPE = RoundedCornerShape(12.dp)
 /** A finger has 48 dp, but the button or the choice looks 36 dp high. */
 private fun Modifier.look(color: Color) = padding(vertical = 6.dp).background(color, SHAPE)
 
-/** Every setting of the menu: icon, short name, control at the right edge. */
+/** Every setting of the menu: icon, short name, control at the right edge. [small]: a control that needs little room, so a long name gets the rest and a second line. */
 @Composable
-private fun MenuRow(icon: ImageVector, name: String, modifier: Modifier = Modifier, nameWidth: Dp = 0.dp, control: @Composable RowScope.() -> Unit) =
+private fun MenuRow(icon: ImageVector, name: String, modifier: Modifier = Modifier, nameWidth: Dp = 0.dp, small: Boolean = false, control: @Composable RowScope.() -> Unit) =
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        RowName(icon, name, nameWidth)
-        Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically, control)
+        RowName(icon, name, nameWidth, modifier = if (small) Modifier.weight(1f) else Modifier, lines = if (small) 2 else 1)
+        Row(if (small) Modifier else Modifier.weight(1f), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically, control)
     }
 
 @Composable
-private fun RowName(icon: ImageVector, name: String, width: Dp = 0.dp, note: String? = null) {
+private fun RowName(icon: ImageVector, name: String, width: Dp = 0.dp, note: String? = null, modifier: Modifier = Modifier, lines: Int = 1) {
     Icon(icon, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    Column {
-        Text(name, Modifier.widthIn(min = width), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(modifier) {
+        Text(name, Modifier.widthIn(min = width), style = MaterialTheme.typography.bodyMedium, maxLines = lines, overflow = TextOverflow.Ellipsis)
         if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 
 @Composable
 private fun MenuSwitch(icon: ImageVector, name: String, on: Boolean, onChange: (Boolean) -> Unit) =
-    MenuRow(icon, name, Modifier.focusOutline().clip(SHAPE).toggleable(on, role = Role.Switch, onValueChange = onChange)) { Switch(on, onCheckedChange = null) }
+    MenuRow(icon, name, Modifier.focusOutline().clip(SHAPE).toggleable(on, role = Role.Switch, onValueChange = onChange), small = true) { Switch(on, onCheckedChange = null) }
 
 /** [desc]: what it does, for the screen reader. */
 @Composable
@@ -542,28 +546,31 @@ private fun MenuButton(desc: String, onClick: () -> Unit, modifier: Modifier = M
         )
     }
 
-/** A choice whose values are too many or too long for [ChoiceRow], and a button that edits the chosen one. */
+/** A choice whose values are too many or too long for [ChoiceRow], and a button that edits the chosen one. Below the name if they do not fit beside it. */
 @Composable
 private fun PickRow(
     icon: ImageVector, name: String, options: List<Pair<String, String>>, selected: String, editDesc: String, onEdit: () -> Unit, onPick: (String) -> Unit
-) = MenuRow(icon, name) {
+) = FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
     var open by remember { mutableStateOf(false) }
-    val current = if (selected.isEmpty()) "Automatic" else options.firstOrNull { it.first == selected }?.second ?: selected
-    Box(Modifier.weight(1f, fill = false)) {
-        MenuButton("$name: $current. Double tap to change.", { open = true }) {
-            Text(current, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, Modifier.size(20.dp))
-        }
-        DropdownMenu(open, { open = false }, shape = SHAPE, containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
-            options.forEach { (ref, text) ->
-                DropdownMenuItem(
-                    { Text(text) }, { open = false; onPick(ref) }, Modifier.heightIn(min = 48.dp).semantics { this.selected = ref == selected },
-                    trailingIcon = if (ref == selected) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null
-                )
+    val current = if (selected.isEmpty()) Lang.s(R.string.common_automatic) else options.firstOrNull { it.first == selected }?.second ?: selected
+    Row(Modifier.heightIn(min = 48.dp).padding(end = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { RowName(icon, name) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f, fill = false)) {
+            MenuButton(Lang.s(R.string.ui_dropdown_spoken, name, current), { open = true }) {
+                Text(current, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, Modifier.size(20.dp))
+            }
+            DropdownMenu(open, { open = false }, shape = SHAPE, containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                options.forEach { (ref, text) ->
+                    DropdownMenuItem(
+                        { Text(text) }, { open = false; onPick(ref) }, Modifier.heightIn(min = 48.dp).semantics { this.selected = ref == selected },
+                        trailingIcon = if (ref == selected) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null
+                    )
+                }
             }
         }
+        MenuButton(editDesc, onEdit) { Icon(Icons.Rounded.Edit, contentDescription = null, Modifier.size(20.dp)) }
     }
-    MenuButton(editDesc, onEdit) { Icon(Icons.Rounded.Edit, contentDescription = null, Modifier.size(20.dp)) }
 }
 
 /** One of a few values. [fill]: many of them, below the name; fewer go there only if they do not fit beside it. [icon] of a value: in place of its text. [note]: a few words below the name. */
@@ -576,12 +583,12 @@ private fun <T> ChoiceRow(
     Row(Modifier.heightIn(min = if (fill) 36.dp else 48.dp).padding(end = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { RowName(rowIcon, name, note = note) }
     Box(if (fill) Modifier.fillMaxWidth() else Modifier) {
         Box(Modifier.matchParentSize().look(cs.surfaceContainerHighest))
-        Row(Modifier.selectableGroup()) {
+        Row(Modifier.selectableGroup(), if (icon != null) Arrangement.Absolute.Left else Arrangement.Start) { // arrows point at the screen: the left ones stay at the left in Arabic
             options.forEach { v ->
                 val on = v == selected
                 Box(
                     (if (fill) Modifier.weight(1f) else Modifier).focusOutline().clip(SHAPE).selectable(on, role = Role.RadioButton) { onPick(v) }
-                        .semantics { contentDescription = "$name: ${label(v)}" }.defaultMinSize(if (fill) 0.dp else 48.dp, 48.dp)
+                        .semantics { contentDescription = Lang.s(R.string.common_label_value, name, label(v)) }.defaultMinSize(if (fill) 0.dp else 48.dp, 48.dp)
                         .look(if (on) cs.primaryContainer else Color.Transparent).padding(horizontal = if (fill) 0.dp else 10.dp),
                     Alignment.Center
                 ) {
@@ -599,7 +606,7 @@ private fun <T> ChoiceRow(
 private fun SliderRow(
     icon: ImageVector, name: String, text: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit
 ) = MenuRow(icon, name, nameWidth = 76.dp) {
-    LowSlider(value, onChange, range, Modifier.weight(1f).focusOutline().semantics { contentDescription = "$name $text" })
+    LowSlider(value, onChange, range, Modifier.weight(1f).focusOutline().semantics { contentDescription = Lang.s(R.string.menu_slider_spoken, name, text) })
     Text(text, Modifier.widthIn(min = 40.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End, maxLines = 1)
 }
 
@@ -610,15 +617,15 @@ private fun InfoLine(name: String, value: String) = Row(
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically
 ) {
     Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-    Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
 }
 
 /** Outline around what the pad or the keyboard is on. */
 @Composable
-private fun Modifier.focusOutline(): Modifier {
+internal fun Modifier.focusOutline(shape: Shape = SHAPE): Modifier {
     var on by remember { mutableStateOf(false) }
     val visible = on && LocalInputModeManager.current.inputMode == InputMode.Keyboard
-    return onFocusChanged { on = it.hasFocus }.border(2.dp, if (visible) MaterialTheme.colorScheme.primary else Color.Transparent, SHAPE)
+    return onFocusChanged { on = it.hasFocus }.border(2.dp, if (visible) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
 }
 
 @Composable
@@ -640,7 +647,7 @@ private fun PageTab(p: MenuPage, selected: Boolean, modifier: Modifier, onClick:
         Column(Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(p.icon, contentDescription = null, Modifier.size(22.dp))
             // "Performance" is wider than the column with a larger system font: it gets smaller instead of cut.
-            Text(p.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, autoSize = TextAutoSize.StepBased(7.sp, MaterialTheme.typography.labelMedium.fontSize))
+            Text(Lang.s(p.title), style = MaterialTheme.typography.labelMedium, maxLines = 1, autoSize = TextAutoSize.StepBased(7.sp, MaterialTheme.typography.labelMedium.fontSize))
         }
     }
 }

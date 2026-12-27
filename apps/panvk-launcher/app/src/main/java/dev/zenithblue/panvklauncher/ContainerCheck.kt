@@ -15,10 +15,12 @@ object ContainerCheck {
     enum class State { READY, UNUSED, DAMAGED, UNREADABLE }
 
     /**
-     * [text]: what to tell the user when setup() must not touch the container. [tried]: a repair has been started before.
+     * [why]: what to tell the user when setup() must not touch the container, in paragraphs as of [UserMessage]. [tried]: a repair has been started before.
      * [unfinished]: nothing of the user was found, as after a first setup that an older version of PanPlay did not finish.
      */
-    class Result(val state: State, val text: String = "", val tried: Boolean = false, val unfinished: Boolean = false)
+    class Result(val state: State, private val why: List<Any> = emptyList(), val tried: Boolean = false, val unfinished: Boolean = false) {
+        val message get() = UserMessage(why)
+    }
 
     const val DONE = ".setup-ok"
     /** Setup makes it first and renames it to [DONE] last. With it, .wine comes from the Proton package and not from use. */
@@ -26,7 +28,7 @@ object ContainerCheck {
     /** In place of [DONE] from the start of a repair until it has succeeded. */
     const val REPAIRING = ".repairing"
 
-    const val KEEP = "Do not uninstall PanPlay and do not clear its data: that deletes your games and saves."
+    val KEEP = Words(R.string.windows_keep)
 
     /** What the app, the Proton package and the first start of Wine put into each folder. Any other name is the user's. */
     private val PROGRAMS = setOf("Common Files", "Internet Explorer", "Windows Media Player", "Windows NT")
@@ -43,7 +45,11 @@ object ContainerCheck {
     private fun attributes(f: File): BasicFileAttributes? =
         try { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java) } catch (_: NoSuchFileException) { null }
 
-    private const val REGISTRY = "the registry (system.reg)"
+    private enum class Part(val text: Words) {
+        SYSTEM32(Words(R.string.windows_part_system32)), REGISTRY(Words(R.string.windows_part_registry)), MARK(Words(R.string.windows_part_mark, DONE)),
+        WINE(Words(R.string.windows_part_wine))
+    }
+
     /** Wine writes it at the start of every registry file and reads no file without it. */
     const val REGISTRY_HEADER = "WINE REGISTRY"
 
@@ -53,17 +59,17 @@ object ContainerCheck {
     }
 
     /** What Wine cannot start without. An empty folder and a registry file that Wine cannot read count as missing. */
-    private fun missingFiles(c: File): List<String> = listOfNotNull(
-        "the Windows system folder (system32)".takeIf {
+    private fun missingFiles(c: File): List<Part> = listOfNotNull(
+        Part.SYSTEM32.takeIf {
             val dir = File(c, ".wine/drive_c/windows/system32")
             attributes(dir)?.isDirectory != true || Files.newDirectoryStream(dir.toPath()).use { !it.iterator().hasNext() }
         },
-        REGISTRY.takeIf { File(c, ".wine/system.reg").let { attributes(it)?.isRegularFile != true || !isRegistry(it) } }
+        Part.REGISTRY.takeIf { File(c, ".wine/system.reg").let { attributes(it)?.isRegularFile != true || !isRegistry(it) } }
     )
 
-    private fun missing(c: File): List<String> = missingFiles(c) +
-        listOfNotNull("the sign that the setup was finished ($DONE)".takeIf { attributes(File(c, DONE))?.isRegularFile != true },
-            "Wine's own files in system32 (such as kernel32.dll)".takeIf { cannotStart(c) })
+    private fun missing(c: File): List<Part> = missingFiles(c) +
+        listOfNotNull(Part.MARK.takeIf { attributes(File(c, DONE))?.isRegularFile != true },
+            Part.WINE.takeIf { cannotStart(c) })
 
     /** Without these three no Wine process starts. While an update is not finished they can be missing: it writes them itself. */
     internal fun cannotStart(c: File): Boolean {
@@ -91,24 +97,20 @@ object ContainerCheck {
             }
         }
     } catch (e: Exception) {
-        Result(State.UNREADABLE, "PanPlay cannot read its Windows files, so games do not start.\n\n" +
-            "Your data is untouched. PanPlay has not changed or deleted anything. Restart the device and try again.\n\n$KEEP\n\n${e.message ?: e}")
+        Result(State.UNREADABLE, listOf(Words(R.string.windows_unreadable), Words(R.string.windows_unreadable_restart), KEEP, e.message ?: "$e"))
     }
 
-    private fun damaged(missing: List<String>, tried: Boolean, unfinished: Boolean, noWine: Boolean) = when {
-        unfinished -> "PanPlay's Windows files are not complete. Maybe their first setup was interrupted.\n\n" +
-            "PanPlay found no games or saves in them. \"Set up again\" adds what is missing and deletes nothing."
-        noWine -> "PanPlay's Windows files are not there: the folder \".wine\" of the Wine container is missing.\n\n" +
-            "If you have renamed or moved it, choose \"Not now\". Then open the Wine container in the Files app (in Settings) and give the folder " +
-            "its name \".wine\" back.\n\nA repair makes a new, empty folder \".wine\". It does not use the files of the old one, and does not delete them.\n\n$KEEP"
-        else -> (if (tried) "The repair of PanPlay's Windows files did not finish. " +
-            "If \"Try again\" does not help, choose \"Make new Windows files\": your saves are kept.\n\n"
-            else "PanPlay's Windows files are damaged or incomplete. Missing: ${missing.joinToString(" and ")}.\n\n") +
-            "Your saves, settings and installed games are still in the Wine container. Games do not start in this state.\n\n" +
-            "PanPlay can repair the Windows files in place: it adds what is missing and keeps your files." +
-            (if (REGISTRY in missing) " The registry starts again, so some installed games may have to be installed again." else "") +
-            "\n\n$KEEP If you want a copy first: in Settings you can open the Wine container in the Files app."
-    } + "\n\nThis can take some minutes and needs up to 1.2 GB of free storage."
+    private fun damaged(missing: List<Part>, tried: Boolean, unfinished: Boolean, noWine: Boolean): List<Words> = when {
+        unfinished -> listOf(Words(R.string.windows_unfinished), Words(R.string.windows_unfinished_about, Words(R.string.windows_set_up_again)))
+        noWine -> listOf(Words(R.string.windows_no_folder), Words(R.string.windows_no_folder_renamed, Words(R.string.common_not_now)),
+            Words(R.string.windows_no_folder_repair), KEEP)
+        else -> listOf(
+            if (tried) Words(R.string.windows_repair_unfinished, Words(R.string.common_try_again), Words(R.string.windows_renew))
+            else Words(R.string.windows_damaged, missing.map { it.text }.reduce { all, next -> Words(R.string.windows_part_and, all, next) }),
+            Words(R.string.windows_saves_there),
+            Words(if (Part.REGISTRY in missing) R.string.windows_repair_about_registry else R.string.windows_repair_about),
+            Words(R.string.windows_keep_copy))
+    } + Words(R.string.windows_repair_space)
 
     /** A first setup was killed here, and nobody has put anything into it since: a failed setup may delete it. */
     fun isHalfMade(c: File): Boolean = File(c, STARTED).isFile && of(c).state == State.UNUSED

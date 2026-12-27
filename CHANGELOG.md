@@ -1,5 +1,33 @@
 # Changelog
 
+## PanPlay 1.4.1
+
+- **Security:** three ways for another app on the phone to use PanPlay are closed: starting a Windows program in it, changing where logs are
+  uploaded (only to an address on the phone itself), and starting its test mode with a foreign driver file. Everybody with 1.4.0 should update.
+- **Steam games without Steam's window:** a game that needs Steam now starts with Valve's own files and no window, which is faster and uses
+  less memory. Valve does not support this way, and cloud saves are missing: they need Steam's normal window. PanPlay asks once, directly
+  after the sign-in, before it gives your sign-in to Valve's files on the device. The page of the game has a choice for the normal window.
+- **Steam page:** sign in, install, play. "Install" also loads Valve's own Steam files when a game needs them. The start modes and Steam's
+  normal window are in the menu of the page, under "Advanced".
+- **Valve's Steam program:** Proton no longer looks for a Steam outside the Windows files, which could end Steam soon after its start. When Steam closes by itself, PanPlay says so.
+- **Settings of a game that starts through Steam:** those that PanPlay knows for a game, such as Fallout 4, now also apply then.
+- **Sign out of Steam:** also deletes the sign-ins that Steam itself has kept in the Windows files. They are no longer in Android's backup.
+- **14 more languages:** Arabic, Chinese (simplified and traditional), French, German, Hindi, Indonesian, Japanese, Korean, Portuguese (Brazil),
+  Russian, Spanish, Turkish and Vietnamese, in Settings, General. They are made by a machine, and no native speaker has read them.
+- **First start:** a new installation begins with pages for the language, the set-up, and the access to files and notifications. The set-up checks the free
+  space first and says what it is doing. Settings, General shows the pages again.
+- **Data files outside the swap:** a switch on the page Graphics of every game, on by default for Fallout 4 and for games above 10 GB. Your own
+  choice wins. It helps only games that read their data in large pieces and keep it in memory. The performance report shows how much it was.
+- **Use less memory:** a switch in Settings, General, off by default. The menu over a game gets a plain background without blur, and
+  Android enlarges the picture of the game instead of PanPlay, so it can look a little softer or sharper and cost some FPS.
+- **Message about new versions:** PanPlay asks GitHub at most once a day for a newer version of itself and shows its changelog, with a button to the
+  download page. A switch in Settings, General turns it off, and "Check for updates" on the About page asks at once.
+- **Memory:** the cover pictures of store games leave the memory when a game starts, and Windows that are drawn once have one buffer in place of three.
+- **Fallout 4 on Mali-G615 and G715:** small compressed textures take as much memory as on a PC. The page of the game has a choice for it.
+- **Performance overlay:** shows how much swap the phone uses, beside the RAM of the game. The row stays at its chosen place, under the touch controls. The performance report shows the highest value.
+- **"Epic needs your approval":** the question waits until the in-game menu and the question about stopping the game are closed.
+- **Uninstalling a store game:** the three buttons of the question are one below the other, so their texts no longer run out of the window.
+
 ## PanPlay 1.4.0 and PanProbe 1.4.0
 
 ### PanPlay 1.4.0 (versionCode 46)

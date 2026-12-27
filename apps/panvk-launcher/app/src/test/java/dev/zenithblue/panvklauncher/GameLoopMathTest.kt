@@ -212,6 +212,15 @@ class GameLoopMathTest {
         assertNull(GameLoopMath.dxvkWindow(t.toLongArray(), f.toLongArray(), 10_000, 20_000))
     }
 
+    @Test fun folderNameInEveryLanguage() {
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            assertEquals("the digits of the phone", "\u0660\u0661", "%02d".format(1))
+            assertTrue(GameLoopMath.passes(cfg(), 4).first().label.matches(Regex("0[0-9]-.*")))
+        } finally { java.util.Locale.setDefault(before) }
+    }
+
     @Test fun deltaAndLabels() {
         assertEquals(10.0, GameLoopMath.deltaPct(40.0, 44.0)!!, 1e-9)
         assertNull(GameLoopMath.deltaPct(null, 44.0)); assertNull(GameLoopMath.deltaPct(0.0, 44.0))

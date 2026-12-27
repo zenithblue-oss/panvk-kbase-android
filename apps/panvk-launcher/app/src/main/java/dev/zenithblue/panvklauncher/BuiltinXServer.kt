@@ -28,10 +28,10 @@ object Resolution {
 
     /** Why a size is not allowed, or null. Even sizes only (YUV / scaler friendly). */
     fun error(w: Int?, h: Int?): String? = when {
-        w == null || h == null -> "Enter width and height"
-        w < MIN_W || h < MIN_H -> "At least ${MIN_W}x$MIN_H"
-        w > MAX_W || h > MAX_H -> "At most ${MAX_W}x$MAX_H"
-        w % 2 != 0 || h % 2 != 0 -> "Use even numbers"
+        w == null || h == null -> Lang.s(R.string.resolution_enter)
+        w < MIN_W || h < MIN_H -> Lang.s(R.string.resolution_at_least, MIN_W, MIN_H)
+        w > MAX_W || h > MAX_H -> Lang.s(R.string.resolution_at_most, MAX_W, MAX_H)
+        w % 2 != 0 || h % 2 != 0 -> Lang.s(R.string.resolution_even)
         else -> null
     }
 
@@ -39,7 +39,7 @@ object Resolution {
     fun aspect(w: Int, h: Int): String {
         tailrec fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
         val g = gcd(w, h)
-        return if (w / g <= 32) "${w / g}:${h / g}" else "%.2f:1".format(w / h.toFloat())
+        return if (w / g <= 32) "${w / g}:${h / g}" else "${Lang.number("%.2f", w / h.toDouble())}:1"
     }
 }
 

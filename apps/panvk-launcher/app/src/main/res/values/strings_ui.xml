@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of batch 1: parts of all pages, game tiles, logs, FPS slider and overlay. -->
+<resources>
+    <!-- Parts that all pages use -->
+    <!-- Read aloud by TalkBack, not on the screen: %1$s is the whole text of an error. -->
+    <string name="ui_error_spoken">Error: %1$s</string>
+    <!-- Read aloud by TalkBack, not on the screen: the cross that closes a red error card. -->
+    <string name="ui_error_dismiss">Dismiss error</string>
+    <!-- Read aloud by TalkBack, not on the screen: a list to choose from. %1$s is its name, %2$s the present choice. -->
+    <string name="ui_dropdown_spoken">%1$s: %2$s. Double tap to change.</string>
+    <!-- Entry of a list of screen sizes: a size that the user typed. %1$s is for example 1366x768. Two spaces before the bracket. -->
+    <string name="ui_resolution_own_value">%1$s \u0020(custom)</string>
+    <!-- Last entry of a list of screen sizes: opens a dialog to type an own size. -->
+    <string name="ui_resolution_own">Custom…</string>
+    <!-- Title of the dialog for an own screen size. -->
+    <string name="ui_resolution_title">Custom resolution</string>
+    <!-- Name of a number field, narrow: max 12 characters. -->
+    <string name="ui_resolution_width">Width</string>
+    <!-- Name of a number field, narrow: max 12 characters. -->
+    <string name="ui_resolution_height">Height</string>
+    <!-- Below the fields for width and height. %1$s is the ratio of width to height, such as 16:9. -->
+    <string name="ui_resolution_hint">Aspect %1$s. The game sees this as its screen; it is scaled to fit the display.</string>
+    <!-- Allowed screen sizes: the smallest, width x height, and the largest. Even numbers: 2, 4, 6 and so on. -->
+    <string name="ui_resolution_range">%1$dx%2$d to %3$dx%4$d, even numbers.</string>
+    <!-- Button, short: takes the typed screen size. -->
+    <string name="ui_resolution_use">Use</string>
+
+    <!-- Game tiles and the search for games -->
+    <!-- Grey text in the empty search field, and read aloud for the button that opens it. -->
+    <string name="games_search">Search your games</string>
+    <!-- Read aloud by TalkBack, not on the screen: button that shows the games as tiles. -->
+    <string name="games_as_grid">Show as grid</string>
+    <!-- Read aloud by TalkBack, not on the screen: button that shows the games as rows. -->
+    <string name="games_as_list">Show as list</string>
+    <!-- Title of the empty page when a search or a filter has no result. -->
+    <string name="games_none_found">No game found</string>
+    <!-- Below games_none_found, when a filter has no result. -->
+    <string name="games_none_in_list">No game is in this list.</string>
+    <!-- Below games_none_found. %1$s is what the user typed. Use the quotation marks of your language. -->
+    <string name="games_none_named">No game here has “%1$s” in its name.</string>
+    <!-- Button below games_none_named: ends the search and the filter. -->
+    <string name="games_show_all">Show all games</string>
+    <!-- Read aloud by TalkBack, not on the screen: the picture of a game. %1$s is the name of the game. -->
+    <string name="games_cover">Cover of %1$s</string>
+    <!-- Read aloud by TalkBack, not on the screen: small sign on the picture of a game. %1$s is a store: Steam, GOG or Epic Games. -->
+    <string name="games_from_store">From %1$s</string>
+
+    <!-- Logs. A log is a file with lines of text that a program writes about its work. -->
+    <!-- Title of the empty page of the launcher log. -->
+    <string name="log_none_title">No log entries yet</string>
+    <!-- Below log_none_title. -->
+    <string name="log_none_text">Setup, downloads and game runs write their output here.</string>
+    <!-- Read aloud by TalkBack, not on the screen: button that copies the log to the clipboard. -->
+    <string name="log_copy">Copy log</string>
+    <!-- Read aloud by TalkBack, not on the screen: button that empties the log. -->
+    <string name="log_clear">Clear log</string>
+    <!-- Notice after a copy, when the log is too long for the clipboard. %1$d is the number of lines. ZIP: the file with all logs that the user can share. -->
+    <plurals name="log_copied_part">
+        <item quantity="one">Copied the last %1$d line. The ZIP has the whole log.</item>
+        <item quantity="other">Copied the last %1$d lines. The ZIP has the whole log.</item>
+    </plurals>
+    <!-- Grey text in the empty search field above a log. -->
+    <string name="log_search">Search this log</string>
+    <!-- Read aloud by TalkBack, not on the screen: button that goes to the first line. -->
+    <string name="log_to_start">To the start</string>
+    <!-- Read aloud by TalkBack, not on the screen: button that goes to the last line. -->
+    <string name="log_to_end">To the end</string>
+    <!-- Read aloud by TalkBack, not on the screen: switch: long lines go on in the next line, or run out of the screen. -->
+    <string name="log_wrap">Wrap long lines</string>
+    <!-- Read aloud by TalkBack, not on the screen: button that copies what the filters leave. -->
+    <string name="log_copy_shown">Copy the shown lines</string>
+    <!-- Filter button above a log: shows only lines with errors. Short, max 14 characters. -->
+    <string name="log_errors">Errors</string>
+    <!-- Filter button above a log: shows only lines with warnings. Short, max 14 characters. -->
+    <string name="log_warnings">Warnings</string>
+    <!-- Beside the filters: the search found nothing in this log. max 14 characters. -->
+    <string name="log_no_hits">No hits</string>
+    <!-- Beside the filters: hit number %1$d of %2$d hits of the search. -->
+    <string name="log_hit">%1$d of %2$d</string>
+    <!-- Read aloud by TalkBack, not on the screen: arrow up, goes to the hit before. -->
+    <string name="log_previous_hit">Previous hit</string>
+    <!-- Read aloud by TalkBack, not on the screen: arrow down, goes to the next hit. -->
+    <string name="log_next_hit">Next hit</string>
+    <!-- In the middle of the page of a log. -->
+    <string name="log_empty">This log is empty.</string>
+    <!-- In the middle of the page of a log, when a filter leaves nothing. -->
+    <string name="log_no_such_lines">No such lines in this log.</string>
+
+    <!-- Limit for the pictures per second. FPS (frames per second) stays FPS where that is usual in games. -->
+    <!-- Name of a slider from 1 to 120, on the page of a game and in the menu of a running game. -->
+    <string name="fps_limit">FPS limit</string>
+    <!-- Small mark under this slider, beside the numbers 60 and 120: no limit. The same sense as common_off, but there is very little room: max 6 characters. -->
+    <string name="fps_off">Off</string>
+    <!-- Read aloud by TalkBack, not on the screen: the value of the slider. -->
+    <string name="fps_value">%1$d FPS</string>
+
+    <!-- The narrow row with measured values over a running game: names of the values. Very short, max 5 characters; keep the English ones where players know them. -->
+    <!-- Pictures per second. -->
+    <string name="overlay_fps" translatable="false">FPS</string>
+    <!-- Pictures per second with frame generation (made between the real ones). max 5 characters. -->
+    <string name="overlay_fg">FG</string>
+    <!-- Load of the processor. -->
+    <string name="overlay_cpu" translatable="false">CPU</string>
+    <!-- Load of the graphics chip. -->
+    <string name="overlay_gpu" translatable="false">GPU</string>
+    <!-- Memory that the game uses. -->
+    <string name="overlay_ram" translatable="false">RAM</string>
+    <!-- Memory of the phone that Android has moved out to the swap area. max 5 characters. -->
+    <string name="overlay_swap">SWAP</string>
+    <!-- Temperature of the battery. max 5 characters. -->
+    <string name="overlay_battery">BAT</string>
+
+    <!-- Place of this row on the screen -->
+    <string name="overlay_top_left">Top left</string>
+    <string name="overlay_top">Top center</string>
+    <string name="overlay_top_right">Top right</string>
+    <string name="overlay_bottom_right">Bottom right</string>
+    <string name="overlay_bottom">Bottom center</string>
+    <string name="overlay_bottom_left">Bottom left</string>
+
+    <!-- Strength of the vibration when a touch control is pressed. The third choice is common_off. Three buttons side by side: max 12 characters. -->
+    <!-- A weak vibration, not brightness. -->
+    <string name="controls_haptics_light">Light</string>
+    <!-- A strong vibration. -->
+    <string name="controls_haptics_strong">Strong</string>
+</resources>

@@ -11,21 +11,30 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 /** User-selectable appearance, persisted in the "launcher" prefs. */
 object UiPrefs {
     const val THEME = "ui_theme" // system | light | dark
     const val DYNAMIC = "ui_dynamic" // Material You colors on Android 12+
+    const val LESS_MEMORY = "less_memory"
 
     private fun p(c: Context) = c.getSharedPreferences("launcher", Context.MODE_PRIVATE)
     fun theme(c: Context): String = p(c).getString(THEME, "dark") ?: "dark"
     fun setTheme(c: Context, v: String) = p(c).edit().putString(THEME, v).apply()
     fun dynamic(c: Context): Boolean = p(c).getBoolean(DYNAMIC, false)
     fun setDynamic(c: Context, v: Boolean) = p(c).edit().putBoolean(DYNAMIC, v).apply()
+    /** Memory for a game before the look of PanPlay: see [glassWay] and [com.winlator.widget.XServerView.setSmall]. */
+    fun lessMemory(c: Context): Boolean = p(c).getBoolean(LESS_MEMORY, false)
+    fun setLessMemory(c: Context, v: Boolean) = p(c).edit().putBoolean(LESS_MEMORY, v).apply()
 }
 
 // Brand palette: deep indigo primary, teal tertiary. Contrast checked against M3 on-colors (>= 4.5:1).
@@ -114,6 +123,7 @@ private fun Color.luminanceApprox(): Float = 0.2126f * red + 0.7152f * green + 0
 @Composable
 fun PanvkTheme(mode: String, dynamic: Boolean, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
+    Lang.init(ctx) // while Android makes a backup, it starts an app without its providers
     val dark = when (mode) {
         "dark" -> true
         "light" -> false
@@ -122,5 +132,13 @@ fun PanvkTheme(mode: String, dynamic: Boolean, content: @Composable () -> Unit) 
     val scheme: ColorScheme = if (dynamic && Build.VERSION.SDK_INT >= 31) {
         if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
     } else if (dark) DarkScheme else LightScheme
-    MaterialTheme(colorScheme = scheme, shapes = AppShapes, content = content)
+    CompositionLocalProvider(LocalLayoutDirection provides if (Lang.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        // The texts of menus need their direction in the style: LangScreenTest.menusInArabic
+        val type = MaterialTheme.typography
+        fun TextStyle.fromTheRight() = copy(textDirection = TextDirection.Rtl)
+        MaterialTheme(
+            scheme, shapes = AppShapes, content = content,
+            typography = if (Lang.rtl) type.copy(labelLarge = type.labelLarge.fromTheRight(), bodySmall = type.bodySmall.fromTheRight()) else type
+        )
+    }
 }

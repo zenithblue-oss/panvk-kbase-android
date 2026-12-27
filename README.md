@@ -43,7 +43,7 @@
 
 > [!IMPORTANT]
 > **Latest release:** [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0) (`git-521d5e60aa`), universal v6 to v14.
-> Apps: [PanPlay 1.4.0](https://github.com/zenithblue-oss/panplay/releases/tag/panplay-v1.4.0) and [PanProbe 1.4.0](https://github.com/zenithblue-oss/panprobe/releases/tag/panprobe-v1.4.0). Checksums are in the release notes. This is the last driver update of the year.
+> Apps: [PanPlay 1.4.1](https://github.com/zenithblue-oss/panplay/releases/tag/panplay-v1.4.1) and [PanProbe 1.4.0](https://github.com/zenithblue-oss/panprobe/releases/tag/panprobe-v1.4.0). Checksums are in the release notes. This is the last driver update of the year.
 
 > [!NOTE]
 > **Testers wanted.** Play games with [PanPlay](https://github.com/zenithblue-oss/panplay/releases/latest). After every run, crashed or not, tap **Send to cloud** (or **Share as ZIP**) on the session logs screen. Send the link or ZIP to the [Telegram group](https://t.me/+E-NhUATmkqE5ODg1) with the game name, your GPU, the FPS and any glitches.
@@ -106,7 +106,7 @@ D3D12 always stays on vkd3d-proton. PanPlay also has a per-game Render API, feat
 ## Usage
 
 - **PanPlay:** add a Windows game or `.exe`, pick a Render API (Auto is fine) and launch.
-- **Stores:** PanPlay 1.4.0 can also sign in to GOG, Steam and Epic and download your Windows games. The stores have not approved this, so you use it at your own risk.
+- **Stores:** PanPlay 1.4.1 can also sign in to GOG, Steam and Epic and download your Windows games. The stores have not approved this, so you use it at your own risk.
 - **HUD:** the DXVK HUD and MangoHud are off by default. Switch them on in Settings > Graphics, or for one game on its page under Graphics.
 - **Logs:** after a run, share them from the session logs screen.
 - **PanProbe:** open it and run all tests. The results show `driverInfo`, so you can confirm which build ran. For automation, see [Development](docs/DEVELOPMENT.md).

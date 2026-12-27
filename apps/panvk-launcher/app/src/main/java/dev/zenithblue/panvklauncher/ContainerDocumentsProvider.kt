@@ -79,7 +79,7 @@ class ContainerDocumentsProvider : DocumentsProvider() {
         var flags = Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME
         if (dir) flags = flags or Document.FLAG_DIR_SUPPORTS_CREATE else flags = flags or Document.FLAG_SUPPORTS_WRITE
         c.newRow().add(Document.COLUMN_DOCUMENT_ID, id(f))
-            .add(Document.COLUMN_DISPLAY_NAME, if (f == base) "PanPlay Wine container" else f.name)
+            .add(Document.COLUMN_DISPLAY_NAME, if (f == base) Lang.s(R.string.files_root) else f.name)
             .add(Document.COLUMN_SIZE, if (dir) null else f.length())
             .add(Document.COLUMN_LAST_MODIFIED, f.lastModified())
             .add(Document.COLUMN_FLAGS, flags)
@@ -89,11 +89,17 @@ class ContainerDocumentsProvider : DocumentsProvider() {
     private fun mime(f: File) =
         MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"
 
-    override fun onCreate() = true
+    override fun onCreate(): Boolean {
+        Lang.init(context!!)
+        return true
+    }
+
+    /** Here because the app has no Application class of its own, and a provider lives as long as the process. */
+    override fun onTrimMemory(level: Int) = Covers.trim()
 
     override fun queryRoots(projection: Array<out String>?): Cursor =
         MatrixCursor(projection ?: arrayOf(Root.COLUMN_ROOT_ID, Root.COLUMN_TITLE, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_FLAGS, Root.COLUMN_ICON)).apply {
-            newRow().add(Root.COLUMN_ROOT_ID, "container").add(Root.COLUMN_TITLE, "PanPlay Wine container")
+            newRow().add(Root.COLUMN_ROOT_ID, "container").add(Root.COLUMN_TITLE, Lang.s(R.string.files_root))
                 .add(Root.COLUMN_DOCUMENT_ID, "root")
                 .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_LOCAL_ONLY)
                 .add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
@@ -120,8 +126,9 @@ class ContainerDocumentsProvider : DocumentsProvider() {
     override fun isChildDocument(parentDocumentId: String, documentId: String) =
         runCatching { file(documentId).path.startsWith(file(parentDocumentId).path) }.getOrDefault(false)
 
-    private companion object {
-        val DOC_COLS = arrayOf(
+    companion object {
+        const val AUTHORITY = "dev.zenithblue.panvklauncher.documents" // as in the manifest
+        private val DOC_COLS = arrayOf(
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE,
             Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS, Document.COLUMN_MIME_TYPE
         )

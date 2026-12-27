@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
+import androidx.annotation.StringRes
 import com.winlator.xserver.Window
 import com.winlator.xserver.WindowManager
 import kotlinx.coroutines.awaitCancellation
@@ -12,8 +13,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /** What a start is doing. Each one comes from what has really happened, in this order. */
-enum class LoadStep(val text: String) {
-    FILES("Preparing Windows files"), WINE("Starting Wine"), GAME("Starting the game"), PICTURE("Waiting for the first picture")
+enum class LoadStep(@param:StringRes val text: Int) {
+    FILES(R.string.load_files), WINE(R.string.load_wine), STEAM(R.string.load_steam), SIGN_IN(R.string.load_sign_in), GAME(R.string.load_game), PICTURE(R.string.load_picture)
 }
 
 enum class SessionPhase { LOADING, PLAYING, CLOSING, RESULT }
@@ -28,7 +29,7 @@ data class SessionView(
     val load: LoadStep = LoadStep.FILES, val started: Boolean = false, val stopped: Boolean = false, val saving: Boolean = false,
     val result: RunResult? = null, val collect: (() -> File)? = null, val logs: String? = null, val count: Int = 0
 ) {
-    val step get() = if (phase == SessionPhase.LOADING) load.text else if (saving) "Saving logs" else "Ending Windows programs"
+    val step get() = Lang.s(if (phase == SessionPhase.LOADING) load.text else if (saving) R.string.end_logs else R.string.end_programs)
     /** A window of a Windows program can appear, and no page may cover it. */
     val waits get() = started && (phase == SessionPhase.LOADING || phase == SessionPhase.CLOSING && !stopped && !saving)
 }

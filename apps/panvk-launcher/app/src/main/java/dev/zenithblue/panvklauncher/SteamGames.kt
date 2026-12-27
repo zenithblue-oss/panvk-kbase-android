@@ -12,7 +12,8 @@ class SteamGame(val id: String, val name: String, val size: Long, val ready: Boo
 
 /**
  * The games that Valve's client has installed, from its files steamapps/appmanifest_<id>.acf. Any program in the container can
- * write these files: only numbers and the name are taken, never a path, and nothing goes to a log (they have the account number).
+ * write these files: only numbers, the name and the name of the folder are taken, never a path, and nothing goes to a log (they have
+ * the account number).
  * shortcut: only the library in Steam's own folder. Read steamapps/libraryfolders.vdf when users make more libraries.
  */
 object SteamGames {
@@ -32,8 +33,18 @@ object SteamGames {
 
     private fun read(f: File): SteamGame? {
         val id = f.name.takeIf { it.startsWith("appmanifest_") && it.endsWith(".acf") }?.removePrefix("appmanifest_")?.removeSuffix(".acf") ?: return null
-        if (!plain(f) || f.length() > MAX) return null
-        return try { parse(id, f.readText()) } catch (_: IOException) { null }
+        return text(f)?.let { parse(id, it) }
+    }
+
+    private fun text(f: File): String? = if (!plain(f) || f.length() > MAX) null else try { f.readText() } catch (_: IOException) { null }
+
+    /** Where Steam in the folder [steam] has the game [id], and its size if Steam knows it. */
+    internal fun folder(steam: File, id: String): Pair<File, Long?>? {
+        if (!ID.matches(id)) return null
+        val apps = SteamStart.child(steam, "steamapps")
+        val v = text(File(apps, "appmanifest_$id.acf"))?.let(::fields) ?: return null
+        val name = v["installdir"]?.takeIf { it.isNotBlank() && it != "." && it != ".." && it.none { c -> c == '/' || c == '\\' } } ?: return null
+        return SteamStart.child(SteamStart.child(apps, "common"), name) to v["sizeondisk"]?.toLongOrNull()?.takeIf { it > 0 }
     }
 
     /** Not a link: it could lead out of the container. */

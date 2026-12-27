@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Batch 10: the Windows files that Wine works with (the "Wine container"), their repair, and the page "Game requirements" -->
+<resources>
+    <!-- A dialog when the Windows files are damaged. It has one of the next groups of paragraphs. These texts decide whether somebody loses saved games: translate them exactly. -->
+    <!-- Title. -->
+    <string name="windows_problem_title">Windows files cannot be used</string>
+    <!-- Last paragraph of several texts. "Clear its data" is what Android calls it in the settings of an app. -->
+    <string name="windows_keep">Do not uninstall PanPlay and do not clear its data: that deletes your games and saves.</string>
+
+    <!-- 1: the files cannot be read -->
+    <string name="windows_unreadable">PanPlay cannot read its Windows files, so games do not start.</string>
+    <string name="windows_unreadable_restart">Your data is untouched. PanPlay has not changed or deleted anything. Restart the device and try again.</string>
+
+    <!-- 2: the first setup did not end -->
+    <string name="windows_unfinished">PanPlay\'s Windows files are not complete. Maybe their first setup was interrupted.</string>
+    <!-- %1$s is the button windows_set_up_again. "Them" are the Windows files. -->
+    <string name="windows_unfinished_about">PanPlay found no games or saves in them. \"%1$s\" adds what is missing and deletes nothing.</string>
+
+    <!-- 3: a folder is missing. Leave the name .wine as it is. -->
+    <string name="windows_no_folder">PanPlay\'s Windows files are not there: the folder \".wine\" of the Wine container is missing.</string>
+    <!-- %1$s is the button common_not_now. "Files" is Android's app for files. -->
+    <string name="windows_no_folder_renamed">If you have renamed or moved it, choose \"%1$s\". Then open the Wine container in the Files app (in Settings) and give the folder its name \".wine\" back.</string>
+    <string name="windows_no_folder_repair">A repair makes a new, empty folder \".wine\". It does not use the files of the old one, and does not delete them.</string>
+
+    <!-- 4: files are missing -->
+    <!-- %1$s is one of the windows_part texts, or several of them, joined by windows_part_and. -->
+    <string name="windows_damaged">PanPlay\'s Windows files are damaged or incomplete. Missing: %1$s.</string>
+    <!-- For windows_damaged. -->
+    <string name="windows_part_system32">the Windows system folder (system32)</string>
+    <!-- For windows_damaged. The registry is where Windows keeps its settings. -->
+    <string name="windows_part_registry">the registry (system.reg)</string>
+    <!-- For windows_damaged. %1$s is the name of a file. -->
+    <string name="windows_part_mark">the sign that the setup was finished (%1$s)</string>
+    <!-- For windows_damaged. -->
+    <string name="windows_part_wine">Wine\'s own files in system32 (such as kernel32.dll)</string>
+    <!-- Joins two of the windows_part texts, for windows_damaged. %1$s can be two of them already. -->
+    <string name="windows_part_and">%1$s and %2$s</string>
+    <!-- In place of windows_damaged after a repair. %1$s is the button common_try_again, %2$s the button windows_renew. -->
+    <string name="windows_repair_unfinished">The repair of PanPlay\'s Windows files did not finish. If \"%1$s\" does not help, choose \"%2$s\": your saves are kept.</string>
+    <string name="windows_saves_there">Your saves, settings and installed games are still in the Wine container. Games do not start in this state.</string>
+    <string name="windows_repair_about">PanPlay can repair the Windows files in place: it adds what is missing and keeps your files.</string>
+    <!-- In place of windows_repair_about when the registry is missing. -->
+    <string name="windows_repair_about_registry">PanPlay can repair the Windows files in place: it adds what is missing and keeps your files. The registry starts again, so some installed games may have to be installed again.</string>
+    <!-- Starts with the same sentence as windows_keep. -->
+    <string name="windows_keep_copy">Do not uninstall PanPlay and do not clear its data: that deletes your games and saves. If you want a copy first: in Settings you can open the Wine container in the Files app.</string>
+    <!-- Last paragraph of 2, 3 and 4. -->
+    <string name="windows_repair_space">This can take some minutes and needs up to 1.2 GB of free storage.</string>
+
+    <!-- Buttons, one below the other: max 32 characters. -->
+    <!-- Adds what is missing after a setup that did not end. -->
+    <string name="windows_set_up_again">Set up again</string>
+    <!-- Button. Adds what is missing. -->
+    <string name="windows_repair">Repair</string>
+    <!-- Button. The old files are put aside, not deleted. -->
+    <string name="windows_renew">Make new Windows files</string>
+    <!-- Button. In place of the version that is missing. -->
+    <string name="windows_use_ours">Use PanPlay\'s Proton</string>
+    <!-- Title of the question after windows_renew. -->
+    <string name="windows_renew_title">Make new Windows files?</string>
+    <!-- Below windows_renew_title. Documents, AppData, ProgramData and C: are folders of Windows: leave their names. The folder is called old-1, old-2 and so on. -->
+    <string name="windows_renew_text">Your saves and settings in Documents and AppData come along.\n\nThese do not come along: games and programs on C: with the saves in their own folders, saves in ProgramData, and registry settings. They stay in a folder \"old\" with a number in the Wine container. Games that were installed on C: have to be installed again.\n\nNothing is deleted. PanPlay needs 1.2 GB of free storage.</string>
+
+    <!-- %1$s is a size, such as 1.2 GB. -->
+    <string name="windows_no_space">PanPlay needs %1$s of free storage for its Windows files. Nothing was changed. Free some space, then try again.</string>
+    <!-- %1$s is a version. -->
+    <string name="windows_proton_missing">These Windows files belong to Proton %1$s, which is missing or damaged. Nothing was deleted.</string>
+    <!-- %1$s is a version. -->
+    <string name="windows_proton_install">Install Proton %1$s again, then try again.</string>
+    <!-- Behind windows_proton_install. %1$s is a version. "It" is PanPlay's Proton. -->
+    <string name="windows_proton_ours">Or go on with PanPlay\'s Proton %1$s: from then on it uses these Windows files. Your games, saves and settings stay.</string>
+    <!-- Errors of a repair or setup. %1$s is the path of a file. -->
+    <string name="windows_cannot_write">Could not write %1$s</string>
+    <!-- Error of a repair. %1$s is the path of a folder. -->
+    <string name="windows_cannot_read">Could not read %1$s</string>
+    <string name="windows_wine_not_done">Wine did not write all Windows files.</string>
+
+    <!-- After new Windows files were made: a dialog with these paragraphs -->
+    <!-- Title. -->
+    <string name="windows_new_title">New Windows files</string>
+    <string name="windows_new_saves_taken">PanPlay has made new Windows files. Your saves and settings in Documents and AppData came along.</string>
+    <!-- In place of windows_new_saves_taken. -->
+    <string name="windows_new">PanPlay has made new Windows files.</string>
+    <!-- %1$s is the name of a folder, such as old-1. -->
+    <string name="windows_new_left">The folder \"%1$s\" of the Wine container holds what stayed behind: games and programs on C: with the saves in their own folders, saves in ProgramData, and registry settings.</string>
+    <!-- %1$s is the name of a folder, such as old-1. Leave users and users.new as they are. "They" are the files of its own. -->
+    <string name="windows_new_own">\"%1$s\" also has files of its own in Documents or AppData, on its C: drive in \"users\" or \"users.new\" with a number. They were not mixed with the ones in use.</string>
+    <!-- "This folder" is the one of windows_new_left. -->
+    <string name="windows_new_look">In Settings you can open the container in the file manager, or delete this folder.</string>
+
+    <!-- In Settings: the old Windows files that were put aside -->
+    <!-- %1$s is the name of a folder, such as old-1. -->
+    <string name="windows_old">Old Windows files: %1$s</string>
+    <!-- Read aloud by TalkBack: button with a bin. %1$s is the name of a folder, such as old-1. -->
+    <string name="windows_old_delete_spoken">Delete the old Windows files %1$s</string>
+    <!-- Title of a question. -->
+    <string name="windows_old_delete_title">Delete old Windows files?</string>
+    <!-- %1$s is the name of a folder, such as old-1. -->
+    <string name="windows_old_delete_text">This deletes everything in \"%1$s\": games and programs on its C: drive, also saves inside their folders, saves in its ProgramData folder, and its registry settings. It cannot be undone. The saves in Documents and AppData that PanPlay uses now stay.</string>
+    <!-- One more paragraph below windows_old_delete_text. "It" is the folder. -->
+    <string name="windows_old_delete_own">It also has files in Documents or AppData that are only there. They would be deleted too.</string>
+
+    <!-- Each version of Proton has its own Windows files, but all share one folder with the saves. Errors. -->
+    <!-- "Original" is the first Proton that was used in PanPlay. -->
+    <string name="prefix_no_saves_folder">The original Windows folder with your saves is missing. Start a game with the original Proton first.</string>
+    <string name="prefix_no_folder">The original Windows folder is missing. Start a game with the original Proton first.</string>
+    <!-- "It" is PanPlay. -->
+    <string name="prefix_own_users">This Proton has its own folder with user files, so PanPlay cannot use the shared saves. Nothing was changed. Start a game with this Proton in PanPlay: it then offers to move the folder.</string>
+    <string name="prefix_not_deleted">This Proton has its own folder with user files, maybe also saves. Nothing was deleted.</string>
+
+    <!-- Name of a place in Android's app Files, beside the storage and Downloads. max 28 characters. -->
+    <string name="files_root">PanPlay Wine container</string>
+
+    <!-- Page "Game requirements": programs of Microsoft and others that some games need -->
+    <!-- In place of the page. -->
+    <string name="req_no_windows_title">No Windows files yet</string>
+    <!-- "Them" are the Windows files. -->
+    <string name="req_no_windows_text">PanPlay creates them at the first start. Then you can install requirements here.</string>
+    <string name="req_about">Some games need parts of Windows that Proton does not have. Install them only when a game needs one.</string>
+    <!-- Name of a list of versions of Proton. Each one has its own Windows files. -->
+    <string name="req_into">Install into the Windows files of</string>
+    <!-- %1$s is a version of Proton. -->
+    <string name="req_game_not_started">This game uses %1$s. Its Windows files are created at the first start of the game: start it once, then come back.</string>
+    <!-- Headings of the three parts of the list. -->
+    <!-- What the game needs from which the page was opened. -->
+    <string name="req_group_game">For this game</string>
+    <string name="req_group_missing">Not in Proton</string>
+    <!-- "Its own": Proton has another version of the same. -->
+    <string name="req_group_own">Proton has its own</string>
+    <!-- Below req_group_own. -->
+    <string name="req_group_own_about">Proton\'s own versions are enough for most games. Install one of these when a game asks for it, or ends with a message about one of its files.</string>
+    <!-- Small coloured labels: max 16 characters. The others are common_installed and common_not_installed. -->
+    <string name="req_state_installing">Installing</string>
+    <!-- Small coloured label. max 16 characters. -->
+    <string name="req_state_downloading">Downloading</string>
+    <!-- Small coloured label: the installation has failed. max 16 characters. -->
+    <string name="req_state_failed">Failed</string>
+    <!-- Small coloured label: the installation did not end. max 16 characters. -->
+    <string name="req_state_interrupted">Interrupted</string>
+    <!-- Small label: nobody has tried it with PanPlay so far. max 20 characters. -->
+    <string name="req_not_tested">Not tested yet</string>
+    <!-- %1$s is a version, %2$s a size, %3$s who makes it, %4$s the website that it comes from. Example: Version 14.44, 38 MiB, from Microsoft (download.visualstudio.microsoft.com) -->
+    <string name="req_version">Version %1$s, %2$s, from %3$s (%4$s)</string>
+    <!-- Below the label req_state_interrupted. -->
+    <string name="req_interrupted_text">The last installation did not finish. Nothing of it is used. You can install it again.</string>
+    <!-- Switch. "It" is what was installed. -->
+    <string name="req_use">Use it in games</string>
+    <!-- Below req_use, when it is on. -->
+    <string name="req_use_on">Active for all games with these Windows files. Switch it off if a game runs worse: the files stay.</string>
+    <!-- Below req_use, when it is off. -->
+    <string name="req_use_off">Off. Games run as before the installation.</string>
+    <!-- Button, short. max 14 characters. -->
+    <string name="req_install">Install</string>
+    <!-- Button, short: opens the page with the license. max 20 characters. -->
+    <string name="req_license">License</string>
+    <!-- Button: opens a website. %1$s is who makes it, for example Microsoft. -->
+    <string name="req_page_of">Page of %1$s</string>
+
+    <!-- The question before an installation -->
+    <!-- Title. %1$s is a name, for example Visual C++ 2015-2022. -->
+    <string name="req_ask_title">Install %1$s?</string>
+    <!-- %1$s is a size, %2$s who makes it, %3$s a version of Proton. "It" is the installer. -->
+    <string name="req_ask_text">PanPlay loads %1$s from %2$s and runs the installer in the Windows files of %3$s. It asks nothing more.</string>
+    <!-- CONSENT TEXT: the user accepts the license with the button req_accept. Translate it exactly. %1$s is a name, for example Visual C++ 2015-2022, %2$s who makes it. -->
+    <string name="req_ask_license">%1$s belongs to %2$s and has a license of its own. Read it before you accept.</string>
+    <!-- CONSENT TEXT, in place of req_ask_license when the license is not on a page: the user accepts it with the button req_accept. Translate it exactly.
+         %1$s is a name, for example PhysX, %2$s who makes it. -->
+    <string name="req_ask_license_inside">%1$s belongs to %2$s and has a license of its own. Its text is in the installer, which does not show it here. The page of %2$s is linked below.</string>
+    <!-- Button in the question: opens a website. -->
+    <string name="req_open_license">Open the license</string>
+    <!-- Button in the question: opens a website. %1$s is who makes it. -->
+    <string name="req_open_page_of">Open the page of %1$s</string>
+    <!-- Button: the user accepts the license (req_ask_license), and the installation starts. max 28 characters. -->
+    <string name="req_accept">Accept and install</string>
+
+    <!-- While it is installed: beside a bar -->
+    <!-- %1$s is the name of a website. -->
+    <string name="req_connecting">Connecting to %1$s…</string>
+    <!-- %1$s is a name, for example Visual C++ 2015-2022. -->
+    <string name="req_installing">Installing %1$s. This can take some minutes.</string>
+    <string name="req_waiting">Waiting until the running game has ended…</string>
+    <!-- Errors of an installation -->
+    <!-- %1$s is the name of a website, %2$s an error in English. -->
+    <string name="req_download_failed">The download from %1$s failed. Check your internet connection and try again. (%2$s)</string>
+    <!-- "1603" is a number of Windows. %1$s and %2$s are settings_title and settings_tab_logs, where the log is. "Launcher log" is the log of PanPlay. -->
+    <string name="req_error_own">The installer stopped with an error of its own (probably 1603). Nothing is marked as installed. The launcher log in %1$s, %2$s, has its output.</string>
+    <!-- %1$d is a number, %2$s and %3$s are settings_title and settings_tab_logs. -->
+    <string name="req_error_not_started">The installer could not start: a Windows file that it needs is missing (exit code %1$d). Nothing is marked as installed. The launcher log in %2$s, %3$s, has its output.</string>
+    <!-- %1$d is a number, %2$s and %3$s are settings_title and settings_tab_logs. -->
+    <string name="req_error_code">The installer stopped with exit code %1$d. Nothing is marked as installed. The launcher log in %2$s, %3$s, has its output.</string>
+    <!-- "It" is the installer. -->
+    <string name="req_error_no_files">The installer ended without an error, but its files are not there. Nothing is marked as installed.</string>
+    <!-- %1$s is an error in English. -->
+    <string name="req_error_prepare">The files could not be prepared: %1$s</string>
+
+    <!-- The requirements. Names such as .NET Framework, Visual C++, PhysX and OpenAL, and names of files, stay as they are. -->
+    <!-- Who makes Wine and Wine Mono, as in req_version and req_page_of. -->
+    <string name="req_maker_wine">The Wine project</string>
+    <string name="req_mono">For games and launchers made with .NET, and most games made with XNA. Wine Mono is a free replacement for Microsoft\'s .NET Framework, so not every program works with it.</string>
+    <!-- "Any CPU" is a term of .NET: leave it. -->
+    <string name="req_mono_note">Programs made for x86 or x64 can start with it. Those that .NET calls \"any CPU\" do not, because it has no part for ARM processors.</string>
+    <string name="req_openal">Sound of some older games. Helps when a game names OpenAL32.dll.</string>
+    <!-- Physics: how things fall and break in a game. "It" is PhysX. -->
+    <string name="req_physx">Physics of games from about 2008 to 2013. Helps when a game names PhysXLoader.dll or asks for PhysX. It runs on the CPU.</string>
+    <string name="req_vc2015">Most newer games. Helps when a game stops with an error in msvcp140.dll or vcruntime140.dll.</string>
+    <!-- For five versions of Visual C++. %1$s and %2$s are years, %3$s and %4$s names of files. -->
+    <string name="req_vc">Games from about %1$s to %2$s. Helps when a game stops with an error in %3$s or %4$s.</string>
+    <!-- Name of a package of Microsoft, in the title of a card and as in req_ask_title. Translate only "to" and "helper files". -->
+    <string name="req_directx_name">DirectX 9 to 11 helper files</string>
+    <!-- Version of req_directx_name, for req_version. -->
+    <string name="req_directx_version">June 2010</string>
+    <!-- Leave d3dx, d3dx9 and d3dcompiler. Direct3D itself, and the sound, are not replaced. -->
+    <string name="req_directx">The d3dx files of games from about 2005 to 2012. Helps when a game shows wrong effects, or names a d3dx9 or d3dcompiler file. Direct3D itself stays with DXVK, and the sound with Wine.</string>
+
+    <!-- Set-up and update of the Windows files, before a game can start -->
+    <!-- A short message while PanPlay is set up for the first time. -->
+    <string name="windows_wait">PanPlay is still setting up. Please wait.</string>
+    <!-- "Container": the Windows files. %1$s is a state in English, such as STOPPING. -->
+    <string name="windows_busy">Container is busy (%1$s)</string>
+    <!-- "Process": a Windows program. -->
+    <string name="windows_already_running">A process is already running</string>
+    <!-- %1$s is a sentence, or a reason in English. -->
+    <string name="windows_setup_failed">Container setup failed: %1$s</string>
+    <!-- %1$s is a version of Proton, %2$s a sentence, or a reason in English. -->
+    <string name="windows_extra_failed">Windows files for Proton %1$s could not be created: %2$s</string>
+    <!-- Decides whether somebody deletes files with saved games: translate it exactly. "They" and "them" are the Windows files. %1$s is a version of Proton, %2$s and %3$s are settings_title and settings_tab_components. -->
+    <string name="windows_extra_damaged">Windows files for Proton %1$s could not be created: they are damaged or incomplete, and nothing was changed. If you do not need what is in them, delete them in %2$s, %3$s, on the page of Proton. The next start then makes new ones.</string>
+    <!-- Beside a progress bar. -->
+    <string name="windows_creating">PanPlay is creating Windows files. This happens once.</string>
+    <!-- In place of windows_creating after 3 minutes. -->
+    <string name="windows_creating_long">PanPlay is still creating Windows files. It is still working, but this may take longer.</string>
+    <!-- Beside a progress bar. -->
+    <string name="windows_updating">PanPlay is updating Windows files. This happens once.</string>
+    <!-- In place of windows_updating after 3 minutes. -->
+    <string name="windows_updating_long">PanPlay is still updating Windows files. It is still working, but this may take longer.</string>
+    <!-- The user has stopped the set-up. -->
+    <string name="windows_stopped">Stopped.</string>
+    <!-- The user has stopped the set-up. -->
+    <string name="windows_stopped_again">Stopped. The next start creates the Windows files again.</string>
+    <string name="windows_too_slow">Wine did not finish the Windows files in time and was stopped.\n\nThe next try starts from the beginning and can take up to 20 minutes again. Close other apps and keep PanPlay open meanwhile.</string>
+    <string name="windows_not_finished">Wine did not finish the Windows files. The storage may be full.</string>
+    <string name="windows_not_saved">The end of the setup could not be saved</string>
+    <!-- First paragraph of a message, before windows_new_unfinished_saves. %1$s is a sentence, or a reason in English. -->
+    <string name="windows_new_unfinished">The new Windows files are not finished: %1$s</string>
+    <!-- About saved games: translate it exactly. "Files" is Android's app for files. After it comes windows_keep. -->
+    <string name="windows_new_unfinished_saves">Your saves are kept, but the Files app does not show them until the new Windows files are finished. PanPlay goes on at the next start.</string>
+    <!-- Below start_not_updated_title. %1$s and %2$s are the two buttons, common_try_again and common_start_anyway. -->
+    <string name="windows_update_failed">PanPlay could not update the Windows files last time.\n\n\"%1$s\" can take up to 20 minutes.\n\n\"%2$s\" skips the update; games may not work correctly.</string>
+    <!-- %1$s is a size, such as 300 MB. -->
+    <string name="windows_update_no_space">PanPlay has to update Windows files first and needs %1$s of free storage. Free some space, then start again.</string>
+    <!-- %1$s and %2$s are settings_title and settings_tab_components. -->
+    <string name="windows_no_proton">Wine (Proton) is missing or damaged. Install it again in %1$s, %2$s; games and saves stay.</string>
+    <!-- %1$s is a version. -->
+    <string name="windows_proton_gone">Proton %1$s is missing or damaged. Install it again, or choose another one.</string>
+
+    <!-- A question before the first start with another Proton. Each Proton has its own Windows files, so not everything comes along. About saved games: translate it exactly. The title is start_new_proton_title. -->
+    <!-- First paragraph, not always there. %1$s is Proton with its version, %2$s is component_own, an entry in the list of versions. -->
+    <string name="windows_notice_before">If you used %1$s in PanPlay before: its Windows files went on to a newer Proton of PanPlay. Choose \"%2$s\" for Proton to use them again.</string>
+    <!-- %1$s is prefix_panplay, or Proton with its version. -->
+    <string name="windows_notice_new">PanPlay creates separate Windows files for %1$s. This takes a while and needs more storage.</string>
+    <!-- What both have together. "Documents" and AppData are folders of Windows, C:\\users stays as it is. -->
+    <string name="windows_notice_shared">Shared: the folder C:\\users, with saves and settings in Documents and AppData. A Proton that uses another Windows user name has its own folder in there and does not find them.</string>
+    <!-- What the new one does not have. ProgramData is a folder of Windows. "That one" is the Proton of before. -->
+    <string name="windows_notice_separate">Not available here: registry settings, programs installed on C:, and saves in ProgramData. They stay with the other Proton. Choose that one again to get them back.</string>
+
+    <!-- Why a game did not start: below run_not_started, or in a short message -->
+    <string name="windows_wine_not_found">Wine directory not found</string>
+    <string name="windows_wine_not_started">Wine did not start.</string>
+    <!-- "Graphical launch": a start with a window. Leave "Wine Graphics=x11" and exit. %1$d is an exit code. -->
+    <string name="windows_no_graphics">Wine Graphics=x11 failed (exit=%1$d). Refusing graphical launch.</string>
+    <!-- FEX and Box64 are two programs of which a game uses one. %1$s is the reason, in English. -->
+    <string name="windows_no_switch">PanPlay could not switch between FEX and Box64: %1$s. The game was not started. Maybe the storage is full.</string>
+    <!-- %1$s is a path. -->
+    <string name="windows_file_not_found">File not found: %1$s</string>
+
+    <!-- On the page of a game that is a 32-bit program -->
+    <string name="windows_32_no_proton">32-bit games need Proton, which is not installed.</string>
+    <!-- i386-windows is the name of a folder in Proton. -->
+    <string name="windows_32_not_in_proton">This Proton build has no 32-bit (i386) support. Install a Proton with i386-windows.</string>
+    <!-- libwow64fex.dll is a file of FEXCore. %1$s and %2$s are settings_title and settings_tab_components. -->
+    <string name="windows_32_no_fex">32-bit games need FEXCore with libwow64fex.dll. Install FEXCore in %1$s, %2$s.</string>
+
+    <!-- The end of the installation of a game requirement, below req_install -->
+    <string name="req_stopped">The installation was stopped. Nothing is marked as installed.</string>
+    <string name="req_too_slow">The installer took more than 20 minutes and was stopped. Nothing is marked as installed.</string>
+</resources>

@@ -29,6 +29,8 @@ import java.util.Collections
 import kotlin.concurrent.thread
 
 class HttpLoadTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val data = ByteArray(300_000) { (it * 31 / 7).toByte() }

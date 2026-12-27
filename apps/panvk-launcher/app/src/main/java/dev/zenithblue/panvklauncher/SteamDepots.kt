@@ -173,8 +173,8 @@ internal object SteamDepots {
         return StoreTitle(
             "$id", name, blocked = !possible,
             note = when {
-                !possible -> "Steam has no Windows version of this game that PanPlay can install."
-                guarded -> "This game uses an anti-cheat program. It may not start in PanPlay, and online play could get you banned."
+                !possible -> StoreNotes.NOT_FOR_WINDOWS
+                guarded -> StoreNotes.ANTI_CHEAT
                 else -> ""
             },
             image = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$id/$image", size = depots.sumOf { it.size }
@@ -183,7 +183,7 @@ internal object SteamDepots {
 
     // ---- file lists --------------------------------------------------------------------------------------------
 
-    private fun damaged(): Nothing = throw UserMessage("Steam sent a damaged file list. Try again later.")
+    private fun damaged(): Nothing = throw UserMessage(R.string.stores_damaged_list, SteamApi.label)
 
     fun bytes(s: InputStream, max: Int): ByteArray {
         val out = ByteArrayOutputStream()
@@ -226,7 +226,7 @@ internal object SteamDepots {
         val files = ArrayList<StoreFile>()
         val folders = ArrayList<String>()
         for ((d, list) in depots) for (f in list.mappingsList) {
-            if (f.flags and LINK != 0 || f.linktarget.isNotEmpty()) throw UserMessage("This game uses a format of Steam that PanPlay does not support yet.")
+            if (f.flags and LINK != 0 || f.linktarget.isNotEmpty()) throw UserMessage(R.string.stores_new_format, SteamApi.label)
             if (f.flags and DIRECTORY != 0) { folders += f.filename; continue }
             var at = 0L
             val chunks = f.chunksList.sortedBy { it.offset }.map { c ->

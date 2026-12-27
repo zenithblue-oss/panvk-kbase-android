@@ -9,6 +9,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 
 class RenderApiTest {
+    init { englishTexts() }
+
     /** Smallest PE32+ with one section holding an import table for [dlls] (and [extra] bytes appended, e.g. engine markers). */
     private fun pe(dlls: List<String>, extra: ByteArray = ByteArray(0)): File {
         val b = ByteBuffer.allocate(0x400 + 0x1000).order(ByteOrder.LITTLE_ENDIAN)
@@ -118,4 +120,13 @@ class RenderApiTest {
         assertEquals("OpenGL (Zink)", RenderApi.used(emptyList(), "trace:loaddll:build_module Loaded L\"C:\\\\windows\\\\system32\\\\opengl32.dll\"", true, false))
         assertEquals("cnc-ddraw", RenderApi.used(emptyList(), "", false, true))
     }
+
+    /** "lastApi" of a shortcut and "api" of a session.json, as PanPlay 1.4.0 wrote them. */
+    @Test fun storedApis() {
+        for (old in listOf("", "DXVK (D3D9/D3D11)", "DXVK (D3D11) + OpenGL failed (no GL driver)", "VKD3D (D3D12) + cnc-ddraw", "WineD3D (OpenGL via Zink)"))
+            assertEquals(old, RenderApi.usedText(old))
+        assertEquals("OpenGL failed (no GL driver)", RenderApi.used(emptyList(), "0024:err:wgl:X OpenGL support is disabled", glActive = true, cncSwapped = false))
+    }
+
+    @Test fun shortNames() = assertEquals(listOf("Auto", "DXVK", "VKD3D", "WineD3D-Zink", "OpenGL", "Vulkan", "cnc-ddraw"), RenderApi.options.map { RenderApi.name(it.first) })
 }

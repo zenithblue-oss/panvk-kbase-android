@@ -39,12 +39,15 @@ object ComponentChoice {
 
     val TYPES = listOf("Proton", "DXVK", "VKD3D", "FEXCore", "Box64", "PulseAudio", "ALSA", RenderApi.MESA_TYPE, MangoHudSettings.TYPE)
 
-    fun title(type: String) = when (type) {
-        DRIVER -> "PanVK driver"
-        "FEXCore" -> "FEX translator"
-        "Box64" -> "Box64 translator (32-bit games)"
-        else -> ContentManager.CATALOG.firstOrNull { it.type == type }?.title ?: type
-    }
+    fun title(type: String) = titleIn(type).toString()
+
+    /** [title] as an argument of a sentence. */
+    fun titleIn(type: String): Any = when (type) {
+        DRIVER -> R.string.component_driver
+        "FEXCore" -> R.string.component_fex_translator
+        "Box64" -> R.string.component_box64_translator
+        else -> ContentManager.CATALOG.firstOrNull { it.type == type }?.titleId
+    }?.let { Words(it) } ?: type
 
     /** [want]: "" = no choice anywhere, [OWN], or a version. [content]: what to use, or null when it is missing or broken. */
     data class Pick(val type: String, val want: String, val perGame: Boolean, val content: InstalledContent?)
@@ -97,7 +100,7 @@ object ComponentChoice {
 
     /** Names of what uses exactly [version] of [type]: the global setting and games. */
     fun usedBy(version: String, type: String, global: Map<String, String>, games: List<Shortcut>): List<String> =
-        listOfNotNull("all games (global setting)".takeIf { global[type] == version }) +
+        listOfNotNull(Lang.s(R.string.component_all_games).takeIf { global[type] == version }) +
             games.filter { (if (type == DRIVER) it.driver else it.components[type]) == version }.map { it.name }
 
     fun usedBy(ctx: Context, type: String, version: String): List<String> = usedBy(
@@ -105,21 +108,24 @@ object ComponentChoice {
         ShortcutStore.list(ctx) + BuiltinTests.list(ctx)
     )
 
-    data class Problem(val type: String, val perGame: Boolean, val text: String)
+    data class Problem(val type: String, val perGame: Boolean, val words: Words) {
+        val text get() = words.toString()
+        /** For logs, and for the results of the game loop. */
+        val english get() = words.english
+    }
 
     fun problem(p: Pick): Problem? {
         if (p.want.isEmpty() || p.content != null) return null
-        val what = if (p.want == OWN) "PanPlay's own build" else versionLabel(p.want)
-        return Problem(p.type, p.perGame, "${title(p.type)}: $what is chosen ${where(p.perGame)}, but it is not installed or its files are damaged.")
+        return Problem(p.type, p.perGame, if (p.want == OWN) Words(if (p.perGame) R.string.component_problem_own_game else R.string.component_problem_own_all, titleIn(p.type))
+            else Words(if (p.perGame) R.string.component_problem_game else R.string.component_problem_all, titleIn(p.type), versionLabel(p.want)))
     }
 
     fun driverProblem(ctx: Context, gameDriver: String): Problem? {
         if (DriverManager.chosen(ctx, DriverManager.getDrivers(ctx), gameDriver) != null) return null
         val game = gameDriver.isNotEmpty()
-        return Problem(DRIVER, game, "${title(DRIVER)}: ${gameDriver.ifEmpty { DriverManager.getSelectedDriverId(ctx) }} is chosen ${where(game)}, but it is not installed.")
+        return Problem(DRIVER, game, Words(if (game) R.string.component_problem_driver_game else R.string.component_problem_driver_all,
+            titleIn(DRIVER), gameDriver.ifEmpty { DriverManager.getSelectedDriverId(ctx) }))
     }
-
-    private fun where(perGame: Boolean) = if (perGame) "for this game" else "for all games"
 
     /** Components that a start with [o] uses. [gl]: OpenGL through Zink. */
     private fun needed(ctx: Context, o: LaunchOptions, gl: Boolean): List<String> {
@@ -163,7 +169,7 @@ object ComponentChoice {
 
     /** What can stand in for a missing version of [type]: PanPlay's build first, then every other usable one. */
     fun replacements(type: String, installed: List<InstalledContent>, drivers: List<Driver>): List<Pair<String, String>> =
-        listOf(OWN to "PanPlay build") +
+        listOf(OWN to Lang.s(R.string.component_own)) +
             if (type == DRIVER) drivers.filter { !it.bundled }.map { it.id to it.label }
             else installed.filter { it.type == type && ContentManager.isComplete(it) && !ContentManager.ours(it) }.map { it.versionName to label(it) }
 
@@ -175,8 +181,8 @@ object ComponentChoice {
     fun replace(ctx: Context, game: Shortcut?, problems: List<Problem>, picks: Map<String, String> = emptyMap()): Shortcut? {
         fun pick(p: Problem) = picks[p.type] ?: OWN
         val missing = withoutOwn(problems.filter { pick(it) == OWN }, ContentManager.list(ctx))
-        if (missing.isNotEmpty()) throw UserMessage("PanPlay's build could not be installed: ${missing.joinToString { title(it) }}. Your choice was not changed.")
-        if (!ContainerManager.endLeftovers(ctx)) throw UserMessage(BUSY_TEXT)
+        if (missing.isNotEmpty()) throw UserMessage(R.string.component_own_failed, missing.map(::titleIn))
+        if (!ContainerManager.endLeftovers(ctx)) throw UserMessage(R.string.common_busy)
         var g = game
         for (p in problems) {
             val to = if (p.type == DRIVER && pick(p) == OWN) DriverManager.bundledDriver(ctx).id else pick(p)
@@ -184,7 +190,7 @@ object ComponentChoice {
                 p.type == DRIVER && p.perGame -> g = g?.copy(driver = to)
                 p.type == DRIVER -> DriverManager.setSelectedDriverId(ctx, to)
                 p.perGame -> g = g?.let { it.copy(components = it.components + (p.type to to)) }
-                else -> if (!setGlobal(ctx, p.type, if (to == OWN) "" else to)) throw UserMessage(BUSY_TEXT)
+                else -> if (!setGlobal(ctx, p.type, if (to == OWN) "" else to)) throw UserMessage(R.string.common_busy)
             }
         }
         if (g != null && g != game) ShortcutStore.save(ctx, g)
@@ -193,25 +199,25 @@ object ComponentChoice {
 
     /** "v3.1.1-5-arm64ec · PanPlay build", "dxvk-3.2.1 · doitsujin/dxvk (third party)", "v2.7.1 · imported by you". */
     fun label(c: InstalledContent): String = when {
-        c.source != null -> "${ComponentSources.shortName(c.source.tag, c.source.asset)} · ${c.source.repo} (third party)"
-        ContentManager.ours(c) -> "${versionLabel(c.versionName)} · PanPlay build"
-        else -> "${versionLabel(c.versionName)} · imported by you"
+        c.source != null -> Lang.s(R.string.component_label_third, ComponentSources.shortName(c.source.tag, c.source.asset), c.source.repo)
+        ContentManager.ours(c) -> Lang.s(R.string.component_label_own, versionLabel(c.versionName))
+        else -> Lang.s(R.string.component_label_imported, versionLabel(c.versionName))
     }
 
     /** Values and texts for a dropdown. A saved choice that is gone stays visible. [separate]: see [ContainerManager.separate]. */
     fun options(type: String, perGame: Boolean, selected: String, global: Map<String, String>, installed: List<InstalledContent>,
         separate: (String) -> Boolean = { false }): List<Pair<String, String>> {
-        fun files(v: String) = if (type == "Proton" && separate(v)) ", separate Windows files" else ""
+        fun String.withFiles(v: String) = if (type == "Proton" && separate(v)) Lang.s(R.string.component_separate_files, this) else this
         val ofType = installed.filter { it.type == type && ContentManager.isComplete(it) }
-        fun name(v: String) = ofType.firstOrNull { it.versionName == v }?.let { label(it) } ?: "${versionLabel(v)} (not installed)"
+        fun name(v: String) = ofType.firstOrNull { it.versionName == v }?.let { label(it) } ?: Lang.s(R.string.component_not_installed, versionLabel(v))
         val g = global[type].orEmpty()
-        val now = ContentManager.catalogVersion(type)?.let { " (now ${versionLabel(it)})" } ?: ""
+        val now = ContentManager.catalogVersion(type)?.let { versionLabel(it) }
         val out = mutableListOf<Pair<String, String>>()
         if (perGame) {
-            out += "" to "Global setting: " + (if (g.isEmpty()) "PanPlay build" else name(g)) + files(g.ifEmpty { OWN })
-            out += OWN to "PanPlay build$now" + files(OWN)
-        } else out += "" to "PanPlay build$now (default)" + files(OWN)
-        ofType.forEach { out += it.versionName to label(it) + (if (ContentManager.ours(it)) ", stays on this version" else "") + files(it.versionName) }
+            out += "" to Lang.s(R.string.component_global, if (g.isEmpty()) Lang.s(R.string.component_own) else name(g)).withFiles(g.ifEmpty { OWN })
+            out += OWN to (if (now == null) Lang.s(R.string.component_own) else Lang.s(R.string.component_own_now, now)).withFiles(OWN)
+        } else out += "" to (if (now == null) Lang.s(R.string.component_own_default) else Lang.s(R.string.component_own_now_default, now)).withFiles(OWN)
+        ofType.forEach { out += it.versionName to label(it).let { l -> if (ContentManager.ours(it)) Lang.s(R.string.component_stays, l) else l }.withFiles(it.versionName) }
         if (selected.isNotEmpty() && out.none { it.first == selected }) out += selected to name(selected)
         return out
     }
@@ -219,12 +225,12 @@ object ComponentChoice {
     /** Entries of a driver list. A chosen driver that is gone stays visible instead of looking like the default. */
     fun driverOptions(default: String, drivers: List<Driver>, selected: String): List<Pair<String, String>> =
         listOf("" to default) + drivers.map { it.id to it.label } +
-            (if (selected.isEmpty() || drivers.any { it.id == selected }) emptyList() else listOf(selected to "$selected (not installed)"))
+            (if (selected.isEmpty() || drivers.any { it.id == selected }) emptyList() else listOf(selected to Lang.s(R.string.component_not_installed, selected)))
 
     private val FEX_VERSION = Regex("(?<!\\d)(2\\d(?:0[1-9]|1[0-2]))(?!\\d)")
 
     /** FEX 2612 dropped CONTEXT_ARM64_FEX_YMMSTATE, which Proton 11.0-3 uses for AVX registers. Remove with a Proton that does not. */
     fun warning(type: String, name: String): String? =
         if (type == "FEXCore" && (FEX_VERSION.find(name)?.value?.toInt() ?: 0) >= 2612)
-            "May break 64-bit games that use AVX with this Proton." else null
+            Lang.s(R.string.component_warning_avx) else null
 }

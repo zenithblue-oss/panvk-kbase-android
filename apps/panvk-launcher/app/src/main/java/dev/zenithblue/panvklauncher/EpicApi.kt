@@ -143,12 +143,12 @@ object EpicApi : StoreApi {
     /** The code last: it is only valid for some minutes. */
     private suspend fun ticket(ctx: Context, game: StoreGame): EpicTicket {
         val ownership = if (!game.ownership) null else {
-            val account = StoreTokens.load(ctx, STORE)?.userId ?: throw UserMessage(signInAgain)
+            val account = StoreTokens.load(ctx, STORE)?.userId ?: throw SignInAgain(this)
             parseSecret("proof of purchase", "token", signed(ctx, "$IDENTITIES/$account/ownershipToken", "proof of purchase",
                 query("nsCatalogItemId" to game.link.replace('/', ':'))))
         }
         val code = parseSecret("game sign-in", "code", signed(ctx, EXCHANGE, "game sign-in"))
-        val t = StoreTokens.load(ctx, STORE) ?: throw UserMessage(signInAgain)
+        val t = StoreTokens.load(ctx, STORE) ?: throw SignInAgain(this)
         return EpicTicket(code, t.userId, t.name, ownership)
     }
 
@@ -181,7 +181,7 @@ object EpicApi : StoreApi {
     override suspend fun content(ctx: Context, game: StoreGame): StoreContent {
         val data = withContext(Dispatchers.IO) { saved(StoreInstall.root(ctx, STORE, game.id))?.takeIf { sha1(it) == game.buildId } } ?: run {
             val b = build(ctx, game.link, game.id)
-            if (b.hash != game.buildId) throw UserMessage("Epic has a newer version of this game. Delete this one and install the game again.")
+            if (b.hash != game.buildId) throw UserMessage(R.string.stores_newer, label)
             fileList(b)
         }
         val m = withContext(Dispatchers.Default) { EpicManifest.parse(data) }
@@ -220,7 +220,7 @@ object EpicApi : StoreApi {
 
     /** Shorter than [SecretArgs.MIN] it could not be kept out of the logs. */
     internal fun parseSecret(what: String, field: String, json: String): String = parse(what, json, "Epic") { it.getString(field) }
-        .also { if (it.length < SecretArgs.MIN) throw UserMessage("Epic sent an empty answer: $what") }
+        .also { if (it.length < SecretArgs.MIN) throw UserMessage(R.string.stores_empty_answer, label, what) }
 
     /** Without the parts of the Unreal Engine, and without names that cannot be a folder or an address. */
     internal fun parseAssets(json: String): List<EpicAsset> = parse("list of games", "{\"list\":$json}", "Epic") { j ->
@@ -249,7 +249,7 @@ object EpicApi : StoreApi {
             StoreTitle(
                 a.app, i.optString("title").ifEmpty { a.app }, "${a.namespace}/${a.item}", blocked = other.isNotEmpty(), offline = offline, ownership = ownership,
                 note = when {
-                    other.isNotEmpty() -> "This game is installed by another program ($other), so PanPlay cannot install it."
+                    other.isNotEmpty() -> StoreNotes.otherProgram(other)
                     !offline || ownership -> NEEDS_SIGN_IN
                     else -> ""
                 },
@@ -260,7 +260,7 @@ object EpicApi : StoreApi {
     }
 
     internal fun parseBuild(json: String): EpicBuild = parse("build", json, "Epic") { j ->
-        val e = j.getJSONArray("elements").objects().firstOrNull() ?: throw UserMessage("Epic has no Windows version of this game for your account.")
+        val e = j.getJSONArray("elements").objects().firstOrNull() ?: throw UserMessage(R.string.epic_no_windows)
         EpicBuild(e.getString("hash").lowercase(), e.optString("buildVersion"), e.getJSONArray("manifests").objects().map { m ->
             val q = m.optJSONArray("queryParams").objects().map { it.getString("name") to it.getString("value") }
             m.getString("uri") to if (q.isEmpty()) "" else "?" + q.joinToString("&") { (k, v) -> "$k=$v" } // encoded by Epic

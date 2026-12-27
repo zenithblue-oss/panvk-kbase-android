@@ -1,0 +1,349 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of batch 3: components, their versions and downloads. -->
+<resources>
+    <!-- Components: the parts that PanPlay needs to run games. _about stands below the name. Names such as Proton, FEX, DXVK, Vulkan, Direct3D, OpenGL and AAudio stay as they are. -->
+    <!-- Rootfs: the basic files of the system that Wine runs in. A technical word, leave it if your language has none. -->
+    <string name="component_rootfs">Rootfs</string>
+    <!-- Userland: the basic programs and libraries of a system. Bionic: the basic library of Android. -->
+    <string name="component_rootfs_about">Android bionic userland for Wine</string>
+    <!-- A name. Leave it. -->
+    <string name="component_proton" translatable="false">Wine (Proton)</string>
+    <!-- ARM64EC: a kind of program for Arm processors. -->
+    <string name="component_proton_about">Proton Wine, ARM64EC build</string>
+    <!-- A name. Leave it. -->
+    <string name="component_fex" translatable="false">FEX</string>
+    <!-- It runs programs for PC processors (x86) on an Arm processor. -->
+    <string name="component_fex_about">x86/x86_64 emulation</string>
+    <!-- A name. Leave it. -->
+    <string name="component_dxvk" translatable="false">DXVK</string>
+    <!-- A name. Leave it. -->
+    <string name="component_vkd3d" translatable="false">vkd3d-proton</string>
+    <!-- Commit: the state of the source code, with its number. -->
+    <string name="component_vkd3d_about">Direct3D 12 to Vulkan (commit 22307558)</string>
+    <!-- WoW64: the part of Windows that runs 32-bit programs. -->
+    <string name="component_box64">WoW64 emulator (32-bit)</string>
+    <!-- Each game can use Box64 in place of FEX. Tag: the name of the version. -->
+    <string name="component_box64_about">Box64 (tag v0.4.5-2), optional per-game alternative to FEX</string>
+    <!-- A name. Leave it. -->
+    <string name="component_pulse" translatable="false">PulseAudio</string>
+    <!-- Sound server: a program that plays the sound of others. winepulse is a name. -->
+    <string name="component_pulse_about">Sound server for Wine\'s winepulse driver</string>
+    <!-- A name. Leave it. -->
+    <string name="component_alsa" translatable="false">ALSA</string>
+    <!-- winealsa is a name. -->
+    <string name="component_alsa_about">Direct AAudio output for Wine\'s winealsa driver</string>
+    <!-- A name. Leave it. -->
+    <string name="component_zink" translatable="false">OpenGL (Mesa Zink)</string>
+    <!-- Titles: games. Godot and Unity are programs that games are made with. -->
+    <string name="component_zink_about">OpenGL for Wine games (Godot 3, Unity GL, old OpenGL titles) on top of PanVK</string>
+    <!-- A name. Leave it. -->
+    <string name="component_mangohud" translatable="false">MangoHud</string>
+    <!-- Overlay: a display over the running game. -->
+    <string name="component_mangohud_about">FPS, frame time, CPU/GPU overlay for Vulkan, DXVK and vkd3d games</string>
+    <!-- Error when the user adds a file with this component. -->
+    <string name="component_box64ec">Box64EC is not supported yet. 64-bit games always use FEX.</string>
+
+    <!-- Choice of a version -->
+    <!-- Name of the graphics driver. PanVK is a name. Also a narrow line in a table. -->
+    <string name="component_driver">PanVK driver</string>
+    <!-- Name of a list: FEX translates programs for PC processors to the Arm processor of the phone. -->
+    <string name="component_fex_translator">FEX translator</string>
+    <!-- As component_fex_translator, only for 32-bit games. -->
+    <string name="component_box64_translator">Box64 translator (32-bit games)</string>
+    <!-- Part of a list of names, after “It is in use by:” in component_delete_used: the setting for all games uses this version. -->
+    <string name="component_all_games">all games (global setting)</string>
+    <!-- A game was not started. %1$s is the name of a component, such as DXVK, build: the version that PanPlay brings along. -->
+    <string name="component_problem_own_game">%1$s: PanPlay\'s own build is chosen for this game, but it is not installed or its files are damaged.</string>
+    <!-- As component_problem_own_game, for the setting of all games. -->
+    <string name="component_problem_own_all">%1$s: PanPlay\'s own build is chosen for all games, but it is not installed or its files are damaged.</string>
+    <!-- A game was not started. %1$s is the name of a component, such as DXVK, %2$s a version. -->
+    <string name="component_problem_game">%1$s: %2$s is chosen for this game, but it is not installed or its files are damaged.</string>
+    <!-- As component_problem_game, for the setting of all games. -->
+    <string name="component_problem_all">%1$s: %2$s is chosen for all games, but it is not installed or its files are damaged.</string>
+    <!-- A game was not started. %1$s is component_driver, %2$s the name of a driver. -->
+    <string name="component_problem_driver_game">%1$s: %2$s is chosen for this game, but it is not installed.</string>
+    <!-- As component_problem_driver_game, for the setting of all games. -->
+    <string name="component_problem_driver_all">%1$s: %2$s is chosen for all games, but it is not installed.</string>
+    <!-- Entry of a list of versions: the version that PanPlay brings along. -->
+    <string name="component_own">PanPlay build</string>
+    <!-- A version in a list. %1$s is the version, %2$s the project on GitHub of other people. -->
+    <string name="component_label_third">%1$s · %2$s (third party)</string>
+    <!-- A version in a list. %1$s is the version. See component_own. -->
+    <string name="component_label_own">%1$s · PanPlay build</string>
+    <!-- A version in a list. %1$s is the version. The user added it from a file. -->
+    <string name="component_label_imported">%1$s · imported by you</string>
+    <!-- A version of Proton in a list. %1$s is its name, such as component_label_own. It works in a folder with Windows files of its own. -->
+    <string name="component_separate_files">%1$s, separate Windows files</string>
+    <!-- A version or a driver in a list. %1$s is its name. -->
+    <string name="component_not_installed">%1$s (not installed)</string>
+    <!-- First entry of a list for one game: use what is set for all games. %1$s is the name of that version. -->
+    <string name="component_global">Global setting: %1$s</string>
+    <!-- Entry of a list: always the version that PanPlay brings along. %1$s is the version at present. -->
+    <string name="component_own_now">PanPlay build (now %1$s)</string>
+    <!-- As component_own, and it is used if the user chooses nothing. -->
+    <string name="component_own_default">PanPlay build (default)</string>
+    <!-- As component_own_now, and it is used if the user chooses nothing. -->
+    <string name="component_own_now_default">PanPlay build (now %1$s) (default)</string>
+    <!-- A version in a list. %1$s is its name, such as component_label_own. An update of PanPlay does not change it. -->
+    <string name="component_stays">%1$s, stays on this version</string>
+    <!-- Warning in red below a version. AVX: a feature of processors. -->
+    <string name="component_warning_avx">May break 64-bit games that use AVX with this Proton.</string>
+
+    <!-- Tab Components -->
+    <!-- Name of a list. Audio driver: the way of the sound from the game to Android. -->
+    <string name="audio_default">Default audio driver</string>
+    <!-- Entry of the list audio_default. %1$s is its name. -->
+    <string name="audio_recommended">%1$s (recommended)</string>
+    <!-- Default and Audio stand on the page of a game. ALSA, AAudio and PulseAudio are names. Session: one run of a game. -->
+    <string name="audio_default_about">Used by games set to Default; each game can override it on its page Audio. ALSA plays straight to Android AAudio from the game. PulseAudio runs a sound server for the game session.</string>
+    <!-- Title above a list. -->
+    <string name="component_others">Other installed components</string>
+    <!-- Button: installs a component from a file of the phone. .wcp is the file type. -->
+    <string name="component_install_file">Install local .wcp</string>
+    <!-- Title of a dialog. %1$s is a component, such as DXVK, %2$s its version. -->
+    <string name="component_remove_title">Remove %1$s %2$s?</string>
+    <!-- Last sentence of the dialog component_remove_title. -->
+    <string name="component_remove_needed">Games that need it will not start until it is installed again.</string>
+    <!-- Small coloured label. %1$s is the version. max 30 characters with it. -->
+    <string name="component_installed">Installed %1$s</string>
+    <!-- As component_installed, and this version came with PanPlay. -->
+    <string name="component_installed_bundled">Installed %1$s (bundled)</string>
+    <!-- Small red label: files of the component are missing. max 20 characters. -->
+    <string name="component_incomplete">Incomplete</string>
+    <!-- Read aloud by TalkBack, not on the screen: the button component_other_versions. %1$s is a component. -->
+    <string name="component_other_versions_spoken">Other versions of %1$s</string>
+    <!-- Button: opens the page with more versions to download. -->
+    <string name="component_other_versions">Other versions…</string>
+    <!-- %1$s is a version, or a component with its version. Files of it are missing. -->
+    <string name="component_version_incomplete">%1$s (incomplete)</string>
+    <!-- Below component_incomplete. The button is component_reinstall. -->
+    <string name="component_damaged">Files are missing or damaged. Reinstall to repair.</string>
+    <!-- Button, also read aloud. %1$s is a version, such as v11.0-2-arm64ec. The file is part of PanPlay. -->
+    <string name="component_install">Install %1$s</string>
+    <!-- Button, also read aloud. %1$s is a version, such as v11.0-2-arm64ec. Loads the rest of a download that has stopped. -->
+    <string name="component_continue">Continue %1$s</string>
+    <!-- Button, also read aloud. %1$s is a version, such as v11.0-2-arm64ec.  -->
+    <string name="component_download">Download %1$s</string>
+    <!-- Button, also read aloud. %1$s is a version, such as v11.0-2-arm64ec. Installs the damaged version once more. -->
+    <string name="component_reinstall">Reinstall %1$s</string>
+    <!-- Button, also read aloud. %1$s is a version, such as v11.0-2-arm64ec.  -->
+    <string name="component_update">Update to %1$s</string>
+    <!-- In place of the text of such a button while PanPlay installs. -->
+    <string name="component_working">Working...</string>
+    <!-- Read aloud by TalkBack, not on the screen: button that deletes a component. %1$s is its name, %2$s its version. -->
+    <string name="component_remove_spoken">Remove %1$s %2$s</string>
+    <!-- Button, when several versions are there. %1$s is the version. -->
+    <string name="component_remove">Remove %1$s</string>
+
+    <!-- Page Other versions, and the choice of versions for one game -->
+    <!-- What the component Proton is. C:\users, Documents, AppData and ProgramData are folders of Windows: leave them. Save: a file with a saved game. Registry: the settings store of Windows. -->
+    <string name="versions_about_proton">Wine, which runs the Windows games. Each Proton gets its own Windows files, so the first start with another one takes a while. They share the folder C:\\users with the saves in Documents and AppData; a Proton with another Windows user name has its own folder in there. Registry settings, programs installed on C: and saves in ProgramData are not shared.</string>
+    <!-- What the component DXVK is. Build: a version made from the source code. -->
+    <string name="versions_about_dxvk">Direct3D 8 to 11. PanPlay\'s build has fixes that other builds lack: with other builds, pictures may be black and performance data may be missing.</string>
+    <!-- What the component VKD3D is. -->
+    <string name="versions_about_vkd3d">Direct3D 12.</string>
+    <!-- What the component FEXCore is. -->
+    <string name="versions_about_fexcore">Translates games for the Arm processor. 64-bit games always use FEX. 32-bit games use FEX or Box64.</string>
+    <!-- What the component Box64 is. The last page is Compatibility on the page of a game. -->
+    <string name="versions_about_box64">Translates 32-bit games only, and only when Box64 is chosen as the 32-bit translator on the page Compatibility of the game. 64-bit games always use FEX.</string>
+    <!-- What the graphics driver is. The tab is settings_tab_drivers. -->
+    <string name="versions_about_driver">The Vulkan driver for Mali GPUs. A downloaded driver appears on the Drivers tab and in the driver list of each game.</string>
+    <!-- %1$s is one of the texts sources_fits_…. -->
+    <string name="versions_foreign">Not built by PanPlay. Fits: %1$s</string>
+    <!-- Name of a list. -->
+    <string name="versions_for_all">Version for all games</string>
+    <!-- Button on the page of a game: opens the lists with the versions. -->
+    <string name="versions_game">Component versions</string>
+    <!-- As versions_game. %1$d components have another version than in the setting for all games. -->
+    <plurals name="versions_game_changed">
+        <item quantity="one">Component versions (%1$d changed)</item>
+        <item quantity="other">Component versions (%1$d changed)</item>
+    </plurals>
+    <!-- Components is the tab settings_tab_components, “Other versions” the button component_other_versions. -->
+    <string name="versions_game_about">Only for this game. More versions: Components, then \"Other versions\".</string>
+    <!-- Title of a dialog: a game was not started. -->
+    <string name="versions_missing_title">A chosen version is missing</string>
+    <!-- Below what is missing, in the dialog versions_missing_title. -->
+    <string name="versions_missing_about">You can use another version, or cancel and install the missing one again.</string>
+    <!-- After versions_missing_about, when the missing version was chosen for all games. -->
+    <string name="versions_missing_for_all">A setting for all games then changes for all games.</string>
+    <!-- Button: takes the chosen versions and starts the game. -->
+    <string name="versions_missing_use">Use and start</string>
+    <!-- In a dialog that asks before a component or a driver is deleted: the files of that one. -->
+    <string name="component_delete_files">Its files are deleted from this device.</string>
+    <!-- After component_delete_files. %1$s is a list of names of games, maybe with component_all_games. -->
+    <string name="component_delete_used">It is in use by: %1$s. These will ask for another version at their next start.</string>
+    <!-- A download that has stopped. %1$s is its whole size, %2$s the size of the part that is there. -->
+    <string name="part_loaded">%1$s, %2$s loaded</string>
+    <!-- Read aloud by TalkBack, not on the screen: button with a bin. %1$s is a file name. -->
+    <string name="part_delete_spoken">Delete the loaded part of %1$s</string>
+    <!-- Title of a card. -->
+    <string name="part_title">Unfinished downloads</string>
+    <!-- “Continue” is the button common_continue or component_continue. -->
+    <string name="part_about">Tap \"Continue\" at the version to load the rest. Unfinished downloads are deleted after a week.</string>
+    <!-- Title of the page. -->
+    <string name="versions_title">Other versions</string>
+    <!-- Read aloud by TalkBack, not on the screen: button with a round arrow. -->
+    <string name="versions_reload">Load the lists from GitHub again</string>
+    <!-- Name of the list that chooses the component whose versions the page shows. -->
+    <string name="versions_component">Component</string>
+    <!-- At the top of the page. A text versions_about_… follows. -->
+    <string name="versions_about">PanPlay\'s own build is the default and always stays available. Everything below comes from other projects on GitHub, unless it says otherwise. PanPlay did not build or test it.</string>
+    <!-- Title above the versions that are on the phone. -->
+    <string name="versions_installed">Installed</string>
+    <!-- Read aloud by TalkBack, not on the screen: button with a bin. %1$s is a version. -->
+    <string name="versions_delete_spoken">Delete %1$s</string>
+    <string name="versions_only_own">Only PanPlay\'s build is installed.</string>
+    <!-- Title above a list. Each Proton that is not from PanPlay has a folder with Windows files. -->
+    <string name="versions_prefixes">Windows files of other Protons</string>
+    <!-- Read aloud by TalkBack, not on the screen: button with a bin. %1$s is a Proton with its version, or prefix_panplay. -->
+    <string name="versions_prefix_delete_spoken">Delete the Windows files of %1$s</string>
+    <!-- A switch. -->
+    <string name="versions_test">Show test builds</string>
+    <!-- Below versions_test. Nightly: made each night by a machine, untested. -->
+    <string name="versions_test_about">Nightly and experimental builds. They are often broken: games may crash or not start.</string>
+    <!-- .wcp is a file type. Settings, Components: the tab settings_tab_components. -->
+    <string name="versions_no_source">No other project offers a build of this component that fits PanPlay. You can add a .wcp file in Settings, Components.</string>
+    <!-- Title of a dialog. -->
+    <string name="versions_delete_title">Delete this version?</string>
+    <!-- Last sentence of the dialog versions_delete_title, for a Proton. -->
+    <string name="versions_delete_prefix_stays">Its Windows files stay until you delete them on this page.</string>
+    <!-- Error. -->
+    <string name="versions_not_deleted">Not deleted. A Windows program may still be running.</string>
+    <!-- Title of a dialog. -->
+    <string name="versions_prefix_delete_title">Delete these Windows files?</string>
+    <!-- In the dialog versions_prefix_delete_title, below the name of the Proton. Its: of that Proton. C:\users, Documents, AppData and ProgramData are folders of Windows. Save: a file with a saved game. -->
+    <string name="versions_prefix_delete_about">This deletes its registry settings, games and programs on its C: drive, also saves inside their folders, and saves in its ProgramData folder. It cannot be undone. The shared folder C:\\users with the saves in Documents and AppData stays.</string>
+    <!-- After versions_prefix_delete_about. %1$s is the name of a folder. -->
+    <string name="versions_prefix_delete_users">This Proton has its own folder with user files, maybe also saves. PanPlay first moves it to the folder \"%1$s\" of the Wine container.</string>
+    <!-- Name of a Proton in a list and inside of sentences: the one that PanPlay brings along. Others are “Proton v11.0-2”. -->
+    <string name="prefix_panplay">PanPlay\'s Proton</string>
+    <!-- For which games or devices a version is made. %1$s is one of the texts sources_fits_…. -->
+    <string name="versions_fits">Fits: %1$s</string>
+    <!-- Read aloud by TalkBack, not on the screen: the button versions_open. %1$s is a project. -->
+    <string name="versions_open_spoken">Open %1$s on GitHub</string>
+    <!-- Button: opens the page of the project on GitHub. -->
+    <string name="versions_open">Source and license</string>
+    <string name="versions_loading">Loading the list from GitHub…</string>
+    <!-- After an error: the page shows the list that it loaded before. %1$s is a date with the time. -->
+    <string name="versions_old_list">Showing the list of %1$s.</string>
+    <string name="versions_none_fit">No version that fits was found.</string>
+    <!-- %1$s is a version. -->
+    <string name="versions_test_build">%1$s (test build)</string>
+    <!-- Below a version. %1$s is the date, %2$s the size. PanPlay compares the file with the checksum. -->
+    <string name="versions_facts">%1$s · %2$s · checksum from GitHub</string>
+    <!-- As versions_facts, in red. -->
+    <string name="versions_facts_unverified">%1$s · %2$s · not verified: GitHub gives no checksum</string>
+    <!-- Button. English never shows it for one version. -->
+    <plurals name="versions_show_all">
+        <item quantity="one">Show all %1$d versions</item>
+        <item quantity="other">Show all %1$d versions</item>
+    </plurals>
+
+    <!-- Installing a component -->
+    <!-- %1$s is a file name, %2$s a kind of processor, such as x86_64. -->
+    <string name="install_wrong_arch">This package does not fit: %1$s is built for %2$s. Nothing was installed.</string>
+    <!-- %1$s is a file name. -->
+    <string name="install_wrong_unknown">This package does not fit: %1$s is built for an unknown processor. Nothing was installed.</string>
+    <!-- %1$s is one file name or several. -->
+    <string name="install_missing_files">This archive has an unexpected layout: %1$s not found. Nothing was installed.</string>
+    <!-- Beside a bar. -->
+    <string name="install_connecting">Connecting to GitHub…</string>
+    <string name="install_already_there">This version is already installed.</string>
+    <!-- Beside a bar. -->
+    <string name="install_unpacking">Unpacking and checking…</string>
+    <!-- Library: the file with the driver. -->
+    <string name="install_no_library">This archive has an unexpected layout: no driver library found. Nothing was installed.</string>
+    <!-- Arm is a kind of processor. -->
+    <string name="install_not_arm64">This driver is not built for 64-bit Arm. Nothing was installed.</string>
+    <!-- Error, after the name of a component and a colon. %1$s and %2$s are sizes with their unit. -->
+    <string name="install_copy_no_space">%1$s of free storage are needed, %2$s are free</string>
+
+    <!-- Lists of versions on GitHub -->
+    <!-- Error in place of a list. -->
+    <string name="sources_limit">GitHub allows 60 requests an hour without a login, and they are used up. Try again later.</string>
+    <!-- Error in place of a list. %1$s is a time of day. -->
+    <string name="sources_limit_until">GitHub allows 60 requests an hour without a login, and they are used up. Try again after %1$s.</string>
+    <string name="sources_not_encrypted">The connection was not encrypted, so it was refused.</string>
+    <string name="sources_gone">This release list does not exist any more.</string>
+    <!-- %1$d is an error number of the internet. -->
+    <string name="sources_http">GitHub did not send the list (HTTP %1$d). Try again later.</string>
+    <!-- %1$s is an error of the system, in English. -->
+    <string name="sources_failed">The list could not be loaded. (%1$s)</string>
+    <string name="sources_unreadable">GitHub sent a list that PanPlay cannot read.</string>
+
+    <!-- What a version from GitHub fits, after “Fits:” in versions_fits. If you change the English, old installations show the old sentence. -->
+    <!-- After “Fits:”. -->
+    <string name="sources_fits_both">32-bit and 64-bit games.</string>
+    <!-- After “Fits:”. -->
+    <string name="sources_fits_32_slow_64">32-bit games. Also runs 64-bit games, but slower: its 64-bit part has to be translated.</string>
+    <!-- After “Fits:”. -->
+    <string name="sources_fits_32">32-bit games only.</string>
+    <!-- Mali is the name of the graphics chip, v6 to v14 its generations. -->
+    <string name="sources_fits_mali">Mali GPUs v6 to v14.</string>
+    <!-- After “Fits:”. -->
+    <string name="sources_fits_g57">Made for Mali-G57; other GPUs unknown.</string>
+    <!-- After “Fits:”. -->
+    <string name="sources_fits_g57_device">Made for one device with Mali-G57; other GPUs unknown.</string>
+
+    <!-- What a project on GitHub offers. A text sources_fits_… follows. -->
+    <string name="sources_note_gamenative">Proton builds of the GameNative project, the source of the Proton in PanPlay.</string>
+    <string name="sources_note_dxvk">Standard DXVK.</string>
+    <!-- Patch: a change to a program. Stutter: short stops of the picture. Shaders: small programs that draw. -->
+    <string name="sources_note_dxvk_gplasync">DXVK with a third-party patch that compiles shaders in the background: less stutter, but objects can appear late.</string>
+    <string name="sources_note_dxvk_sarek">DXVK 1.x, made for old drivers.</string>
+    <string name="sources_note_dxvk_official">Official DXVK releases.</string>
+    <string name="sources_note_variants">Special variants.</string>
+    <string name="sources_note_vkd3d">Standard vkd3d-proton.</string>
+    <string name="sources_note_vkd3d_official">Official vkd3d-proton releases.</string>
+    <string name="sources_note_fex">FEX releases.</string>
+    <string name="sources_note_box64">Box64 releases.</string>
+    <!-- Nightly: made each night by a machine, untested. -->
+    <string name="sources_note_box64_nightly">Nightly builds of Box64.</string>
+    <string name="sources_note_panplay_driver">PanPlay\'s own driver releases.</string>
+    <string name="sources_note_third_party_driver">Third-party driver.</string>
+
+    <!-- Errors of downloads -->
+    <!-- Beside a bar, after a tap on common_cancel. -->
+    <string name="download_cancelling">Cancelling…</string>
+    <!-- %1$s is an error of the system, in English. -->
+    <string name="download_wrong_file">The downloaded file is not the expected one, so it was deleted. Try again later. (%1$s)</string>
+    <string name="download_disk_full">The device ran out of free space. Nothing was installed.</string>
+    <string name="download_no_connection">The connection to GitHub failed. Check your internet connection and try again.</string>
+    <!-- %1$s is an error of the system, in English. -->
+    <string name="download_not_installed">The download could not be installed. (%1$s)</string>
+    <string name="download_running">This file is already being downloaded.</string>
+    <!-- %1$s is a size with its unit. Continue is the button common_continue. -->
+    <string name="download_disk_full_part">The device ran out of free space. The loaded part (%1$s) is kept: free some space, then tap Continue.</string>
+    <string name="download_part_gone">The device deleted the loaded part during the download. Free some storage and try again.</string>
+    <!-- %1$s is the name of a website. -->
+    <string name="download_other_site">The download led to another website (%1$s), so it was refused.</string>
+    <!-- %1$s is GitHub or the name of a website, %2$s an error in English. -->
+    <string name="download_not_sent">%1$s did not send the file. Try again later. (%2$s)</string>
+    <!-- Error. %1$s is the name of a component or several. -->
+    <string name="component_own_failed">PanPlay\'s build could not be installed: %1$s. Your choice was not changed.</string>
+
+    <!-- Errors and progress of an installation from a file, from the app or from the internet -->
+    <!-- %1$s is a file or a component by its technical name, such as "imagefs_bionic rootfs". -->
+    <string name="component_is_missing">%1$s is not installed</string>
+    <!-- %1$s is the kind of component, such as DXVK, %2$s its version, %3$s and %4$s are settings_title and settings_tab_components. -->
+    <string name="component_already_installed">%1$s %2$s is already installed. Remove it in %3$s, %4$s first</string>
+    <!-- %1$s is the name of a component, such as component_fex_translator, %2$s its version, %3$s the reason, in English. -->
+    <string name="component_not_copied">%1$s %2$s could not be copied into Wine: %3$s</string>
+    <!-- Beside a progress circle. -->
+    <string name="component_copying">Copying local file...</string>
+    <!-- Beside a progress circle. -->
+    <string name="component_installing">Installing...</string>
+    <!-- Beside a progress circle. "Bundled": it comes with the app. %1$s is the name of a component, such as component_proton. -->
+    <string name="component_installing_bundled">Installing bundled %1$s...</string>
+    <!-- As component_installing_bundled. %2$d is a number from 0 to 100. -->
+    <string name="component_installing_bundled_part">Installing bundled %1$s: %2$d%%</string>
+    <!-- %1$s is the name of a component. The APK is the installation file of PanPlay. There is also a small one without the components. -->
+    <string name="component_only_in_apk">%1$s ships only inside the full PanPlay APK</string>
+    <!-- %1$s is a size, such as 12 MiB: so much is loaded. -->
+    <string name="component_downloading">Downloading %1$s</string>
+    <!-- %1$s and %2$s are sizes: loaded, and of the whole file. -->
+    <string name="component_downloading_of">Downloading %1$s of %2$s</string>
+    <!-- %1$s is the reason, often in English. -->
+    <string name="component_install_failed">Install failed: %1$s</string>
+</resources>

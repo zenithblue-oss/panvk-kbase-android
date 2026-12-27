@@ -54,7 +54,6 @@ object GameSession {
 /** Whether the logs page of an ended session may open: never over a game that was started since. [starts]: [GameSession.starts]. */
 internal fun logsMayOpen(starts: Int, running: Boolean) = starts == 0 && !running
 
-internal const val PAD_RESTART = "Restart the game to apply gamepad changes."
 /** libpadshim is LD_PRELOADed at launch only when the config or touch layout then used the Xbox pad. */
 internal fun padMissing() = ControllerInput.padNeeded && !GamepadBridge.padLoaded
 
@@ -88,11 +87,13 @@ class XServerActivity : ComponentActivity() {
             finish()
             return
         }
+        Covers.forget()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = FrameLayout(this)
+        val root = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR } // the pages in it follow PanvkTheme
         val view = XServerView(this, xs)
         xs.setRenderer(view.renderer)
-        view.renderer.setFullscreen(Stretch.on) // this activity may be a new one in the same session
+        view.setSmall(UiPrefs.lessMemory(this))
+        view.setFullscreen(Stretch.on) // this activity may be a new one in the same session
         val pad = TouchpadView(this, xs)
         val overlay = TouchOverlayView(this)
         overlay.touchpad = pad
@@ -108,8 +109,8 @@ class XServerActivity : ComponentActivity() {
         }
         root.addView(view)
         root.addView(pad)
+        root.addView(FpsOverlay(this), FrameLayout.LayoutParams(-2, -2)) // under the touch controls
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-        root.addView(FpsOverlay(this) { overlay.shownBoxes }, FrameLayout.LayoutParams(-2, -2))
         // Menu host: empty until opened; the menu is a dialog window, so it takes all input while open.
         // The translucent theme is for that window: without it, Android does not blur the game behind it.
         val glass = ContextThemeWrapper(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
@@ -117,11 +118,11 @@ class XServerActivity : ComponentActivity() {
             setContent {
                 if (menuOpen) PanvkTheme(mode = "dark", dynamic = UiPrefs.dynamic(this@XServerActivity)) {
                     // Once each time the menu opens; the game goes on behind it.
-                    val picture by produceState<Bitmap?>(null) { if (!systemBlurs(this@XServerActivity)) value = glassPicture(view) }
+                    val picture by produceState<Bitmap?>(null) { value = glassFor(this@XServerActivity, view) }
                     var hidden by remember { mutableStateOf(overlay.hidden) }
                     CompositionLocalProvider(LocalGlassPicture provides picture) { GameMenu(
                         hidden, { overlay.hidden = it; hidden = it },
-                        onStretch = { Stretch.on = it; view.renderer.setFullscreen(it); pad.updateXform() },
+                        onStretch = { Stretch.on = it; view.setFullscreen(it); pad.updateXform() },
                         onControlsChanged = { overlay.reload() },
                         onEditLayout = { menuOpen = false; editLayout() },
                         onKeyboard = {
@@ -137,7 +138,7 @@ class XServerActivity : ComponentActivity() {
             }
         }, FrameLayout.LayoutParams(0, 0))
         root.addView(sessionPages(this, ::closeMenu) { pad.requestFocus() }, FrameLayout.LayoutParams(-1, -1))
-        root.addView(epicPageNotice(glass, view), FrameLayout.LayoutParams(0, 0)) // a dialog window, like the menu
+        root.addView(epicPageNotice(glass, view) { menuOpen }, FrameLayout.LayoutParams(0, 0)) // a dialog window, like the menu
         setContentView(root)
         xView = view
         touchpad = pad
@@ -204,6 +205,7 @@ class XServerActivity : ComponentActivity() {
     /** The X server has stopped. The exit page stays on this screen until the session is over, see [sessionPages]. */
     fun serverStopped() {
         closeMenu()
+        Covers.back(this)
         if (SessionFlow.view.value == null) return finish()
         xView?.let { (it.parent as android.view.ViewGroup).removeView(it) } // nothing to draw any more
         xView = null
@@ -274,7 +276,7 @@ class XServerActivity : ComponentActivity() {
         // The layout or the overlay settings may have been edited meanwhile.
         ControllerInput.layout = TouchLayouts.resolve(this, GameSession.shortcutId)
         overlay?.reload()
-        if (fromEditor && padMissing()) android.widget.Toast.makeText(this, PAD_RESTART, android.widget.Toast.LENGTH_LONG).show()
+        if (fromEditor && padMissing()) android.widget.Toast.makeText(this, Lang.s(R.string.menu_pad_restart), android.widget.Toast.LENGTH_LONG).show()
         fromEditor = false
     }
 
@@ -334,17 +336,17 @@ internal fun askToStop(name: String?, onStop: () -> Unit): () -> Unit {
 @Composable
 internal fun StopGameDialog(name: String, onDismiss: () -> Unit, onStop: () -> Unit, glass: Boolean = false) {
     val cs = MaterialTheme.colorScheme
-    val title = "Stop $name?"
-    val text = "Unsaved progress is lost."
-    if (glass) return GameQuestion(title, text, "Stop game", { onDismiss(); onStop() }, "Cancel", onDismiss, cs.errorContainer, cs.onErrorContainer)
+    val title = Lang.s(R.string.stop_title, name)
+    val text = Lang.s(R.string.stop_about)
+    if (glass) return GameQuestion(title, text, Lang.s(R.string.game_stop), { onDismiss(); onStop() }, Lang.s(R.string.common_cancel), onDismiss, cs.errorContainer, cs.onErrorContainer)
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Stop, contentDescription = null, tint = cs.error) },
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
-            TextButton(onClick = { onDismiss(); onStop() }, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text("Stop game") }
+            TextButton(onClick = { onDismiss(); onStop() }, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text(Lang.s(R.string.game_stop)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(Lang.s(R.string.common_cancel)) } }
     )
 }

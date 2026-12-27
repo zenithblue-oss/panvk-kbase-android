@@ -32,15 +32,15 @@ import org.json.JSONObject
 fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
     val ctx = LocalContext.current
     var rev by remember { mutableStateOf(0) }
-    val templates = remember(rev) { ControllerLibrary.templates(ctx) }
+    val templates = remember(rev, Lang.tag) { ControllerLibrary.templates(ctx) }
     val mine = remember(rev) { ControllerLibrary.user(ctx) }
     var editing by remember { mutableStateOf<ControllerLibrary.Entry?>(null) }
     var deleting by remember { mutableStateOf<ControllerLibrary.Entry?>(null) }
     var exporting by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
     var touchRev by remember { mutableStateOf(0) }
-    val layouts = remember(touchRev) { TouchLayouts.user(ctx) + TouchLayouts.templates(ctx) }
+    val layouts = remember(touchRev, Lang.tag) { TouchLayouts.user(ctx) + TouchLayouts.templates(ctx) }
     val defaultLayout = remember(touchRev) { TouchLayouts.assignment(ctx, null) }
-    val defaultOptions = remember(touchRev) { TouchLayouts.options(ctx, null) }
+    val defaultOptions = remember(touchRev, Lang.tag) { TouchLayouts.options(ctx, null) }
     var deletingLayout by remember { mutableStateOf<TouchLayouts.Entry?>(null) }
     val layoutEditor = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { touchRev++ }
     var error by remember { mutableStateOf<String?>(null) }
@@ -57,26 +57,26 @@ fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
         try {
             val buf = ByteArray(256 * 1024 + 1); var n = 0
             ctx.contentResolver.openInputStream(uri)!!.use { s -> while (n < buf.size) { val r = s.read(buf, n, buf.size - n); if (r < 0) break; n += r } }
-            require(n < buf.size) { "file too large" }
+            if (n == buf.size) throw UserMessage(R.string.library_import_too_large)
             val text = buf.decodeToString(0, n)
             val j = JSONObject(text)
             if (j.has("controls")) {
                 val l = TouchLayout.fromJson(j)
-                require(l.controls.isNotEmpty()) { "no usable controls" }
+                if (l.controls.isEmpty()) throw UserMessage(R.string.library_import_no_controls)
                 val named = l.copy(name = if (TouchLayouts.all(ctx).any { it.layout.name == l.name }) TouchLayouts.copyName(ctx, l.name) else l.name)
                 TouchLayouts.save(ctx, null, named)
                 onLog("Imported touch layout '${named.name}'")
                 touchRev++
                 return@rememberLauncherForActivityResult
             }
-            require(j.has("bindings") || j.has("leftStick") || j.has("rightStick")) { "no bindings / sticks" }
+            if (!j.has("bindings") && !j.has("leftStick") && !j.has("rightStick")) throw UserMessage(R.string.library_import_no_bindings)
             val c = ControllerConfig.fromJson(j)
             val named = c.with(name = if (ControllerLibrary.all(ctx).any { it.config.name == c.name }) ControllerLibrary.copyName(ctx, c.name) else c.name, exe = emptyList())
             ControllerLibrary.save(ctx, null, named)
             onLog("Imported controller config '${named.name}'")
             rev++
         } catch (t: Throwable) {
-            error = "Import failed: not a touch layout or controller config (${t.message})"
+            error = (t as? UserMessage)?.text ?: Lang.s(R.string.library_import_failed, t.message)
         }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -85,11 +85,11 @@ fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
         try {
             ctx.contentResolver.openOutputStream(uri)!!.use { it.write(e.second.toString(2).toByteArray()) }
             onLog("Exported '${e.first}'")
-        } catch (t: Throwable) { error = "Export failed: ${t.message}" }
+        } catch (t: Throwable) { error = Lang.s(R.string.library_export_failed, t.message) }
     }
     fun export(name: String, json: JSONObject) {
         exporting = name to json
-        exporter.launch("${name.replace(Regex("[^A-Za-z0-9._-]"), "_")}.json")
+        exporter.launch("${name.replace(Regex("[^\\p{L}\\p{M}\\p{N}._-]"), "_")}.json")
     }
 
     PageList {
@@ -98,31 +98,30 @@ fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
         if (touch) {
             item {
                 Text(
-                    "Where the on-screen controls are, how they look and what they send. Pick one per game in its Edit sheet or in the in-game menu; other games use the one for all games. " +
-                        "Automatic is keyboard + mouse, or the pad for a game you chose a controller config for.",
+                    Lang.s(R.string.library_touch_about, Words(R.string.common_automatic)),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            item { DropdownField("Layout for all games", defaultOptions, defaultLayout, { TouchLayouts.assign(ctx, null, it); touchRev++ }, Modifier.fillMaxWidth()) }
+            item { DropdownField(Lang.s(R.string.library_touch_default), defaultOptions, defaultLayout, { TouchLayouts.assign(ctx, null, it); touchRev++ }, Modifier.fillMaxWidth()) }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { layoutEditor.launch(TouchLayoutActivity.intent(ctx, TouchLayouts.autoRef(ctx, null))) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("New layout")
+                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(Lang.s(R.string.library_touch_new))
                     }
                     OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Import layout")
+                        Icon(Icons.Rounded.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(Lang.s(R.string.library_touch_import))
                     }
                 }
             }
             items(layouts, key = { "touch " + it.ref }) { e ->
                 val edit = { layoutEditor.launch(TouchLayoutActivity.intent(ctx, e.ref)) }
                 LibraryCard(
-                    e.layout.name, "${e.layout.controls.size} controls", if (e.ref == defaultLayout) "Default for all games" else null, e.template,
-                    openLabel = if (e.template) "Edit a copy" else "Edit",
+                    e.layout.name, e.layout.controls.size.let { Lang.q(R.plurals.library_touch_controls, it, it) }, if (e.ref == defaultLayout) Lang.s(R.string.library_touch_is_default) else null, e.template,
+                    openLabel = Lang.s(if (e.template) R.string.library_edit_copy else R.string.common_edit),
                     onOpen = edit,
                     onDuplicate = {
                         try { TouchLayouts.save(ctx, null, e.layout.copy(name = TouchLayouts.copyName(ctx, e.layout.name))) }
-                        catch (t: java.io.IOException) { error = "Copy failed: ${t.message}" }
+                        catch (t: java.io.IOException) { error = Lang.s(R.string.library_copy_failed, t.message) }
                         touchRev++
                     },
                     onExport = { export(e.layout.name, e.layout.toJson()) },
@@ -132,44 +131,43 @@ fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
         } else {
             item {
                 Text(
-                    "Controller configs map the on-screen pad and physical controllers: every button, trigger and stick to the Xbox pad, " +
-                        "any key, mouse button, wheel or mouse movement. Assign one to a game in its Edit sheet; games without one use their exe template or Gamepad.",
+                    Lang.s(R.string.library_config_about),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { templates.firstOrNull { it.ref == "preset:default.json" }?.let { editing = clone(it) } }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("New config")
+                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(Lang.s(R.string.library_config_new))
                     }
                     OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Import JSON")
+                        Icon(Icons.Rounded.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(Lang.s(R.string.library_config_import))
                     }
                 }
             }
 
-            item { SectionTitle("My configs") }
+            item { SectionTitle(Lang.s(R.string.library_config_mine)) }
             if (mine.isEmpty()) {
                 item {
                     Text(
-                        "None yet. Clone a template below or tap New config.",
+                        Lang.s(R.string.library_config_none, Words(R.string.library_config_new)),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
             items(mine, key = { it.ref }) { e ->
                 LibraryCard(e.config.name, e.config.summary(), null, false,
-                    openLabel = "Edit",
+                    openLabel = Lang.s(R.string.common_edit),
                     onOpen = { editing = e },
                     onDuplicate = { clone(e) },
                     onExport = { export(e.config.name, e.config.toJson()) },
                     onDelete = { deleting = e })
             }
 
-            item { SectionTitle("Templates (read-only)") }
+            item { SectionTitle(Lang.s(R.string.library_config_templates)) }
             items(templates, key = { it.ref }) { e ->
-                LibraryCard(e.config.name, e.config.summary(), if (e.config.exe.isEmpty()) null else "Auto for ${e.config.exe.joinToString(", ")}", true,
-                    openLabel = "View",
+                LibraryCard(e.config.name, e.config.summary(), if (e.config.exe.isEmpty()) null else Lang.s(R.string.library_config_auto_for, e.config.exe), true,
+                    openLabel = Lang.s(R.string.library_view), readOnly = true,
                     onOpen = { editing = e },
                     onDuplicate = { editing = clone(e) },
                     onExport = { export(e.config.name, e.config.toJson()) },
@@ -183,7 +181,7 @@ fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
             ControllerEditorScreen(
                 initial = e.config,
                 readOnly = e.template,
-                subtitle = if (e.template) "Built-in template" else "Saved on this device",
+                subtitle = Lang.s(if (e.template) R.string.library_built_in else R.string.library_saved),
                 onDismiss = { editing = null },
                 onSave = { c -> ControllerLibrary.save(ctx, e.ref, c); editing = null; rev++ },
                 onClone = { editing = clone(e) }
@@ -193,19 +191,19 @@ fun ControlsScreen(touch: Boolean, onLog: (String) -> Unit) {
     deleting?.let { e ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete ${e.config.name}?") },
-            text = { Text("Games using it fall back to their exe template or the default config.") },
-            confirmButton = { TextButton(onClick = { ControllerLibrary.delete(ctx, e.ref); deleting = null; rev++ }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
+            title = { Text(Lang.s(R.string.games_delete_title, e.config.name)) },
+            text = { Text(Lang.s(R.string.library_config_delete_about)) },
+            confirmButton = { TextButton(onClick = { ControllerLibrary.delete(ctx, e.ref); deleting = null; rev++ }) { Text(Lang.s(R.string.common_delete)) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
     deletingLayout?.let { e ->
         AlertDialog(
             onDismissRequest = { deletingLayout = null },
-            title = { Text("Delete ${e.layout.name}?") },
-            text = { Text("Games using it go back to the default touch layout.") },
-            confirmButton = { TextButton(onClick = { TouchLayouts.delete(ctx, e.ref); deletingLayout = null; touchRev++ }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { deletingLayout = null }) { Text("Cancel") } }
+            title = { Text(Lang.s(R.string.games_delete_title, e.layout.name)) },
+            text = { Text(Lang.s(R.string.library_touch_delete_about)) },
+            confirmButton = { TextButton(onClick = { TouchLayouts.delete(ctx, e.ref); deletingLayout = null; touchRev++ }) { Text(Lang.s(R.string.common_delete)) } },
+            dismissButton = { TextButton(onClick = { deletingLayout = null }) { Text(Lang.s(R.string.common_cancel)) } }
         )
     }
 }
@@ -217,6 +215,7 @@ private fun LibraryCard(
     note: String?,
     template: Boolean,
     openLabel: String,
+    readOnly: Boolean = false,
     onOpen: () -> Unit,
     onDuplicate: () -> Unit,
     onExport: () -> Unit,
@@ -228,10 +227,10 @@ private fun LibraryCard(
         Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (template) {
                         Spacer(Modifier.width(8.dp))
-                        Icon(Icons.Rounded.Lock, contentDescription = "Read-only template", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Rounded.Lock, contentDescription = Lang.s(R.string.library_read_only), modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
@@ -240,16 +239,16 @@ private fun LibraryCard(
                 }
             }
             if (template) {
-                TextButton(onClick = onDuplicate, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clone") }
+                TextButton(onClick = onDuplicate, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.library_clone)) }
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "Options for $name") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = Lang.s(R.string.games_menu_spoken, name)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(openLabel) }, leadingIcon = { Icon(if (openLabel == "View") Icons.Rounded.Visibility else Icons.Rounded.Edit, null) }, onClick = { menu = false; onOpen() })
-                    DropdownMenuItem(text = { Text(if (template) "Clone" else "Duplicate") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = { menu = false; onDuplicate() })
-                    DropdownMenuItem(text = { Text("Export JSON") }, leadingIcon = { Icon(Icons.Rounded.FileDownload, null) }, onClick = { menu = false; onExport() })
-                    if (onDefault != null) DropdownMenuItem(text = { Text("Use for all games") }, leadingIcon = { Icon(Icons.Rounded.Check, null) }, onClick = { menu = false; onDefault() })
-                    if (onDelete != null) DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) }, onClick = { menu = false; onDelete() })
+                    DropdownMenuItem(text = { Text(openLabel) }, leadingIcon = { Icon(if (readOnly) Icons.Rounded.Visibility else Icons.Rounded.Edit, null) }, onClick = { menu = false; onOpen() })
+                    DropdownMenuItem(text = { Text(Lang.s(if (template) R.string.library_clone else R.string.game_duplicate)) }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = { menu = false; onDuplicate() })
+                    DropdownMenuItem(text = { Text(Lang.s(R.string.library_export)) }, leadingIcon = { Icon(Icons.Rounded.FileDownload, null) }, onClick = { menu = false; onExport() })
+                    if (onDefault != null) DropdownMenuItem(text = { Text(Lang.s(R.string.library_use_for_all)) }, leadingIcon = { Icon(Icons.Rounded.Check, null) }, onClick = { menu = false; onDefault() })
+                    if (onDelete != null) DropdownMenuItem(text = { Text(Lang.s(R.string.common_delete)) }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) }, onClick = { menu = false; onDelete() })
                 }
             }
         }

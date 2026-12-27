@@ -12,6 +12,8 @@ import org.junit.Test
 import java.io.File
 
 class TouchControlsTest {
+    init { englishTexts() }
+
     private fun btn(vararg bind: String, x: Float = 0f, y: Float = 0f, ax: Int = 1, ay: Int = 1, mode: String = "hold", size: Float = 60f) =
         TouchControl("button", ax, ay, x, y, size, size, bind.toList(), mode = mode)
 

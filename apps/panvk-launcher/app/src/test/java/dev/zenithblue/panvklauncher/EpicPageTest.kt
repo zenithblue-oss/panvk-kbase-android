@@ -64,4 +64,17 @@ class EpicPageTest {
         assertFalse(arrive(3).ask)
         assertEquals("https://epicgames.com/?3", EpicPage.page.value!!.link) // the menu opens the newest
     }
+
+    @Test fun waitsForTheMenuAndIsNotLost() {
+        fun shown(phase: SessionPhase?, menuOpen: Boolean) = linkToAsk(EpicPage.page.value, phase, menuOpen)
+        assertNull(shown(SessionPhase.PLAYING, false))
+        EpicPage.take(EpicPage.MARK + "https://epicgames.com/?1")
+        assertNull(shown(SessionPhase.PLAYING, true))
+        assertEquals("https://epicgames.com/?1", shown(SessionPhase.PLAYING, false))
+        assertNull(shown(SessionPhase.LOADING, true))
+        assertEquals("https://epicgames.com/?1", shown(SessionPhase.LOADING, false))
+        assertNull(shown(SessionPhase.CLOSING, false))
+        EpicPage.notNow()
+        assertNull(shown(SessionPhase.PLAYING, false))
+    }
 }

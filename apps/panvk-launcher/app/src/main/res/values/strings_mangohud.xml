@@ -1,0 +1,374 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of batch 8: the page of MangoHud, an overlay over the game with measured values.
+     Below each option stands its name in the file of MangoHud, such as gpu_stats. That name is not here: it stays English. -->
+<resources>
+    <!-- Below the title: these settings are for all games. -->
+    <string name="mangohud_global">Global (games without their own settings)</string>
+    <!-- A switch, on the page of one game. -->
+    <string name="mangohud_own">Own settings for this game</string>
+    <!-- Below mangohud_own. -->
+    <string name="mangohud_own_about">Off uses the global MangoHud settings</string>
+    <!-- Below the switch MangoHud. DXVK HUD is another overlay, at the top left. -->
+    <string name="mangohud_about">Vulkan overlay: FPS, frame time, CPU, RAM, battery. Shown at top-right by default so it does not cover the DXVK HUD. CPU load is the game\'s share of all cores.</string>
+    <!-- In red. %1$s is settings_title, %2$s the tab settings_tab_components. -->
+    <string name="mangohud_missing">MangoHud is not installed. Install it in %1$s, %2$s.</string>
+    <!-- Button. -->
+    <string name="mangohud_reset">Reset options to defaults</string>
+
+    <!-- Groups and options. FPS: pictures per second. Label: the word before a value. -->
+    <!-- Group: place and form of the overlay. -->
+    <string name="mangohud_group_layout">Layout and position</string>
+    <!-- Where on the screen. -->
+    <string name="mangohud_position">Position</string>
+    <!-- Eight values of mangohud_position: where on the screen. -->
+    <string name="mangohud_at_top_left">top-left</string>
+    <string name="mangohud_at_top_center">top-center</string>
+    <string name="mangohud_at_top_right">top-right</string>
+    <string name="mangohud_at_middle_left">middle-left</string>
+    <string name="mangohud_at_middle_right">middle-right</string>
+    <string name="mangohud_at_bottom_left">bottom-left</string>
+    <string name="mangohud_at_bottom_center">bottom-center</string>
+    <string name="mangohud_at_bottom_right">bottom-right</string>
+    <!-- Distance from the edge, sideways. Leave X. -->
+    <string name="mangohud_offset_x">Offset X</string>
+    <!-- Distance from the edge, up and down. Leave Y. -->
+    <string name="mangohud_offset_y">Offset Y</string>
+    <!-- Of the overlay. 0 means that MangoHud finds the width itself. -->
+    <string name="mangohud_width">Width (0 = auto)</string>
+    <!-- Of the overlay. -->
+    <string name="mangohud_height">Height</string>
+    <!-- Number of columns. -->
+    <string name="mangohud_table_columns">Table columns</string>
+    <!-- Empty space above and below each line. Leave Y. -->
+    <string name="mangohud_cellpadding_y">Cell padding Y</string>
+    <!-- A number: how round the corners of the box are. -->
+    <string name="mangohud_round_corners">Round corners</string>
+    <!-- Preset: a ready choice of lines, by number. Leave the numbers. -->
+    <string name="mangohud_preset">Preset (-1 custom, 0-4)</string>
+    <!-- Leave the word in brackets: it is the name of the option. -->
+    <string name="mangohud_full">Show everything (full)</string>
+    <!-- As menu_mangohud_fps: only the number of pictures per second. -->
+    <string name="mangohud_fps_only">FPS only</string>
+    <!-- Legacy: as older versions of MangoHud did it. -->
+    <string name="mangohud_legacy_layout">Legacy layout</string>
+    <!-- No empty space around the overlay. -->
+    <string name="mangohud_hud_no_margin">No margin</string>
+    <!-- Less space between the lines. -->
+    <string name="mangohud_hud_compact">Compact</string>
+    <!-- Everything in one line. -->
+    <string name="mangohud_horizontal">Horizontal</string>
+    <!-- With mangohud_horizontal: as wide as the screen. -->
+    <string name="mangohud_horizontal_stretch">Horizontal stretch</string>
+    <!-- The overlay is loaded, but not shown at first. Leave the word in brackets. -->
+    <string name="mangohud_no_display">Start hidden (no_display)</string>
+    <!-- How many pictures since the start. -->
+    <string name="mangohud_frame_count">Frame count</string>
+    <!-- Shows the highest allowed number of pictures per second. -->
+    <string name="mangohud_show_fps_limit">Show FPS limit</string>
+    <!-- How often the number is measured again. ms: milliseconds. -->
+    <string name="mangohud_fps_sampling_period">Sampling period (ms)</string>
+    <!-- Another colour for a low and a high number. -->
+    <string name="mangohud_fps_color_change">Colour by FPS</string>
+    <!-- The two numbers where the colour changes. -->
+    <string name="mangohud_fps_value">FPS thresholds</string>
+    <!-- The colours for low, middle and high. -->
+    <string name="mangohud_fps_color">FPS colours</string>
+    <!-- An own word in place of FPS. -->
+    <string name="mangohud_fps_text">FPS label</string>
+    <!-- Average and lowest values, for example avg. -->
+    <string name="mangohud_fps_metrics">FPS metrics</string>
+    <!-- Highest allowed number of pictures per second. A list: several numbers with commas. -->
+    <string name="mangohud_fps_limit">FPS limit (0 = off, list allowed)</string>
+    <!-- When it waits: late or early. -->
+    <string name="mangohud_fps_limit_method">FPS limit method</string>
+    <!-- Two values of mangohud_fps_limit_method: the pause of a frame comes after it is shown (late) or before (early). -->
+    <string name="mangohud_limit_late">late</string>
+    <string name="mangohud_limit_early">early</string>
+    <!-- Vsync: waits for the screen. Leave the numbers and their order. -->
+    <string name="mangohud_vsync">Vulkan vsync (-1 default, 0 adaptive, 1 off, 2 mailbox, 3 on)</string>
+    <!-- Present mode: how Vulkan gives a picture to the screen. -->
+    <string name="mangohud_vulkan_present_mode">Vulkan present mode</string>
+    <!-- Group, and a switch: a curve of the time that each picture takes. -->
+    <string name="mangohud_frame_timing">Frame time graph</string>
+    <!-- The time for one picture as a number. -->
+    <string name="mangohud_frametime">Frame time value</string>
+    <string name="mangohud_frame_timing_detailed">Detailed frame timing</string>
+    <!-- The height of the curve follows the values. -->
+    <string name="mangohud_dynamic_frame_timing">Dynamic graph range</string>
+    <!-- Bars in place of a curve. -->
+    <string name="mangohud_histogram">Histogram instead of line graph</string>
+    <!-- Curves of other values. -->
+    <string name="mangohud_graphs">Extra graphs</string>
+    <!-- Throttling: the chip gets slower because it is hot or needs too much power. -->
+    <string name="mangohud_throttling_status">Throttling status</string>
+    <!-- As mangohud_throttling_status, in the curve. -->
+    <string name="mangohud_throttling_status_graph">Throttling in graph</string>
+    <!-- Group, and a colour: the graphics chip. max 12 characters. -->
+    <string name="mangohud_gpu" translatable="false">GPU</string>
+    <!-- How busy the graphics chip is. -->
+    <string name="mangohud_gpu_stats">GPU load</string>
+    <string name="mangohud_gpu_name">GPU name</string>
+    <string name="mangohud_vulkan_driver">Vulkan driver</string>
+    <string name="mangohud_gpu_temp">GPU temperature</string>
+    <!-- Temperature of the hottest place of the graphics chip. -->
+    <string name="mangohud_gpu_junction_temp">Junction temperature</string>
+    <!-- VRAM: memory of the graphics card. -->
+    <string name="mangohud_gpu_mem_temp">VRAM temperature</string>
+    <!-- Clock: how fast the graphics chip runs, in MHz. Not the time. -->
+    <string name="mangohud_gpu_core_clock">Core clock</string>
+    <!-- As mangohud_gpu_core_clock, for the memory. -->
+    <string name="mangohud_gpu_mem_clock">Memory clock</string>
+    <!-- How much power the graphics chip takes, in watts. -->
+    <string name="mangohud_gpu_power">Power</string>
+    <!-- The highest power. -->
+    <string name="mangohud_gpu_power_limit">Power limit</string>
+    <!-- How fast the fan turns. -->
+    <string name="mangohud_gpu_fan">Fan</string>
+    <string name="mangohud_gpu_voltage">Voltage</string>
+    <!-- Pictures for each unit of energy. For GPU and CPU. -->
+    <string name="mangohud_gpu_efficiency">Efficiency</string>
+    <!-- Memory of the graphics card. Also a colour. Usually stays. -->
+    <string name="mangohud_vram" translatable="false">VRAM</string>
+    <!-- Process: only the memory of the game. -->
+    <string name="mangohud_proc_vram">Process VRAM</string>
+    <!-- An own word in place of GPU. -->
+    <string name="mangohud_gpu_text">GPU label</string>
+    <!-- Another colour for a low and a high load. For GPU and CPU. -->
+    <string name="mangohud_gpu_load_change">Colour by load</string>
+    <!-- The two numbers where the colour changes. For GPU and CPU. -->
+    <string name="mangohud_gpu_load_value">Load thresholds</string>
+    <!-- The colours for a low, middle and high load. For GPU and CPU. -->
+    <string name="mangohud_gpu_load_color">Load colours</string>
+    <!-- Which graphics chips are shown, by number. -->
+    <string name="mangohud_gpu_list">GPU list</string>
+    <!-- Address of a graphics card. Leave PCI. -->
+    <string name="mangohud_pci_dev">PCI device</string>
+    <!-- Group, and a colour: the processor. max 12 characters. -->
+    <string name="mangohud_cpu" translatable="false">CPU</string>
+    <!-- How busy the processor is. -->
+    <string name="mangohud_cpu_stats">CPU load</string>
+    <string name="mangohud_cpu_temp">CPU temperature</string>
+    <!-- How much power the processor takes, in watts. -->
+    <string name="mangohud_cpu_power">CPU power</string>
+    <!-- How fast the processor runs. MHz stays. -->
+    <string name="mangohud_cpu_mhz">CPU MHz</string>
+    <!-- Each core of the processor by itself. -->
+    <string name="mangohud_core_load">Per-core load</string>
+    <!-- As mangohud_gpu_load_change, for each core. -->
+    <string name="mangohud_core_load_change">Colour per-core load</string>
+    <!-- As mangohud_core_load, as bars. -->
+    <string name="mangohud_core_bars">Per-core bars</string>
+    <!-- The kind of each core: fast or saving. -->
+    <string name="mangohud_core_type">Core type</string>
+    <!-- An own word in place of CPU. -->
+    <string name="mangohud_cpu_text">CPU label</string>
+    <!-- Group. I/O: what is read from and written to the disk. -->
+    <string name="mangohud_group_memory">Memory and I/O</string>
+    <!-- Memory. Also a colour. Usually stays. -->
+    <string name="mangohud_ram" translatable="false">RAM</string>
+    <!-- Memory on the disk, used when the RAM is full. -->
+    <string name="mangohud_swap">Swap</string>
+    <!-- Process: only the memory of the game. -->
+    <string name="mangohud_procmem">Process memory</string>
+    <!-- Memory that the game shares with other programs. -->
+    <string name="mangohud_procmem_shared">Process shared memory</string>
+    <!-- All addresses that the game has reserved. -->
+    <string name="mangohud_procmem_virt">Process virtual memory</string>
+    <!-- How much is read from the disk. -->
+    <string name="mangohud_io_read">Disk read</string>
+    <!-- How much is written to the disk. -->
+    <string name="mangohud_io_write">Disk write</string>
+    <!-- Group: what else the overlay can show. -->
+    <string name="mangohud_group_info">Info</string>
+    <!-- The time of day. -->
+    <string name="mangohud_clock">Clock</string>
+    <!-- Only the time, without a word before it. -->
+    <string name="mangohud_time_no_label">Clock without label</string>
+    <!-- How the time is written, for example %T. -->
+    <string name="mangohud_time_format">Clock format</string>
+    <string name="mangohud_own_version">MangoHud version</string>
+    <!-- Engine: what draws the game, DXVK or vkd3d. Leave the names. -->
+    <string name="mangohud_engine_version">Engine version (DXVK/vkd3d)</string>
+    <!-- As mangohud_engine_version, with a short name. -->
+    <string name="mangohud_engine_short_names">Short engine names</string>
+    <!-- Wine is a name. -->
+    <string name="mangohud_wine">Wine version</string>
+    <!-- Name of the program file of the game. -->
+    <string name="mangohud_exec_name">Executable name</string>
+    <!-- 32-bit or 64-bit. -->
+    <string name="mangohud_arch">Architecture</string>
+    <!-- How a picture is given to the screen. As mangohud_vulkan_present_mode, only shown. -->
+    <string name="mangohud_present_mode">Present mode</string>
+    <!-- Width and height of the picture. -->
+    <string name="mangohud_resolution">Resolution</string>
+    <!-- How often the screen shows a picture. -->
+    <string name="mangohud_refresh_rate">Refresh rate</string>
+    <!-- The program that shows windows, such as X11. -->
+    <string name="mangohud_display_server">Display server</string>
+    <!-- How Wine lets threads wait. Wine is a name. -->
+    <string name="mangohud_winesync">Wine sync method</string>
+    <!-- A name for pictures with more brightness steps. Usually stays. -->
+    <string name="mangohud_hdr" translatable="false">HDR</string>
+    <!-- A name. Leave it. -->
+    <string name="mangohud_fsr" translatable="false">FSR</string>
+    <!-- FSR is a name. -->
+    <string name="mangohud_hide_fsr_sharpness">Hide FSR sharpness</string>
+    <!-- A name. Leave it. -->
+    <string name="mangohud_vkbasalt" translatable="false">vkBasalt</string>
+    <!-- The name of a program. Leave it. -->
+    <string name="mangohud_gamemode" translatable="false">GameMode</string>
+    <!-- Numbers of FEX, which translates the code of games. FEX is a name. -->
+    <string name="mangohud_fex_stats">FEX stats</string>
+    <!-- For developers. -->
+    <string name="mangohud_debug">Debug info</string>
+    <!-- Temperatures in Fahrenheit. -->
+    <string name="mangohud_temp_fahrenheit">Fahrenheit</string>
+    <!-- A switch: shows the efficiency the other way round, as the energy for one picture and not as pictures for a unit of energy. Not about turning a picture. J: joule. -->
+    <string name="mangohud_flip_efficiency">Flip efficiency (J/frame)</string>
+    <!-- An own text in the middle. -->
+    <string name="mangohud_custom_text_center">Centered text</string>
+    <!-- An own text. -->
+    <string name="mangohud_custom_text">Custom text</string>
+    <!-- Shows what a command answers. -->
+    <string name="mangohud_exec">Command output</string>
+    <!-- Group. Media: music and video. -->
+    <string name="mangohud_group_battery">Battery, network, media</string>
+    <!-- Charge of the battery. Also a colour. -->
+    <string name="mangohud_battery">Battery</string>
+    <!-- A small picture of a battery. -->
+    <string name="mangohud_battery_icon">Battery icon</string>
+    <!-- Power taken from the battery, in watts. -->
+    <string name="mangohud_battery_watt">Battery watts</string>
+    <!-- How long the battery lasts. -->
+    <string name="mangohud_battery_time">Battery time</string>
+    <!-- Battery of a connected controller or mouse. -->
+    <string name="mangohud_device_battery">Device battery</string>
+    <!-- As mangohud_device_battery, with a small picture. -->
+    <string name="mangohud_device_battery_icon">Device battery icon</string>
+    <!-- Which connections are shown, such as wlan0. -->
+    <string name="mangohud_network">Network interfaces</string>
+    <!-- The music or video that plays. Also a colour. -->
+    <string name="mangohud_media_player">Media player</string>
+    <!-- Which program plays. -->
+    <string name="mangohud_media_player_name">Media player name</string>
+    <!-- What is shown of it: title, artist, album. -->
+    <string name="mangohud_media_player_format">Media player format</string>
+    <!-- Group: how the text of the overlay looks. -->
+    <string name="mangohud_group_font">Font</string>
+    <string name="mangohud_font_size">Font size</string>
+    <!-- A factor for all font sizes. -->
+    <string name="mangohud_font_scale">Font scale</string>
+    <!-- Size of mangohud_custom_text and similar lines. -->
+    <string name="mangohud_font_size_text">Text font size</string>
+    <string name="mangohud_font_scale_media_player">Media player font scale</string>
+    <!-- All text in the same size. -->
+    <string name="mangohud_no_small_font">No small font</string>
+    <!-- Path of a file on this device. -->
+    <string name="mangohud_font_file">Font file (device path)</string>
+    <!-- The file with the font for mangohud_custom_text. -->
+    <string name="mangohud_font_file_text">Text font file</string>
+    <!-- Glyph: a character. For which scripts characters are loaded, such as korean. -->
+    <string name="mangohud_font_glyph_ranges">Glyph ranges</string>
+    <!-- A dark line around the letters. -->
+    <string name="mangohud_text_outline">Text outline</string>
+    <string name="mangohud_text_outline_color">Outline colour</string>
+    <string name="mangohud_text_outline_thickness">Outline thickness</string>
+    <!-- Group. -->
+    <string name="mangohud_group_colours">Colours</string>
+    <!-- Alpha: 0 is fully transparent, 1 is solid. -->
+    <string name="mangohud_background_alpha">Background alpha</string>
+    <!-- As mangohud_background_alpha, for the whole overlay. HUD: overlay. -->
+    <string name="mangohud_alpha">HUD alpha</string>
+    <!-- A colour: the box behind the text. -->
+    <string name="mangohud_background_color">Background</string>
+    <!-- A colour: the text. -->
+    <string name="mangohud_text_color">Text</string>
+    <!-- A colour: the line mangohud_engine_version. -->
+    <string name="mangohud_engine_color">Engine</string>
+    <!-- A colour: reading and writing. Usually stays. -->
+    <string name="mangohud_io_color" translatable="false">I/O</string>
+    <!-- A colour: the curve of mangohud_frame_timing. -->
+    <string name="mangohud_frametime_color">Frame time</string>
+    <!-- A colour. Wine is a name. -->
+    <string name="mangohud_wine_color" translatable="false">Wine</string>
+    <!-- A colour. -->
+    <string name="mangohud_network_color">Network</string>
+    <!-- A colour: the line between two values, with mangohud_horizontal. -->
+    <string name="mangohud_horizontal_separator_color">Horizontal separator</string>
+    <!-- Group: how the surfaces in a game are drawn. Vulkan is a name. -->
+    <string name="mangohud_group_filtering">Texture filtering (Vulkan)</string>
+    <!-- Sharper or softer surfaces. Mip LOD bias is a fixed term, leave the numbers. -->
+    <string name="mangohud_picmip">Mip LOD bias (-16..16)</string>
+    <!-- Sharp surfaces that are seen from the side. Leave the numbers. -->
+    <string name="mangohud_af">Anisotropic filtering (0-16)</string>
+    <!-- A kind of filter. Fixed term. -->
+    <string name="mangohud_bicubic">Bicubic</string>
+    <!-- A kind of filter. Fixed term. -->
+    <string name="mangohud_trilinear">Trilinear</string>
+    <!-- A kind of filter: large square pixels as in old games. nearest is a fixed term. -->
+    <string name="mangohud_retro">Retro (nearest)</string>
+    <!-- Group: keys that switch the overlay. -->
+    <string name="mangohud_group_keys">Keybinds (USB keyboard)</string>
+    <!-- Shows or hides the overlay (HUD). -->
+    <string name="mangohud_toggle_hud">Toggle HUD</string>
+    <!-- The next place on the screen. -->
+    <string name="mangohud_toggle_hud_position">Toggle position</string>
+    <!-- The next mangohud_preset. -->
+    <string name="mangohud_toggle_preset">Next preset</string>
+    <!-- Switches the limit on or off. -->
+    <string name="mangohud_toggle_fps_limit">Toggle FPS limit</string>
+    <!-- Starts or stops writing measured values into a file. -->
+    <string name="mangohud_toggle_logging">Toggle logging</string>
+    <!-- Reads the settings again. -->
+    <string name="mangohud_reload_cfg">Reload config</string>
+    <!-- Average and lowest values start again. -->
+    <string name="mangohud_reset_fps_metrics">Reset FPS metrics</string>
+    <!-- Sends the file with the measured values. -->
+    <string name="mangohud_upload_log">Upload log</string>
+    <!-- Group: files with measured values. FCAT is a name. -->
+    <string name="mangohud_group_logging">Logging and FCAT</string>
+    <!-- Seconds after the start of the game. -->
+    <string name="mangohud_autostart_log">Start logging after (s)</string>
+    <!-- In seconds. -->
+    <string name="mangohud_log_duration">Log duration (s)</string>
+    <!-- How often a value is written. In milliseconds. -->
+    <string name="mangohud_log_interval">Log interval (ms)</string>
+    <!-- Path of a folder on this device, for the files with measured values. -->
+    <string name="mangohud_output_folder">Log folder (device path)</string>
+    <!-- Puts the version of the file format into the file. -->
+    <string name="mangohud_log_versioning">Log versioning</string>
+    <!-- Whether files with measured values may be sent. 0 is no, 1 is yes. -->
+    <string name="mangohud_permit_upload">Permit upload (0/1)</string>
+    <!-- FCAT: coloured bars that measure pictures. A name. -->
+    <string name="mangohud_fcat">FCAT overlay</string>
+    <!-- Width of the bars of mangohud_fcat. -->
+    <string name="mangohud_fcat_overlay_width">FCAT width</string>
+    <!-- At which edge the bars of mangohud_fcat stand. -->
+    <string name="mangohud_fcat_screen_edge">FCAT screen edge</string>
+    <!-- Programs that get no overlay. -->
+    <string name="mangohud_blacklist">Process blacklist</string>
+
+    <!-- Below an option that is grey, after its name -->
+    <!-- Mali is the name of the graphics chip. -->
+    <string name="mangohud_na_gpu">Not available on this device: Android blocks the Mali GPU clock and sensor files for apps</string>
+    <!-- /proc/stat is a file: leave it. -->
+    <string name="mangohud_na_cpu_load">Not available on this device: Android blocks /proc/stat for apps</string>
+    <!-- Below an option that is grey. -->
+    <string name="mangohud_na_cpu_power">Not available on this device: no CPU power sensor readable by apps</string>
+    <!-- /sys/class/net is a folder: leave it. -->
+    <string name="mangohud_na_network">Not available on this device: Android blocks /sys/class/net for apps</string>
+    <!-- D-Bus is a name. -->
+    <string name="mangohud_na_dbus">Not available on this device: needs D-Bus</string>
+    <!-- HID: controllers and mice. -->
+    <string name="mangohud_na_hid">Not available on this device: HID batteries are not readable by apps</string>
+    <!-- Per-core load: mangohud_core_load. -->
+    <string name="mangohud_na_core_type">Not available on this device: shown only with per-core load, which Android blocks</string>
+    <!-- X server: the program that shows windows. -->
+    <string name="mangohud_na_x_server">Not available on this device: MangoHud cannot detect the Android X server</string>
+    <!-- gamescope is a name. -->
+    <string name="mangohud_na_gamescope">Not available on this device: needs gamescope</string>
+    <!-- FEXCore and ARM64EC are names. -->
+    <string name="mangohud_na_fex">Not available on this device: FEX stats are not exported by FEXCore for ARM64EC</string>
+    <!-- QueryKeymap is a name. -->
+    <string name="mangohud_na_keys">Not available on this device: the X server has no keyboard state query (QueryKeymap)</string>
+</resources>

@@ -3,6 +3,7 @@ package dev.zenithblue.panvklauncher
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * Pure part of the Firebase game-loop harness ([GameLoop]): config (assets/gameloop.json), scenario -> passes,
@@ -60,7 +61,7 @@ object GameLoopMath {
 
     data class Pass(val index: Int, val task: Task, val envSet: EnvSet) {
         /** Directory name of this pass: 01-d3d11-default. */
-        val label get() = "%02d-%s-%s".format(index, safe(task.id), safe(envSet.id))
+        val label get() = String.format(Locale.ROOT, "%02d-%s-%s", index, safe(task.id), safe(envSet.id))
     }
 
     fun safe(s: String) = s.replace(Regex("[^A-Za-z0-9._-]+"), "_")

@@ -1,0 +1,483 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Batch 11 and the store part of batch 13: the Stores page, the page of a store and of its games, Downloads, the sign-in, and Steam itself -->
+<resources>
+    <!-- The page Downloads, and the notification while a game loads. -->
+    <!-- Title of the page with the games that load. Also read aloud by TalkBack for the button that opens it. max 24 characters. -->
+    <string name="downloads_title">Downloads</string>
+    <!-- Read aloud by TalkBack, not on the screen: the button that opens the page Downloads. %1$d is the number of games that are not finished. -->
+    <plurals name="downloads_unfinished_spoken">
+        <item quantity="one">Downloads, %1$d not finished</item>
+        <item quantity="other">Downloads, %1$d not finished</item>
+    </plurals>
+    <!-- Name of a kind of notification in the settings of Android, and title of the notification while nothing loads. max 40 characters. -->
+    <string name="downloads_channel">Game downloads</string>
+    <!-- Title of the empty page Downloads. -->
+    <string name="downloads_none">No downloads</string>
+    <!-- Below downloads_none. -->
+    <string name="downloads_none_about">Games that you install from a store show here while they load.</string>
+    <!-- Button below downloads_none_about. max 24 characters. -->
+    <string name="downloads_open_stores">Open the stores</string>
+    <!-- Heading above the game that loads now. max 24 characters. -->
+    <string name="downloads_section_running">Running</string>
+    <!-- Heading above the games that load later. max 24 characters. -->
+    <string name="downloads_section_waiting">Waiting</string>
+    <!-- Heading. max 24 characters. -->
+    <string name="downloads_section_stopped">Paused or failed</string>
+    <!-- Heading above the games that are loaded. max 24 characters. -->
+    <string name="downloads_section_done">Finished</string>
+    <!-- Small button beside downloads_section_done: takes the finished downloads off the list, the games stay. max 18 characters. -->
+    <string name="downloads_clear">Clear list</string>
+    <!-- Button beside downloads_continue_all, also in the notification. max 16 characters. -->
+    <string name="downloads_pause_all">Pause all</string>
+    <!-- Button beside downloads_pause_all, also in the notification. max 16 characters. -->
+    <string name="downloads_continue_all">Continue all</string>
+    <!-- Button, short: stops a download that the user can continue later. Also in the notification. max 12 characters. -->
+    <string name="downloads_pause">Pause</string>
+    <!-- Button of the notification while more games wait: pauses only the game that loads now, then the next one starts. max 16 characters. -->
+    <string name="downloads_pause_this">Pause this</string>
+    <!-- Button: this game loads as the next one. max 18 characters. -->
+    <string name="downloads_next">Load next</string>
+    <!-- Button: takes a finished download off the list, the game stays. max 22 characters. -->
+    <string name="downloads_forget">Remove from list</string>
+    <!-- Name of a value: how fast the game loads. max 18 characters. -->
+    <string name="downloads_speed">Speed</string>
+    <!-- Name of a value: until the game is loaded. max 18 characters. -->
+    <string name="downloads_time">Time left</string>
+    <!-- Read aloud by TalkBack, not on the screen: starts the game %1$s. -->
+    <string name="downloads_play_spoken">Play %1$s</string>
+    <!-- Read aloud by TalkBack, not on the screen: the button downloads_forget. %1$s is the name of a game. -->
+    <string name="downloads_forget_spoken">Remove %1$s from the list</string>
+    <!-- Read aloud by TalkBack, not on the screen: the button downloads_pause. %1$s is the name of a game. -->
+    <string name="downloads_pause_spoken">Pause %1$s</string>
+    <!-- Title of the question before a download is stopped and deleted. %1$s is the name of the game. -->
+    <string name="downloads_stop_title">Stop %1$s?</string>
+    <!-- Below downloads_stop_title, when only the files of an installed game are checked. It decides about files of the user: translate it exactly. %1$s is a size. -->
+    <string name="downloads_stop_installed">The game stays installed, with its saved games. Only new parts that are not finished are deleted (%1$s).</string>
+    <!-- Below downloads_stop_title. It decides about files of the user: translate it exactly. %1$s is a size, %2$s the button downloads_pause. -->
+    <string name="downloads_stop_new">The files that are already loaded are deleted (%1$s). To keep them and go on later, use %2$s.</string>
+    <!-- Button of the question downloads_stop_title. max 24 characters. -->
+    <string name="downloads_stop_yes">Stop and delete</string>
+    <!-- After downloads_stop_yes. %1$s is an English error message. -->
+    <string name="downloads_not_deleted">The loaded files could not be deleted. Try again. (%1$s)</string>
+    <!-- Why a download has failed. -->
+    <string name="downloads_interrupted">The download was interrupted.</string>
+    <!-- After a tap on Play in the list of finished downloads. -->
+    <string name="downloads_game_gone">This game is not on the device any more.</string>
+
+    <!-- The state of a download, on the card of a game, on the page Downloads and in the notification. Short: max 28 characters. -->
+    <!-- State: PanPlay asks the store for the list of files. -->
+    <string name="downloads_preparing">Preparing…</string>
+    <!-- State: the files on the device are compared with the list of the store. -->
+    <string name="downloads_checking">Checking files…</string>
+    <!-- State, while the size is not known yet. -->
+    <string name="downloads_loading">Downloading…</string>
+    <!-- State. %1$d is a number from 0 to 100. -->
+    <string name="downloads_loading_part">Downloading, %1$d %%</string>
+    <!-- State: another game loads first. -->
+    <string name="downloads_waiting">Waiting</string>
+    <!-- State: another game loads first. %1$d: how much is loaded already, 0 to 100. -->
+    <string name="downloads_waiting_part">Waiting, %1$d %%</string>
+    <!-- State of a download. -->
+    <string name="downloads_paused">Paused</string>
+    <!-- State of a download. %1$d: how much is loaded already, 0 to 100. -->
+    <string name="downloads_paused_part">Paused, %1$d %%</string>
+    <!-- State of a download. -->
+    <string name="downloads_failed">Failed</string>
+    <!-- State of a download. %1$d: how much is loaded already, 0 to 100. -->
+    <string name="downloads_failed_part">Failed, %1$d %%</string>
+    <!-- Notification of a download that has ended: %1$s is its state, such as downloads_paused_part, %2$s a whole sentence with the reason. Only the sign between the two is yours. -->
+    <string name="downloads_state_reason">%1$s. %2$s</string>
+
+    <!-- Sizes and time of a download -->
+    <!-- Two sizes: loaded so far, and the whole game. -->
+    <string name="downloads_done_of">%1$s of %2$s</string>
+    <!-- %1$s and %2$s are sizes (loaded so far, the whole game), %3$s the speed (downloads_per_second), %4$s a time such as "5 min". -->
+    <string name="downloads_done_of_left">%1$s of %2$s, %3$s, %4$s left</string>
+    <!-- As downloads_done_of_left, in the last minute. -->
+    <string name="downloads_done_of_soon">%1$s of %2$s, %3$s, less than a minute left</string>
+    <!-- A speed: %1$s is a size, s is a second. -->
+    <string name="downloads_per_second">%1$s/s</string>
+    <!-- Value beside downloads_time. -->
+    <string name="downloads_soon">less than a minute</string>
+    <!-- Last line of the notification. %1$d is the number of games after the one that loads now. -->
+    <plurals name="downloads_more_wait">
+        <item quantity="one">%1$d more game waits</item>
+        <item quantity="other">%1$d more games wait</item>
+    </plurals>
+
+    <!-- Why a download has paused or failed. Each text is also kept with the download. -->
+    <!-- %1$s is the button common_continue. -->
+    <string name="downloads_no_internet">This network has no internet access. The download goes on when it has, or tap %1$s to try again.</string>
+    <string name="downloads_offline">No internet connection, or Android blocks it for PanPlay. The download goes on when it is back.</string>
+    <!-- %1$s is the switch downloads_wifi_only. -->
+    <string name="downloads_mobile">This connection uses mobile data. The download goes on over Wi-Fi, or when you turn off \"%1$s\".</string>
+    <!-- %1$s is the switch downloads_wifi_only. -->
+    <string name="downloads_vpn">The VPN does not say if it runs over Wi-Fi. The download goes on over Wi-Fi, or when you turn off \"%1$s\".</string>
+    <!-- %1$s is the switch downloads_wifi_only. -->
+    <string name="downloads_not_wifi">This connection is not Wi-Fi. The download goes on over Wi-Fi, or when you turn off \"%1$s\".</string>
+    <!-- Name of a switch, on the page of a game and on the page Downloads. max 40 characters. -->
+    <string name="downloads_wifi_only">Load games only on Wi-Fi</string>
+    <!-- %1$s and %2$s are sizes, %3$s is the button common_continue. -->
+    <string name="downloads_no_space">Not enough free space: %1$s needed, %2$s free. Free some space, then tap %3$s.</string>
+    <!-- %1$s is a size, %2$s the button common_continue. -->
+    <string name="downloads_almost_full">The device is almost full: %1$s free. The loaded files are kept. Free some space, then tap %2$s.</string>
+    <!-- %1$s is the button common_continue. -->
+    <string name="downloads_full">The device ran out of free space. The loaded files are kept. Free some space, then tap %1$s.</string>
+    <!-- %1$s is a store: Steam, GOG or Epic. Starts like stores_sign_in_again. -->
+    <string name="downloads_sign_in_again">Sign in to %1$s again. The loaded files are kept.</string>
+    <!-- %1$s is a store: Steam, GOG or Epic. -->
+    <string name="downloads_damaged_file">%1$s sent a damaged file. Try again later.</string>
+    <!-- %1$s is a store: Steam, GOG or Epic. -->
+    <string name="downloads_no_answer">The connection to %1$s failed. The loaded files are kept.</string>
+    <!-- %1$s is a store: Steam, GOG or Epic. %2$s is an English error message. -->
+    <string name="downloads_no_answer_detail">The connection to %1$s failed. The loaded files are kept. (%2$s)</string>
+    <!-- %1$s is an English error message. -->
+    <string name="downloads_stopped">The installation stopped. The loaded files are kept. (%1$s)</string>
+    <!-- %1$s is a store: Steam, GOG or Epic. -->
+    <string name="downloads_newer">%1$s has a newer version of this game. PanPlay loads that one and keeps the files that did not change.</string>
+    <!-- %1$s is a store: Steam, GOG or Epic. %2$s is the name of the version. -->
+    <string name="downloads_newer_version">%1$s has a newer version of this game (%2$s). PanPlay loads that one and keeps the files that did not change.</string>
+    <!-- %1$s is a path from the list. -->
+    <string name="downloads_bad_list">The file list of this game is not valid, so it was not loaded. (%1$s)</string>
+    <!-- %1$s is the button games_add. -->
+    <string name="downloads_no_program">Installed, but PanPlay did not find the program to start. Use %1$s.</string>
+
+    <!-- Errors of the stores -->
+    <!-- %1$s is a store: Steam, GOG or Epic. -->
+    <string name="stores_sign_in_again">Sign in to %1$s again.</string>
+    <!-- %1$s is a store. %2$s is an English text for the developers, such as "list of games: a web page". -->
+    <string name="stores_unknown_answer">%1$s sent an answer that PanPlay does not know. Please send us this text: %2$s</string>
+    <!-- During the sign-in. %1$s is a store: Steam, GOG or Epic. -->
+    <string name="stores_bad_answer">%1$s did not send the expected answer. Try again.</string>
+    <!-- %1$s is a store. %2$s says in English what was asked for, such as "game sign-in". -->
+    <string name="stores_empty_answer">%1$s sent an empty answer: %2$s</string>
+    <!-- %1$s is a store: Steam or Epic. -->
+    <string name="stores_newer">%1$s has a newer version of this game. Delete this one and install the game again.</string>
+    <!-- %1$s is a store: Steam or Epic. -->
+    <string name="stores_damaged_list">%1$s sent a damaged file list. Try again later.</string>
+    <!-- %1$s is a store: Steam or Epic. -->
+    <string name="stores_new_format">This game uses a format of %1$s that PanPlay does not support yet.</string>
+    <string name="stores_unknown_file">This game has a kind of file that is not supported yet.</string>
+    <!-- %1$s is the button games_add. -->
+    <string name="gog_old_format">This game uses an older GOG format that PanPlay does not support yet. You can download the offline installer from gog.com and start it with %1$s.</string>
+    <string name="epic_no_windows">Epic has no Windows version of this game for your account.</string>
+    <string name="steam_not_yours">Steam does not give this game to your account.</string>
+    <string name="steam_no_windows">Steam has no Windows version of this game.</string>
+    <string name="steam_bad_folder">Steam sent a folder name that is not valid.</string>
+    <!-- What a game needs besides its own files, for %1$s of stores_may_need. Visual C++, DirectX and .NET are names. -->
+    <string name="steam_runtimes">Microsoft runtimes (Visual C++, DirectX or .NET)</string>
+    <!-- In place of the list of games. %1$s is a store: Steam, GOG or Epic Games. %2$s is an English error message. -->
+    <string name="stores_not_answered">%1$s did not answer as expected. Try again later. (%2$s)</string>
+    <!-- In place of the list of games. %1$s is a store: Steam, GOG or Epic Games. -->
+    <string name="stores_no_connection">No connection to %1$s. Check your internet connection and try again.</string>
+    <!-- In place of the list of games. %1$s is a store: Steam, GOG or Epic Games. %2$s is the name of an error. -->
+    <string name="stores_not_read">The games of %1$s could not be read. (%2$s)</string>
+    <!-- Why a game was not deleted. -->
+    <string name="stores_not_our_folder">This folder does not belong to the store.</string>
+    <!-- Why a game was not deleted. -->
+    <string name="stores_pause_first">Pause the download first.</string>
+    <!-- Why a game was not deleted. -->
+    <string name="stores_close_first">Close the running game first.</string>
+    <string name="stores_delete_failed">The game could not be deleted. Try again.</string>
+
+    <!-- Notes on the page of one game. They are about what the user can expect: translate them exactly. -->
+    <string name="stores_note_not_for_windows">Steam has no Windows version of this game that PanPlay can install.</string>
+    <!-- "Banned": the maker of the game locks the user out of online play. -->
+    <string name="stores_note_anti_cheat">This game uses an anti-cheat program. It may not start in PanPlay, and online play could get you banned.</string>
+    <string name="stores_note_epic">Epic signs this game in at every start: stay signed in and connected to the internet. PanPlay does not have Epic\'s launcher, its overlay or anti-cheat programs. A game that needs one of them may not start.</string>
+    <!-- %1$s is the name of a program. -->
+    <string name="stores_note_other">This game is installed by another program (%1$s), so PanPlay cannot install it.</string>
+
+    <!-- The Stores page: below the name of each store. max 40 characters. -->
+    <!-- State of a store: the user has signed in. -->
+    <string name="stores_signed_in">Signed in</string>
+    <!-- State of a store. %1$d is the number of games that the account has. -->
+    <plurals name="stores_signed_in_games">
+        <item quantity="one">Signed in, %1$d game</item>
+        <item quantity="other">Signed in, %1$d games</item>
+    </plurals>
+    <!-- State of the store Steam: the user has not signed in, but Steam's own program is on the device. -->
+    <string name="stores_steam_installed">Steam installed</string>
+    <!-- As stores_steam_installed. %1$d is the number of games that Steam's own program has installed. -->
+    <plurals name="stores_steam_installed_games">
+        <item quantity="one">Steam installed, %1$d game</item>
+        <item quantity="other">Steam installed, %1$d games</item>
+    </plurals>
+    <!-- State of the store Steam. -->
+    <string name="stores_steam_not_installed">Steam not installed</string>
+    <!-- State of a store, and title of the row that asks to sign in. -->
+    <string name="stores_not_signed_in">Not signed in</string>
+
+    <!-- The page of a store: its bar, its menu and what it shows in place of games -->
+    <!-- Read aloud by TalkBack, not on the screen: the button with three dots, which opens the menu of the page. -->
+    <string name="stores_more_spoken">More</string>
+    <!-- Entry of the menu: asks the store for the list of games again. max 28 characters. -->
+    <string name="stores_load_again">Load again</string>
+    <!-- Entry of the menu and title of the page that it opens: Steam's own program and its start modes. Other texts name this entry. max 28 characters. -->
+    <string name="stores_advanced">Advanced</string>
+    <!-- Entry of the menu, and the button of the question stores_sign_out_title. max 20 characters. -->
+    <string name="stores_sign_out">Sign out</string>
+    <!-- Button, short. max 16 characters. -->
+    <string name="stores_sign_in">Sign in</string>
+    <!-- Below stores_not_signed_in. -->
+    <string name="stores_sign_in_all">Sign in to see all games that you own.</string>
+    <!-- Title. %1$s is a store: Steam, GOG or Epic Games. -->
+    <string name="stores_sign_in_to">Sign in to %1$s</string>
+    <!-- Below stores_sign_in_to. -->
+    <string name="stores_sign_in_why">See the games that you own and install them on this device.</string>
+    <!-- Filter above the games, three side by side: all games. max 14 characters. -->
+    <string name="stores_filter_all">All</string>
+    <!-- Filter above the games, three side by side: only games on this device. max 14 characters. -->
+    <string name="stores_filter_installed">Installed</string>
+    <!-- Filter above the games, three side by side: only games that are not on this device. max 18 characters. -->
+    <string name="stores_filter_not_installed">Not installed</string>
+    <!-- Title of the empty page. %1$s is a store: Steam. -->
+    <string name="stores_no_games_yet">No %1$s games yet</string>
+    <!-- Below stores_no_games_yet. %1$s is a store: Steam. %2$s is the button common_play. -->
+    <string name="stores_no_games_yet_about">A game that you install inside %1$s shows here with its own %2$s button.</string>
+    <!-- Title of the empty page when the store did not answer. The reason stands below. -->
+    <string name="stores_not_loaded">Your games are not loaded</string>
+    <!-- Title of the empty page when the account has none. -->
+    <string name="stores_no_windows_games">No Windows games</string>
+    <!-- Below stores_no_windows_games. %1$s is the menu entry stores_load_again, %2$s a store: Steam, GOG or Epic Games. -->
+    <string name="stores_no_windows_games_about">This account has no games for Windows. Tap “%1$s” in the menu after you get a game on %2$s\'s website.</string>
+    <!-- Small message over the page. %1$s is a store: Steam, GOG or Epic Games. -->
+    <string name="stores_loading">Loading your %1$s library…</string>
+    <!-- After a tap on Play when the user has not read steam_consent yet. %1$s is Steam, %2$s the menu entry stores_advanced. -->
+    <string name="stores_open_once">Open %1$s once: it is in the menu of this page, under \"%2$s\". It shows what you should know first.</string>
+    <!-- Below the title stores_advanced. %1$s is Steam. -->
+    <string name="stores_advanced_about">%1$s\'s own window and its start modes. Your games do not need them.</string>
+    <!-- Title of a question. %1$s is a store: Steam, GOG or Epic Games. -->
+    <string name="stores_sign_out_title">Sign out of %1$s?</string>
+    <!-- Below stores_sign_out_title. About the account of the user: translate it exactly. -->
+    <string name="stores_sign_out_about">Installed games stay. Downloads pause, and you can continue them after you sign in again.</string>
+    <!-- Second paragraph below stores_sign_out_about, only for Steam. About the account of the user: translate it exactly. "Saves" are saved games. -->
+    <string name="stores_sign_out_steam">PanPlay also deletes the sign-ins that Steam itself has kept on this device. Saves stay.</string>
+
+    <!-- One game of a store: its card and its page -->
+    <!-- State of a game: only a part of its files is on the device. max 28 characters. -->
+    <string name="stores_unfinished">Not finished</string>
+    <!-- As stores_unfinished. %1$d: how much is there, 0 to 100. max 28 characters. -->
+    <string name="stores_unfinished_part">Not finished, %1$d %%</string>
+    <!-- State of a game that PanPlay cannot install. max 28 characters. -->
+    <string name="stores_not_here">Not available here</string>
+    <!-- Read aloud by TalkBack, not on the screen: opens the page of the game %1$s. -->
+    <string name="stores_details_spoken">Details of %1$s</string>
+    <!-- Button of a game that PanPlay cannot install: opens its page with the reason. max 14 characters. -->
+    <string name="stores_why">Why?</string>
+    <!-- Name of a value: free storage of the device. max 18 characters. -->
+    <string name="stores_free">Free space</string>
+    <!-- Name of a value: how much of the game is on the device. max 18 characters. -->
+    <string name="stores_loaded">Loaded</string>
+    <!-- Name of a value: size of the game. max 18 characters. -->
+    <string name="stores_size">Size</string>
+    <!-- In place of the size until it is known. max 28 characters. -->
+    <string name="stores_size_reading">Reading the file list…</string>
+    <!-- %1$s is a list of names, such as MSVC2019, or steam_runtimes. -->
+    <string name="stores_may_need">This game may need: %1$s. PanPlay does not install them with the game.</string>
+    <!-- Button: opens the page with that title, where runtimes can be installed. max 28 characters. -->
+    <string name="stores_requirements">Game requirements</string>
+    <!-- The Games tab is the first page of PanPlay, with the games that can start. -->
+    <string name="stores_not_on_tab">This game is not on the Games tab.</string>
+    <!-- On the page of a game whose download was interrupted. -->
+    <string name="stores_kept">The loaded files are kept.</string>
+    <!-- Button: puts the game on the Games tab. max 20 characters. -->
+    <string name="stores_add">Add to Games</string>
+    <!-- Button: compares all files with those of the store and loads the wrong ones again. max 20 characters. -->
+    <string name="stores_check">Check files</string>
+    <!-- Button: deletes a game. max 20 characters. -->
+    <string name="stores_uninstall">Uninstall</string>
+    <!-- A game that Steam's own program has installed. %1$s is Steam, %2$s the button common_play. -->
+    <string name="stores_client_ready">%1$s itself updates, checks and uninstalls this game: open %1$s and its library. %2$s also puts the game on the Games tab, where it can have its own settings.</string>
+    <!-- As stores_client_ready, for a game that is not complete. %1$s is Steam, %2$s the button common_continue. -->
+    <string name="stores_client_unfinished">%1$s itself updates, checks and uninstalls this game: open %1$s and its library. %2$s opens %1$s, which loads the rest.</string>
+    <!-- Small text above the button Install. "Removing": uninstalling the app. -->
+    <string name="stores_removed_too">Removing PanPlay also removes this game.</string>
+    <!-- Button: opens the page Downloads. max 24 characters. -->
+    <string name="stores_show_download">Show download</string>
+    <!-- Title of a question. %1$s is the name of a game. -->
+    <string name="stores_uninstall_title">Uninstall %1$s?</string>
+    <!-- Below stores_uninstall_title. It decides about saved games: translate it exactly. %1$s is a size. -->
+    <string name="stores_uninstall_about">This deletes the game and frees %1$s. Saved games inside the game folder are deleted too. Shortcuts that you made yourself stay.</string>
+    <!-- In place of the button text stores_uninstall while the game is deleted. max 32 characters. -->
+    <string name="stores_uninstalling">Uninstalling…</string>
+    <!-- Button below stores_uninstall: removes the entry from the Games tab, the files of the game stay. max 32 characters. -->
+    <string name="stores_shortcut_only">Remove from Games only</string>
+
+    <!-- The sign-in to a store -->
+    <!-- CONSENT TEXT: the next five texts stand in one dialog before each sign-in, and the user agrees to them. Translate them precisely and completely: nothing softer, nothing stronger, nothing left out. -->
+    <!-- CONSENT TEXT. Title of the dialog. %1$s is a store: Steam, GOG or Epic. -->
+    <string name="signin_consent_title">Before you sign in to %1$s</string>
+    <!-- CONSENT TEXT, first paragraph. %1$s is a store: Steam, GOG or Epic. -->
+    <string name="signin_consent_not_approved">PanPlay is not made or approved by %1$s. %1$s offers no official way for other apps to download your games. PanPlay uses the same connection as %1$s\'s own program.</string>
+    <!-- CONSENT TEXT, second paragraph. %1$s is a store: Steam, GOG or Epic. The terms are the contract between the user and the store. -->
+    <string name="signin_consent_terms">%1$s\'s terms do not allow every program to do this. %1$s could block the sign-in or limit your account. PanPlay cannot help you with that.</string>
+    <!-- CONSENT TEXT, last paragraph for GOG and Epic (%1$s). "It" is PanPlay. -->
+    <string name="signin_consent_page">You sign in on %1$s\'s own page. PanPlay never sees or stores your password. It stores a sign-in key, encrypted, on this device only.</string>
+    <!-- CONSENT TEXT, last paragraph for Steam. The last "it" is PanPlay. -->
+    <string name="signin_consent_steam">You approve the sign-in in Valve\'s Steam app, or enter your name and password here. The password goes only to Steam, and PanPlay does not keep it. It stores a sign-in key, encrypted, on this device only.</string>
+    <!-- Button: the user agrees to the signin_consent texts. max 28 characters. -->
+    <string name="signin_accept">I accept, continue</string>
+    <!-- %1$s is a store: Steam, GOG or Epic. -->
+    <string name="signin_connecting">Connecting to %1$s…</string>
+    <!-- %1$s is a store: GOG or Epic. %2$s is an English error message. -->
+    <string name="signin_failed">The connection to %1$s failed. (%2$s)</string>
+    <!-- %1$s is Steam or its maker Valve. %2$s is an English error message. -->
+    <string name="signin_failed_check">The connection to %1$s failed. Check your internet connection and try again. (%2$s)</string>
+    <!-- Android System WebView is the name of an app of Android that shows web pages. -->
+    <string name="signin_no_webview">Android System WebView is missing.</string>
+
+    <!-- The sign-in to Steam. "Steam Guard" is Steam's name for its second step with a code: leave it. The names of buttons in the Steam app: as Steam itself has them in your language. -->
+    <!-- One of two buttons side by side: the way to sign in. max 16 characters. -->
+    <string name="signin_tab_qr">QR code</string>
+    <!-- One of two buttons side by side: the way to sign in. Also the name of the text field. max 16 characters. -->
+    <string name="signin_tab_password">Password</string>
+    <!-- For a moment after the sign-in has worked. -->
+    <string name="signin_done">Signed in</string>
+    <!-- Above a QR code. "Steam Guard" and "Scan a QR code" are what to tap in the Steam app, one after the other. -->
+    <string name="signin_scan">Scan this code in the Steam app on your phone: Steam Guard, Scan a QR code. Then approve the sign-in.</string>
+    <!-- Question above the button signin_open_app. -->
+    <string name="signin_app_here">Is the Steam app on this device?</string>
+    <!-- Button. max 32 characters. -->
+    <string name="signin_open_app">Open in the Steam app</string>
+    <!-- After signin_open_app. -->
+    <string name="signin_open_app_approve">Approve the sign-in in the Steam app, then come back.</string>
+    <!-- After signin_open_app. -->
+    <string name="signin_open_app_failed">The Steam app on this device did not open the code. Install or update it, or scan the code with the Steam app on another phone.</string>
+    <!-- Beside a turning circle: the user has to agree in the Steam app or in an e-mail. -->
+    <string name="signin_waiting">Waiting for your approval…</string>
+    <!-- Name of a text field: the name for the sign-in, not the shown name. max 32 characters. -->
+    <string name="signin_name">Steam account name</string>
+    <!-- Read aloud by TalkBack, not on the screen: button in the text field. -->
+    <string name="signin_password_hide_spoken">Hide the password</string>
+    <!-- Read aloud by TalkBack, not on the screen: button in the text field. -->
+    <string name="signin_password_show_spoken">Show the password</string>
+    <!-- Below the text field for the password. A promise to the user: translate it exactly. -->
+    <string name="signin_password_about">Your password goes only to Steam. PanPlay does not keep it.</string>
+    <string name="signin_code_wrong">The code is wrong or too old. Enter a new one.</string>
+    <!-- Name of a text field. max 32 characters. -->
+    <string name="signin_code">Steam Guard code</string>
+    <!-- Button: shows the text field for a code. max 32 characters. -->
+    <string name="signin_code_instead">Enter a code instead</string>
+    <!-- Read aloud by TalkBack, not on the screen: the picture with the code. -->
+    <string name="signin_qr_spoken">QR code for the Steam app</string>
+    <string name="signin_approve">Approve the sign-in in the Steam app on your phone.</string>
+    <string name="signin_app_code">Enter the code from the Steam app: tap Steam Guard there.</string>
+    <string name="signin_mail_link">Steam sent an e-mail. Open the link in it.</string>
+    <!-- %1$s is an e-mail address, partly hidden: "m***@example.com". -->
+    <string name="signin_mail_link_to">Steam sent an e-mail to %1$s. Open the link in it.</string>
+    <!-- %1$s is the part of an e-mail address after the "@": "example.com". -->
+    <string name="signin_mail_link_at">Steam sent an e-mail to your address at %1$s. Open the link in it.</string>
+    <string name="signin_mail_code">Steam sent an e-mail. Enter the code from it.</string>
+    <!-- %1$s is an e-mail address, partly hidden: "m***@example.com". -->
+    <string name="signin_mail_code_to">Steam sent an e-mail to %1$s. Enter the code from it.</string>
+    <!-- %1$s is the part of an e-mail address after the "@": "example.com". -->
+    <string name="signin_mail_code_at">Steam sent an e-mail to your address at %1$s. Enter the code from it.</string>
+    <string name="signin_unknown_step">Steam asks for a step that PanPlay does not know. Use the QR code.</string>
+    <string name="signin_too_many">Steam does not accept more sign-ins from this connection for now. Wait half an hour, then try again.</string>
+    <string name="signin_wrong_password">The account name or the password is wrong.</string>
+    <string name="signin_ended">The sign-in has ended: it took too long or was refused. Try again.</string>
+    <!-- %1$s is Steam's English name of the reason. -->
+    <string name="signin_refused">Steam refused the sign-in (%1$s). Try again later.</string>
+
+    <!-- The start of a game from Epic -->
+    <!-- Why the game was not signed in. %1$d is always 10. -->
+    <string name="epic_timeout">Epic did not answer within %1$d seconds.</string>
+    <!-- Why the game was not signed in. -->
+    <string name="epic_signed_out">You are not signed in to Epic.</string>
+    <!-- Why the game was not signed in. %1$s is an English error message. -->
+    <string name="epic_failed">The connection to Epic failed. (%1$s)</string>
+    <!-- Notice over a running game, below menu_epic. The address of the page follows. %1$s is the page menu_page_session of the menu over the game. -->
+    <string name="epic_page_about">The game asks for this page. It is also in the menu, under %1$s.</string>
+    <!-- Button of that notice. max 24 characters. -->
+    <string name="epic_page_open">Open in browser</string>
+    <string name="epic_page_no_browser">No browser could be opened.</string>
+
+    <!-- Steam's own program for Windows. PanPlay loads it from Valve, the maker of Steam. -->
+    <!-- CONSENT TEXT: the user agrees to the next texts before a Steam game starts without Steam's window. Translate them precisely and completely: nothing softer, nothing stronger, nothing left out. -->
+    <!-- CONSENT TEXT. Title of the question steam_host_question. -->
+    <string name="steam_host_title">Start games without Steam\'s window?</string>
+    <!-- CONSENT TEXT. "It goes nowhere else": the sign-in key. "Ban": lock the user out of online play. %1$s is the menu entry steam_revoke, %2$s the entry stores_advanced. -->
+    <string name="steam_host_question">Many Steam games need Steam to run. PanPlay can start them without Steam\'s window, which is faster and uses less memory.\n\nFor that, PanPlay gives the sign-in key of your Steam account to Valve\'s own Steam files on this device. It goes nowhere else. Steam then keeps its own copy in PanPlay\'s private storage. That copy is only weakly encrypted.\n\nValve does not support this way and could limit your account. A Steam update can break it. Online games with anti-cheat may refuse to run and could ban you. PanPlay is not made or approved by Valve.\n\nCloud saves are not synchronized in such a start. Steam\'s normal window does that.\n\nTo undo it, sign out on the Steam page, or choose \"%1$s\" there under \"%2$s\". Both also delete Steam\'s copy.</string>
+    <!-- Button: the user agrees to steam_host_question. The other button is common_not_now. max 32 characters. -->
+    <string name="steam_host_allow">Allow and continue</string>
+    <!-- Menu entry: takes back the consent to steam_host_question. max 44 characters. -->
+    <string name="steam_revoke">Stop giving Steam the sign-in</string>
+    <!-- Menu entry, after the user has said no to steam_host_question. max 48 characters. -->
+    <string name="steam_ask_again">Ask again about starts without the window</string>
+    <!-- Message after the user has signed out. About the account of the user: translate it exactly. -->
+    <string name="steam_copy_left">Steam can still have a copy of the sign-in on this device. Stop all games, then sign in and out again.</string>
+    <!-- CONSENT TEXT. Title of the question steam_consent. -->
+    <string name="steam_consent_title">Before you use Steam</string>
+    <!-- CONSENT TEXT: the user agrees to it before Steam's own program starts. Translate it precisely and completely. "Ban": lock the user out of online play. A session report is the page with the logs of a game. -->
+    <string name="steam_consent">PanPlay is not made or approved by Valve. It runs Valve\'s own Steam program for Windows, unchanged. Steam may not work here, and Valve could limit your account. PanPlay cannot help you with that.\n\nOnline games with anti-cheat may refuse to run and could ban you.\n\nYou sign in inside Steam, and PanPlay does not see your password there. Steam keeps its own sign-in data in PanPlay\'s Windows folder on this device. PanPlay makes no session report for Steam.</string>
+    <!-- Button: the user agrees to steam_consent. max 24 characters. -->
+    <string name="steam_accept">I accept</string>
+    <!-- Last paragraph below steam_consent, and the text of steam_help_download. It is about costs: translate it exactly. -->
+    <string name="steam_download_about">PanPlay loads Valve\'s installer (about 2 MiB) and runs it without a window. Steam then loads the rest itself (about 250 MB), also over mobile data.</string>
+    <!-- Menu entry and title of its page, while Steam is not installed. max 32 characters. -->
+    <string name="steam_help_download">About the download</string>
+    <!-- Menu entry and title of its page. max 32 characters. -->
+    <string name="steam_help">How to use Steam</string>
+    <!-- Below steam_help. "Back" is the button or the gesture of Android. %1$s is menu_keyboard and %2$s common_stop, both in the menu over a running game. -->
+    <string name="steam_help_about">Sign in, install games and start them in Steam\'s own interface. Steam is also on the Games tab.\n\nTo type, press Back and choose %1$s. To leave, exit Steam in its own menu, or press Back and choose %2$s.</string>
+    <!-- Last paragraph below steam_help_about. The name of the switch and "developer options": as Android has them in your language. -->
+    <string name="steam_help_closes">If Steam closes by itself, turn on \"Disable child process restrictions\" in Android\'s developer options.</string>
+    <!-- Read aloud by TalkBack, not on the screen: the button with three dots. -->
+    <string name="steam_options_spoken">Steam options</string>
+
+    <!-- The list of ways to start Steam's own window -->
+    <!-- Heading of the list. max 32 characters. -->
+    <string name="steam_mode_title">Steam start mode</string>
+    <!-- Below common_automatic. Steam Deck is a name. -->
+    <string name="steam_mode_auto_about">Steam\'s full-screen interface, as on the Steam Deck.</string>
+    <!-- Entry of the list. max 32 characters. -->
+    <string name="steam_mode_compatible">Compatible</string>
+    <!-- Below steam_mode_compatible. The intro is a short video at the start. -->
+    <string name="steam_mode_compatible_about">For a start that hangs: without friends, chat and intro, and with another connection type.</string>
+    <!-- Entry of the list. max 36 characters. -->
+    <string name="steam_mode_no_gpu">Without graphics acceleration</string>
+    <!-- Below steam_mode_no_gpu. -->
+    <string name="steam_mode_no_gpu_about">For a black window. Steam\'s menus are slower, games are not.</string>
+    <!-- Entry of the list. max 36 characters. -->
+    <string name="steam_mode_network">Other network driver</string>
+    <!-- Below steam_mode_network. "No connection" is what Steam says. -->
+    <string name="steam_mode_network_about">For \"no connection\". Steam can also hang with it.</string>
+    <!-- Entry of the list. max 36 characters. -->
+    <string name="steam_mode_windows">Desktop windows</string>
+    <!-- Below steam_mode_windows. -->
+    <string name="steam_mode_windows_about">Steam\'s normal windows, as on a PC. Best with a mouse.</string>
+    <!-- Entry of the list: the user has written the arguments for the start. They stand below. max 36 characters. -->
+    <string name="steam_mode_own">Your own arguments</string>
+
+    <!-- Steam's files while they load -->
+    <string name="steam_loading">Loading Steam\'s files from Valve…</string>
+    <string name="steam_loading_waits">Steam\'s files wait until the running game has ended…</string>
+    <!-- Two sizes. -->
+    <string name="steam_no_space">Not enough free space for Steam\'s files: %1$s needed, %2$s free.</string>
+    <string name="steam_not_windows">The downloaded file is not a Windows program, so it was deleted. Try again later.</string>
+    <string name="steam_not_saved">Could not save the Steam installer.</string>
+    <string name="steam_installer_failed">Valve\'s installer did not finish. Try again.</string>
+    <string name="steam_incomplete">Steam could not load all of its files. Check your internet connection and try again.</string>
+
+    <!-- Why a Steam game did not start, and what it needs -->
+    <string name="steam_needs_files">This game needs Steam. PanPlay loads Valve\'s own files for it, about 250 MB, and then starts the game.</string>
+    <string name="steam_needs_sign_in">Sign in to Steam to start this game.</string>
+    <string name="steam_needs_start">This game needs Valve\'s Steam program. Start Steam and sign in there once, then start the game again.</string>
+    <string name="steam_needs_internet">Steam needs the internet to start this game. Check your connection.</string>
+    <!-- %1$s is a time such as "12 s", %2$s the menu entry stores_advanced. -->
+    <string name="steam_closed">Steam closed by itself after %1$s. If you did not close it, start it again. If that does not help, choose another start mode on the Steam page, under \"%2$s\".</string>
+    <string name="steam_sign_in_refused">Steam did not accept the sign-in.</string>
+    <string name="steam_no_answer">Steam did not answer. Check your internet connection.</string>
+    <string name="steam_too_slow">Steam took too long to start.</string>
+    <!-- %1$s is a code such as "game-2". -->
+    <string name="steam_game_failed">Windows could not start the game (%1$s).</string>
+    <!-- %1$s is a code such as "check-4". -->
+    <string name="steam_not_without_window">The installed version of Steam does not work without its window (%1$s).</string>
+    <string name="steam_closed_early">Steam closed before the game started.</string>
+    <string name="steam_damaged_sign_in">The sign-in of Steam is damaged. Sign in again.</string>
+    <!-- Button below steam_sign_in_refused. max 32 characters. -->
+    <string name="steam_sign_in_again">Sign in again</string>
+    <!-- Button: starts the game with Steam's window. max 36 characters. -->
+    <string name="steam_use_window">Use Steam\'s normal window</string>
+</resources>

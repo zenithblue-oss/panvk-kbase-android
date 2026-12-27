@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
+import androidx.annotation.StringRes
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.util.Locale
 
-/** How a run ended, in plain words. [bad]: a crash, or a start that failed. [needs]: id of the [Requirement] that would help. */
-data class RunResult(val title: String, val detail: String = "", val bad: Boolean = false, val needs: String = "")
+/** How a run ended, in plain words. [bad]: a crash, or a start that failed. [ok]: it did what it should. [needs]: id of the
+ * [Requirement] that would help. */
+data class RunResult(val title: String, val detail: String = "", val bad: Boolean = false, val needs: String = "", val ok: Boolean = false)
 
 private val LOST = Regex("(?i)device[_ ]lost")
 /** Whether a log says that the driver lost the GPU. */
@@ -36,8 +37,8 @@ internal fun missingRoot(all: List<Pair<String, String>>): String {
     return if (at.second.isEmpty()) "" else at.first
 }
 
-private fun missingText(dll: String, r: Requirement?) = "The program needs $dll, which Wine could not load (exit code $NO_DLL)." +
-    (r?.let { " It belongs to ${it.title}. You can install that on the page \"Game requirements\"." } ?: "")
+private fun missingText(dll: String, r: Requirement?) =
+    if (r == null) Lang.s(R.string.run_missing_dll, dll, NO_DLL) else Lang.s(R.string.run_missing_dll_known, dll, NO_DLL, r.title, Words(R.string.settings_requirements_title))
 
 /**
  * [started]: Wine ran. [exit]: null without an exit code; it is the one of the started program, which can be a launcher that ended long
@@ -47,22 +48,22 @@ private fun missingText(dll: String, r: Requirement?) = "The program needs $dll,
 internal fun plainResult(
     started: Boolean, deviceLost: Boolean, stopped: Boolean, exit: Int?, checks: String = "", why: String = "", crash: String = "", missing: String = ""
 ): RunResult = when {
-    !started -> RunResult("Did not start", why.ifEmpty { "Wine was not started. The launcher log says why." }, bad = true)
-    deviceLost -> RunResult("Crashed", "The game ended unexpectedly. The graphics driver lost the GPU (VK_ERROR_DEVICE_LOST).", bad = true)
-    stopped -> RunResult("Stopped by you")
-    exit == null -> RunResult("Crashed", "The run broke off without an exit code.", bad = true)
-    checks.isNotEmpty() && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true)) -> RunResult("Test finished", checks)
-    crash.isNotEmpty() -> RunResult("Crashed", "The game ended unexpectedly. $crash", bad = true)
-    exit == 0 -> RunResult("Ended normally")
-    exit > 128 -> RunResult("Crashed", when (exit - 128) {
-        4 -> "The program ran an instruction that this device does not have (SIGILL)."
-        6 -> "The program stopped itself after an error (SIGABRT)."
-        7, 11 -> "The program used memory that is not its own (${if (exit == 135) "SIGBUS" else "SIGSEGV"})."
-        9 -> "Android or another program ended it (SIGKILL), often because the memory was full."
-        else -> "Wine was ended by signal ${exit - 128}."
+    !started -> RunResult(Lang.s(R.string.run_not_started), why.ifEmpty { Lang.s(R.string.run_not_started_text) }, bad = true)
+    deviceLost -> RunResult(Lang.s(R.string.run_crashed), Lang.s(R.string.run_lost_gpu), bad = true)
+    stopped -> RunResult(Lang.s(R.string.run_stopped))
+    exit == null -> RunResult(Lang.s(R.string.run_crashed), Lang.s(R.string.run_no_code), bad = true)
+    checks.isNotEmpty() && (exit == 0 || exit == 1 && checks.contains("failed", ignoreCase = true)) -> RunResult(Lang.s(R.string.run_test_finished), BuiltinTests.checksText(checks), ok = true)
+    crash.isNotEmpty() -> RunResult(Lang.s(R.string.run_crashed), Lang.s(R.string.run_crashed_text, crash), bad = true)
+    exit == 0 -> RunResult(Lang.s(R.string.run_ended), ok = true)
+    exit > 128 -> RunResult(Lang.s(R.string.run_crashed), when (exit - 128) {
+        4 -> Lang.s(R.string.run_sigill)
+        6 -> Lang.s(R.string.run_sigabrt)
+        7, 11 -> Lang.s(R.string.run_sigsegv, if (exit == 135) "SIGBUS" else "SIGSEGV")
+        9 -> Lang.s(R.string.run_sigkill)
+        else -> Lang.s(R.string.run_signal, exit - 128)
     }, bad = true)
-    exit == NO_DLL && missing.isNotEmpty() -> Requirements.forDll(missing).let { RunResult("A Windows file is missing", missingText(missing, it), bad = true, needs = it?.id.orEmpty()) }
-    else -> RunResult("Ended with an error", "Exit code $exit", bad = true)
+    exit == NO_DLL && missing.isNotEmpty() -> Requirements.forDll(missing).let { RunResult(Lang.s(R.string.run_missing_file), missingText(missing, it), bad = true, needs = it?.id.orEmpty()) }
+    else -> RunResult(Lang.s(R.string.run_error), Lang.s(R.string.run_exit_code, exit), bad = true)
 }
 
 /** Of a session.json, also of an older version. */
@@ -74,36 +75,33 @@ internal fun plainResult(s: JSONObject): RunResult {
     )
 }
 
-internal fun durationText(sec: Long) = when {
-    sec < 60 -> "$sec s"
-    sec < 3600 -> "${sec / 60} min ${sec % 60} s"
-    else -> "${sec / 3600} h ${sec % 3600 / 60} min"
-}
+internal fun durationText(sec: Long) = duration(sec, seconds = true).toString()
 
 /** (label, value) of what is known about a session. [perf]: see [PerfRecorder.summary]. */
 internal fun sessionFacts(s: JSONObject, perf: JSONObject): List<Pair<String, String>> {
     val info = s.optJSONObject("manifestInfo") ?: JSONObject()
     val used = info.optJSONObject("components") ?: JSONObject()
-    fun fps(key: String) = perf.optDouble(key).takeIf { it > 0 }?.let { String.format(Locale.US, "%.1f", it) }
+    fun fps(key: String) = perf.optDouble(key).takeIf { it > 0 }?.let { Lang.number("%.1f", it) }
     fun version(type: String, old: String? = null) = (used.optString(type).ifEmpty { old?.let { info.optJSONObject(it) }?.optString("version").orEmpty() })
         .takeIf { it.isNotEmpty() && it != "none" && it != "null" }?.let(::versionLabel)
     val driver = info.optJSONObject("driver")
     return listOf(
-        "Duration" to durationText(s.optLong("durationSec")),
-        "Average FPS" to fps("avgFps"), "1% low FPS" to fps("low1Fps"),
-        "Graphics API" to s.optString("api"),
-        "Driver" to driver?.let { listOf(it.optString("name"), it.optString("version")).filter { t -> t.isNotEmpty() }.distinct().joinToString(" ") },
+        Lang.s(R.string.run_duration) to durationText(s.optLong("durationSec")),
+        Lang.s(R.string.run_average_fps) to fps("avgFps"), Lang.s(R.string.run_low_fps) to fps("low1Fps"),
+        Lang.s(R.string.session_api) to RenderApi.usedText(s.optString("api")),
+        Lang.s(R.string.run_driver) to driver?.let { listOf(it.optString("name"), it.optString("version")).filter { t -> t.isNotEmpty() }.distinct().joinToString(" ") },
         "DXVK" to version("DXVK", "dxvk"), "vkd3d-proton" to version("VKD3D"), "Mesa (OpenGL)" to version(RenderApi.MESA_TYPE),
         "Proton" to version("Proton", "wine"), "FEX" to version("FEXCore"), "Box64" to version("Box64"),
-        "Resolution" to info.optString("resolution"),
-        "Exit code" to if (s.isNull("exit")) "None" else "${s.optInt("exit")}",
-        "Tombstone" to if (s.isNull("tombstone")) null else s.optString("tombstone")
+        Lang.s(R.string.game_resolution) to info.optString("resolution"),
+        Lang.s(R.string.run_code) to if (s.isNull("exit")) Lang.s(R.string.run_code_none) else "${s.optInt("exit")}",
+        Lang.s(R.string.run_tombstone) to if (s.isNull("tombstone")) null else s.optString("tombstone")
     ).mapNotNull { (k, v) -> v?.takeIf { it.isNotEmpty() }?.let { k to it } }
 }
 
 /** What a log file is about, in the order of the page. */
-enum class LogGroup(val title: String) {
-    WINE("Wine"), GRAPHICS("DXVK and vkd3d-proton"), DRIVER("Graphics driver"), GAME("Game engine"), LAUNCHER("Launcher"), ANDROID("Android and device")
+enum class LogGroup(@param:StringRes val title: Int) {
+    WINE(R.string.run_group_wine), GRAPHICS(R.string.run_group_graphics), DRIVER(R.string.session_driver), GAME(R.string.run_group_game),
+    LAUNCHER(R.string.run_group_launcher), ANDROID(R.string.run_group_android)
 }
 
 internal fun logGroup(name: String) = when {
@@ -114,6 +112,13 @@ internal fun logGroup(name: String) = when {
     name.startsWith("logcat") || name.startsWith("device") -> LogGroup.ANDROID
     else -> LogGroup.LAUNCHER
 }
+
+/** The headings of config.txt, which stays English, for the page. */
+private val PARTS = mapOf(
+    "Shortcut" to R.string.sessions_part_game, "FEX mode" to R.string.sessions_part_fex, "Controller config" to R.string.sessions_part_controller,
+    "Wine command" to R.string.sessions_part_command, "Environment (as passed to Wine)" to R.string.sessions_part_environment, "Device" to R.string.sessions_part_device
+)
+internal fun partTitle(heading: String) = PARTS[heading]?.let { Lang.s(it) } ?: heading
 
 /** The parts of config.txt: "== Title ==" and what follows it. */
 internal fun configParts(text: String): List<Pair<String, String>> =

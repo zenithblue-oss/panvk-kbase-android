@@ -21,6 +21,28 @@ class StoreTitle(
     val offline: Boolean = true, val ownership: Boolean = false, val image: String = "", val size: Long = 0
 )
 
+/**
+ * [StoreTitle.note]s are English in the files of installed games and in the list of Steam, for every version of PanPlay. [text] is for
+ * the page. A changed sentence: keep the old one readable here too.
+ */
+internal object StoreNotes {
+    const val NOT_FOR_WINDOWS = "Steam has no Windows version of this game that PanPlay can install."
+    const val ANTI_CHEAT = "This game uses an anti-cheat program. It may not start in PanPlay, and online play could get you banned."
+    private val OTHER = Regex("This game is installed by another program \\((.*)\\), so PanPlay cannot install it\\.")
+    fun otherProgram(name: String) = "This game is installed by another program ($name), so PanPlay cannot install it."
+
+    fun text(stored: String): String = when (stored) {
+        NOT_FOR_WINDOWS -> Lang.s(R.string.stores_note_not_for_windows)
+        ANTI_CHEAT -> Lang.s(R.string.stores_note_anti_cheat)
+        EpicApi.NEEDS_SIGN_IN -> Lang.s(R.string.stores_note_epic)
+        else -> OTHER.matchEntire(stored)?.let { Lang.s(R.string.stores_note_other, it.groupValues[1]) } ?: stored
+    }
+
+    /** In [StoreGame.dependencies] of a game of Steam, also stored in English. The other stores have names there. */
+    const val RUNTIMES = "Microsoft runtimes (Visual C++, DirectX or .NET)"
+    fun needs(stored: List<String>) = stored.map { if (it == RUNTIMES) Words(R.string.steam_runtimes) else it }
+}
+
 /** [list]: the store's own file list, if it must stay in the game folder because the store does not keep old ones. */
 class StoreContent(val files: StoreFiles, val dependencies: List<String>, val list: ByteArray? = null)
 
@@ -30,7 +52,6 @@ interface StoreApi {
     val id: String
     val label: String
     val signInPage: Class<out Activity>
-    val signInAgain: String get() = "Sign in to $label again."
     /** Parts that wait for the writer, besides the one that it needs and the next one. More for a store with small parts. */
     val ahead: Int get() = 2
 
@@ -53,7 +74,10 @@ interface StoreApi {
     }
 }
 
-/** The tokens of one store. [renew]: a refresh token to new tokens; [HttpFail] 400 or 401 means that the user must sign in again. */
+/** The sign-in of [store] is missing or worthless, and only the user can help. The code asks for this type, never for the text. */
+class SignInAgain(store: StoreApi) : UserMessage(R.string.stores_sign_in_again, store.label)
+
+/** The tokens of one store. [renew]: a refresh token to new tokens; [HttpFail] 400 or 401 means [SignInAgain]. */
 internal class StoreSession(private val store: StoreApi, private val renew: suspend (String) -> Tokens) {
     /** Held while tokens are renewed, stored or deleted, so that two parts do not renew at the same time. */
     private val lock = Mutex()
@@ -65,14 +89,14 @@ internal class StoreSession(private val store: StoreApi, private val renew: susp
 
     /** A valid access token. [refused]: the one that the store just answered with 401. */
     private suspend fun token(ctx: Context, refused: String? = null): String = lock.withLock {
-        val t = StoreTokens.load(ctx, store.id) ?: throw UserMessage(store.signInAgain)
+        val t = StoreTokens.load(ctx, store.id) ?: throw SignInAgain(store)
         if (t.access != refused && t.expiresAt - System.currentTimeMillis() > 60_000) return@withLock t.access
         // Not cancellable: the old refresh token may be worthless as soon as the store has answered.
         withContext(NonCancellable) {
             val new = try { renew(t.refresh) } catch (e: HttpFail) {
                 if (e.code != 400 && e.code != 401) throw e
                 StoreTokens.delete(ctx, store.id)
-                throw UserMessage(store.signInAgain)
+                throw SignInAgain(store)
             }
             StoreTokens.save(ctx, store.id, new)
             new.access

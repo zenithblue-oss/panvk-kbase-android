@@ -66,26 +66,9 @@ fun isValidUploadEndpoint(endpoint: String?): Boolean {
     return protocolOk && hostOk
 }
 
-fun resolveUploadEndpoint(extraEndpoint: String?): String {
-    return if (isValidUploadEndpoint(extraEndpoint)) {
-        extraEndpoint!!
-    } else {
-        PANVK_UPLOAD_ENDPOINT
-    }
-}
-
-fun resolveUploadEndpoint(ctx: Context?, extraEndpoint: String? = null): String {
-    if (isValidUploadEndpoint(extraEndpoint)) {
-        return extraEndpoint!!
-    }
-    if (ctx != null) {
-        val stored = UploadPrefs.getStoredEndpoint(ctx)
-        if (isValidUploadEndpoint(stored)) {
-            return stored!!
-        }
-    }
-    return PANVK_UPLOAD_ENDPOINT
-}
+/** The address of the project, or in a debuggable build a test address: [extraEndpoint], else the stored one. */
+fun resolveUploadEndpoint(ctx: Context, extraEndpoint: String? = null): String =
+    (if (isDebuggable(ctx)) listOf(extraEndpoint, UploadPrefs.getStoredEndpoint(ctx)).firstOrNull { isValidUploadEndpoint(it) } else null) ?: PANVK_UPLOAD_ENDPOINT
 
 fun getAppVersion(ctx: Context): String {
     return try {
@@ -107,16 +90,36 @@ fun getAppVersionCode(ctx: Context): Long {
 
 data class UploadResult(val url: String, val host: String, val directUrl: String?)
 
+enum class UploadStep { UPLOADING, VERIFYING, DONE, SKIPPED, TOO_BIG, FAILED }
+
+/** Whether the file on the server is the same as the one on the device. */
+enum class UploadCheck { VERIFYING, OK, FAILED, NOT_VERIFIED }
+
+/** [name]: of the place, also as [Words]. [error]: why the upload failed, [verifyError]: why the check of the uploaded file did. Both are for the user, the code asks [step] and [check]. */
 data class UploadPathState(
-    val name: String,
+    val name: Any,
     val bytesSent: Long = 0L,
     val totalBytes: Long = 0L,
-    val status: String = "Uploading",
+    val step: UploadStep = UploadStep.UPLOADING,
     val url: String? = null,
     val directUrl: String? = null,
-    val verifyStatus: String? = null,
-    val error: String? = null
-)
+    val check: UploadCheck? = null,
+    val error: String? = null,
+    val verifyError: String? = null
+) {
+    val status: String get() = when (step) {
+        UploadStep.UPLOADING -> Lang.s(R.string.upload_state_uploading)
+        UploadStep.VERIFYING -> Lang.s(R.string.upload_state_verifying)
+        UploadStep.DONE -> Lang.s(if (check == UploadCheck.OK) R.string.upload_state_verified else R.string.upload_state_not_verified)
+        UploadStep.SKIPPED -> Lang.s(R.string.upload_state_skipped)
+        UploadStep.TOO_BIG -> Lang.s(R.string.upload_state_too_big)
+        UploadStep.FAILED -> Lang.s(R.string.upload_state_failed, error ?: verifyError)
+    }
+
+    /** After [verifyUpload] with the answer [wrong]. */
+    fun verified(wrong: String?) =
+        if (wrong == null) copy(step = UploadStep.DONE, check = UploadCheck.OK) else copy(step = UploadStep.FAILED, check = UploadCheck.FAILED, verifyError = wrong)
+}
 
 class R2StorageNotConfiguredException : IOException("Skipped (not configured)")
 class ProjectStorageTooBigException : IOException("Too big for project storage")
@@ -146,8 +149,8 @@ fun buildUploadRecord(
         put("sha256", zipSha256)
         put("size", zip.length())
         put("version_code", if (app != null && !app.isNull("versionCode")) app.getLong("versionCode") else getAppVersionCode(ctx))
-        put("verified_a", pathA.verifyStatus == "✓")
-        put("verified_b", pathB.verifyStatus == "✓")
+        put("verified_a", pathA.check == UploadCheck.OK)
+        put("verified_b", pathB.check == UploadCheck.OK)
         val exit = manifest.opt("exitCode")
         if (exit is Int || exit is Long) put("exit_code", exit)
     }
@@ -231,7 +234,7 @@ fun sha256(file: File): String = file.inputStream().buffered().use { sha256(it) 
 fun verifyZip(zip: File) {
     ZipFile(zip).use { zf ->
         val manifestEntry = zf.getEntry("manifest.json")
-            ?: throw IOException("ZIP self-check failed: manifest.json")
+            ?: throw UserMessage(R.string.upload_zip_bad, "manifest.json")
         val manifestText = zf.getInputStream(manifestEntry).bufferedReader().use { it.readText() }
         val manifest = JSONObject(manifestText)
         val files = manifest.optJSONArray("files")
@@ -245,10 +248,10 @@ fun verifyZip(zip: File) {
             val path = obj.getString("path")
             manifestPaths.add(path)
             val expectedSha = obj.getString("sha256")
-            val entry = zf.getEntry(path) ?: throw IOException("ZIP self-check failed: $path")
+            val entry = zf.getEntry(path) ?: throw UserMessage(R.string.upload_zip_bad, path)
             val actualSha = zf.getInputStream(entry).use { sha256(it) }
             if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                throw IOException("ZIP self-check failed: $path")
+                throw UserMessage(R.string.upload_zip_bad, path)
             }
         }
         val entries = zf.entries()
@@ -256,7 +259,7 @@ fun verifyZip(zip: File) {
             val entry = entries.nextElement()
             if (entry.isDirectory || entry.name == "manifest.json") continue
             if (!manifestPaths.contains(entry.name)) {
-                throw IOException("ZIP self-check failed: unlisted entry ${entry.name}")
+                throw UserMessage(R.string.upload_zip_unlisted, entry.name)
             }
         }
     }
@@ -467,7 +470,7 @@ fun uploadToR2(
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val responseBody = stream?.bufferedReader()?.use { it.readText() } ?: ""
         if (code !in 200..299) {
-            throw IOException(if (code == 429) "rate limited" else responseBody.ifEmpty { "HTTP $code" })
+            throw if (code == 429) UserMessage(R.string.upload_error_rate) else IOException(responseBody.ifEmpty { "HTTP $code" })
         }
         JSONObject(responseBody)
     }
@@ -489,7 +492,7 @@ fun uploadToR2(
         sameSchemeHostPort(parsedDownload, parsedEndpoint)
 
     if (!uploadOk || !downloadOk) {
-        throw IOException("R2: unexpected upload URL host")
+        throw UserMessage(R.string.upload_error_address)
     }
 
     if (cancelled.get()) throw CancellationException("Upload cancelled")
@@ -506,7 +509,7 @@ fun uploadToR2(
         if (headersObj != null) {
             for (key in headersObj.keys()) {
                 if (key.equals("content-length", ignoreCase = true)) {
-                    if (headersObj.getString(key) != f.length().toString()) throw IOException("size mismatch")
+                    if (headersObj.getString(key) != f.length().toString()) throw UserMessage(R.string.upload_error_size)
                     continue
                 }
                 setRequestProperty(key, headersObj.getString(key))
@@ -529,7 +532,7 @@ fun uploadToR2(
         val putStream = if (putCode in 200..299) conn.inputStream else conn.errorStream
         val putBody = putStream?.bufferedReader()?.use { it.readText() } ?: ""
         if (putCode !in 200..299) {
-            throw IOException(if (putCode == 429) "rate limited" else putBody.ifEmpty { "HTTP $putCode" })
+            throw if (putCode == 429) UserMessage(R.string.upload_error_rate) else IOException(putBody.ifEmpty { "HTTP $putCode" })
         }
     }
     return UploadResult(url = downloadUrl, host = "r2", directUrl = downloadUrl)
@@ -543,10 +546,10 @@ fun uploadToCloud(
 ): UploadResult {
     val maxBytes = 200L * 1024 * 1024
     if (f.length() > maxBytes) {
-        throw IllegalArgumentException("File size exceeds 200 MB limit (${f.length()} bytes)")
+        throw UserMessage(R.string.upload_error_too_large, size(f.length()))
     }
 
-    var catboxError: String? = null
+    var catboxError: Any? = null
     try {
         if (cancelled.get()) throw CancellationException("Upload cancelled")
         val catboxResponse = uploadMultipart(
@@ -561,16 +564,16 @@ fun uploadToCloud(
         if (catboxResponse.startsWith("https://")) {
             return UploadResult(url = catboxResponse, host = "catbox", directUrl = catboxResponse)
         }
-        catboxError = "Invalid response: $catboxResponse"
+        catboxError = Words(R.string.upload_error_answer, catboxResponse)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        catboxError = friendlyUploadError(e)
+        catboxError = uploadError(e)
     }
 
     if (cancelled.get()) throw CancellationException("Upload cancelled")
 
-    var gofileError: String? = null
+    var gofileError: Any? = null
     try {
         onProgress(0L, f.length())
         val gofileResponse = uploadMultipart(
@@ -588,23 +591,24 @@ fun uploadToCloud(
         if (page != null && page.startsWith("https://")) {
             return UploadResult(url = page, host = "gofile", directUrl = null)
         }
-        gofileError = "Invalid response: $gofileResponse"
+        gofileError = Words(R.string.upload_error_answer, gofileResponse)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        gofileError = friendlyUploadError(e)
+        gofileError = uploadError(e)
     }
 
-    throw IOException("Upload failed. Catbox: $catboxError; Gofile: $gofileError")
+    throw UserMessage(R.string.upload_both_failed, catboxError, gofileError)
 }
 
+/** Null: the uploaded file is the same as the one on the device. Else what is wrong, for the user. */
 fun verifyUpload(
     directUrl: String?,
     expectedSha256: String,
     version: String,
     cancelled: AtomicBoolean = AtomicBoolean(false)
-): String {
-    if (directUrl == null) return "Not verified (gofile has no direct link)"
+): String? {
+    if (directUrl == null) return Lang.s(R.string.upload_no_direct_link)
     if (cancelled.get()) throw CancellationException("Upload cancelled")
     return try {
         val conn = (URL(directUrl).openConnection() as HttpURLConnection).apply {
@@ -617,7 +621,7 @@ fun verifyUpload(
             val code = c.responseCode
             if (cancelled.get()) throw CancellationException("Upload cancelled")
             if (code !in 200..299) {
-                return@cancellable "Verify FAILED: HTTP $code"
+                return@cancellable Lang.s(R.string.upload_check_failed, "HTTP $code")
             }
             val md = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(64 * 1024)
@@ -631,15 +635,15 @@ fun verifyUpload(
             if (cancelled.get()) throw CancellationException("Upload cancelled")
             val downloadSha = md.digest().joinToString("") { "%02x".format(it) }
             if (downloadSha.equals(expectedSha256, ignoreCase = true)) {
-                "Verified ✓"
+                null
             } else {
-                "Verify FAILED: hash mismatch"
+                Lang.s(R.string.upload_check_failed, Words(R.string.upload_error_hash))
             }
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        "Verify FAILED: ${friendlyUploadError(e)}"
+        Lang.s(R.string.upload_check_failed, uploadError(e))
     }
 }
 
@@ -652,21 +656,26 @@ private fun isInternalMessage(msg: String): Boolean {
         msg.contains("okhttp", ignoreCase = true)
 }
 
-fun friendlyUploadError(e: Throwable): String {
+/** Why an upload failed, for the user. */
+fun friendlyUploadError(e: Throwable): String = uploadError(e).let { if (it is Words) it.text else if (it is UserMessage) it.text else "$it" }
+
+/** The same as a part of another text: [Words], a [UserMessage], or what an exception or a server says. */
+internal fun uploadError(e: Throwable): Any {
     Log.w("PanVKUpload", e.message ?: "Upload error", e)
     return when {
+        e is UserMessage -> e
         e is SocketTimeoutException || (e is InterruptedIOException && e.message?.contains("timeout", ignoreCase = true) == true) ->
-            "Timed out"
+            Words(R.string.upload_error_timeout)
         e is UnknownHostException || e is ConnectException || e is NoRouteToHostException ->
-            "Host not reachable"
+            Words(R.string.upload_error_host)
         e is SSLException ->
-            "Secure connection failed"
+            Words(R.string.upload_error_secure)
         e is IOException -> {
             val msg = e.message
             if (e is EOFException || e is SocketException || msg?.contains("unexpected end of stream", ignoreCase = true) == true) {
-                "Network error: connection lost"
+                Words(R.string.upload_error_network)
             } else if (msg.isNullOrBlank() || isInternalMessage(msg)) {
-                "Network error: connection lost"
+                Words(R.string.upload_error_network)
             } else {
                 msg
             }
@@ -676,7 +685,7 @@ fun friendlyUploadError(e: Throwable): String {
             if (!msg.isNullOrBlank() && !isInternalMessage(msg)) {
                 msg
             } else {
-                "Upload failed"
+                Words(R.string.upload_error_unknown)
             }
         }
     }

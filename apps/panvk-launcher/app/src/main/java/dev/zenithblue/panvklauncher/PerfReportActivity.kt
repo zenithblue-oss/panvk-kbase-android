@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -29,7 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.util.Locale
+import kotlin.math.roundToLong
 
 /** Performance report of one recorded session (summary numbers + frametime / GPU / CPU / RAM / temp graphs). */
 class PerfReportActivity : ComponentActivity() {
@@ -60,26 +61,29 @@ class PerfReportActivity : ComponentActivity() {
         var menu by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Performance", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                Button(onClick = { finish() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+                Text(Lang.s(R.string.perf_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Button(onClick = { finish() }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.common_close)) }
             }
             val id = cur
             if (id == null) {
-                Text(if (PerfRecorder.recording(ctx)) "No performance sessions recorded yet." else "Recording is off (Settings, Logs, Recording: Record performance is off, or Gaming mode is on).")
+                Text(if (PerfRecorder.recording(ctx)) Lang.s(R.string.perf_none) else Lang.s(
+                    R.string.perf_recording_off, Words(R.string.settings_title), Words(R.string.settings_tab_logs), Words(R.string.settings_recording_title),
+                    Words(R.string.recording_perf), Words(R.string.recording_gaming)
+                ))
                 return@Column
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { share(ctx, id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Export ZIP") }
+                OutlinedButton(onClick = { share(ctx, id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(Lang.s(R.string.perf_export)) }
                 Box(Modifier.weight(1f)) {
-                    OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(id, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+                    OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(Lang.line(listOf(id)), textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        ids.forEach { s -> DropdownMenuItem(text = { Text(s) }, onClick = { cur = s; menu = false }) }
+                        ids.forEach { s -> DropdownMenuItem(text = { Text(Lang.line(listOf(s))) }, onClick = { cur = s; menu = false }) }
                     }
                 }
             }
             val data by produceState<Data?>(null, id) { value = withContext(Dispatchers.IO) { load(ctx, id) } }
             val d = data
-            if (d == null) Text("Loading...") else Report(d)
+            if (d == null) Text(Lang.s(R.string.perf_loading)) else Report(d)
         }
     }
 
@@ -99,7 +103,7 @@ class PerfReportActivity : ComponentActivity() {
     }
 
     private fun share(ctx: Context, id: String) {
-        Toast.makeText(ctx, "Preparing ZIP...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, Lang.s(R.string.common_preparing_zip), Toast.LENGTH_SHORT).show()
         CoroutineScope(Dispatchers.Main).launch {
             try {
                 val zip = withContext(Dispatchers.IO) { PerfRecorder.zip(ctx, id) }
@@ -107,12 +111,12 @@ class PerfReportActivity : ComponentActivity() {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "application/zip"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, "PanPlay performance: $id")
+                    putExtra(Intent.EXTRA_SUBJECT, "PanPlay performance: $id") // English, like the report
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                ctx.startActivity(Intent.createChooser(send, "Share performance report").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                ctx.startActivity(Intent.createChooser(send, Lang.s(R.string.perf_share_title)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             } catch (t: Throwable) {
-                Toast.makeText(ctx, "Share failed: $t", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, Lang.s(R.string.common_share_failed, "$t"), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -120,57 +124,67 @@ class PerfReportActivity : ComponentActivity() {
     @Composable
     private fun ColumnScope.Report(d: Data) {
         val s = d.sum
-        fun n(k: String, fmt: String = "%.1f", unit: String = ""): String? =
-            if (s.has(k) && !s.isNull(k)) String.format(Locale.US, fmt, s.optDouble(k)) + unit else null
+        fun has(k: String) = s.has(k) && !s.isNull(k)
+        fun n(k: String, fmt: String = "%.1f"): String? = if (has(k)) Lang.number(fmt, s.optDouble(k)) else null
+        fun n(k: String, @StringRes unit: Int): String? = if (has(k)) "${Words(unit, s.optDouble(k).roundToLong())}" else null
+        // Two values flow like the words of their name, so in Arabic the first one is on the right too. One value with a unit does not turn around.
         val rows = listOf(
-            "Game" to s.optString("game"),
-            "Duration" to n("durationSec", "%.0f", " s"),
-            "Avg FPS" to n("avgFps"), "1% low" to n("low1Fps"), "0.1% low" to n("low01Fps"),
-            "Min / max FPS" to if (s.has("minFps")) n("minFps") + " / " + n("maxFps") else null,
-            "Frametime p50 / p95 / p99" to if (s.has("frametimeP50Ms")) n("frametimeP50Ms") + " / " + n("frametimeP95Ms") + " / " + n("frametimeP99Ms") + " ms" else null,
-            "Stutters (> 2x median)" to if (s.has("stutters")) s.optInt("stutters").toString() else null,
-            "GPU load avg / max" to if (s.has("gpuLoadAvg")) n("gpuLoadAvg", "%.0f") + " / " + n("gpuLoadMax", "%.0f") + " %" else null,
-            "Game CPU avg / max" to if (s.has("gameCpuAvg")) n("gameCpuAvg") + " / " + n("gameCpuMax") + " % of device (" + n("gameCoresAvg") + " cores avg)" else null,
-            "RAM peak (game RSS)" to n("ramPeakMb", "%.0f", " MB"),
-            "Free RAM min" to n("memAvailMinMb", "%.0f", " MB"),
-            "VRAM peak (DXVK)" to n("vidmemPeakMb", "%.0f", " MB"),
-            "Battery temp avg / max" to if (s.has("battTempAvgC")) n("battTempAvgC") + " / " + n("battTempMaxC") + " C" else null,
-            "Power avg" to n("powerAvgMw", "%.0f", " mW"),
-            "CPU freq avg / GPU freq avg" to if (s.has("cpuFreqAvgMhz")) n("cpuFreqAvgMhz", "%.0f") + " / " + (n("gpuFreqAvgMhz", "%.0f") ?: "n/a") + " MHz" else null,
-            "Driver" to (s.optString("driver") + " " + s.optString("driverVersion")).trim(),
-            "Emulator" to s.optString("emulator"), "Resolution" to s.optString("resolution"),
-            "FPS limit" to if (s.optInt("fpsLimit") > 0) s.optInt("fpsLimit").toString() else "off",
-            "DXVK" to s.optString("dxvk"), "Device" to s.optString("device")
+            Lang.s(R.string.sessions_game) to s.optString("game"),
+            Lang.s(R.string.run_duration) to n("durationSec", R.string.time_seconds),
+            Lang.s(R.string.perf_avg_fps) to n("avgFps"), Lang.s(R.string.perf_low1) to n("low1Fps"), Lang.s(R.string.perf_low01) to n("low01Fps"),
+            Lang.s(R.string.perf_min_max_fps) to if (s.has("minFps")) Lang.line(listOf("${n("minFps")}", "${n("maxFps")}"), " / ") else null,
+            Lang.s(R.string.perf_frametime, "p50", "p95", "p99") to
+                if (s.has("frametimeP50Ms")) Lang.s(R.string.perf_frametime_value, n("frametimeP50Ms"), n("frametimeP95Ms"), n("frametimeP99Ms")) else null,
+            Lang.s(R.string.perf_stutters) to if (s.has("stutters")) s.optInt("stutters").toString() else null,
+            Lang.s(R.string.perf_gpu_load) to if (s.has("gpuLoadAvg")) Lang.s(R.string.perf_percent_value, n("gpuLoadAvg", "%.0f"), n("gpuLoadMax", "%.0f")) else null,
+            Lang.s(R.string.perf_game_cpu) to if (s.has("gameCpuAvg")) Lang.s(R.string.perf_cpu_value, n("gameCpuAvg"), n("gameCpuMax"), n("gameCoresAvg")) else null,
+            Lang.s(R.string.perf_ram_peak) to n("ramPeakMb", R.string.unit_mb),
+            Lang.s(R.string.perf_ram_free) to n("memAvailMinMb", R.string.unit_mb),
+            Lang.s(R.string.perf_swap_peak) to n("swapPeakMb", R.string.unit_mb),
+            fileReadsRow(s),
+            Lang.s(R.string.perf_vram_peak) to n("vidmemPeakMb", R.string.unit_mb),
+            Lang.s(R.string.perf_battery_temp) to if (s.has("battTempAvgC")) Lang.s(R.string.perf_temperature_value, n("battTempAvgC"), n("battTempMaxC")) else null,
+            Lang.s(R.string.perf_power) to n("powerAvgMw", R.string.perf_milliwatt),
+            Lang.s(R.string.perf_freq) to
+                if (s.has("cpuFreqAvgMhz")) Lang.s(R.string.perf_mhz_value, n("cpuFreqAvgMhz", "%.0f"), n("gpuFreqAvgMhz", "%.0f") ?: Lang.s(R.string.perf_unknown)) else null,
+            Lang.s(R.string.run_driver) to (s.optString("driver") + " " + s.optString("driverVersion")).trim(),
+            Lang.s(R.string.perf_emulator) to Box64Presets.emulatorText(s.optString("emulator")), Lang.s(R.string.game_resolution) to s.optString("resolution"),
+            Lang.s(R.string.fps_limit) to if (s.optInt("fpsLimit") > 0) s.optInt("fpsLimit").toString() else Lang.s(R.string.perf_no_limit),
+            "DXVK" to s.optString("dxvk"), Lang.s(R.string.sessions_part_device) to s.optString("device")
         )
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!s.optBoolean("dxvkStats"))
-                Text("No DXVK frame data (D3D12/vkd3d games, DXVK off, or the game never presented). System graphs only.",
+                Text(Lang.s(R.string.perf_no_frames),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    rows.forEach { (k, v) -> if (!v.isNullOrBlank()) Row {
+                    rows.forEach { (k, v) -> if (!v.isNullOrBlank()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(k, Modifier.weight(0.45f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(v, Modifier.weight(0.55f), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text(Lang.value(v), Modifier.weight(0.55f), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                     } }
                 }
             }
-            Chart("Frame time (ms)", d.frametimeMs, Color(0xFF4FC3F7))
-            Chart("GPU load (%)", d.gpuLoad, Color(0xFF81C784), fixedMax = 100.0)
-            Chart("Game CPU (% of device)", d.cpu, Color(0xFFFFB74D))
-            Chart("Game RAM RSS (MB)", d.ram, Color(0xFFBA68C8))
-            Chart("Battery temp (C)", d.temp, Color(0xFFE57373))
+            Chart(R.string.perf_chart_frametime, d.frametimeMs, Color(0xFF4FC3F7))
+            Chart(R.string.perf_chart_gpu, d.gpuLoad, Color(0xFF81C784), fixedMax = 100.0)
+            Chart(R.string.perf_chart_cpu, d.cpu, Color(0xFFFFB74D))
+            Chart(R.string.perf_chart_ram, d.ram, Color(0xFFBA68C8))
+            Chart(R.string.perf_chart_temp, d.temp, Color(0xFFE57373))
         }
     }
 
+    /** The time goes from left to right in every language: a canvas does not turn around. */
     @Composable
-    private fun Chart(title: String, v: DoubleArray, color: Color, fixedMax: Double? = null) {
+    private fun Chart(@StringRes title: Int, v: DoubleArray, color: Color, fixedMax: Double? = null) {
         if (v.size < 2) return
         val grid = MaterialTheme.colorScheme.outlineVariant
         val max = fixedMax ?: (v.max().coerceAtLeast(1e-6) * 1.1)
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
             Column(Modifier.padding(10.dp)) {
                 Text(
-                    "$title   avg ${String.format(Locale.US, "%.1f", v.average())}  max ${String.format(Locale.US, "%.1f", v.max())}",
+                    Lang.line(listOf(
+                        Lang.s(title),
+                        Lang.line(listOf(Lang.s(R.string.perf_chart_avg, Lang.number("%.1f", v.average())), Lang.s(R.string.perf_chart_max, Lang.number("%.1f", v.max()))), "  ")
+                    ), "   "),
                     style = MaterialTheme.typography.labelMedium
                 )
                 Canvas(Modifier.fillMaxWidth().height(110.dp).padding(top = 6.dp)) {

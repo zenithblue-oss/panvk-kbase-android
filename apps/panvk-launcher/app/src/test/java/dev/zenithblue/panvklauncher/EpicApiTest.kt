@@ -28,6 +28,8 @@ import java.util.zip.DeflaterOutputStream
 
 /** Made-up lists, blocks and answers. No network, nothing from an account. */
 class EpicApiTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
     private val root get() = File(tmp.root, "game")
 
@@ -310,6 +312,18 @@ class EpicApiTest {
         assertEquals(listOf(File(root, "bin/game.exe").path, "-a \"b c\"", "epic", "Good"), listOf(s.exe, s.args, s.store, s.storeId))
         StoreInstall.save(root, g)
         assertEquals(listOf("a note", false, true), StoreInstall.read(root)!!.let { listOf(it.note, it.offline, it.ownership) })
+    }
+
+    /** The sentences as PanPlay 1.4.0 stored them. */
+    @Test fun storedNotes() {
+        val epic = "Epic signs this game in at every start: stay signed in and connected to the internet. " +
+            "PanPlay does not have Epic's launcher, its overlay or anti-cheat programs. A game that needs one of them may not start."
+        assertEquals(epic, EpicApi.NEEDS_SIGN_IN)
+        val g = StoreGame.fromJson(JSONObject("""{"store":"epic","id":"Good","title":"Good Game","buildId":"b","version":"1","link":"n1/c1","language":"en",
+            "installed":true,"dependencies":["MSVC2019"],"note":"$epic","offline":false,"ownership":true}"""))
+        for (n in listOf(g.note, StoreNotes.NOT_FOR_WINDOWS, StoreNotes.ANTI_CHEAT, StoreNotes.otherProgram("Launcher X"), "of a newer version", "")) assertEquals(n, StoreNotes.text(n))
+        assertEquals("Steam has no Windows version of this game that PanPlay can install.", StoreNotes.NOT_FOR_WINDOWS)
+        assertEquals("This game uses an anti-cheat program. It may not start in PanPlay, and online play could get you banned.", StoreNotes.ANTI_CHEAT)
     }
 
     // ---- secrets ----

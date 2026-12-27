@@ -100,7 +100,7 @@ abstract class StoreSignInActivity(private val label: String) : ComponentActivit
             // PanPlay ships a debuggable app: without this, the page could be read over USB.
             WebView.setWebContentsDebuggingEnabled(false)
             WebView(this)
-        } catch (_: Throwable) { fail("Android System WebView is missing."); return }
+        } catch (_: Throwable) { fail(Lang.s(R.string.signin_no_webview)); return }
         web = w
         // Compose would take "wrap content". The page then gets a window of height 0 and stays white.
         w.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -138,7 +138,7 @@ abstract class StoreSignInActivity(private val label: String) : ComponentActivit
         if (step != Step.PAGE) return
         web?.stopLoading()
         forgetPage()
-        if (code == null) fail("$label did not send the expected answer. Try again.")
+        if (code == null) fail(Lang.s(R.string.stores_bad_answer, label))
         else work {
             signIn(code)
             setResult(RESULT_OK)
@@ -159,7 +159,7 @@ abstract class StoreSignInActivity(private val label: String) : ComponentActivit
         lifecycleScope.launch {
             try { block() }
             catch (e: CancellationException) { throw e }
-            catch (t: Throwable) { fail((t as? UserMessage)?.text ?: "The connection to $label failed. (${t.message ?: t.javaClass.simpleName})") }
+            catch (t: Throwable) { fail((t as? UserMessage)?.text ?: Lang.s(R.string.signin_failed, label, t.message ?: t.javaClass.simpleName)) }
         }
     }
 
@@ -168,36 +168,32 @@ abstract class StoreSignInActivity(private val label: String) : ComponentActivit
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (step == Step.PAGE) host else "Sign in to $label", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    if (step == Step.PAGE) host else Lang.s(R.string.stores_sign_in_to, label), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 8.dp)
                 )
-                TextButton(onClick = { finish() }) { Text("Close") }
+                TextButton(onClick = { finish() }) { Text(Lang.s(R.string.common_close)) }
             }
             when (step) {
-                Step.WARNING -> SignInWarning(label, "You sign in on $label's own page. PanPlay never sees or stores your password.", onAccept = { openPage() }, onCancel = { finish() })
+                Step.WARNING -> SignInWarning(label, Lang.s(R.string.signin_consent_page, label), onAccept = { openPage() }, onCancel = { finish() })
                 Step.PAGE -> web?.let { w -> AndroidView(factory = { w }, modifier = Modifier.fillMaxSize()) }
-                Step.BUSY -> BusyCard("Connecting to $label…", modifier = Modifier.padding(16.dp))
+                Step.BUSY -> BusyCard(Lang.s(R.string.signin_connecting, label), modifier = Modifier.padding(16.dp))
                 Step.FAILED -> ErrorBanner(error, modifier = Modifier.padding(16.dp))
             }
         }
     }
 }
 
-/** The risk for the account, before each sign-in. [how]: where the user signs in, and what happens with the password. */
+/** The risk for the account, before each sign-in: a consent text. [how]: its last paragraph, where the user signs in and what happens with the password. */
 @Composable
 internal fun SignInWarning(label: String, how: String, onAccept: () -> Unit, onCancel: () -> Unit) = AlertDialog(
     onDismissRequest = onCancel,
-    title = { Text("Before you sign in to $label") },
+    title = { Text(Lang.s(R.string.signin_consent_title, label)) },
     text = {
         Text(
-            "PanPlay is not made or approved by $label. $label offers no official way for other apps to download your games. " +
-                "PanPlay uses the same connection as $label's own program.\n\n" +
-                "$label's terms do not allow every program to do this. $label could block the sign-in or limit your account. " +
-                "PanPlay cannot help you with that.\n\n" +
-                "$how It stores a sign-in key, encrypted, on this device only.",
+            listOf(Lang.s(R.string.signin_consent_not_approved, label), Lang.s(R.string.signin_consent_terms, label), how).joinToString("\n\n"),
             Modifier.verticalScroll(rememberScrollState())
         )
     },
-    confirmButton = { TextButton(onClick = onAccept) { Text("I accept, continue") } },
-    dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } }
+    confirmButton = { TextButton(onClick = onAccept) { Text(Lang.s(R.string.signin_accept)) } },
+    dismissButton = { TextButton(onClick = onCancel) { Text(Lang.s(R.string.common_cancel)) } }
 )

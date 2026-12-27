@@ -32,4 +32,16 @@ class ShortcutStoreFieldsTest {
     }
 
     @Test fun noHudOfItsOwn() = assertEquals(emptyMap<String, String>(), s.env)
+
+    /** The translator preset, as PanPlay 1.4.0 stored it. Every name stays, and none may become another one. */
+    @Test fun translatorOfTheReleasedVersion() {
+        for (old in listOf("Stability", "Compatibility", "Intermediate", "Performance", "Extreme", "Denuvo", "Box64 Default", "Box64 Stability", "Box64 Performance")) {
+            val s = ShortcutStore.fromJson(JSONObject("""{"id":"g1","name":"Game","exe":"C:\\game.exe","fex":"$old","hudV":1}"""))
+            assertEquals(old, Box64Presets.resolve(Box64Presets.modeFor(s)))
+            assertEquals(old, ShortcutStore.toJson(s).getString("fex"))
+        }
+        assertEquals("2", Box64Presets.env("Box64 Stability")["BOX64_DYNAREC_STRONGMEM"])
+        assertEquals("full", FexPresets.env("Denuvo")["FEX_SMCCHECKS"])
+        assertEquals("of a report", listOf("FEX Intermediate", "Box64 Default"), listOf("FEX Intermediate", "Box64 Default").map(Box64Presets::emulatorText))
+    }
 }

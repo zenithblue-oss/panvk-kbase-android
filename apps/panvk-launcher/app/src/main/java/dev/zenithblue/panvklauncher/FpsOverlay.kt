@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 package dev.zenithblue.panvklauncher
 
-import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -14,11 +13,12 @@ import android.os.BatteryManager
 import android.os.Process
 import android.util.TypedValue
 import android.view.View
+import android.view.WindowInsets
+import androidx.annotation.StringRes
 import com.winlator.renderer.FrameGen
 import com.winlator.xserver.FramePacer
 import java.io.IOException
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -26,9 +26,11 @@ import kotlin.math.roundToInt
 private const val GRAPH = 40
 
 /** [side]: 0 left, 0.5 middle, 1 right. */
-enum class OverlaySpot(val label: String, val side: Float, val bottom: Boolean) {
-    TOP_LEFT("Top left", 0f, false), TOP("Top center", 0.5f, false), TOP_RIGHT("Top right", 1f, false),
-    BOTTOM_RIGHT("Bottom right", 1f, true), BOTTOM("Bottom center", 0.5f, true), BOTTOM_LEFT("Bottom left", 0f, true)
+enum class OverlaySpot(@param:StringRes private val text: Int, val side: Float, val bottom: Boolean) {
+    TOP_LEFT(R.string.overlay_top_left, 0f, false), TOP(R.string.overlay_top, 0.5f, false), TOP_RIGHT(R.string.overlay_top_right, 1f, false),
+    BOTTOM_RIGHT(R.string.overlay_bottom_right, 1f, true), BOTTOM(R.string.overlay_bottom, 0.5f, true), BOTTOM_LEFT(R.string.overlay_bottom_left, 0f, true);
+
+    val label get() = Lang.s(text)
 }
 
 /** The performance overlay of the app, for all games; "launcher" prefs. The overlay follows a change at once. */
@@ -43,22 +45,33 @@ object FpsOverlayPrefs {
 }
 
 /** The parts of the row in their order. [widest]: the place for the value, so that the row does not jump. */
-internal enum class OverlayPart(val label: String, val widest: String) {
-    FPS("FPS", "888"), FG("FG", "888"), CPU("CPU", "888%"), GPU("GPU", "888%"), RAM("RAM", "8.8 GB"), BATTERY("BAT", "88 °C"), GRAPH("", "")
+internal enum class OverlayPart(@param:StringRes private val text: Int?, private val wide: () -> String) {
+    FPS(R.string.overlay_fps, { "888" }), FG(R.string.overlay_fg, { "888" }), CPU(R.string.overlay_cpu, { percent(888) }), GPU(R.string.overlay_gpu, { percent(888) }),
+    RAM(R.string.overlay_ram, { gb(8.8) }), SWAP(R.string.overlay_swap, { gb(8.8) }), BATTERY(R.string.overlay_battery, { celsius(88) }), GRAPH(null, { "" });
+
+    val label get() = text?.let { Lang.s(it) }.orEmpty()
+    val widest get() = wide()
 }
+
+private fun percent(n: Int) = Lang.s(R.string.unit_percent, n)
+private fun celsius(n: Int) = Lang.s(R.string.unit_celsius, n)
+private fun gb(n: Double) = Lang.s(R.string.unit_gb, Lang.number(if (n < 9.95) "%.1f" else "%.0f", n))
+private fun gb(kb: Long) = gb(kb / 1048576.0)
 
 /**
  * [fps]: null while no picture comes. [tenths]: battery temperature in 0.1 °C, 0 if unknown. [cpu]: percent of all cores, NaN if not
  * known yet. [gpu]: from [gpuLoad], null: not in the row. [ramKb]: 0 if unknown. [fg]: pictures on the screen with frame generation, NaN: none
- * comes, null: it is off.
+ * comes, null: it is off. [swap]: from [swapKb], null: not in the row.
  */
-internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?, ramKb: Long, fg: Double? = null): Map<OverlayPart, String> = listOfNotNull(
+internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?, ramKb: Long, fg: Double? = null,
+    swap: Pair<Long, Long>? = null): Map<OverlayPart, String> = listOfNotNull(
     OverlayPart.FPS to (fps?.roundToInt()?.toString() ?: "–"),
     fg?.let { OverlayPart.FG to if (it.isNaN()) "–" else "${it.roundToInt()}" },
-    OverlayPart.CPU to if (cpu.isNaN()) "–" else "${cpu.roundToInt().coerceAtMost(100)}%",
+    OverlayPart.CPU to if (cpu.isNaN()) "–" else percent(cpu.roundToInt().coerceAtMost(100)),
     gpu?.let { OverlayPart.GPU to it },
-    OverlayPart.RAM to (ramKb / 1048576.0).let { if (ramKb == 0L) "–" else String.format(Locale.US, if (it < 9.95) "%.1f GB" else "%.0f GB", it) },
-    if (tenths > 0) OverlayPart.BATTERY to "${(tenths / 10f).roundToInt()} °C" else null,
+    OverlayPart.RAM to if (ramKb == 0L) "–" else gb(ramKb),
+    swap?.let { OverlayPart.SWAP to gb(it.first) },
+    if (tenths > 0) OverlayPart.BATTERY to celsius((tenths / 10f).roundToInt()) else null,
     OverlayPart.GRAPH to ""
 ).toMap()
 
@@ -66,10 +79,10 @@ internal fun overlayValues(fps: Double?, tenths: Int, cpu: Double, gpu: String?,
 internal fun shownFps(now: Long = System.nanoTime()): Double? =
     if (FrameGen.on()) PerfMath.frames(FrameGen.shown.times(now - 1_000_000_000L))?.avgFps ?: Double.NaN else null
 
-/** What of [parts] fits into [max], each with [gap] after it: the graph goes first, then the temperature. */
+/** What of [parts] fits into [max], each with [gap] after it: the graph goes first, then the temperature, then the swap. */
 internal fun fitting(parts: Set<OverlayPart>, max: Float, gap: Float, width: (OverlayPart) -> Float): Set<OverlayPart> {
     var row = parts
-    for (p in listOf(OverlayPart.GRAPH, OverlayPart.BATTERY)) if (row.sumOf { (width(it) + gap).toDouble() } - gap > max) row = row - p
+    for (p in listOf(OverlayPart.GRAPH, OverlayPart.BATTERY, OverlayPart.SWAP)) if (row.sumOf { (width(it) + gap).toDouble() } - gap > max) row = row - p
     return row
 }
 
@@ -78,7 +91,7 @@ private val LOAD = Regex("load=(\\d+)")
 /** [stats]: what the driver wrote [age] ms ago, about twice a second while the game draws. Null: this driver does not tell the load. */
 internal fun gpuLoad(stats: String?, age: Long): String? {
     val load = LOAD.find(stats ?: return null)?.groupValues?.get(1)?.toIntOrNull() ?: return null
-    return if (age > 3000) "–" else "${load.coerceAtMost(100)}%"
+    return if (age > 3000) "–" else percent(load.coerceAtMost(100))
 }
 
 /** Seconds in the graph. */
@@ -97,32 +110,16 @@ internal fun graphLines(fps: List<Float>, top: Int, w: Float, h: Float): FloatAr
     return (1 until fps.size).flatMap { listOf(x(it - 1), y(it - 1), x(it), y(it)) }.toFloatArray()
 }
 
-/**
- * Where a row of [w] x [h] goes in [area]: to its spot, or along the edge to the nearest place beside [controls], or past them
- * towards the middle.
- */
-internal fun overlayPlace(spot: OverlaySpot, w: Float, h: Float, area: Box, controls: List<Box>): Pair<Float, Float> {
-    val start = area.l + (area.r - area.l - w) * spot.side
-    val edge = if (spot.bottom) area.b - h else area.t
-    var y = edge
-    while (y >= area.t && y + h <= area.b) {
-        val near = controls.filter { it.t < y + h && it.b > y }
-        (listOf(start) + near.flatMap { listOf(it.r, it.l - w) })
-            .filter { x -> x >= area.l && x + w <= area.r + 0.5f && near.none { it.l + 0.5f < x + w && it.r - 0.5f > x } } // half a pixel: rounding
-            .minByOrNull { abs(it - start) }?.let { return it to y }
-        if (near.isEmpty()) break // wider than the area
-        y = if (spot.bottom) near.maxOf { it.t } - h else near.minOf { it.b }
-    }
-    return start to edge // no free place
-}
+/** Where a row of [w] x [h] goes in [area]. */
+internal fun overlayPlace(spot: OverlaySpot, w: Float, h: Float, area: Box): Pair<Float, Float> =
+    area.l + (area.r - area.l - w) * spot.side to if (spot.bottom) area.b - h else area.t
 
 /**
  * One low row over the game: the FPS that the menu shows too ([FramePacer]), the CPU of the game with Wine, the GPU load, the RAM of the
- * game with Wine, the battery temperature and a graph of the FPS. Takes no touches, and the game is not drawn again for it. While it is
- * off, it has no thread and no receiver. [controls]: the touch controls on screen, px.
+ * game with Wine, the swap of the phone, the battery temperature and a graph of the FPS. Takes no touches, and the game is not drawn again for it. While it is
+ * off, it has no thread and no receiver. It lies under the touch controls and does not move for them.
  */
-@SuppressLint("ViewConstructor")
-class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View(context), SharedPreferences.OnSharedPreferenceChangeListener {
+class FpsOverlay(context: Context) : View(context), SharedPreferences.OnSharedPreferenceChangeListener {
     private val dp = resources.displayMetrics.density
     private var tenths = 0
     private var battery: BroadcastReceiver? = null
@@ -131,7 +128,7 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
     private var shown = emptySet<OverlayPart>()
     private val seconds = ArrayDeque<Float>()
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
+        textSize = sp(11f)
         fontFeatureSettings = "tnum"
     }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF80D5C3.toInt(); strokeWidth = 1.5f * dp; strokeCap = Paint.Cap.ROUND }
@@ -146,12 +143,21 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
 
     private fun widthOf(p: OverlayPart) = if (p == OverlayPart.GRAPH) GRAPH * dp else ink.measureText(p.label) + 3 * dp + ink.measureText(p.widest)
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    private fun sp(size: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, resources.displayMetrics)
+    private fun rowWidth(row: Set<OverlayPart>) = 2 * side + row.sumOf { (widthOf(it) + gap).toDouble() }.toFloat() - gap
+
+    // The corners of phone screens are round: more space at the sides.
+    private fun area(w: Int, h: Int): Box {
         val cut = rootWindowInsets?.displayCutout
-        val max = MeasureSpec.getSize(widthMeasureSpec) - (cut?.safeInsetLeft ?: 0) - (cut?.safeInsetRight ?: 0) - 32 * dp - 2 * side // see place()
-        shown = fitting(values.keys, max, gap, ::widthOf)
-        val w = 2 * side + shown.sumOf { (widthOf(it) + gap).toDouble() } - gap
-        setMeasuredDimension(ceil(w).toInt(), ceil(ink.fontSpacing + 6 * dp).toInt())
+        return Box((cut?.safeInsetLeft ?: 0) + 16 * dp, 4 * dp, w - (cut?.safeInsetRight ?: 0) - 16 * dp, h - 4 * dp)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val area = area(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+        ink.textSize = sp(11f)
+        val h = ceil(ink.fontSpacing + 6 * dp)
+        shown = fitting(values.keys, area.r - area.l - 2 * side, gap, ::widthOf)
+        setMeasuredDimension(ceil(rowWidth(shown)).toInt(), h.toInt())
     }
 
     private fun applyPrefs() {
@@ -173,7 +179,8 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
                 }
                 val fps = PerfMath.frames(FramePacer.frameTimes(System.nanoTime() - 1_000_000_000L))?.avgFps
                 val fg = shownFps()
-                post { if (reader === own) show(fps, overlayValues(fps, tenths, load.cores / cores * 100, gpu, load.rssKb, fg)) }
+                val swap = swapKb(meminfo())
+                post { if (reader === own) show(fps, overlayValues(fps, tenths, load.cores / cores * 100, gpu, load.rssKb, fg, swap)) }
                 Thread.sleep(1000)
             }
         } catch (_: InterruptedException) {}
@@ -184,7 +191,6 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
         if (new.keys != values.keys) requestLayout()
         values = new
         invalidate()
-        place() // the touch controls may have changed
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -214,11 +220,7 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
     private fun place() {
         val screen = parent as? View ?: return
         if (width == 0) return
-        val cut = rootWindowInsets?.displayCutout
-        // The corners of phone screens are round: more space at the sides.
-        val area = Box((cut?.safeInsetLeft ?: 0) + 16 * dp, 4 * dp, screen.width - (cut?.safeInsetRight ?: 0) - 16 * dp, screen.height - 4 * dp)
-        val gap = 6 * dp
-        val (px, py) = overlayPlace(FpsOverlayPrefs.spot(context), width.toFloat(), height.toFloat(), area, controls().map { Box(it.l - gap, it.t, it.r + gap, it.b) })
+        val (px, py) = overlayPlace(FpsOverlayPrefs.spot(context), width.toFloat(), height.toFloat(), area(screen.width, screen.height))
         x = px; y = py
     }
 
@@ -226,6 +228,9 @@ class FpsOverlay(context: Context, private val controls: () -> List<Box>) : View
         super.onLayout(changed, left, top, right, bottom)
         place()
     }
+
+    /** After a half turn the size is the same, but the cutout is on the other side. */
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets { requestLayout(); return insets }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()

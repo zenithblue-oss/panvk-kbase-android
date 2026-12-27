@@ -264,20 +264,18 @@ internal class SteamLink private constructor() : SteamAuth {
                 val key = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(BigInteger(mod, 16), BigInteger(exp, 16)))
                 val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding").apply { init(Cipher.ENCRYPT_MODE, key) }
                 Base64.getEncoder().encodeToString(cipher.doFinal(plain.array(), 0, plain.limit()))
-            } catch (_: Exception) { throw UserMessage("Steam did not send the expected answer. Try again.") }
+            } catch (_: Exception) { throw UserMessage(R.string.stores_bad_answer, SteamApi.label) }
             finally { plain.array().fill(0); password.fill('\u0000') }
         }
-
-        private const val TOO_MANY = "Steam does not accept more sign-ins from this connection for now. Wait half an hour, then try again."
 
         /** Null: the sign-in goes on. */
         internal fun signInError(r: EResult): IOException? = when (r) {
             EResult.OK -> null
-            EResult.InvalidPassword, EResult.IllegalPassword, EResult.InvalidName, EResult.AccountNotFound -> UserMessage("The account name or the password is wrong.")
+            EResult.InvalidPassword, EResult.IllegalPassword, EResult.InvalidName, EResult.AccountNotFound -> UserMessage(R.string.signin_wrong_password)
             EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle, EResult.LimitExceeded, EResult.AccountLimitExceeded, EResult.AccountActivityLimitExceeded ->
-                UserMessage(TOO_MANY)
-            EResult.Expired, EResult.FileNotFound -> UserMessage("The sign-in has ended: it took too long or was refused. Try again.")
-            else -> UserMessage("Steam refused the sign-in ($r). Try again later.")
+                UserMessage(R.string.signin_too_many)
+            EResult.Expired, EResult.FileNotFound -> UserMessage(R.string.signin_ended)
+            else -> UserMessage(R.string.signin_refused, r)
         }
 
         internal fun codeAccepted(r: EResult): Boolean = when (r) {
@@ -286,12 +284,12 @@ internal class SteamLink private constructor() : SteamAuth {
             else -> signInError(r)?.let { throw it } ?: true
         }
 
-        /** Null: logged on. [UserMessage] with [SteamApi.signInAgain]: the token is worthless. */
+        /** Null: logged on. [SignInAgain]: the token is worthless. */
         internal fun logOnError(r: EResult): IOException? = when (r) {
             EResult.OK -> null
             EResult.InvalidPassword, EResult.AccessDenied, EResult.Expired, EResult.Revoked, EResult.InvalidSignature, EResult.LogonSessionReplaced ->
-                UserMessage(SteamApi.signInAgain)
-            EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle -> UserMessage(TOO_MANY)
+                SignInAgain(SteamApi)
+            EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle -> UserMessage(R.string.signin_too_many)
             else -> SocketException("Steam refused the connection ($r)")
         }
     }
@@ -355,19 +353,20 @@ internal object SteamNet {
     }
 
     private suspend fun logOn(ctx: Context): SteamLink {
-        val t = StoreTokens.load(ctx, SteamApi.STORE) ?: throw UserMessage(SteamApi.signInAgain)
+        val t = StoreTokens.load(ctx, SteamApi.STORE) ?: throw SignInAgain(SteamApi)
         var error: IOException? = null
         repeat(2) { // Valve sometimes sends a client to another server
             val l = SteamLink.open()
-            try { l.logOn(t); return l }
-            catch (e: UserMessage) {
-                l.close()
-                if (e.text == SteamApi.signInAgain) StoreTokens.delete(ctx, SteamApi.STORE)
-                throw e
-            } catch (e: IOException) { l.close(); error = e } catch (t: Throwable) { l.close(); throw t }
+            try { forgetWorthless(ctx) { l.logOn(t) }; return l }
+            catch (e: UserMessage) { l.close(); throw e }
+            catch (e: IOException) { l.close(); error = e } catch (t: Throwable) { l.close(); throw t }
         }
         throw error!!
     }
+
+    /** Only [SignInAgain] deletes the stored sign-in, no other error. */
+    internal suspend fun forgetWorthless(ctx: Context, logOn: suspend () -> Unit) =
+        try { logOn() } catch (e: SignInAgain) { StoreTokens.delete(ctx, SteamApi.STORE); throw e }
 
     private fun drop() { link?.close(); link = null }
 

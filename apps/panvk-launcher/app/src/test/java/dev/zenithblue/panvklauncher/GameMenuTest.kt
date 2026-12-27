@@ -7,6 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameMenuTest {
+    init { englishTexts() }
+
     @Test fun everyFpsLimitHasItsPlaceOnTheSlider() {
         for (fps in 0..120) assertEquals(fps, fpsAt(fpsPlace(fps)))
         assertEquals("the right end", listOf(120, 0, 0), listOf(130f, 130.5f, 140f).map(::fpsAt))

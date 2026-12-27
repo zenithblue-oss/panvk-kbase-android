@@ -27,28 +27,31 @@ object TouchIcons {
     ).build()
 
     private val auto = Icons.AutoMirrored.Rounded
-    private val all: Map<String, () -> ImageVector> = with(Icons.Rounded) {
+    private class I(val title: Int, val image: () -> ImageVector)
+    private val all: Map<String, I> = with(Icons.Rounded) {
         linkedMapOf(
-            "jump" to { KeyboardDoubleArrowUp }, "crouch" to { KeyboardDoubleArrowDown },
-            "run" to { auto.DirectionsRun }, "walk" to { auto.DirectionsWalk }, "swim" to { Pool },
-            "aim" to { GpsFixed }, "fire" to { LocalFireDepartment }, "reload" to { Refresh }, "swap" to { SwapHoriz },
-            "melee" to { SportsMma }, "hammer" to { Hardware }, "shield" to { Shield }, "magic" to { AutoFixHigh }, "flash" to { FlashOn },
-            "light" to { FlashlightOn }, "heart" to { Favorite }, "medkit" to { MedicalServices }, "food" to { Restaurant },
-            "hand" to { PanTool }, "eye" to { Visibility }, "hide" to { VisibilityOff }, "search" to { Search },
-            "bag" to { Backpack }, "map" to { Map }, "book" to { auto.MenuBook }, "build" to { Build }, "flag" to { Flag }, "star" to { Star },
-            "car" to { DirectionsCar }, "bike" to { TwoWheeler }, "plane" to { Flight }, "speed" to { Speed },
-            "up" to { KeyboardArrowUp }, "down" to { KeyboardArrowDown }, "left" to { auto.KeyboardArrowLeft }, "right" to { auto.KeyboardArrowRight },
-            "add" to { Add }, "remove" to { Remove }, "check" to { Check }, "close" to { Close },
-            "mouse" to { Mouse }, "mouse-left" to { mouse("M11.2,4.7V10.4H8.2V8.5A3.8,3.8 0 0,1 11.2,4.7Z") }, "mouse-right" to { mouse("M12.8,4.7V10.4H15.8V8.5A3.8,3.8 0 0,0 12.8,4.7Z") },
-            "wheel-up" to { mouse("M12,6.5L14.8,11H9.2Z") }, "wheel-down" to { mouse("M12,11.5L9.2,7H14.8Z") }, "select" to { FilterNone }, "start" to { PlayArrow }, "keyboard" to { Keyboard }, "gamepad" to { SportsEsports },
-            "menu" to { Menu }, "settings" to { Settings }, "home" to { Home }, "exit" to { auto.Logout },
-            "play" to { PlayArrow }, "pause" to { Pause }, "save" to { Save }, "lock" to { Lock },
-            "chat" to { auto.Chat }, "mic" to { Mic }, "camera" to { PhotoCamera }
+            "jump" to I(R.string.icon_jump) { KeyboardDoubleArrowUp }, "crouch" to I(R.string.icon_crouch) { KeyboardDoubleArrowDown },
+            "run" to I(R.string.icon_run) { auto.DirectionsRun }, "walk" to I(R.string.icon_walk) { auto.DirectionsWalk }, "swim" to I(R.string.icon_swim) { Pool },
+            "aim" to I(R.string.icon_aim) { GpsFixed }, "fire" to I(R.string.icon_fire) { LocalFireDepartment }, "reload" to I(R.string.icon_reload) { Refresh }, "swap" to I(R.string.icon_swap) { SwapHoriz },
+            "melee" to I(R.string.icon_melee) { SportsMma }, "hammer" to I(R.string.icon_hammer) { Hardware }, "shield" to I(R.string.icon_shield) { Shield }, "magic" to I(R.string.icon_magic) { AutoFixHigh }, "flash" to I(R.string.icon_flash) { FlashOn },
+            "light" to I(R.string.icon_light) { FlashlightOn }, "heart" to I(R.string.icon_heart) { Favorite }, "medkit" to I(R.string.icon_medkit) { MedicalServices }, "food" to I(R.string.icon_food) { Restaurant },
+            "hand" to I(R.string.icon_hand) { PanTool }, "eye" to I(R.string.icon_eye) { Visibility }, "hide" to I(R.string.icon_hide) { VisibilityOff }, "search" to I(R.string.icon_search) { Search },
+            "bag" to I(R.string.icon_bag) { Backpack }, "map" to I(R.string.icon_map) { Map }, "book" to I(R.string.icon_book) { auto.MenuBook }, "build" to I(R.string.icon_build) { Build }, "flag" to I(R.string.icon_flag) { Flag }, "star" to I(R.string.icon_star) { Star },
+            "car" to I(R.string.icon_car) { DirectionsCar }, "bike" to I(R.string.icon_bike) { TwoWheeler }, "plane" to I(R.string.icon_plane) { Flight }, "speed" to I(R.string.icon_speed) { Speed },
+            "up" to I(R.string.icon_up) { KeyboardArrowUp }, "down" to I(R.string.icon_down) { KeyboardArrowDown }, "left" to I(R.string.icon_left) { auto.KeyboardArrowLeft }, "right" to I(R.string.icon_right) { auto.KeyboardArrowRight },
+            "add" to I(R.string.icon_add) { Add }, "remove" to I(R.string.icon_remove) { Remove }, "check" to I(R.string.icon_check) { Check }, "close" to I(R.string.icon_close) { Close },
+            "mouse" to I(R.string.icon_mouse) { Mouse }, "mouse-left" to I(R.string.icon_mouse_left) { mouse("M11.2,4.7V10.4H8.2V8.5A3.8,3.8 0 0,1 11.2,4.7Z") }, "mouse-right" to I(R.string.icon_mouse_right) { mouse("M12.8,4.7V10.4H15.8V8.5A3.8,3.8 0 0,0 12.8,4.7Z") },
+            "wheel-up" to I(R.string.icon_wheel_up) { mouse("M12,6.5L14.8,11H9.2Z") }, "wheel-down" to I(R.string.icon_wheel_down) { mouse("M12,11.5L9.2,7H14.8Z") }, "select" to I(R.string.icon_select) { FilterNone }, "start" to I(R.string.icon_start) { PlayArrow }, "keyboard" to I(R.string.icon_keyboard) { Keyboard }, "gamepad" to I(R.string.icon_gamepad) { SportsEsports },
+            "menu" to I(R.string.icon_menu) { Menu }, "settings" to I(R.string.icon_settings) { Settings }, "home" to I(R.string.icon_home) { Home }, "exit" to I(R.string.icon_exit) { auto.Logout },
+            "play" to I(R.string.icon_play) { PlayArrow }, "pause" to I(R.string.icon_pause) { Pause }, "save" to I(R.string.icon_save) { Save }, "lock" to I(R.string.icon_lock) { Lock },
+            "chat" to I(R.string.icon_chat) { auto.Chat }, "mic" to I(R.string.icon_mic) { Mic }, "camera" to I(R.string.icon_camera) { PhotoCamera }
         )
     }
 
     val names: List<String> = all.keys.toList()
-    fun vector(name: String): ImageVector? = all[name]?.invoke()
+    fun vector(name: String): ImageVector? = all[name]?.image?.invoke()
+    /** What a person sees; the name in the file stays. */
+    fun title(name: String) = all[name]?.let { Lang.s(it.title) } ?: name
 
     private val paths = HashMap<String, Path?>()
 

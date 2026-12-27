@@ -104,6 +104,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     public void onSurfaceChanged(GL10 gl, int width, int height) {
         surfaceWidth = width;
         surfaceHeight = height;
+        viewportNeedsUpdate = true;
         viewTransformation.update(width, height, xServer.screenInfo.width, xServer.screenInfo.height);
     }
 
@@ -341,7 +342,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             renderDrawable(window.content, window.rootX, window.rootY, windowMaterial, window.forceFullscreen);
         }
         // With one buffer the X server waits for this very frame, maybe while it holds the lock renderCursor() needs.
-        for (Drawable drawable : fencedDrawables) if (drawable.getAhbCount() == 1) { fenceWindows(true); break; }
+        for (Drawable drawable : fencedDrawables) if (drawable.waitsForFrame()) { fenceWindows(true); break; }
 
         quadVertices.disable();
     }

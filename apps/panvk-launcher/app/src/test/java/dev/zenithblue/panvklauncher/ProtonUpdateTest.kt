@@ -16,6 +16,8 @@ import java.nio.file.Files
 import java.util.Comparator
 
 class ProtonUpdateTest {
+    init { englishTexts() }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val panplay = ContentManager.PANPLAY
@@ -202,9 +204,9 @@ class ProtonUpdateTest {
     }
 
     @Test fun theNoticeTellsWhereTheEarlierWindowsFilesAre() {
-        assertTrue("\"PanPlay build\"" in ContainerManager.noticeText(oldV, panplay))
+        assertTrue("\"PanPlay build\"" in ContainerManager.noticeText(oldV, panplay).text)
         for ((use, original) in listOf("10.0-custom" to panplay, panplay to "10.0-custom", oldV to "10.0-custom"))
-            assertFalse(use, "PanPlay build" in ContainerManager.noticeText(use, original))
+            assertFalse(use, "PanPlay build" in ContainerManager.noticeText(use, original).text)
     }
 
     /** An extra prefix of PanPlay's Proton is updated only at its next start. Until then it needs the old one. */
@@ -280,7 +282,7 @@ class ProtonUpdateTest {
         assertEquals(old.dir.path, json().getString("wine"))
         assertTrue(ContainerManager.obsoleteProtons(json(), list()).isEmpty())
         breakIt(old)
-        assertEquals(ContainerManager.NO_SPACE, switch(free = 0) { throw AssertionError("no update expected") })
+        assertEquals(ContainerManager.noSpaceToUpdate().text, switch(free = 0) { throw AssertionError("no update expected") }?.text)
         assertFalse(json().has("updating"))
     }
 
@@ -303,7 +305,7 @@ class ProtonUpdateTest {
             container(ours.dir, panplay)
             if (gone) ContentManager.deleteTree(ours.dir) else breakIt(ours)
             assertNull(ContentManager.protonExact(panplay, list()))
-            assertEquals(ContainerManager.NO_PROTON, switch { throw AssertionError("no update expected") })
+            assertEquals(ContainerManager.noProton().text, switch { throw AssertionError("no update expected") }?.text)
             assertEquals(ours.dir.path, json().getString("wine"))
             assertEquals(panplay, json().getString("use_Proton"))
             assertTrue(ContainerManager.obsoleteProtons(JSONObject(), list()).isEmpty())
@@ -395,7 +397,7 @@ class ProtonUpdateTest {
         container(own.dir)
         if (broken) breakIt(own)
         val answer = switch { throw AssertionError("no update expected") }
-        assertEquals("the user is asked only for a broken one", broken, answer?.contains(version) == true)
+        assertEquals("the user is asked only for a broken one", broken, answer?.text?.contains(version) == true)
         assertEquals(version, json().getString("use_Proton"))
         assertEquals(own.dir.path, json().getString("wine"))
         // An update or a reinstall leaves it alone.
@@ -413,7 +415,7 @@ class ProtonUpdateTest {
     @Test fun deletedOwnProtonIsRecordedFromThePath() {
         proton(newV)
         container(File(files, "contents/Proton/10.0-custom"))
-        assertTrue(switch { throw AssertionError("asks first") }!!.contains("10.0-custom"))
+        assertTrue(switch { throw AssertionError("asks first") }!!.text.contains("10.0-custom"))
         assertEquals("10.0-custom", json().getString("use_Proton"))
     }
 
@@ -423,7 +425,7 @@ class ProtonUpdateTest {
         container(own.dir, "10.0-custom")
         breakIt(own)
         for (confirmed in listOf(false, true))
-            assertTrue(switch(confirmed) { throw AssertionError("no update expected") }!!.contains("10.0-custom"))
+            assertTrue(switch(confirmed) { throw AssertionError("no update expected") }!!.text.contains("10.0-custom"))
         assertEquals(own.dir.path, json().getString("wine"))
 
         proton("10.0-custom", by = "user") // imported again
@@ -445,7 +447,7 @@ class ProtonUpdateTest {
         container(old.dir, panplay)
         breakIt(old); breakIt(own)
         val before = cj.readText()
-        assertEquals(ContainerManager.NO_PROTON, switch { throw AssertionError("no update expected") })
+        assertEquals(ContainerManager.noProton().text, switch { throw AssertionError("no update expected") }?.text)
         assertEquals(before, cj.readText())
         assertEquals(listOf(oldV), ContentManager.broken(list()).map { it.versionName }) // only ours makes room for a reinstall
     }
