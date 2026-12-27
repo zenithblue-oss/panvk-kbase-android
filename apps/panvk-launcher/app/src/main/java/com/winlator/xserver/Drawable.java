@@ -71,6 +71,7 @@ public class Drawable extends XResource {
     private FrameFence[] ahbFences; // the last frame that samples the buffer
     private BufferTurn turn;
     private BufferTurn.Mode mode;
+    private final BufferTurn.Pace pace = new BufferTurn.Pace();
     private int drawn; // the buffer of the last frame that sampled one
     private boolean fullWrite; // the last write replaced every pixel
     private int ahbSet; // counts replaceAhbs()
@@ -80,6 +81,11 @@ public class Drawable extends XResource {
     public int getAhbCount() {
         final long[] b = ahbs; // also read without renderLock
         return b != null ? b.length : 0;
+    }
+
+    /** Whether a write waits for the frame that samples this window. A window that waits for its other buffers gets them instead. */
+    public boolean waitsForFrame() {
+        return getAhbCount() == 1 && mode != BufferTurn.Mode.THREE;
     }
 
     public long getAhb(int index) {
@@ -98,12 +104,15 @@ public class Drawable extends XResource {
         return mode == BufferTurn.Mode.TWO_REBIND;
     }
 
-    /** Window content only (the compositor samples these); a failed allocation keeps the heap buffer. */
+    /**
+     * Window content only (the compositor samples these); a failed allocation keeps the heap buffer. THREE starts with one buffer:
+     * around the window of a game lie others of its size that are drawn once, see grow().
+     */
     public void attachAhb() {
         if (!eglPresent || ahbs != null || width < 64 || height < 64) return;
         BufferTurn.Mode m = ahbMode;
-        long[] b = new long[m.buffers];
-        ByteBuffer[] maps = new ByteBuffer[m.buffers];
+        long[] b = new long[m == BufferTurn.Mode.THREE ? 1 : m.buffers];
+        ByteBuffer[] maps = new ByteBuffer[b.length];
         final int n = allocateAhbs(b, maps);
         if (n == 0) return;
         if (n < b.length) { // no memory for all of them: a write waits more often, with one buffer always
@@ -170,6 +179,13 @@ public class Drawable extends XResource {
         }
     }
 
+    /** Under renderLock, before a write: the buffers that THREE is about, once the window is one of a game or the write would wait for a frame. */
+    private void grow() {
+        if (ahbs.length > 1 || mode != BufferTurn.Mode.THREE || (!pace.isGame(System.nanoTime()) && !drawing)) return;
+        if (replaceAhbs(0) == null) mode = BufferTurn.Mode.FENCE; // no memory: it stays with one
+        XLog.log("EGL window " + width + "x" + height + ": " + mode + ", now " + ahbs.length + " buffer(s)");
+    }
+
     private void freeAhbs() {
         for (int i = 0; i < ahbs.length; i++) {
             if (ahbFences[i] != null) ahbFences[i].release();
@@ -185,6 +201,7 @@ public class Drawable extends XResource {
     private boolean beginWrite(boolean full) {
         fullWrite = full;
         if (ahbs == null || mode == BufferTurn.Mode.OLD) return data != null;
+        grow();
         if (ahbs.length == 1 && drawing) {
             final long end = System.nanoTime() + 100_000_000L;
             try {

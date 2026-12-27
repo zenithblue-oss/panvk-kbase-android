@@ -341,7 +341,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             renderDrawable(window.content, window.rootX, window.rootY, windowMaterial, window.forceFullscreen);
         }
         // With one buffer the X server waits for this very frame, maybe while it holds the lock renderCursor() needs.
-        for (Drawable drawable : fencedDrawables) if (drawable.getAhbCount() == 1) { fenceWindows(true); break; }
+        for (Drawable drawable : fencedDrawables) if (drawable.waitsForFrame()) { fenceWindows(true); break; }
 
         quadVertices.disable();
     }

@@ -28,6 +28,23 @@ public final class BufferTurn {
         }
     }
 
+    /** Tells a window with new pictures all the time, like that of a game, from the many that are drawn once and stay. */
+    public static final class Pace {
+        private long since, last;
+        private int writes;
+
+        /** For each write, [now] in ns. True: at least 10 of them within a second. The writes of 4 ms count as one paint. */
+        public boolean isGame(long now) {
+            if (now - last < 4_000_000L) return false;
+            last = now;
+            if (now - since > 1_000_000_000L) {
+                since = now;
+                writes = 0;
+            }
+            return ++writes >= 10;
+        }
+    }
+
     private final int buffers;
     private int write;
     private int shown = 0;
