@@ -274,10 +274,11 @@ object ControllerLibrary {
     }
 }
 
-/** "Name copy", "Name copy 2": the first one that is not in [names]. It goes into a file, so it is put in without the marks that [Lang] adds in Arabic. */
+/** "Name copy", "Name copy 2": the first one that is not in [names]. It goes into a file, so it has none of the marks that [Lang] adds in Arabic. */
 internal fun copyName(base: String, names: Set<String>): String {
-    var n = Lang.s(R.string.copy_name).replace("%1\$s", base); var i = 2
-    while (n in names) n = Lang.s(R.string.copy_name_number).replace("%2\$d", "${i++}").replace("%1\$s", base)
+    fun plain(s: String) = s.filter { it !in "\u200e\u200f\u2066\u2067\u2068\u2069" }
+    var n = plain(Lang.s(R.string.copy_name).replace("%1\$s", base)); var i = 2
+    while (n in names) n = plain(Lang.s(R.string.copy_name_number).replace("%2\$d", "${i++}").replace("%1\$s", base))
     return n
 }
 

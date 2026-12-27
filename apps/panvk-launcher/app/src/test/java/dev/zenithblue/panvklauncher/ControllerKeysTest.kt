@@ -94,5 +94,6 @@ class ControllerKeysTest {
         assertEquals("Mine copy", copyName("Mine", setOf("Mine")))
         assertEquals("Mine copy 3", copyName("Mine", setOf("Mine", "Mine copy", "Mine copy 2")))
         assertEquals("100% %1\$s copy 2", copyName("100% %1\$s", setOf("100% %1\$s copy")))
+        assertEquals("no invisible marks", "Mine (a) copy 2", copyName("\u2068Mine (a)\u2069\u200e", setOf("Mine (a) copy")))
     }
 }
