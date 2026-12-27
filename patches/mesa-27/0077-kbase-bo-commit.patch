@@ -1,6 +1,6 @@
-From 9a23aa8d8b22305372bd4f99a17303a0a780d564 Mon Sep 17 00:00:00 2001
+From 4f41f3c2edd511a7641bdade2867944a0dc58f8a Mon Sep 17 00:00:00 2001
 From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
-Date: Sun, 27 Dec 2026 16:35:00 +0200
+Date: Sun, 27 Dec 2026 23:22:00 +0200
 Subject: [PATCH] pan/kmod: kbase: set the number of committed pages of a BO
 
 KBASE_IOCTL_MEM_COMMIT grows and shrinks a region in place: address and
@@ -11,14 +11,15 @@ Fixes over pending draft 03a:
 - Exclude PAN_KMOD_BO_FLAG_LAZY_COMMIT from the !exclusive_vm dma-buf/AHB
   redirect so MEM_COMMIT is never called on an imported dma-buf/AHB BO.
 - Exclude PAN_KMOD_BO_FLAG_LAZY_COMMIT from coherent-pool promotion.
+- Reject PAN_KMOD_BO_FLAG_LAZY_COMMIT in kbase_kmod_bo_set_evictable().
 ---
- src/panfrost/lib/kmod/kbase_kmod.c | 31 +++++++++++++++++++++++++++++-
+ src/panfrost/lib/kmod/kbase_kmod.c | 34 ++++++++++++++++++++++++++++--
  src/panfrost/lib/kmod/kbase_kmod.h |  6 ++++++
  src/panfrost/lib/kmod/pan_kmod.h   |  4 ++++
- 3 files changed, 40 insertions(+), 1 deletion(-)
+ 3 files changed, 42 insertions(+), 2 deletions(-)
 
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index ccbcad0..bb5b5ff 100644
+index ccbcad0..2fa7277 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -650,6 +650,7 @@ kbase_dev_query_props(struct kbase_kmod_dev *kbase_dev,
@@ -61,7 +62,17 @@ index ccbcad0..bb5b5ff 100644
  int
  kbase_kmod_bo_set_evictable(struct pan_kmod_bo *bo, bool evictable)
  {
-@@ -3081,6 +3107,7 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
+@@ -1934,7 +1960,8 @@ kbase_kmod_bo_set_evictable(struct pan_kmod_bo *bo, bool evictable)
+    /* kbase only evicts native regions; growable ones are not fully
+     * committed. */
+    if (kbase_bo->dmabuf_fd >= 0 ||
+-       (bo->flags & PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT))
++       (bo->flags & (PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT |
++                     PAN_KMOD_BO_FLAG_LAZY_COMMIT)))
+       return -EINVAL;
+ 
+    struct kbase_ioctl_mem_flags_change req = {
+@@ -3081,6 +3108,7 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
     if (!exclusive_vm &&
         !(kmod_flags & (PAN_KMOD_BO_FLAG_EXECUTABLE |
                         PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT |
@@ -69,7 +80,7 @@ index ccbcad0..bb5b5ff 100644
                         PAN_KMOD_BO_FLAG_CSF_EVENT))) {
        if (kbase_dev->dma_heap_fd >= 0)
           return kbase_kmod_bo_alloc_dmabuf(dev, size, kmod_flags);
-@@ -3102,7 +3129,8 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
+@@ -3102,7 +3130,8 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
     kbase_bo->dmabuf_fd = -1;
     kbase_bo->owns_cpu_mapping = true;
  
@@ -79,7 +90,7 @@ index ccbcad0..bb5b5ff 100644
     uint64_t extension = 0;
     uint64_t alloc_flags = to_kbase_mem_flags(kmod_flags);
     uint64_t alloc_gpu_va;
-@@ -3117,6 +3145,7 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
+@@ -3117,6 +3146,7 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
        (kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP) &&
        !(kmod_flags & (PAN_KMOD_BO_FLAG_EXECUTABLE |
                        PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT |
