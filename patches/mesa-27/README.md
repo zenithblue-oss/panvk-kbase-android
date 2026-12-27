@@ -268,6 +268,20 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0075-…`: supports binary and timeline `VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT`
+  and `VK_EXTERNAL_FENCE_HANDLE_TYPE_OPAQUE_FD_BIT` on `mali_kbase` (CSF and JM) using
+  `memfd`-backed shared state (with `MFD_ALLOW_SEALING` / `F_ADD_SEALS` fallback) and
+  process-shared futex/eventfd signaling. Binary `memfd` state is allocated lazily in
+  `export_opaque_fd` (keeping `SYNC_FD`-only WSI/AHB syncs on async CQS64 export and
+  GPU-side waits with zero overhead), uses a 256-slot per-epoch completion ring to avoid
+  premature cross-queue wakes, frees `sync_file` waiters on `move`, runs a joinable
+  watcher thread stopped and joined via a PID-guarded destructor (safe across `dlclose`)
+  with `eventfd` signaling under lock and OOM completion fallback, re-checks `shm_ref` /
+  `shm_wait_ref` inside the `wait_one` loops with `cond` broadcast on lazy export, skips
+  redundant timeline `FUTEX_WAKE` syscalls when `shm->completed_value >= pt.value`, and
+  pairs sorted out-of-order dynamically grown timeline points (exact `wait_value`
+  matching with 500 µs capped wait for higher pending points) with
+  `PANVK_WAIT_ANY_BACKOFF` and `dev->sparse.gate` locking.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
