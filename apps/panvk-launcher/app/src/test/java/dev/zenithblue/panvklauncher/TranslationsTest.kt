@@ -3,7 +3,6 @@ package dev.zenithblue.panvklauncher
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -12,9 +11,6 @@ import org.w3c.dom.Element
 import java.io.File
 import java.text.Normalizer
 import javax.xml.parsers.DocumentBuilderFactory
-
-/** Languages without texts. Nothing comes in, and it must be empty before a release. */
-private val NOT_YET_TRANSLATED = Lang.ALL.map { it.tag } - listOf("en", "zh-CN", "ru", "es", "ar")
 
 /** Each language has every text of res/values, and nothing in it breaks the display. The rules are in [problems]. The same ones are in the import script. */
 @RunWith(Parameterized::class)
@@ -25,11 +21,7 @@ class TranslationsTest(private val tag: String) {
 
     @Test fun complete() {
         val folder = File("src/main/res/values-" + tag.replace("-", "-r"))
-        if (tag in NOT_YET_TRANSLATED) {
-            assertTrue("$folder is there: take $tag out of NOT_YET_TRANSLATED", !folder.exists())
-            println("SKIPPED: $tag is not translated yet")
-            assumeTrue("$tag is not translated yet", false)
-        }
+        assertTrue("$folder is missing", folder.exists())
         val english = resTexts(File("src/main/res/values"))
         val own = resTexts(folder)
         // Often right ("Version"), sometimes forgotten: for a person to read.
