@@ -268,6 +268,9 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0072-…`: in a Wayland session (`WAYLAND_DISPLAY` set, builds with Wayland WSI)
+  the dma-buf path no longer needs `PANVK_KBASE_DRI3`; `=0` still turns it off.
+  X11 swapchains in such a session take DRI3 too. Not run on a device yet.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
