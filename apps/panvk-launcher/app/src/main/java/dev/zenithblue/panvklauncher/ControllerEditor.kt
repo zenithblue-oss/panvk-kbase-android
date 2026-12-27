@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -80,7 +82,8 @@ fun ControllerEditorScreen(
                     TopAppBar(
                         title = {
                             Column {
-                                Text(Lang.s(if (readOnly) R.string.config_title_template else R.string.config_title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(Lang.s(if (readOnly) R.string.config_title_template else R.string.config_title), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    autoSize = TextAutoSize.StepBased(14.sp, MaterialTheme.typography.titleLarge.fontSize))
                                 Text(Lang.line(listOf(current.name, subtitle), " · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }

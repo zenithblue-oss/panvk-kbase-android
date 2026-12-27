@@ -546,28 +546,31 @@ private fun MenuButton(desc: String, onClick: () -> Unit, modifier: Modifier = M
         )
     }
 
-/** A choice whose values are too many or too long for [ChoiceRow], and a button that edits the chosen one. */
+/** A choice whose values are too many or too long for [ChoiceRow], and a button that edits the chosen one. Below the name if they do not fit beside it. */
 @Composable
 private fun PickRow(
     icon: ImageVector, name: String, options: List<Pair<String, String>>, selected: String, editDesc: String, onEdit: () -> Unit, onPick: (String) -> Unit
-) = MenuRow(icon, name) {
+) = FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
     var open by remember { mutableStateOf(false) }
     val current = if (selected.isEmpty()) Lang.s(R.string.common_automatic) else options.firstOrNull { it.first == selected }?.second ?: selected
-    Box(Modifier.weight(1f, fill = false)) {
-        MenuButton(Lang.s(R.string.ui_dropdown_spoken, name, current), { open = true }) {
-            Text(current, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, Modifier.size(20.dp))
-        }
-        DropdownMenu(open, { open = false }, shape = SHAPE, containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
-            options.forEach { (ref, text) ->
-                DropdownMenuItem(
-                    { Text(text) }, { open = false; onPick(ref) }, Modifier.heightIn(min = 48.dp).semantics { this.selected = ref == selected },
-                    trailingIcon = if (ref == selected) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null
-                )
+    Row(Modifier.heightIn(min = 48.dp).padding(end = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { RowName(icon, name) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f, fill = false)) {
+            MenuButton(Lang.s(R.string.ui_dropdown_spoken, name, current), { open = true }) {
+                Text(current, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, Modifier.size(20.dp))
+            }
+            DropdownMenu(open, { open = false }, shape = SHAPE, containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                options.forEach { (ref, text) ->
+                    DropdownMenuItem(
+                        { Text(text) }, { open = false; onPick(ref) }, Modifier.heightIn(min = 48.dp).semantics { this.selected = ref == selected },
+                        trailingIcon = if (ref == selected) ({ Icon(Icons.Rounded.Check, contentDescription = null) }) else null
+                    )
+                }
             }
         }
+        MenuButton(editDesc, onEdit) { Icon(Icons.Rounded.Edit, contentDescription = null, Modifier.size(20.dp)) }
     }
-    MenuButton(editDesc, onEdit) { Icon(Icons.Rounded.Edit, contentDescription = null, Modifier.size(20.dp)) }
 }
 
 /** One of a few values. [fill]: many of them, below the name; fewer go there only if they do not fit beside it. [icon] of a value: in place of its text. [note]: a few words below the name. */
