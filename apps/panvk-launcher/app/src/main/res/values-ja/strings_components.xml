@@ -42,7 +42,7 @@
     <string name="component_install_file">ローカルの.wcpをインストール</string>
     <string name="component_remove_title">%1$s %2$sを削除しますか？</string>
     <string name="component_remove_needed">このコンポーネントを必要とするゲームは、再インストールするまで起動しません。</string>
-    <string name="component_installed">インストール済 %1$s</string>
+    <string name="component_installed">インストール済み %1$s</string>
     <string name="component_installed_bundled">インストール済み %1$s（同梱）</string>
     <string name="component_incomplete">不完全</string>
     <string name="component_other_versions_spoken">%1$sのその他のバージョン</string>
@@ -50,7 +50,7 @@
     <string name="component_version_incomplete">%1$s（不完全）</string>
     <string name="component_damaged">ファイルが見つからないか破損しています。修復するには再インストールしてください。</string>
     <string name="component_install">%1$sをインストール</string>
-    <string name="component_continue">%1$sを続行</string>
+    <string name="component_continue">%1$sのダウンロードを再開</string>
     <string name="component_download">%1$sをダウンロード</string>
     <string name="component_reinstall">%1$sを再インストール</string>
     <string name="component_update">%1$sに更新</string>
@@ -60,7 +60,7 @@
     <string name="versions_about_proton">Windowsゲームを実行するWineです。各Protonには個別のWindowsファイルが用意されるため、別のProtonでの初回起動には時間がかかります。DocumentsとAppData内のセーブデータがあるC:\\usersフォルダは共有されますが、Windowsのユーザー名が異なるProtonはその中に専用のフォルダを持ちます。レジストリ設定、C:にインストールされたプログラム、ProgramData内のセーブデータは共有されません。</string>
     <string name="versions_about_dxvk">Direct3D 8〜11。PanPlayのビルドには他のビルドにない修正が含まれています。他のビルドでは映像が黒くなったり、パフォーマンスデータが欠落したりする場合があります。</string>
     <string name="versions_about_vkd3d">Direct3D 12。</string>
-    <string name="versions_about_fexcore">ゲームをArmプロセッサ向けに変換します。64ビットゲームは常にFEXを使用します。32ビットゲームはFEXまたはBox64を使用します。</string>
+    <string name="versions_about_fexcore">ゲームをArmプロセッサー向けに変換します。64ビットゲームは常にFEXを使用します。32ビットゲームはFEXまたはBox64を使用します。</string>
     <string name="versions_about_box64">32ビットゲームのみを変換し、ゲームの「互換性」ページで32ビット変換プログラムにBox64が選択されている場合のみ使用されます。64ビットゲームは常にFEXを使用します。</string>
     <string name="versions_about_driver">Mali GPU用のVulkanドライバーです。ダウンロードしたドライバーは「ドライバー」タブと各ゲームのドライバー一覧に表示されます。</string>
     <string name="versions_foreign">PanPlayによるビルドではありません。対応：%1$s</string>
@@ -72,14 +72,14 @@
     <string name="versions_game_about">このゲームのみに適用されます。その他のバージョン：「コンポーネント」の「その他のバージョン」。</string>
     <string name="versions_missing_title">選択したバージョンが見つかりません</string>
     <string name="versions_missing_about">別のバージョンを使用するか、キャンセルして不足しているバージョンを再インストールできます。</string>
-    <string name="versions_missing_for_all">その場合、すべてのゲーム用の設定はすべてのゲームで変更されます。</string>
+    <string name="versions_missing_for_all">すべてのゲーム用の設定だった場合、変更はすべてのゲームに適用されます。</string>
     <string name="versions_missing_use">使用して開始</string>
     <string name="component_delete_files">このデバイスからファイルが削除されます。</string>
-    <string name="component_delete_used">次の対象が使用中です：%1$s。次回起動時に別のバージョンの選択を求められます。</string>
+    <string name="component_delete_used">次で使用中です：%1$s。次回起動時に別のバージョンの選択を求められます。</string>
     <string name="part_loaded">%1$s、%2$sダウンロード済み</string>
     <string name="part_delete_spoken">%1$sのダウンロード済み部分を削除</string>
     <string name="part_title">未完了のダウンロード</string>
-    <string name="part_about">そのバージョンの「続行」をタップすると残りをダウンロードします。未完了のダウンロードは1週間後に削除されます。</string>
+    <string name="part_about">そのバージョンの「再開」をタップすると残りをダウンロードします。未完了のダウンロードは1週間後に削除されます。</string>
     <string name="versions_title">その他のバージョン</string>
     <string name="versions_reload">GitHubからリストを再読み込み</string>
     <string name="versions_component">コンポーネント</string>
@@ -103,7 +103,7 @@
     <string name="versions_open_spoken">GitHubで%1$sを開く</string>
     <string name="versions_open">ソースとライセンス</string>
     <string name="versions_loading">GitHubからリストを読み込み中…</string>
-    <string name="versions_old_list">%1$sのリストを表示しています。</string>
+    <string name="versions_old_list">%1$s時点のリストを表示しています。</string>
     <string name="versions_none_fit">対応するバージョンが見つかりませんでした。</string>
     <string name="versions_test_build">%1$s（テストビルド）</string>
     <string name="versions_facts">%1$s · %2$s · GitHubのチェックサム</string>
@@ -152,7 +152,7 @@
     <string name="download_no_connection">GitHubへの接続に失敗しました。インターネット接続を確認して、もう一度試してください。</string>
     <string name="download_not_installed">ダウンロードしたファイルをインストールできませんでした。（%1$s）</string>
     <string name="download_running">このファイルはすでにダウンロード中です。</string>
-    <string name="download_disk_full_part">デバイスの空き容量が不足しました。読み込み済みの部分（%1$s）は保持されています。空き容量を確保してから「続行」をタップしてください。</string>
+    <string name="download_disk_full_part">デバイスの空き容量が不足しました。読み込み済みの部分（%1$s）は保持されています。空き容量を確保してから「再開」をタップしてください。</string>
     <string name="download_part_gone">ダウンロード中にデバイスが読み込み済みの部分を削除しました。ストレージの空き容量を確保して、もう一度試してください。</string>
     <string name="download_other_site">ダウンロード先が別のウェブサイト（%1$s）に転送されたため、拒否されました。</string>
     <string name="download_not_sent">%1$sからファイルが送信されませんでした。しばらくしてからもう一度試してください。（%2$s）</string>

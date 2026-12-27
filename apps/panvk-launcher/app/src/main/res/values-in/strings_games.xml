@@ -77,7 +77,7 @@
     <string name="game_detected_api">API terdeteksi</string>
     <string name="game_scanning">memindai…</string>
     <string name="game_suggests">menyarankan %1$s</string>
-    <string name="game_last_api">Terakhir menggunakan</string>
+    <string name="game_last_api">Sesi terakhir menggunakan</string>
     <string name="game_in_use">Sedang digunakan (hanya baca)</string>
     <string name="game_feature_level">Level fitur D3D12</string>
     <string name="game_default_auto">Default (otomatis)</string>
@@ -92,7 +92,7 @@
     <string name="game_textures_exact">Dengan salinan persis, memori lebih banyak</string>
     <string name="game_steam_no_window">Tanpa jendela Steam (default)</string>
     <string name="game_steam_window">Jendela normal Steam</string>
-    <string name="game_steam_about">Tanpa jendelanya, Steam mulai lebih cepat dan menggunakan lebih sedikit memori. Valve tidak mendukung cara ini, dan tidak menyinkronkan simpanan cloud.</string>
+    <string name="game_steam_about">Tanpa jendelanya, Steam mulai lebih cepat dan menggunakan lebih sedikit memori. Valve tidak mendukung cara ini, dan cara ini tidak menyinkronkan data simpanan cloud.</string>
     <string name="game_mangohud">MangoHud untuk game ini…</string>
     <string name="game_translator">Penerjemah kode 32-bit</string>
     <string name="game_translator_fex">FEX (default)</string>
@@ -149,11 +149,11 @@
     <string name="gpu_line_own_memory">menampilkan GPU sendiri, %1$s</string>
     <string name="gpu_card">Kartu grafis</string>
     <string name="gpu_memory">Memori yang ditampilkan ke game</string>
-    <string name="gpu_about">Ini mengubah informasi yang diberikan ke game, bukan seberapa cepat game berjalan. Banyak game kemudian memilih setelan lebih rendah dengan sendirinya. Berlaku mulai dijalankan berikutnya.</string>
+    <string name="gpu_about">Ini mengubah informasi yang diberikan ke game, bukan seberapa cepat game berjalan. Banyak game kemudian memilih setelan lebih rendah dengan sendirinya. Berlaku mulai saat dijalankan berikutnya.</string>
     <string name="gpu_about_saved">Game yang sudah menyimpan setelannya akan mempertahankannya hingga Anda mengubah atau meresetnya di dalam game.</string>
     <string name="gpu_about_memory">Game mengatakan memori grafis terlalu sedikit: pilih 4 GB atau 6 GB. Game Direct3D 10 hingga 12 tidak pernah melihat lebih dari yang dimiliki perangkat.</string>
     <string name="gpu_about_amd">Game mengalami crash atau gambarnya salah dengan kartu NVIDIA: pilih kartu AMD.</string>
-    <string name="gpu_about_vulkan">Untuk Direct3D dan OpenGL. Game Vulkan, serta game yang menanyakan langsung ke Windows, tetap melihat GPU perangkat ini sendiri. Pengujian bawaan selalu demikian.</string>
+    <string name="gpu_about_vulkan">Untuk Direct3D dan OpenGL. Game Vulkan, serta game yang menanyakan langsung ke Windows, tetap melihat GPU perangkat ini sendiri. Tes bawaan selalu demikian.</string>
     <string name="gpu_game_card">GPU yang ditampilkan ke game</string>
     <string name="gpu_game_memory">Memori yang ditampilkan ke game</string>
     <string name="gpu_global">Setelan global (%1$s)</string>
@@ -178,7 +178,7 @@
     <string name="test_no_result">Tidak ada hasil tersimpan</string>
     <string name="test_32bit">32-bit</string>
     <string name="test_64bit">64-bit (x86-64)</string>
-    <string name="test_driver_old">Pengujian ini memerlukan driver dengan Mesa %1$d atau lebih baru. Driver yang dipilih menggunakan Mesa %2$s, jadi pengujian ini akan gagal.</string>
+    <string name="test_driver_old">Tes ini memerlukan driver dengan Mesa %1$d atau lebih baru. Driver yang dipilih menggunakan Mesa %2$s, jadi tes ini akan gagal.</string>
     <string name="test_d3d8_about">Empat blok berputar yang digambar dengan Direct3D 8, sebagai pemeriksaan cepat bahwa gambar muncul.</string>
     <string name="test_d3d8scene_about">Memeriksa 36 fitur Direct3D 8, dari pencahayaan tetap hingga pixel shader 1.4. \"Known\" adalah batasan driver yang sudah diketahui.</string>
     <string name="test_d3d9_about">Empat blok berputar yang digambar dengan Direct3D 9, sebagai pemeriksaan cepat bahwa gambar muncul.</string>
@@ -206,7 +206,7 @@
         <item quantity="other">%1$d gagal</item>
     </plurals>
     <plurals name="test_known">
-        <item quantity="other">%1$d diketahui</item>
+        <item quantity="other">%1$d sudah diketahui</item>
     </plurals>
     <plurals name="test_not_offered">
         <item quantity="other">%1$d tidak tersedia</item>
@@ -215,7 +215,7 @@
     <string name="test_result_and_end">%1$s. %2$s</string>
     <string name="end_no_run">Tidak ada eksekusi Wine yang tercatat</string>
     <string name="end_launch_failed">Gagal dijalankan sebelum Wine dimulai</string>
-    <string name="end_by_user">Keluar oleh pengguna (EXIT di overlay atau Hentikan)</string>
+    <string name="end_by_user">Diakhiri oleh pengguna (EXIT di overlay atau Hentikan)</string>
     <string name="end_normal">Game keluar secara normal (exit 0)</string>
     <string name="end_aborted">Eksekusi dibatalkan (tanpa kode keluar)</string>
     <plurals name="end_checks_failed">
@@ -225,16 +225,16 @@
     <string name="end_abnormal">Keluar tidak normal (kode %1$s)</string>
     <string name="end_crash">Crash: %1$s</string>
     <string name="end_driver_failure">%1$s + kegagalan driver: VK_ERROR_DEVICE_LOST ditemukan di log</string>
-    <string name="bindless_installed">Terinstal. Mainkan dari daftar di atas. Pengujian berjalan hingga Anda menghentikannya.</string>
-    <string name="bindless_about">Pengujian 3D opsional, bukan bagian dari aplikasi. Menampilkan adegan Sponza. Memerlukan Direct3D feature level 12_0; tanpanya, pengujian hanya menampilkan kotak error. Menggunakan %1$s saat terinstal.</string>
+    <string name="bindless_installed">Terinstal. Mainkan dari daftar di atas. Tes berjalan hingga Anda menghentikannya.</string>
+    <string name="bindless_about">Tes 3D opsional, bukan bagian dari aplikasi. Menampilkan adegan Sponza. Memerlukan Direct3D feature level 12_0; tanpanya, tes hanya menampilkan kotak error. Menggunakan %1$s saat terinstal.</string>
     <string name="bindless_author">Oleh Matt Pettineo (TheRealMJP), v1.0, lisensi MIT.</string>
     <string name="bindless_download">Unduh (%1$s)</string>
     <string name="bindless_downloading">Mengunduh: %1$s dari %2$s</string>
     <string name="bindless_unpacking">Memeriksa dan mengekstrak…</string>
-    <string name="bindless_delete_title">Hapus pengujian ini?</string>
-    <string name="bindless_delete_about">Ini membebaskan %1$s. Untuk menggunakan pengujian ini lagi, unduh kembali.</string>
+    <string name="bindless_delete_title">Hapus tes ini?</string>
+    <string name="bindless_delete_about">Ini membebaskan %1$s. Untuk menggunakan tes ini lagi, unduh kembali.</string>
     <string name="game_channel">Game berjalan</string>
-    <string name="game_is_test">Pengujian bawaan</string>
+    <string name="game_is_test">Tes bawaan</string>
     <string name="game_stop">Hentikan game</string>
     <string name="session_driver">Driver grafis</string>
     <string name="session_api">API grafis</string>
@@ -255,7 +255,7 @@
     <string name="display_termux_install">Termux:X11 (%1$s) belum diinstal. Instal aplikasi Termux:X11, lalu jalankan sebelum peluncuran grafis.</string>
     <string name="display_termux_no_page">Termux:X11 sudah diinstal tetapi tidak memiliki aktivitas peluncuran.</string>
     <string name="display_termux_failed">Tidak dapat membuka Termux:X11: %1$s</string>
-    <string name="display_no_screen">Layar game gagal dibuka dalam 30 s. Biarkan PanPlay tetap di depan saat game dimulai.</string>
+    <string name="display_no_screen">Layar game gagal dibuka dalam 30 dtk. Biarkan PanPlay tetap di depan saat game dimulai.</string>
     <string name="display_not_started">%1$s Game tidak dimulai.</string>
     <string name="games_no_path">Game harus berada di penyimpanan yang dapat diakses. Berikan izin Akses semua file di Setelan lalu pilih file exe dari folder aslinya.</string>
 </resources>

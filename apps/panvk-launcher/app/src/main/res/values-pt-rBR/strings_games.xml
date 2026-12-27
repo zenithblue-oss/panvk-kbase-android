@@ -21,7 +21,7 @@
     <string name="games_stores_about">Obtenha seus jogos</string>
     <string name="games_played">Jogado: %1$s</string>
     <string name="games_never_played">Nunca jogado</string>
-    <string name="games_own">Jogo próprio</string>
+    <string name="games_own">Adicionado por você</string>
     <string name="games_open_page_spoken">Abrir a página de %1$s</string>
     <string name="games_wine_running">O Wine está em execução</string>
     <string name="games_launch_spoken">Iniciar %1$s</string>
@@ -96,7 +96,7 @@
     <string name="game_textures_exact">Com cópias exatas, mais memória</string>
     <string name="game_steam_no_window">Sem a janela do Steam (padrão)</string>
     <string name="game_steam_window">Janela normal do Steam</string>
-    <string name="game_steam_about">Sem a janela, o Steam inicia mais rápido e usa menos memória. A Valve não oferece suporte a esse modo e ele não sincroniza salvamentos na nuvem.</string>
+    <string name="game_steam_about">Sem a janela, o Steam inicia mais rápido e usa menos memória. A Valve não oferece suporte a esse modo e ele não sincroniza os saves na nuvem.</string>
     <string name="game_mangohud">MangoHud para este jogo…</string>
     <string name="game_translator">Tradutor de 32 bits</string>
     <string name="game_translator_fex">FEX (padrão)</string>
@@ -112,7 +112,7 @@
     <string name="game_audio_driver">Driver de áudio</string>
     <string name="game_no_audio">sem dispositivo de áudio</string>
     <string name="game_config">Configuração de controle</string>
-    <string name="game_config_auto">Automático (modelo exe ou Padrão)</string>
+    <string name="game_config_auto">Automático (modelo do exe ou Padrão)</string>
     <string name="game_config_own">Configuração própria deste jogo</string>
     <string name="game_config_template">%1$s (modelo)</string>
     <string name="game_config_edit">Editar controles…</string>
@@ -140,7 +140,7 @@
     <string name="api_why">Auto: %1$s, o jogo usa %2$s</string>
     <string name="api_why_both">Auto: DXVK e Vulkan, o jogo não informa o que usa</string>
     <string name="api_needs_mesa">O OpenGL precisa do componente Mesa-Zink (Componentes).</string>
-    <string name="api_no_gl_path">O D3D12 não tem caminho para OpenGL: o vkd3d executa apenas no Vulkan, então o WineD3D-Zink não pode executá-lo. Use Auto ou VKD3D.</string>
+    <string name="api_no_gl_path">O D3D12 não tem caminho para OpenGL: o vkd3d funciona apenas sobre Vulkan, então o WineD3D-Zink não pode executá-lo. Use Auto ou VKD3D.</string>
     <string name="api_needs_vkd3d">O vkd3d-proton não está instalado (Componentes).</string>
     <string name="api_godot3">O Godot 3 não tem renderizador Vulkan: escolha OpenGL.</string>
     <string name="api_not_vulkan">Este jogo não usa Vulkan diretamente.</string>
@@ -155,8 +155,8 @@
     <string name="gpu_memory">Memória exibida aos jogos</string>
     <string name="gpu_about">Isso muda o que é informado aos jogos, não a velocidade deles. Muitos jogos passam a escolher configurações mais baixas sozinhos. Vale a partir da próxima inicialização.</string>
     <string name="gpu_about_saved">Um jogo que já salvou suas configurações as mantém até você alterá-las ou redefini-las no jogo.</string>
-    <string name="gpu_about_memory">Um jogo diz que há pouca memória de vídeo: escolha 4 GB ou 6 GB. Jogos Direct3D 10 a 12 nunca veem mais do que o dispositivo tem.</string>
-    <string name="gpu_about_amd">Um jogo fecha inesperadamente ou renderiza errado com uma placa NVIDIA: escolha uma placa AMD.</string>
+    <string name="gpu_about_memory">Se um jogo disser que há pouca memória de vídeo, escolha 4 GB ou 6 GB. Jogos Direct3D 10 a 12 nunca veem mais do que o dispositivo tem.</string>
+    <string name="gpu_about_amd">Se um jogo fechar inesperadamente ou renderizar errado com uma placa NVIDIA, escolha uma placa AMD.</string>
     <string name="gpu_about_vulkan">Para Direct3D e OpenGL. Jogos Vulkan, e jogos que consultam o próprio Windows, continuam vendo a GPU própria deste dispositivo. Os testes integrados sempre veem.</string>
     <string name="gpu_game_card">GPU exibida ao jogo</string>
     <string name="gpu_game_memory">Memória exibida ao jogo</string>
@@ -188,7 +188,7 @@
     <string name="test_d3d9_about">Quatro blocos girando desenhados com Direct3D 9, para verificar rapidamente se a imagem aparece.</string>
     <string name="test_d3d9scene_about">Verifica 37 recursos do Direct3D 9, com shader models 2 e 3. \"Known\" é um limite conhecido do driver.</string>
     <string name="test_d3d10_about">Quatro blocos girando desenhados com Direct3D 10, para verificar rapidamente se a imagem aparece.</string>
-    <string name="test_d3d10scene_about">Verifica 46 recursos do Direct3D 10 e 10.1, com geometry shaders e stream output. \"Known\" é um limite conhecido do driver.</string>
+    <string name="test_d3d10scene_about">Verifica 46 recursos do Direct3D 10 e 10.1, com shaders de geometria e stream output. \"Known\" é um limite conhecido do driver.</string>
     <string name="test_d3d11_about">Quatro blocos girando desenhados com Direct3D 11, para verificar rapidamente se a imagem aparece.</string>
     <string name="test_d3d11scene_about">Verifica 50 recursos do Direct3D 11 e 11.1, com tesselação e compute shaders. \"Known\" é um limite conhecido do driver.</string>
     <string name="test_d3d11fl_about">Verifica os recursos dos níveis 10_0 a 11_1 do Direct3D 11, um nível por vez.</string>
@@ -239,7 +239,7 @@
     <string name="end_abnormal">Saída anormal (código %1$s)</string>
     <string name="end_crash">Falha: %1$s</string>
     <string name="end_driver_failure">%1$s + falha de driver: VK_ERROR_DEVICE_LOST encontrado nos logs</string>
-    <string name="bindless_installed">Instalado. Jogue pela lista acima. Ele continua rodando até você pará-lo.</string>
+    <string name="bindless_installed">Instalado. Execute-o pela lista acima. Ele continua em execução até você pará-lo.</string>
     <string name="bindless_about">Teste 3D opcional, não faz parte do app. Exibe a cena Sponza. Precisa do nível de recurso 12_0 do Direct3D; sem ele, o teste só mostra uma caixa de erro. Usa %1$s quando instalado.</string>
     <string name="bindless_author">Por Matt Pettineo (TheRealMJP), v1.0, licença MIT.</string>
     <string name="bindless_download">Baixar (%1$s)</string>

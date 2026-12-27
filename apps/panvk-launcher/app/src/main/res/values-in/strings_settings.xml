@@ -23,14 +23,14 @@
     <string name="settings_players_title">Pemain</string>
     <string name="settings_players_about">Hingga empat controller, satu untuk tiap pemain</string>
     <string name="settings_display_title">Layar</string>
-    <string name="settings_display_about">X server, jalur present, dan resolusi default</string>
+    <string name="settings_display_about">X server, jalur presentasi, dan resolusi default</string>
     <string name="settings_gpu_title">GPU yang ditampilkan ke game</string>
     <string name="settings_gpu_about">Kartu grafis dan memori yang dilaporkan ke game</string>
     <string name="settings_direct3d_about">DXVK dan vkd3d-proton aktif atau nonaktif</string>
     <string name="settings_hud_about">Overlay yang digambar oleh DXVK</string>
     <string name="settings_mangohud_about">Overlay dengan FPS, waktu frame, CPU, dan memori</string>
     <string name="settings_environment_title">Lingkungan Wine</string>
-    <string name="settings_environment_about">Status dan versi Wine, serta Hentikan</string>
+    <string name="settings_environment_about">Status dan versi Wine, serta tombol Hentikan</string>
     <string name="settings_container_title">Kontainer Wine</string>
     <string name="settings_container_about">Drive C: di pengelola file, dan file Windows lama</string>
     <string name="settings_requirements_title">Persyaratan game</string>
@@ -38,7 +38,7 @@
     <string name="settings_tools_title">Alat Wine</string>
     <string name="settings_tools_about">Explorer, baris perintah, jalankan .exe, impor file registry</string>
     <string name="settings_recent_title">File eksekusi terbaru</string>
-    <string name="settings_recent_about">Program yang Anda jalankan lewat jalur atau pilih</string>
+    <string name="settings_recent_about">Program yang Anda jalankan lewat jalur atau yang Anda pilih</string>
     <string name="settings_log_title">Log launcher</string>
     <string name="settings_log_about">Output penyiapan, unduhan, dan saat menjalankan game</string>
     <string name="settings_sessions_title">Log sesi</string>
@@ -75,7 +75,7 @@
     <string name="container_browse">Telusuri drive_c di aplikasi File (aktifkan Tampilkan file tersembunyi untuk .wine)</string>
     <string name="container_open">Buka kontainer Wine di pengelola file</string>
     <string name="container_copy_back">Untuk menyalin file simpanan kembali, ganti nama file lama di sana terlebih dahulu. Jika tidak, salinannya akan mendapat nama baru, seperti \"save (1).dat\", dan game tidak akan menemukannya.</string>
-    <string name="component_none">belum terinstal</string>
+    <string name="component_none">belum diinstal</string>
     <string name="wine_setting_up">Menyiapkan kontainer...</string>
     <string name="wine_setting_up_name">Menyiapkan kontainer</string>
     <string name="wine_ready">Kontainer siap</string>
@@ -87,10 +87,10 @@
     <string name="wine_stop">Hentikan Wine</string>
     <string name="display_builtin">X server bawaan</string>
     <string name="display_builtin_about">Nonaktif berarti memakai Termux:X11</string>
-    <string name="display_shm">MIT-SHM present</string>
-    <string name="display_shm_about">Transfer frame memori bersama</string>
-    <string name="display_path">Jalur present</string>
-    <string name="display_path_about">EGL: frame game masuk ke AHardwareBuffers yang dibaca langsung oleh layar (tanpa unggah GL per frame). Game dapat menimpanya.</string>
+    <string name="display_shm">Presentasi MIT-SHM</string>
+    <string name="display_shm_about">Transfer frame lewat memori bersama</string>
+    <string name="display_path">Jalur presentasi</string>
+    <string name="display_path_about">EGL: frame game masuk ke AHardwareBuffers yang dibaca langsung oleh layar (tanpa unggah GL per frame). Setiap game dapat memiliki pilihan sendiri.</string>
     <string name="display_resolution">Resolusi default</string>
     <string name="display_open_termux">Buka Termux:X11</string>
     <string name="display_framebuffer">Tampilan framebuffer</string>
@@ -104,7 +104,7 @@
     <string name="controls_rumble_about">Controller, atau ponsel untuk kontrol sentuh, bergetar saat game menggetarkan gamepad Xbox-nya. Untuk satu pemain: Setelan, Controller.</string>
     <string name="direct3d_dxvk_about">Direct3D 8/9/10/11 ke Vulkan</string>
     <string name="direct3d_vkd3d_about">Direct3D 12 ke Vulkan (perlu DXVK aktif)</string>
-    <string name="direct3d_note">Mengaktifkan DXVK bukan hasil kompatibilitas game. Smoke test ARM64EC tidak memvalidasi game x86/i686 WOW64; staging 32-bit dapat gagal di Mali kbase SAME_VA.</string>
+    <string name="direct3d_note">Mengaktifkan DXVK tidak menjamin game kompatibel. Smoke test ARM64EC tidak memvalidasi game x86/i686 WOW64; staging 32-bit dapat gagal di Mali kbase SAME_VA.</string>
     <string name="hud_about">Overlay yang digambar oleh DXVK (kiri atas). Baris DXVK_HUD milik game sendiri lebih diutamakan.</string>
     <string name="hud_items">Item HUD DXVK</string>
     <string name="hud_items_about">full, atau daftar seperti fps,frametimes,gpuload,memory,devinfo,version,api,compiler,scale=1.2. Kosong = full.</string>
@@ -115,7 +115,7 @@
     <string name="tools_path">Jalankan file eksekusi lewat jalur</string>
     <string name="tools_run">Jalankan</string>
     <string name="recent_none">Tidak ada file eksekusi terbaru</string>
-    <string name="recent_none_about">File eksekusi yang Anda jalankan lewat jalur atau pilih akan muncul di sini.</string>
+    <string name="recent_none_about">File eksekusi yang Anda jalankan lewat jalur atau yang Anda pilih akan muncul di sini.</string>
     <string name="recent_run_spoken">Jalankan %1$s</string>
     <string name="recording_gaming">Mode game</string>
     <string name="recording_gaming_about">Nonaktif: log disimpan dan ditampilkan setelah setiap game. Aktif: halaman log tidak dibuka, pencatatan log lebih sedikit saat bermain, dan performa tidak direkam.</string>
@@ -136,13 +136,13 @@
     <string name="drivers_probing_name">Menguji %1$s...</string>
     <string name="drivers_result">Hasil uji</string>
     <string name="drivers_result_close">Ciutkan hasil uji</string>
-    <string name="drivers_result_open">Luaskan hasil uji</string>
+    <string name="drivers_result_open">Perluas hasil uji</string>
     <string name="drivers_installed">Driver terinstal</string>
     <string name="drivers_none">Tidak ada driver ditemukan</string>
     <string name="drivers_none_about">Impor paket driver PanVK untuk memulai.</string>
     <string name="drivers_import_short">Impor driver</string>
     <string name="drivers_delete_title">Hapus driver?</string>
-    <string name="drivers_delete_default">Driver PanPlay menjadi driver untuk semua game.</string>
+    <string name="drivers_delete_default">Driver PanPlay akan menjadi driver untuk semua game.</string>
     <string name="drivers_build">Build %1$s</string>
     <string name="drivers_default">Default untuk game</string>
     <string name="drivers_bundled">Bawaan aplikasi</string>
@@ -156,7 +156,7 @@
     <string name="drivers_author">Pembuat</string>
     <string name="drivers_source">Sumber</string>
     <string name="drivers_source_unverified">%1$s (tidak terverifikasi)</string>
-    <string name="drivers_library">Library</string>
+    <string name="drivers_library">Pustaka</string>
     <string name="drivers_author_unknown">Tidak diketahui</string>
     <string name="drivers_glibc">File .so ini dibuat untuk glibc (memerlukan libc.so.6), bukan Android. Gunakan build Android (bionic) dari driver ini.</string>
     <string name="driver_update_none">Sudah terbaru: %1$s terinstal</string>
@@ -200,6 +200,8 @@
     <string name="tools_reg_no_container">Kontainer belum disiapkan</string>
     <string name="tools_reg_done">File registry diimpor untuk %1$s</string>
     <string name="tools_reg_wine_failed">Impor registry gagal (exit=%1$d): %2$s</string>
+    <string name="settings_first_title">Tampilkan lagi halaman penyiapan awal</string>
+    <string name="settings_first_about">Game, file Windows, dan setelan Anda tetap seperti semula.</string>
     <string name="settings_language_title">Bahasa</string>
     <string name="settings_language_about">Bahasa untuk PanPlay, bukan untuk game</string>
     <string name="settings_language_phone">Bahasa ponsel (%1$s)</string>

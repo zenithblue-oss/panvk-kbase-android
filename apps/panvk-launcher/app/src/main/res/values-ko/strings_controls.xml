@@ -63,7 +63,7 @@
     <string name="type_mouse">마우스</string>
     <string name="type_gamepad">게임패드</string>
     <string name="type_controller">컨트롤러</string>
-    <string name="type_xbox_pad">Xbox 패드</string>
+    <string name="type_xbox_pad">Xbox 컨트롤러</string>
     <string name="pad_same_as">동일 (%1$s)</string>
     <string name="pad_same">게임패드 (동일 입력)</string>
     <string name="mouse_left">왼쪽 클릭</string>
@@ -118,8 +118,8 @@
     <string name="config_close">편집기 닫기</string>
     <string name="config_clone_to_edit">복제 후 편집</string>
     <string name="config_read_only">템플릿은 읽기 전용입니다. 변경하려면 복제하세요.</string>
-    <string name="config_hint">미리 보기에서 조작 항목을 탭하거나 아래에서 유형과 키를 선택하세요.</string>
-    <string name="config_about">화면 컨트롤러와 실제 컨트롤러에 적용됩니다. 컨트롤러 = 게임의 Xbox 컨트롤러(XInput) 입력; 키, 마우스 버튼, 휠, 마우스 이동은 컨트롤러를 지원하지 않는 게임에서 작동합니다.</string>
+    <string name="config_hint">미리 보기에서 컨트롤을 탭하거나 아래에서 유형과 키를 선택하세요.</string>
+    <string name="config_about">화면 컨트롤러와 실제 컨트롤러에 적용됩니다. 게임패드 = 게임의 Xbox 컨트롤러(XInput) 입력; 키, 마우스 버튼, 휠, 마우스 이동은 컨트롤러를 지원하지 않는 게임에서 작동합니다.</string>
     <string name="config_also_pad">모든 입력을 Xbox 컨트롤러로도 전송</string>
     <string name="config_triggers_about">LT / RT: 절반을 넘게 당기면 키나 마우스 버튼이 눌립니다. 마우스 이동과 컨트롤러 트리거 / 스틱은 당긴 정도에 따라 동작합니다.</string>
     <string name="config_preview_spoken">컨트롤러 오버레이 미리 보기</string>
@@ -131,7 +131,7 @@
     <string name="config_input_spoken">%1$s %2$s</string>
     <string name="config_selected">선택됨</string>
     <string name="config_mouse_look">마우스 시점</string>
-    <string name="config_same_stick">컨트롤러 (같은 스틱)</string>
+    <string name="config_same_stick">게임패드 (같은 스틱)</string>
     <string name="config_arrows">방향키</string>
     <string name="config_stick_expand">%1$s: %2$s. 펼치기</string>
     <string name="config_stick_collapse">%1$s: %2$s. 접기</string>
@@ -163,11 +163,11 @@
     <string name="library_touch_new">새 배치</string>
     <string name="library_touch_import">배치 가져오기</string>
     <plurals name="library_touch_controls">
-        <item quantity="other">조작 항목 %1$d개</item>
+        <item quantity="other">컨트롤 %1$d개</item>
     </plurals>
     <string name="library_touch_is_default">모든 게임의 기본값</string>
     <string name="library_edit_copy">사본 편집</string>
-    <string name="library_config_about">컨트롤러 구성은 화면 컨트롤러와 실제 컨트롤러의 모든 버튼, 트리거, 스틱을 Xbox 컨트롤러, 원하는 키, 마우스 버튼, 휠 또는 마우스 이동에 연결합니다. 게임의 ‘편집’ 화면에서 지정하세요. 지정하지 않은 게임은 exe 템플릿이나 ‘컨트롤러’를 사용합니다.</string>
+    <string name="library_config_about">컨트롤러 구성은 화면 컨트롤러와 실제 컨트롤러의 모든 버튼, 트리거, 스틱을 Xbox 컨트롤러, 원하는 키, 마우스 버튼, 휠 또는 마우스 이동에 연결합니다. 게임의 ‘편집’ 화면에서 지정하세요. 지정하지 않은 게임은 exe 템플릿이나 ‘게임패드’를 사용합니다.</string>
     <string name="library_config_new">새 구성</string>
     <string name="library_config_import">JSON 가져오기</string>
     <string name="library_config_mine">내 구성</string>
@@ -185,7 +185,7 @@
     <string name="library_use_for_all">모든 게임에 사용</string>
     <string name="library_import_failed">가져오기 실패: 버튼 배치 또는 컨트롤러 구성이 아닙니다 (%1$s)</string>
     <string name="library_import_too_large">가져오기 실패: 버튼 배치 또는 컨트롤러 구성이 아닙니다 (파일이 너무 큼)</string>
-    <string name="library_import_no_controls">가져오기 실패: 버튼 배치 또는 컨트롤러 구성이 아닙니다 (사용 가능한 조작 항목 없음)</string>
+    <string name="library_import_no_controls">가져오기 실패: 버튼 배치 또는 컨트롤러 구성이 아닙니다 (사용 가능한 컨트롤 없음)</string>
     <string name="library_import_no_bindings">가져오기 실패: 버튼 배치 또는 컨트롤러 구성이 아닙니다 (입력 지정 / 스틱 없음)</string>
     <string name="library_export_failed">내보내기 실패: %1$s</string>
     <string name="library_copy_failed">복사 실패: %1$s</string>
@@ -346,7 +346,7 @@
     <string name="icon_home">홈</string>
     <string name="icon_exit">나가기</string>
     <string name="icon_play">재생</string>
-    <string name="icon_pause">일시 정지</string>
+    <string name="icon_pause">일시정지</string>
     <string name="icon_save">저장</string>
     <string name="icon_lock">잠금</string>
     <string name="icon_chat">채팅</string>

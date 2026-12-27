@@ -9,7 +9,7 @@
     <string name="settings_tab_general">Allgemein</string>
     <string name="settings_tab_about">Über</string>
     <string name="settings_tab_license">Lizenz</string>
-    <string name="settings_drivers_about">Der Vulkan-Treiber für alle Spiele: wählen, aktualisieren, importieren und testen</string>
+    <string name="settings_drivers_about">Der Vulkan-Treiber für alle Spiele: wählen, aktualisieren, importieren und prüfen</string>
     <string name="settings_audio_title">Spielaudio</string>
     <string name="settings_audio_about">Standard-Audiotreiber der Spiele</string>
     <string name="settings_own_title">Aus Datei hinzufügen</string>
@@ -46,7 +46,7 @@
     <string name="settings_performance_title">Leistung der letzten Sitzung</string>
     <string name="settings_performance_about">FPS, Frametimes, Auslastung und Temperaturen</string>
     <string name="settings_recording_title">Aufzeichnung</string>
-    <string name="settings_recording_about">Gaming-Modus und Leistungsaufzeichnung</string>
+    <string name="settings_recording_about">Spielmodus und Leistungsaufzeichnung</string>
     <string name="settings_appearance_title">Darstellung</string>
     <string name="settings_appearance_about">Design und dynamische Farben</string>
     <string name="settings_new_title">Was ist neu</string>
@@ -82,8 +82,8 @@
     <string name="wine_not_set_up">Container nicht eingerichtet</string>
     <string name="wine_install_first">Installiere im Tab „Komponenten“ ein Rootfs und Wine, die Einrichtung läuft dann automatisch.</string>
     <string name="wine_pill_ready">Bereit</string>
-    <string name="wine_pill_setting_up">Setup läuft</string>
-    <string name="wine_pill_not_set_up">Kein Setup</string>
+    <string name="wine_pill_setting_up">Einrichtung…</string>
+    <string name="wine_pill_not_set_up">Nicht bereit</string>
     <string name="wine_stop">Wine beenden</string>
     <string name="display_builtin">Integrierter X-Server</string>
     <string name="display_builtin_about">Bei „Aus“ wird Termux:X11 genutzt</string>
@@ -101,7 +101,7 @@
     <string name="controls_size_about">Skaliert mit der Bildschirmgröße, damit es auf Smartphones und Tablets ähnlich aussieht. Würden sich Steuerelemente bei einer Größe überlappen, wird die größte passende Größe verwendet.</string>
     <string name="controls_haptics">Haptisches Feedback</string>
     <string name="controls_rumble">Spielvibration</string>
-    <string name="controls_rumble_about">Controller (oder bei Touch-Steuerung das Handy) vibrieren, wenn das Spiel sein Xbox-Pad vibrieren lässt. Für einen Spieler: in „Einstellungen“ unter „Controller“.</string>
+    <string name="controls_rumble_about">Controller (oder bei Touch-Steuerung das Smartphone) vibrieren, wenn das Spiel sein Xbox-Pad vibrieren lässt. Für einen Spieler: in „Einstellungen“ unter „Controller“.</string>
     <string name="direct3d_dxvk_about">Direct3D 8/9/10/11 zu Vulkan</string>
     <string name="direct3d_vkd3d_about">Direct3D 12 zu Vulkan (erfordert aktiviertes DXVK)</string>
     <string name="direct3d_note">Das Aktivieren von DXVK ist kein Kompatibilitätsergebnis für Spiele. ARM64EC-Smoke-Tests validieren keine x86/i686-WOW64-Spiele; 32-Bit-Staging kann auf Mali kbase SAME_VA fehlschlagen.</string>
@@ -169,16 +169,16 @@
     <string name="driver_update_facts">%1$s · %2$.1f MB · installiert %3$s</string>
     <string name="driver_update_no_sum">Keine veröffentlichte SHA-256-Prüfsumme: Download abgelehnt.</string>
     <string name="driver_update_title">Treiber-Updates</string>
-    <string name="driver_update_progress">Wird heruntergeladen: %1$d%%</string>
+    <string name="driver_update_progress">Wird heruntergeladen: %1$d %%</string>
     <string name="driver_update_active">Aktiv</string>
     <string name="driver_update_select">Auswählen</string>
     <string name="driver_update_notes">Versionshinweise</string>
     <string name="driver_update_check">Nach Updates suchen</string>
     <string name="driver_update_checking">Suche läuft…</string>
     <string name="drivers_version_unknown">unbekannt</string>
-    <string name="settings_state_overlay_off">Deckkraft %1$d%%, Größe %2$d%%, Haptik aus</string>
-    <string name="settings_state_overlay_light">Deckkraft %1$d%%, Größe %2$d%%, Haptik leicht</string>
-    <string name="settings_state_overlay_strong">Deckkraft %1$d%%, Größe %2$d%%, Haptik stark</string>
+    <string name="settings_state_overlay_off">Deckkraft %1$d %%, Größe %2$d %%, Haptik aus</string>
+    <string name="settings_state_overlay_light">Deckkraft %1$d %%, Größe %2$d %%, Haptik leicht</string>
+    <string name="settings_state_overlay_strong">Deckkraft %1$d %%, Größe %2$d %%, Haptik stark</string>
     <string name="settings_state_layout">Für alle Spiele: %1$s</string>
     <string name="settings_state_configs_none">Nur Vorlagen</string>
     <plurals name="settings_state_configs">
@@ -202,8 +202,10 @@
     <string name="tools_reg_no_container">Container ist nicht eingerichtet</string>
     <string name="tools_reg_done">Registry-Datei für %1$s importiert</string>
     <string name="tools_reg_wine_failed">Registry-Import fehlgeschlagen (exit=%1$d): %2$s</string>
+    <string name="settings_first_title">Seiten des ersten Starts erneut zeigen</string>
+    <string name="settings_first_about">Deine Spiele, Windows-Dateien und Einstellungen bleiben, wie sie sind.</string>
     <string name="settings_language_title">Sprache</string>
     <string name="settings_language_about">Die Sprache von PanPlay, nicht die der Spiele</string>
-    <string name="settings_language_phone">Handysprache (%1$s)</string>
+    <string name="settings_language_phone">Smartphone-Sprache (%1$s)</string>
     <string name="settings_language_note">Die Übersetzungen wurden maschinell erstellt und nicht von Muttersprachlern geprüft. Fehler kannst du auf der Projektseite melden.</string>
 </resources>
