@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Covers.back(this)
         // Android's question about notifications comes with the first channel: here, not over a game and not in a start by adb.
         if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true && !FirstStart.asks(this)) GameService.channel(this)
     }

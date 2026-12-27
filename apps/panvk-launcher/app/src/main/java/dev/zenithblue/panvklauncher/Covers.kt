@@ -5,6 +5,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -64,8 +67,26 @@ object Covers {
     /** "store/id" to the address of the image in the cache: the Games tab has no address of its own. */
     private fun addresses(ctx: Context) = ctx.getSharedPreferences("covers", Context.MODE_PRIVATE)
 
-    /** A game starts: up to 64 MB for it. The pictures come back from the cache folder. */
-    fun forget() = memory.evictAll()
+    /** The screen of a game lies over the launcher, whose tiles let go of their pictures, see [Cover]. */
+    var away by mutableStateOf(false); private set
+    /** The pictures that the tiles had then, "store/id". */
+    private val shown: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** A game starts: up to 64 MB for it, and the pictures of the tiles. They come back from the cache folder. */
+    fun forget() { memory.evictAll(); away = true }
+    fun gaveUp(store: String, id: String) { shown += "$store/$id" }
+
+    /** The game is over. The pictures come first and then the tiles ask for them, so that nobody sees them load. */
+    fun back(ctx: Context) {
+        if (!away) return
+        val app = ctx.applicationContext
+        Thread({
+            try { for (k in shown) local(app, k.substringBefore('/'), k.substringAfter('/')) } finally { shown.clear(); away = false }
+        }, "covers").start()
+    }
+
+    /** Android wants memory. What is on the screen stays. */
+    fun trim() = memory.evictAll()
 
     fun cached(store: String, id: String): ImageBitmap? = memory["$store/$id"]
 

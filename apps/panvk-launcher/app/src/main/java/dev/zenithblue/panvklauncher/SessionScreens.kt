@@ -96,7 +96,9 @@ internal fun sessionPages(a: ComponentActivity, onPage: () -> Unit, onGame: () -
                 if (it?.phase != SessionPhase.PLAYING) { visibility = View.VISIBLE; onPage(); return@collect }
                 onGame()
                 delay(FADE_MS + 100L)
-                if (SessionFlow.view.value?.phase == SessionPhase.PLAYING) visibility = View.GONE
+                if (SessionFlow.view.value?.phase != SessionPhase.PLAYING) return@collect
+                visibility = View.GONE
+                withContext(Dispatchers.Default) { System.gc() } // the pictures of the tiles and of this page are in GPU memory until then
             }
         }
         SessionFlow.view.first { it?.id != own }

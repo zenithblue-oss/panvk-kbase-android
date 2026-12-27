@@ -94,6 +94,9 @@ class ContainerDocumentsProvider : DocumentsProvider() {
         return true
     }
 
+    /** Here because the app has no Application class of its own, and a provider lives as long as the process. */
+    override fun onTrimMemory(level: Int) = Covers.trim()
+
     override fun queryRoots(projection: Array<out String>?): Cursor =
         MatrixCursor(projection ?: arrayOf(Root.COLUMN_ROOT_ID, Root.COLUMN_TITLE, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_FLAGS, Root.COLUMN_ICON)).apply {
             newRow().add(Root.COLUMN_ROOT_ID, "container").add(Root.COLUMN_TITLE, Lang.s(R.string.files_root))

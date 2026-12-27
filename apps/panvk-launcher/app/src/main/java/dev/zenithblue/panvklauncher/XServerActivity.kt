@@ -205,6 +205,7 @@ class XServerActivity : ComponentActivity() {
     fun serverStopped() {
         closeMenu()
         if (SessionFlow.view.value == null) return finish()
+        Covers.back(this)
         xView?.let { (it.parent as android.view.ViewGroup).removeView(it) } // nothing to draw any more
         xView = null
     }

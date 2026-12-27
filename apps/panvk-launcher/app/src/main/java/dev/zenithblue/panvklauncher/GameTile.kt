@@ -170,8 +170,14 @@ fun Cover(title: String, store: String, id: String, url: String = "", blank: @Co
     val ctx = LocalContext.current.applicationContext
     var image by remember(store, id) { mutableStateOf(Covers.cached(store, id)) }
     var none by remember(store, id, url) { mutableStateOf(false) }
-    LaunchedEffect(store, id, url) { if (image == null) { image = Covers.load(ctx, store, id, url); none = image == null } }
-    val alpha by animateFloatAsState(if (image == null) 0f else 1f, tween(250)) // Compose leaves it out with Android's "remove animations"
+    var gave by remember(store, id) { mutableStateOf(false) } // the picture, for as long as a game runs
+    if (Covers.away != gave && (gave || image != null)) {
+        gave = !gave
+        if (gave) Covers.gaveUp(store, id)
+        image = if (gave) null else Covers.cached(store, id)
+    }
+    LaunchedEffect(store, id, url, gave) { if (image == null && !gave) { image = Covers.load(ctx, store, id, url); none = image == null } }
+    val alpha by animateFloatAsState(if (image == null && !gave) 0f else 1f, tween(250)) // Compose leaves it out with Android's "remove animations"
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         image?.let {
             // Cropping a picture of clearly another shape would cut its logo.
