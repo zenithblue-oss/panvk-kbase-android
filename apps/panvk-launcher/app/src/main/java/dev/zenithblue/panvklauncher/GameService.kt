@@ -129,14 +129,14 @@ internal fun wouldAsk(sdk: Int, enabled: Boolean, channels: Int) = sdk >= 33 && 
 /** A line of [gameLines]. */
 internal enum class GameLine(@param:StringRes val title: Int) { DRIVER(R.string.session_driver), API(R.string.session_api), PROTON(R.string.session_proton) }
 
-/** What the session uses, for the notification and the game menu. [used]: component type to version. [api]: the choice of the game, see [RenderApi]. */
+/** What the session uses, for the notification and the game menu, in the language of the app. [used]: component type to version. [api]: the choice of the game, see [RenderApi]. */
 internal fun gameLines(used: Map<String, String>, driver: String, api: String): List<Pair<GameLine, String>> {
     fun version(type: String) = used[type]?.takeIf { it != "none" }?.let(::versionLabel)
     // Mesa is in [used] only when the session got the OpenGL stack: the game or WineD3D draws with it then.
-    val dx = version(RenderApi.MESA_TYPE)?.let { "OpenGL (Mesa Zink $it)" } ?: listOfNotNull(
+    val dx = version(RenderApi.MESA_TYPE)?.let { "OpenGL (Mesa Zink $it)" } ?: Lang.list(listOfNotNull(
         version("DXVK")?.takeIf { api == RenderApi.AUTO || api == RenderApi.DXVK }?.let { "DXVK $it" },
         version("VKD3D")?.takeIf { api == RenderApi.AUTO || api == RenderApi.VKD3D }?.let { "vkd3d-proton $it" }
-    ).joinToString(", ")
+    ))
     // The driver first: the closed notification has room for about one of them.
     return listOf(GameLine.DRIVER to driver, GameLine.API to dx, GameLine.PROTON to version("Proton")?.let { "Proton $it" }.orEmpty()).filter { it.second.isNotEmpty() }
 }

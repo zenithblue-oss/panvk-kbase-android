@@ -436,7 +436,7 @@ private fun SessionPage(game: Shortcut?) {
 @Composable
 private fun sessionLines(game: Shortcut?): List<Pair<GameLine, String>> {
     val ctx = LocalContext.current
-    return produceState(emptyList<Pair<GameLine, String>>()) {
+    return produceState(emptyList<Pair<GameLine, String>>(), Lang.tag) {
         value = withContext(Dispatchers.IO) {
             val driver = DriverManager.chosen(ctx, DriverManager.getDrivers(ctx), game?.driver ?: "")?.label.orEmpty()
             gameLines(ContainerManager.lastComponents, driver, RenderApi.norm(game?.renderApi ?: RenderApi.AUTO))
@@ -583,7 +583,7 @@ private fun <T> ChoiceRow(
     Row(Modifier.heightIn(min = if (fill) 36.dp else 48.dp).padding(end = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { RowName(rowIcon, name, note = note) }
     Box(if (fill) Modifier.fillMaxWidth() else Modifier) {
         Box(Modifier.matchParentSize().look(cs.surfaceContainerHighest))
-        Row(Modifier.selectableGroup()) {
+        Row(Modifier.selectableGroup(), if (icon != null) Arrangement.Absolute.Left else Arrangement.Start) { // arrows point at the screen: the left ones stay at the left in Arabic
             options.forEach { v ->
                 val on = v == selected
                 Box(
@@ -617,7 +617,7 @@ private fun InfoLine(name: String, value: String) = Row(
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically
 ) {
     Text(name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-    Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
 }
 
 /** Outline around what the pad or the keyboard is on. */
