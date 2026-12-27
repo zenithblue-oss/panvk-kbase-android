@@ -30,6 +30,7 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
 - **Data files outside the swap:** a new switch on the page of each game. It means less swap for games that read their data in large pieces. It is on by default for Fallout 4 and for games above 10 GB, and your own choice wins.
 - **Use less memory:** a new switch in Settings, General, off by default. The in-game menu loses its blur, and Android enlarges the picture instead of PanPlay.
 - **Performance overlay:** stays in its place under the touch controls, and also shows the swap of the phone.
+- **Message about new versions:** PanPlay tells you when a newer version is out, and shows what has changed. For this it asks GitHub at most once a day. You can switch it off in Settings, General.
 - **Security:** another app on the phone could start a Windows program in PanPlay, change where logs are uploaded (only to an address on the phone itself), or start the test mode with a foreign driver file. All three are closed.
 
 **[Complete changelog](https://github.com/zenithblue-oss/panvk-kbase-android/blob/main/CHANGELOG.md)**

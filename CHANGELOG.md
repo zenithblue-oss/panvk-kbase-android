@@ -20,6 +20,8 @@
   choice wins. It helps only games that read their data in large pieces and keep it in memory. The performance report shows how much it was.
 - **Use less memory:** a switch in Settings, General, off by default. The menu over a game gets a plain background without blur, and
   Android enlarges the picture of the game instead of PanPlay, so it can look a little softer or sharper and cost some FPS.
+- **Message about new versions:** PanPlay asks GitHub at most once a day for a newer version of itself and shows its changelog, with a button to the
+  download page. A switch in Settings, General turns it off, and "Check for updates" on the About page asks at once.
 - **Memory:** the cover pictures of store games leave the memory when a game starts, and Windows that are drawn once have one buffer in place of three.
 - **Fallout 4 on Mali-G615 and G715:** small compressed textures take as much memory as on a PC. The page of the game has a choice for it.
 - **Performance overlay:** shows how much swap the phone uses, beside the RAM of the game. The row stays at its chosen place, under the touch controls. The performance report shows the highest value.
