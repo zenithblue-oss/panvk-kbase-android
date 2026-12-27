@@ -1,0 +1,116 @@
+From 114c1b2a96a06e00f60c590f1df7c301e1fb5846 Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 16:56:43 +0200
+Subject: [PATCH] panvk: use native hardware BC1-BC3 on v10
+
+Relax the panvk_bc_format_emulated() gate from arch >= 10 to arch >= 11 so v10 GPUs sample hardware-supported BC1-BC3 formats reported in texture_features directly, matching v6-v9.
+
+Also remove the PANVK_BC_MODE_AUTO restriction so native BC1-BC3 stays active under PANVK_BC_MODE=exact, add PANVK_BC_NATIVE (default 1, 0 forces emulation of every BC format), and log the native BC mask at kbase init.
+
+Tested GPU: Mali-G610 MC4 (v10, CSF uAPI 1.18, texture_features[0] 0xc1fe039e, native BC 0x380).
+---
+ src/panfrost/vulkan/panvk_physical_device.c | 54 ++++++++++++++++-----
+ 1 file changed, 43 insertions(+), 11 deletions(-)
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index ae5e516..60a59c6 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -1399,6 +1399,9 @@ fail:
+    return result;
+ }
+ 
++static uint32_t
++panvk_bc_native_mask(const struct panvk_physical_device *device);
++
+ #if defined(HAVE_PAN_KMOD_KBASE)
+ VkResult
+ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
+@@ -1470,9 +1473,11 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
+    device->formats.all = pan_format_table(arch);
+    device->formats.blendable = pan_blendable_format_table(arch);
+ 
+-   mesa_logi("panvk: BC emulation %s%s (native compressed mask %#x)",
+-             panvk_bc_emul_enabled(device) ? "on" : "off", panvk_bc_lowmem_enabled(device) ? ", lowmem" : "",
+-             pan_query_compressed_formats(&device->kmod.dev->props));
++   mesa_logi("panvk: BC emulation %s%s (native compressed mask %#x, native BC %#x)",
++             panvk_bc_emul_enabled(device) ? "on" : "off",
++             panvk_bc_lowmem_enabled(device) ? ", lowmem" : "",
++             pan_query_compressed_formats(&device->kmod.dev->props),
++             panvk_bc_native_mask(device));
+ 
+    memset(device->name, 0, sizeof(device->name));
+    sprintf(device->name, "%s MC%u",
+@@ -2035,8 +2040,10 @@ panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
+ 
+ /* BC lowmem: with BC emulation and no PANVK_DEBUG=bc_compute/no_gs, when
+  * every ETC2/EAC format is native.
+- * On by default; PANVK_BC_MODE=exact keeps the exact decoded shadows,
+- * PANVK_BC_MODE=lowmem transcodes the natively sampled formats too. */
++ * On by default; PANVK_BC_MODE=exact keeps the exact decoded shadows for
++ * emulated formats while leaving native BC1-BC3 enabled,
++ * PANVK_BC_MODE=lowmem forces ETC2/EAC transcoding on every BC format;
++ * PANVK_BC_NATIVE=0 forces emulation of every BC format. */
+ enum panvk_bc_mode {
+    PANVK_BC_MODE_AUTO,
+    PANVK_BC_MODE_LOWMEM,
+@@ -2060,18 +2067,22 @@ panvk_bc_mode(void)
+    return bc_mode;
+ }
+ 
+-/* v6-v9 sample the BC formats their feature mask reports: the TB336FU (G57,
+- * mask 0xf7fe03fe) returns BC1-BC3 texels within 1 LSB of a CPU decode,
+- * closer than the emulation. Unproven on v10+, which stay all or nothing.
+- * Any PANVK_BC_MODE emulates these formats too. */
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_bc_native_opt, "PANVK_BC_NATIVE", true)
++
++/* v6-v10 sample the BC formats their feature mask reports: TB336FU (G57,
++ * mask 0xf7fe03fe) and Mali-G610 MC4 (v10, mask 0xc1fe039e, BC1-BC3 0x380)
++ * return BC1-BC3 texels within 1 LSB of a CPU decode, closer and faster than
++ * emulation. Native BC1-BC3 stays on under default and PANVK_BC_MODE=exact;
++ * PANVK_BC_MODE=lowmem or PANVK_BC_NATIVE=0 emulates every BC format. */
+ bool
+ panvk_bc_format_emulated(const struct panvk_physical_device *device,
+                          VkFormat format)
+ {
+    if (!panvk_format_is_bc(format) || !panvk_bc_emul_enabled(device))
+       return false;
+-   if (pan_arch(device->kmod.dev->props.gpu_id) >= 10 ||
+-       panvk_bc_mode() != PANVK_BC_MODE_AUTO)
++   if (pan_arch(device->kmod.dev->props.gpu_id) >= 11 ||
++       panvk_bc_mode() == PANVK_BC_MODE_LOWMEM ||
++       !debug_get_option_panvk_bc_native_opt())
+       return true;
+ 
+    const struct pan_format fmt =
+@@ -2080,6 +2091,27 @@ panvk_bc_format_emulated(const struct panvk_physical_device *device,
+                        pan_query_compressed_formats(&device->kmod.dev->props));
+ }
+ 
++static uint32_t
++panvk_bc_native_mask(const struct panvk_physical_device *device)
++{
++   if (!panvk_bc_emul_enabled(device))
++      return 0;
++
++   const uint32_t compr_mask =
++      pan_query_compressed_formats(&device->kmod.dev->props);
++   uint32_t native_mask = 0;
++   for (unsigned f = VK_FORMAT_BC1_RGB_UNORM_BLOCK;
++        f <= VK_FORMAT_BC7_SRGB_BLOCK; f++) {
++      if (panvk_bc_format_emulated(device, (VkFormat)f))
++         continue;
++      const struct pan_format fmt =
++         device->formats.all[vk_format_to_pipe_format((VkFormat)f)];
++      if (fmt.hw && (BITFIELD_BIT(fmt.texfeat_bit) & compr_mask))
++         native_mask |= BITFIELD_BIT(fmt.texfeat_bit);
++   }
++   return native_mask;
++}
++
+ bool
+ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
+ {
+-- 
+2.98.0
+
