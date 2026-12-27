@@ -38,8 +38,9 @@ import kotlin.coroutines.resume
 /** What is behind a [GlassWindow]: the live blur of the system, one blurred picture of the game, or only a dark background. */
 internal enum class Glass { SYSTEM, PICTURE, DARK }
 
-/** [supported]: the phone can blur behind windows. [on]: Android has it on. [picture]: there is one, see [glassPicture]. */
-internal fun glassWay(supported: Boolean, on: Boolean, picture: Boolean) = when {
+/** [supported]: the phone can blur behind windows. [on]: Android has it on. [picture]: there is one, see [glassPicture]. [less]: [UiPrefs.lessMemory]. */
+internal fun glassWay(supported: Boolean, on: Boolean, picture: Boolean, less: Boolean) = when {
+    less -> Glass.DARK
     supported && on -> Glass.SYSTEM
     picture -> Glass.PICTURE
     else -> Glass.DARK
@@ -63,6 +64,9 @@ internal fun systemBlurs(c: Context) = blurSupported && Build.VERSION.SDK_INT >=
 
 /** The game when the menu opened, from [glassPicture]; for phones that cannot blur behind windows. */
 val LocalGlassPicture = compositionLocalOf<Bitmap?> { null }
+
+/** For [LocalGlassPicture]. Null: the system blurs, nothing is to be blurred, or no picture came. */
+internal suspend fun glassFor(c: Context, v: SurfaceView): Bitmap? = if (UiPrefs.lessMemory(c) || systemBlurs(c)) null else glassPicture(v)
 
 /** The picture is this much smaller than the screen. */
 private const val SMALL = 8
@@ -148,7 +152,7 @@ fun GlassWindow(corner: Dp) {
         windowManager(ctx).addCrossWindowBlurEnabledListener(listener)
         awaitDispose { windowManager(ctx).removeCrossWindowBlurEnabledListener(listener) }
     }
-    val way = glassWay(blurSupported, on, picture != null)
+    val way = glassWay(blurSupported, on, picture != null, UiPrefs.lessMemory(ctx))
     val color = MaterialTheme.colorScheme.surface.copy(alpha = windowTint(way)).toArgb()
     DisposableEffect(window, way, picture, color, corner) {
         with(density) {

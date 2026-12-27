@@ -134,7 +134,7 @@ val SETTINGS: List<SettingsEntry> = listOf(
     SettingsEntry(SettingsTab.GENERAL, "first", R.string.settings_first_title, Icons.Rounded.Replay, R.string.settings_first_about,
         words = "onboarding welcome introduction tutorial setup permissions redo"),
     SettingsEntry(SettingsTab.GENERAL, "appearance", R.string.settings_appearance_title, Icons.Rounded.Palette, R.string.settings_appearance_about,
-        words = "dark light night mode material you wallpaper colour", direct = true),
+        words = "dark light night mode material you wallpaper colour use less memory ram blur", direct = true),
 
     SettingsEntry(SettingsTab.ABOUT, "new", R.string.settings_new_title, Icons.Rounded.NewReleases, R.string.settings_new_about,
         words = "changelog release notes version update"),

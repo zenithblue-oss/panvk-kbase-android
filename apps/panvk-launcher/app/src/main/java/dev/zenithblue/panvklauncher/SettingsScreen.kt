@@ -365,6 +365,9 @@ fun AppearanceSettings(themeMode: String, onThemeMode: (String) -> Unit, dynamic
     if (Build.VERSION.SDK_INT >= 31) {
         SwitchRow(Lang.s(R.string.appearance_dynamic), Lang.s(R.string.appearance_dynamic_about), dynamicColor, onDynamicColor)
     }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var less by remember { mutableStateOf(UiPrefs.lessMemory(ctx)) }
+    SwitchRow(Lang.s(R.string.memory_less), Lang.s(R.string.memory_less_about), less, { less = it; UiPrefs.setLessMemory(ctx, it) })
 }
 
 /** Each language in its own script, for a person who cannot read the present one. */

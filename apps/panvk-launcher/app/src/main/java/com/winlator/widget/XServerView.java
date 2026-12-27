@@ -7,6 +7,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import com.winlator.renderer.GLRenderer;
+import com.winlator.renderer.ViewTransformation;
 import com.winlator.xserver.XLock;
 import com.winlator.xserver.XServer;
 
@@ -17,6 +18,7 @@ import javax.microedition.khronos.opengles.GL10;
 public class XServerView extends GLSurfaceView {
     private final GLRenderer renderer;
     private final XServer xServer;
+    private boolean small;
 
     public XServerView(Context context, XServer xServer) {
         super(context);
@@ -42,6 +44,30 @@ public class XServerView extends GLSurfaceView {
 
     public GLRenderer getRenderer() {
         return renderer;
+    }
+
+    /** panvk-launcher: the surface gets the size of the X screen and the system scales it to the view: smaller buffers. */
+    public void setSmall(boolean small) {
+        this.small = small;
+    }
+
+    /** panvk-launcher: see GLRenderer.setFullscreen(). */
+    public void setFullscreen(boolean fullscreen) {
+        renderer.setFullscreen(fullscreen);
+        if (getWidth() > 0) sizeSurface(getWidth(), getHeight());
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        sizeSurface(w, h);
+    }
+
+    private void sizeSurface(int w, int h) {
+        if (!small) return;
+        final int[] size = ViewTransformation.smallSurface(w, h, xServer.screenInfo.width, xServer.screenInfo.height, renderer.isFullscreen());
+        if (size != null) getHolder().setFixedSize(size[0], size[1]);
+        else getHolder().setSizeFromLayout();
     }
 
     /** panvk-launcher: whoever calls the window and pointer listeners holds one of these two locks. */

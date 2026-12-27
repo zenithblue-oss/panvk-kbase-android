@@ -25,12 +25,16 @@ import androidx.compose.ui.unit.dp
 object UiPrefs {
     const val THEME = "ui_theme" // system | light | dark
     const val DYNAMIC = "ui_dynamic" // Material You colors on Android 12+
+    const val LESS_MEMORY = "less_memory"
 
     private fun p(c: Context) = c.getSharedPreferences("launcher", Context.MODE_PRIVATE)
     fun theme(c: Context): String = p(c).getString(THEME, "dark") ?: "dark"
     fun setTheme(c: Context, v: String) = p(c).edit().putString(THEME, v).apply()
     fun dynamic(c: Context): Boolean = p(c).getBoolean(DYNAMIC, false)
     fun setDynamic(c: Context, v: Boolean) = p(c).edit().putBoolean(DYNAMIC, v).apply()
+    /** Memory for a game before the look of PanPlay: see [glassWay] and [com.winlator.widget.XServerView.setSmall]. */
+    fun lessMemory(c: Context): Boolean = p(c).getBoolean(LESS_MEMORY, false)
+    fun setLessMemory(c: Context, v: Boolean) = p(c).edit().putBoolean(LESS_MEMORY, v).apply()
 }
 
 // Brand palette: deep indigo primary, teal tertiary. Contrast checked against M3 on-colors (>= 4.5:1).

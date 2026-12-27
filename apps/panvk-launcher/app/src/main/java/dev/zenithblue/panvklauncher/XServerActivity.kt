@@ -92,7 +92,8 @@ class XServerActivity : ComponentActivity() {
         val root = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR } // the pages in it follow PanvkTheme
         val view = XServerView(this, xs)
         xs.setRenderer(view.renderer)
-        view.renderer.setFullscreen(Stretch.on) // this activity may be a new one in the same session
+        view.setSmall(UiPrefs.lessMemory(this))
+        view.setFullscreen(Stretch.on) // this activity may be a new one in the same session
         val pad = TouchpadView(this, xs)
         val overlay = TouchOverlayView(this)
         overlay.touchpad = pad
@@ -117,11 +118,11 @@ class XServerActivity : ComponentActivity() {
             setContent {
                 if (menuOpen) PanvkTheme(mode = "dark", dynamic = UiPrefs.dynamic(this@XServerActivity)) {
                     // Once each time the menu opens; the game goes on behind it.
-                    val picture by produceState<Bitmap?>(null) { if (!systemBlurs(this@XServerActivity)) value = glassPicture(view) }
+                    val picture by produceState<Bitmap?>(null) { value = glassFor(this@XServerActivity, view) }
                     var hidden by remember { mutableStateOf(overlay.hidden) }
                     CompositionLocalProvider(LocalGlassPicture provides picture) { GameMenu(
                         hidden, { overlay.hidden = it; hidden = it },
-                        onStretch = { Stretch.on = it; view.renderer.setFullscreen(it); pad.updateXform() },
+                        onStretch = { Stretch.on = it; view.setFullscreen(it); pad.updateXform() },
                         onControlsChanged = { overlay.reload() },
                         onEditLayout = { menuOpen = false; editLayout() },
                         onKeyboard = {
@@ -204,8 +205,8 @@ class XServerActivity : ComponentActivity() {
     /** The X server has stopped. The exit page stays on this screen until the session is over, see [sessionPages]. */
     fun serverStopped() {
         closeMenu()
-        if (SessionFlow.view.value == null) return finish()
         Covers.back(this)
+        if (SessionFlow.view.value == null) return finish()
         xView?.let { (it.parent as android.view.ViewGroup).removeView(it) } // nothing to draw any more
         xView = null
     }

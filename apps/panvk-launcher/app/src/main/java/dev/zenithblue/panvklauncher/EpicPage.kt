@@ -85,7 +85,7 @@ internal fun epicPageNotice(ctx: Context, game: SurfaceView) = ComposeView(ctx).
         val link = page?.takeIf { (loading || session?.phase == SessionPhase.PLAYING) && it.ask }?.link
         if (link != null) PanvkTheme(mode = "dark", dynamic = UiPrefs.dynamic(ctx)) {
             // Not while the loading page covers the game: it is not in the picture.
-            val picture by produceState<Bitmap?>(null, loading) { if (!loading && !systemBlurs(ctx)) value = glassPicture(game) }
+            val picture by produceState<Bitmap?>(null, loading) { if (!loading) value = glassFor(ctx, game) }
             CompositionLocalProvider(LocalGlassPicture provides picture) {
                 GameQuestion(
                     Lang.s(R.string.menu_epic), Lang.s(R.string.epic_page_about, Words(R.string.menu_page_session)),

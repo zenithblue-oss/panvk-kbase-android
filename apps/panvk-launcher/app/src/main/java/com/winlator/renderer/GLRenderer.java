@@ -104,6 +104,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     public void onSurfaceChanged(GL10 gl, int width, int height) {
         surfaceWidth = width;
         surfaceHeight = height;
+        viewportNeedsUpdate = true;
         viewTransformation.update(width, height, xServer.screenInfo.width, xServer.screenInfo.height);
     }
 
