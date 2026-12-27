@@ -76,13 +76,17 @@ internal object EpicPage {
     fun forget() { page.value = null }
 }
 
-/** The notice over the game and over its loading page. A window of its own, so the game goes on but gets no input meanwhile. */
-internal fun epicPageNotice(ctx: Context, game: SurfaceView) = ComposeView(ctx).apply {
+/** The link that the notice asks about now. It waits while the menu is open, also with its question about stopping: a tap meant for those must not open the browser. */
+internal fun linkToAsk(page: EpicPage.Page?, phase: SessionPhase?, menuOpen: Boolean): String? =
+    page?.takeIf { it.ask && !menuOpen && (phase == SessionPhase.LOADING || phase == SessionPhase.PLAYING) }?.link
+
+/** The notice over the game and over its loading page. A window of its own, so the game goes on but gets no input meanwhile. [menuOpen]: see [linkToAsk]. */
+internal fun epicPageNotice(ctx: Context, game: SurfaceView, menuOpen: () -> Boolean) = ComposeView(ctx).apply {
     setContent {
         val page by EpicPage.page.collectAsState()
         val session by SessionFlow.view.collectAsState()
         val loading = session?.phase == SessionPhase.LOADING
-        val link = page?.takeIf { (loading || session?.phase == SessionPhase.PLAYING) && it.ask }?.link
+        val link = linkToAsk(page, session?.phase, menuOpen())
         if (link != null) PanvkTheme(mode = "dark", dynamic = UiPrefs.dynamic(ctx)) {
             // Not while the loading page covers the game: it is not in the picture.
             val picture by produceState<Bitmap?>(null, loading) { if (!loading) value = glassFor(ctx, game) }
