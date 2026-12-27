@@ -108,8 +108,8 @@ class XServerActivity : ComponentActivity() {
         }
         root.addView(view)
         root.addView(pad)
+        root.addView(FpsOverlay(this), FrameLayout.LayoutParams(-2, -2)) // under the touch controls
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-        root.addView(FpsOverlay(this) { overlay.shownBoxes }, FrameLayout.LayoutParams(-2, -2))
         // Menu host: empty until opened; the menu is a dialog window, so it takes all input while open.
         // The translucent theme is for that window: without it, Android does not blur the game behind it.
         val glass = ContextThemeWrapper(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
