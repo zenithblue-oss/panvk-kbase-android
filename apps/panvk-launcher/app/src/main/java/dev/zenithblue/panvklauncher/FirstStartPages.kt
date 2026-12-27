@@ -372,7 +372,7 @@ private fun Step(number: Int, title: String, active: Boolean, done: Boolean, par
         Column(Modifier.weight(1f).heightIn(min = 32.dp), Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = if (active || done) cs.onSurface else cs.onSurfaceVariant)
-                if (active && part != null) Text(Lang.s(R.string.unit_percent, (part * 100).toInt()), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleMedium, color = cs.primary)
+                if (active && part != null) Text(Lang.s(R.string.unit_percent, (part * 100).toInt()), Modifier.padding(start = 8.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.titleMedium, color = cs.primary)
             }
             if (active) {
                 val bar = Modifier.fillMaxWidth().clearAndSetSemantics {}
