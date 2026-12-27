@@ -18,7 +18,7 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
 - **Steam games without the Steam window:** games that need Steam start with Valve's own files and no window, which is faster and uses less memory. PanPlay asks you once before it gives your Steam sign-in to these files on your device.
 - **14 more languages:** Arabic, Chinese (simplified and traditional), French, German, Hindi, Indonesian, Japanese, Korean, Portuguese (Brazil), Russian, Spanish, Turkish and Vietnamese.
 - **First-start pages:** a new installation leads you through the language, the set-up and the permissions.
-- **Data files outside the swap, improved:** less swap for games that read their data in large pieces. On by default for Fallout 4 and for games above 10 GB, and you can switch it for each game.
+- **Data files outside the swap:** a new switch on the page of each game. It means less swap for games that read their data in large pieces. It is on by default for Fallout 4 and for games above 10 GB, and your own choice wins.
 - **Use less memory:** a new switch in Settings, General, off by default. The in-game menu loses its blur, and Android enlarges the picture instead of PanPlay.
 - **Performance overlay:** stays in its place under the touch controls, and also shows the swap of the phone.
 - **Security:** another app on the phone could start a Windows program in PanPlay, change where logs are uploaded (only to an address on the phone itself), or start the test mode with a foreign driver file. All three are closed.
