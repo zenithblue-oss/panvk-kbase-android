@@ -59,7 +59,7 @@ class DriverUpdate(private val ctx: Context) {
         // New tags are panvk-kbase-vX; the old g615-v11-csf-v prefix stays so beta/rc1 tags still parse.
         // Versions continue 0.1.0-rcN then 0.1.0, so "-rcN" without beta sorting above betas is intended.
         private val TAG_PREFIXES = listOf("panvk-kbase-v", "g615-v11-csf-v")
-        private const val DAY_MS = 24L * 3600 * 1000
+        internal const val DAY_MS = 24L * 3600 * 1000
 
         /** Debug builds only: pretend this driver version is installed (intent extra "updateAs"). */
         @Volatile var debugInstalledAs: String? = null
@@ -144,7 +144,7 @@ class DriverUpdate(private val ctx: Context) {
             return c
         }
 
-        private fun getText(url: String, cap: Int): String {
+        internal fun getText(url: String, cap: Int): String {
             val c = open(url)
             try {
                 val b = c.inputStream.use { it.readNBytesCompat(cap + 1) }

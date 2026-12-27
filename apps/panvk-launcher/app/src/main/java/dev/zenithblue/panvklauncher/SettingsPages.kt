@@ -134,12 +134,14 @@ val SETTINGS: List<SettingsEntry> = listOf(
     SettingsEntry(SettingsTab.GENERAL, "first", R.string.settings_first_title, Icons.Rounded.Replay, R.string.settings_first_about,
         words = "onboarding welcome introduction tutorial setup permissions redo"),
     SettingsEntry(SettingsTab.GENERAL, "appearance", R.string.settings_appearance_title, Icons.Rounded.Palette, R.string.settings_appearance_about,
-        words = "dark light night mode material you wallpaper colour use less memory ram blur", direct = true),
+        words = "dark light night mode material you wallpaper colour use less memory ram blur update new version", direct = true),
 
     SettingsEntry(SettingsTab.ABOUT, "new", R.string.settings_new_title, Icons.Rounded.NewReleases, R.string.settings_new_about,
         words = "changelog release notes version update"),
     SettingsEntry(SettingsTab.ABOUT, "github", R.string.settings_github_title, Icons.Rounded.Public, null,
-        words = "releases download website link", link = "github.com/$APP_REPO"),
+        words = "releases download website link", link = "github.com/${AppUpdate.REPO}"),
+    SettingsEntry(SettingsTab.ABOUT, "update", R.string.driver_update_check, Icons.Rounded.Update, null,
+        words = "new version release upgrade", link = "github.com/${AppUpdate.REPO}/releases"),
     SettingsEntry(SettingsTab.ABOUT, "source", R.string.settings_source_title, Icons.Rounded.Code, null,
         words = "github repository website link", link = "github.com/${DriverUpdate.REPO}"),
     SettingsEntry(SettingsTab.ABOUT, "issues", R.string.settings_issues_title, Icons.Rounded.BugReport, R.string.settings_issues_about,
@@ -151,10 +153,9 @@ val SETTINGS: List<SettingsEntry> = listOf(
         words = "licence mit gpl lgpl copyright notice open source legal", direct = true)
 )
 
-private const val APP_REPO = "zenithblue-oss/panplay"
 /** Cards of the About tab that open the browser. */
 val SETTINGS_LINKS = mapOf(
-    "github" to "https://github.com/$APP_REPO", "source" to "https://github.com/${DriverUpdate.REPO}", "issues" to "https://github.com/${DriverUpdate.REPO}#known-issues",
+    "github" to "https://github.com/${AppUpdate.REPO}", "source" to "https://github.com/${DriverUpdate.REPO}", "issues" to "https://github.com/${DriverUpdate.REPO}#known-issues",
     "support" to "https://ko-fi.com/zenithblue"
 )
 

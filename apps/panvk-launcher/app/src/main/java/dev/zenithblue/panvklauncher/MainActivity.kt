@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -99,7 +100,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         Covers.back(this)
         // Android's question about notifications comes with the first channel: here, not over a game and not in a start by adb.
-        if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true && !FirstStart.asks(this)) GameService.channel(this)
+        if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true && !FirstStart.asks(this)) {
+            GameService.channel(this)
+            if (!ContainerManager.isRunning() && GameSession.starts.get() == 0 && SessionFlow.view.value == null && ShortcutRequests.pending.value == null && !WhatsNew.shouldShow(this))
+                lifecycleScope.launch { AppUpdate.check(this@MainActivity, manual = false) }
+        }
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -116,6 +121,7 @@ class MainActivity : ComponentActivity() {
     private fun handleUploadEndpointIntent(intent: Intent?) {
         // Debug builds only (checked in DriverUpdate): --es updateAs 0.1.0-beta.15 makes an older release look newer.
         intent?.getStringExtra("updateAs")?.let { DriverUpdate.debugInstalledAs = it.ifEmpty { null } }
+        if (isDebuggable(this)) intent?.getStringExtra("appUpdateAs")?.let { AppUpdate.debugInstalledAs = it.ifEmpty { null } } // the same for PanPlay itself: --es appUpdateAs 1.3.0
         if (isDebuggable(this) && intent?.hasExtra("uploadEndpoint") == true) {
             val extra = intent.getStringExtra("uploadEndpoint")
             if (extra.isNullOrEmpty()) {
@@ -1197,6 +1203,7 @@ fun LauncherApp(
             isContainerSetup -> Lang.s(R.string.wine_ready)
             else -> Lang.s(R.string.wine_not_set_up)
         }
+        "update" -> AppUpdate.message?.invoke()
         "recent" -> if (recentExes.isEmpty()) Lang.s(R.string.recent_none) else Lang.list(recentExes.take(3).map { File(it).name })
         "log" -> if (logs.isEmpty()) Lang.s(R.string.log_none_title) else Lang.q(R.plurals.settings_state_log, logs.size, logs.size)
         "recording" -> if (PerfRecorder.gamingMode(context)) Lang.s(R.string.settings_state_gaming) else if (PerfRecorder.enabled(context)) Lang.s(R.string.settings_state_recording) else Lang.s(R.string.common_off)
@@ -1247,6 +1254,7 @@ fun LauncherApp(
             actions = mapOf(
                 "mangohud" to { mango = true },
                 "first" to { if (wineIdle() && isContainerSetup) again = FirstStart.showAgain() },
+                "update" to { if (wineIdle()) scope.launch { AppUpdate.check(context, manual = true) } },
                 "sessions" to { SessionLogsActivity.open(context) },
                 "performance" to { PerfReportActivity.open(context) }
             ) + SETTINGS_LINKS.mapValues { (_, url) -> { openLink(url) } },
@@ -1366,5 +1374,7 @@ fun LauncherApp(
         }
     }
     if (mango) MangoHudPage(null, null) { mango = false }
+    if (pagesNow == null && !wineBusy && GameSession.starts.get() == 0 && !showStorageDialog && ShortcutRequests.pending.value == null && SessionFlow.view.collectAsState().value == null)
+        AppUpdateDialog { openLink(it) }
     SessionPages()
 }

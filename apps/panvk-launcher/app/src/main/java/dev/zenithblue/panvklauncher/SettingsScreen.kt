@@ -368,6 +368,8 @@ fun AppearanceSettings(themeMode: String, onThemeMode: (String) -> Unit, dynamic
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var less by remember { mutableStateOf(UiPrefs.lessMemory(ctx)) }
     SwitchRow(Lang.s(R.string.memory_less), Lang.s(R.string.memory_less_about), less, { less = it; UiPrefs.setLessMemory(ctx, it) })
+    var updates by remember { mutableStateOf(AppUpdate.enabled(ctx)) }
+    SwitchRow(Lang.s(R.string.app_update_tell), Lang.s(R.string.app_update_tell_about), updates, { updates = it; AppUpdate.setEnabled(ctx, it) })
 }
 
 /** Each language in its own script, for a person who cannot read the present one. */
