@@ -452,9 +452,12 @@ private fun Overlays(g: Shortcut, onEnv: (String, String) -> Unit) {
     )
     val exe = remember(g.exe) { File(ShortcutStore.resolveExe(ctx, g.exe, g.components)) }
     val fo4 = exe.name.lowercase() in ContainerManager.FO4_EXES
+    val args = remember(g.args) { ShortcutStore.splitArgs(g.args) }
+    val large by produceState(remember(exe, args) { GameFolder.known(ctx, exe, args) == true }, exe, args) { value = withContext(Dispatchers.IO) { GameFolder.count(ctx, exe, args) } }
+    val byDefault = ContainerManager.fileReads(emptyMap(), exe, large)
     SwitchRow(
-        Lang.s(R.string.game_file_reads), Lang.s(if (fo4) R.string.game_file_reads_about_on else R.string.game_file_reads_about),
-        ContainerManager.fileReads(g.env, exe), { on -> onEnv(ContainerManager.FILE_READS, if (on == ContainerManager.fileReads(emptyMap(), exe)) "" else if (on) "1" else "0") }
+        Lang.s(R.string.game_file_reads), Lang.s(if (byDefault) R.string.game_file_reads_about_on else R.string.game_file_reads_about),
+        ContainerManager.fileReads(g.env, exe, large), { on -> onEnv(ContainerManager.FILE_READS, if (on == byDefault) "" else if (on) "1" else "0") }
     )
     if (fo4) DropdownField(
         Lang.s(R.string.game_textures), listOf("" to Lang.s(R.string.game_textures_pc), "65536" to Lang.s(R.string.game_textures_exact)),
