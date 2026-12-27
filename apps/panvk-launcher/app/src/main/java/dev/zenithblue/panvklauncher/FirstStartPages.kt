@@ -144,7 +144,7 @@ fun hasMali() = File("/dev/mali0").exists() || File("/dev/mali").exists()
 fun FirstStartPages(first: FirstStart, phone: FirstPhone, logs: List<String>, onFinish: () -> Unit) {
     val now = first.page ?: return
     BackHandler(enabled = first.running || first.canGoBack) { first.back() } // a running set-up is not left by accident
-    GlassPage(bar = { Dots(now, first.canGoBack) { first.back() } }) {
+    GlassPage(bar = { Dots(now, first.canGoBack, onFinish.takeIf { first.again }) { first.back() } }) {
         AnimatedContent(
             now, Modifier.fillMaxSize(),
             transitionSpec = { // Compose skips this when the animations of the phone are off
@@ -157,17 +157,18 @@ fun FirstStartPages(first: FirstStart, phone: FirstPhone, logs: List<String>, on
             CompositionLocalProvider(LocalDensity provides Density(density.density * zoom, density.fontScale), LocalBarHeight provides LocalBarHeight.current / zoom) { when (page) {
                 FirstPage.LANGUAGE -> LanguagePage(phone) { first.go(FirstPage.WELCOME) }
                 FirstPage.WELCOME -> WelcomePage(phone) { first.go(FirstPage.SETUP) }
-                FirstPage.SETUP -> SetupPage(first, phone, logs, onFinish)
+                FirstPage.SETUP -> if (first.again) ReadyPage { first.go(FirstPage.ACCESS) } else SetupPage(first, phone, logs, onFinish)
                 FirstPage.ACCESS -> AccessPage(phone) { first.go(FirstPage.DONE) }
-                FirstPage.DONE -> Page({ Badge(Icons.Rounded.Check) }, Lang.s(R.string.first_done_title), Lang.s(R.string.first_done_text), Lang.s(R.string.first_open), onMain = onFinish)
+                FirstPage.DONE -> Page({ Badge(Icons.Rounded.Check) }, Lang.s(R.string.first_done_title), Lang.s(R.string.first_done_text), Lang.s(if (first.again) R.string.common_done else R.string.first_open), onMain = onFinish)
             } }
         }
     }
 }
 
 @Composable
-private fun Dots(page: FirstPage, back: Boolean, onBack: () -> Unit) = Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp)) {
+private fun Dots(page: FirstPage, back: Boolean, onClose: (() -> Unit)?, onBack: () -> Unit) = Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp)) {
     if (back) Box(Modifier.align(Alignment.CenterStart)) { BackButton(onBack) }
+    if (onClose != null) TextButton(onClose, Modifier.align(Alignment.CenterEnd).heightIn(min = 48.dp).focusOutline(CircleShape)) { Text(Lang.s(R.string.common_close), maxLines = 1) }
     val spoken = Lang.s(R.string.first_page_of, page.ordinal + 1, FirstPage.entries.size)
     Row(Modifier.align(Alignment.Center).clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         for (p in FirstPage.entries) {
@@ -339,6 +340,17 @@ private fun SetupPage(first: FirstStart, phone: FirstPhone, logs: List<String>, 
         GlassPage(bar = {
             TopAppBar(title = { Text(Lang.s(R.string.settings_log_title)) }, navigationIcon = { BackButton { showLog = false } }, colors = glassBarColors())
         }) { LogsScreen(logs) }
+    }
+}
+
+/** In place of [SetupPage] when the pages are shown again. It does not even look at the storage, because that look deletes what a killed set-up has left. */
+@Composable
+private fun ReadyPage(onNext: () -> Unit) = Page({ Badge(Icons.Rounded.Inventory2) }, Lang.s(R.string.first_setup_title), Lang.s(R.string.first_setup_ready), Lang.s(R.string.first_next), onMain = onNext) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(20.dp)) {
+            Step(1, Lang.s(R.string.first_step_unpack), false, true, null, null)
+            Step(2, Lang.s(R.string.first_step_prepare), false, true, null, null)
+        }
     }
 }
 

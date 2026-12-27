@@ -131,6 +131,8 @@ val SETTINGS: List<SettingsEntry> = listOf(
     // The names of the languages, and the word for it in each: somebody may be unable to read the present one.
     SettingsEntry(SettingsTab.GENERAL, "language", R.string.settings_language_title, Icons.Rounded.Language, R.string.settings_language_about,
         words = "translation locale 语言 語言 язык idioma لغة भाषा bahasa langue sprache 言語 언어 dil ngôn ngữ " + Lang.ALL.joinToString(" ") { "${it.name} ${it.nameIn(Locale.ENGLISH)}" }),
+    SettingsEntry(SettingsTab.GENERAL, "first", R.string.settings_first_title, Icons.Rounded.Replay, R.string.settings_first_about,
+        words = "onboarding welcome introduction tutorial setup permissions redo"),
     SettingsEntry(SettingsTab.GENERAL, "appearance", R.string.settings_appearance_title, Icons.Rounded.Palette, R.string.settings_appearance_about,
         words = "dark light night mode material you wallpaper colour", direct = true),
 
@@ -173,7 +175,7 @@ object SettingsView {
 
 /**
  * Search, tabs and pages of the settings. [state]: what a card says, null = its description. [top]: what a tab shows above its cards.
- * [actions]: cards that open something other than a page of [content]. [bar]: buttons in the top bar of a page.
+ * [actions]: cards that open something other than a page of [content]. [bar]: buttons in the top bar of a page. [off]: why a card cannot be opened now.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -183,6 +185,7 @@ fun SettingsPages(
     top: Map<SettingsTab, @Composable () -> Unit>,
     actions: Map<String, () -> Unit>,
     bar: @Composable RowScope.(String) -> Unit,
+    off: (String) -> String? = { null },
     content: @Composable (String) -> Unit
 ) {
     val view = SettingsView
@@ -240,14 +243,14 @@ fun SettingsPages(
             }
         }
     }) {
-        if (view.search.isNotBlank()) SearchResults { open(it) }
+        if (view.search.isNotBlank()) SearchResults(off) { open(it) }
         else pages.SaveableStateProvider(view.tab.name) {
             val cards = SETTINGS.filter { it.tab == view.tab }
             if (view.tab == SettingsTab.LICENSE) LicenseList { view.page = LICENSE + it }
             else if (cards[0].direct) content(cards[0].id)
             else PageList {
                 top[view.tab]?.let { item { it() } }
-                items(cards.filter { !it.direct }, key = { it.id }) { e -> FolderCard(e.title, listOf(state(e.id) ?: e.about), e.icon) { open(e) } }
+                items(cards.filter { !it.direct }, key = { it.id }) { e -> off(e.id).let { why -> FolderCard(e.title, listOf(why ?: state(e.id) ?: e.about), e.icon, why == null) { open(e) } } }
             }
         }
     }
@@ -260,10 +263,10 @@ internal fun BackButton(onBack: () -> Unit) = IconButton(onClick = onBack) { Ico
 private fun SettingsSearch(modifier: Modifier) = SearchField(SettingsView.search, { SettingsView.search = it }, Lang.s(R.string.settings_search), modifier.fillMaxWidth())
 
 @Composable
-private fun SearchResults(onOpen: (SettingsEntry) -> Unit) {
+private fun SearchResults(off: (String) -> String?, onOpen: (SettingsEntry) -> Unit) {
     val hits = searchSettings(SettingsView.search)
     PageList {
-        items(hits, key = { it.id }) { e -> FolderCard(e.title, listOf(Lang.s(R.string.settings_in_tab, e.tab.title), e.about), e.icon) { onOpen(e) } }
+        items(hits, key = { it.id }) { e -> off(e.id).let { why -> FolderCard(e.title, listOf(Lang.s(R.string.settings_in_tab, e.tab.title), why ?: e.about), e.icon, why == null) { onOpen(e) } } }
         if (hits.isEmpty()) item {
             EmptyState(Icons.Rounded.SearchOff, Lang.s(R.string.settings_none_found), Lang.s(R.string.settings_none_matches, SettingsView.search.trim())) {
                 OutlinedButton(onClick = { SettingsView.search = "" }) { Text(Lang.s(R.string.common_clear_search)) }

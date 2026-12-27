@@ -101,6 +101,16 @@ class FirstStartTest {
         assertEquals("a second tap does nothing", since, f.since)
     }
 
+    @Test fun shownAgain() {
+        val f = FirstStart.showAgain()
+        assertEquals(FirstPage.LANGUAGE, f.page)
+        for (p in FirstPage.entries) { f.go(p); f.begin(Fix.RENEW); assertFalse("never a set-up", f.running) }
+        while (f.page != FirstPage.LANGUAGE) { assertTrue(f.canGoBack); f.back() }
+        assertTrue(f.canGoBack)
+        f.back()
+        assertNull("back on the first page leaves", f.page)
+    }
+
     @Test fun androidThatNoLongerAsks() {
         val no = mapOf("read" to false, "write" to false)
         assertTrue(StorageAccess.refusedForGood(before = false, after = false, no))

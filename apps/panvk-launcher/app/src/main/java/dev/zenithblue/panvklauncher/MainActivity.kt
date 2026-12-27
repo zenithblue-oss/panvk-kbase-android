@@ -296,16 +296,19 @@ fun LauncherApp(
         if (!first.open && hasProton && hasImagefs && !ContainerManager.isSetup(context)) setupContainer(Fix.NONE)
     }
 
-    /** False, with the reason on screen, while Wine must not start and no component may be replaced or deleted. */
+    /** Why Wine must not start and no component may be replaced or deleted now. */
+    fun notIdle(): Words? = when {
+        ContainerManager.updating -> ContainerManager.updateText ?: ContainerManager.UPDATING
+        // Also when the app was opened again meanwhile, and while components unpack for the first setup.
+        isSettingUp || ContainerManager.isSettingUp() || (isComponentBusy && !isContainerSetup) -> ContainerManager.WAIT
+        isComponentBusy -> Words(R.string.start_components_busy)
+        isWineRunning || GameSession.starts.get() > 0 || ContainerManager.isRunning() -> Words(R.string.common_busy)
+        else -> null
+    }
+
+    /** False, with the reason of [notIdle] on screen. */
     fun wineIdle(): Boolean {
-        val why = when {
-            ContainerManager.updating -> ContainerManager.updateText ?: ContainerManager.UPDATING
-            // Also when the app was opened again meanwhile, and while components unpack for the first setup.
-            isSettingUp || ContainerManager.isSettingUp() || (isComponentBusy && !isContainerSetup) -> ContainerManager.WAIT
-            isComponentBusy -> Words(R.string.start_components_busy)
-            isWineRunning || GameSession.starts.get() > 0 || ContainerManager.isRunning() -> Words(R.string.common_busy)
-            else -> return true
-        }
+        val why = notIdle() ?: return true
         addLog(why.english)
         android.widget.Toast.makeText(context, why.text, android.widget.Toast.LENGTH_LONG).show()
         return false
@@ -1214,9 +1217,11 @@ fun LauncherApp(
 
     val pages = rememberSaveableStateHolder() // the games keep their scroll position
     val covered = SessionFlow.view.collectAsState().value?.let { it.phase != SessionPhase.PLAYING } == true
-    if (first.open) FirstStartPages(first, remember { FirstPhone(context) }, logs) {
-        WhatsNew.markSeen(context)
-        first.finish()
+    var again by remember { mutableStateOf<FirstStart?>(null) } // lost with the activity: then the settings are there again
+    val pagesNow = if (first.open) first else again?.takeIf { it.open }
+    if (pagesNow != null) FirstStartPages(pagesNow, remember { FirstPhone(context) }, logs) {
+        if (!pagesNow.again) WhatsNew.markSeen(context)
+        pagesNow.finish()
     } else Crossfade(SettingsView.open, if (covered) Modifier.clearAndSetSemantics {} else Modifier, label = "page") { settings ->
         if (!settings) pages.SaveableStateProvider("games") {
             GamesScreen(
@@ -1240,9 +1245,12 @@ fun LauncherApp(
             },
             actions = mapOf(
                 "mangohud" to { mango = true },
+                "first" to { if (wineIdle() && isContainerSetup) again = FirstStart.showAgain() },
                 "sessions" to { SessionLogsActivity.open(context) },
                 "performance" to { PerfReportActivity.open(context) }
             ) + SETTINGS_LINKS.mapValues { (_, url) -> { openLink(url) } },
+            // They say that everything is ready, so there must be finished Windows files.
+            off = { id -> if (id != "first") null else notIdle()?.text ?: if (isContainerSetup) null else Lang.s(R.string.wine_not_set_up) },
             bar = { page ->
                 if (page == "log") {
                     IconButton(onClick = { SessionLogsActivity.open(context) }) { Icon(Icons.Rounded.History, contentDescription = Lang.s(R.string.menu_logs_spoken)) }

@@ -77,6 +77,7 @@ class FirstStartScreenTest {
         ReflectionHelpers.setStaticField(Lang::class.java, "english", ReflectionHelpers.getStaticField(Lang::class.java, "none"))
         Lang.init(app)
         StoragePromptState.askedThisProcess = false
+        SettingsView.close()
         shadowOf(manager).setNotificationsEnabled(false)
     }
     @After fun end() { ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk) }
@@ -390,10 +391,7 @@ class FirstStartScreenTest {
     }
 
     @Test fun spaceAfterAnUpdate() {
-        for (f in listOf(ContainerCheck.DONE, "container.json")) put("container/$f")
-        put("container/.wine/system.reg", ContainerCheck.REGISTRY_HEADER)
-        for (f in listOf("ntdll.dll", "kernel32.dll", "kernelbase.dll")) put("container/.wine/drive_c/windows/system32/$f")
-        assertTrue(ContainerManager.isSetup(app))
+        finishedContainer()
         component("imagefs", "imagefs", "bionic"); File(app.filesDir, "contents/imagefs/bionic/usr").mkdirs()
         val shipped = ContentManager.SHIPPED_PROTON
         ContentManager.SHIPPED_PROTON = shipped + ("10.0-1-arm64ec" to emptySet())
@@ -403,6 +401,81 @@ class FirstStartScreenTest {
             assertEquals(ComponentStatus.UpdateAvailable, ContentManager.toUnpack(app).single { it.entry.type == "Proton" }.status)
             assertEquals("the new Proton, no container", all - ContentManager.CATALOG.single { it.type == "imagefs" }.unpacked, need(app))
         } finally { ContentManager.SHIPPED_PROTON = shipped }
+    }
+
+    /** Drawing measures a new page; no screen does it here. */
+    private fun look(a: ComponentActivity) { wait(); draw("first-app", a.window.decorView); wait() }
+
+    private fun finishedContainer() {
+        for (f in listOf(ContainerCheck.DONE, "container.json")) put("container/$f")
+        put("container/.wine/system.reg", ContainerCheck.REGISTRY_HEADER)
+        for (f in listOf("ntdll.dll", "kernel32.dll", "kernelbase.dll")) put("container/.wine/drive_c/windows/system32/$f")
+        assertTrue(ContainerManager.isSetup(app))
+    }
+    /** Everything that the app has stored: games, Windows files, components, settings and the mark. */
+    private fun stored() = File(app.dataDir.path).walk().filter { it.isFile }.associate { it.path to it.readBytes().toList() }
+
+    @Test fun shownAgainFromTheSettings() {
+        val card = "Show the first-start pages again"
+        finishedContainer()
+        put("container/.wine/drive_c/users/xuser/Documents/save.dat")
+        put("staging/stage_1/half"); put("container/old-1/note")
+        ShortcutStore.save(app, Shortcut("game-1", "Moon Garden", "C:\\moon.exe"))
+        File(app.noBackupFilesDir, "first-start").writeText("finished")
+        StoragePromptState.askedThisProcess = true
+        ContentManager.stagingClean = true // else the start of the app cleans it
+        WhatsNew.markSeen(app)
+        SettingsView.show(SettingsTab.GENERAL)
+        with(open()) { a ->
+            fun tap(text: String) { press(a, text); look(a) }
+            look(a)
+            val before = stored()
+            assertTrue(before.keys.any { it.endsWith("save.dat") } && before.keys.any { it.endsWith("first-start") } && before.keys.any { "shared_prefs" in it })
+            tap(card)
+            assertTrue(words(a), "Page 1 of 5" in words(a))
+            assertNull("no first start", current()!!.page)
+            tap("Continue"); tap("Continue")
+            assertTrue(words(a), "Everything is ready." in words(a) && "free space" !in words(a))
+            tap("Continue"); tap("Later"); tap("Done")
+            assertTrue("on the page they came from", card in words(a) && SettingsView.open)
+            tap(card); tap("Continue"); tap("Close")
+            assertTrue(card in words(a))
+            tap(card)
+            a.onBackPressedDispatcher.onBackPressed(); look(a)
+            assertTrue("back on the first page", card in words(a))
+            tap(card); tap("Continue")
+            assertEquals("nothing is changed, deleted or stored", before, stored())
+        }
+        ReflectionHelpers.setStaticField(FirstStart::class.java, "current", null) // killed in the middle
+        SettingsView.close()
+        with(open()) { a ->
+            look(a)
+            assertNull(current()!!.page)
+            assertFalse(words(a), "Page 1 of 5" in words(a) || "Page 2 of 5" in words(a))
+        }
+    }
+
+    @Test fun notShownAgainWhileItWouldBeWrong() {
+        val card = "Show the first-start pages again"
+        File(app.noBackupFilesDir, "first-start").writeText("finished")
+        StoragePromptState.askedThisProcess = true
+        fun row(a: ComponentActivity) = nodes(a).single { it.words().startsWith(card) }
+        SettingsView.show(SettingsTab.GENERAL)
+        with(open()) { a ->
+            look(a)
+            assertNotNull("without Windows files", row(a).config.getOrNull(SemanticsProperties.Disabled))
+        }
+        finishedContainer()
+        with(open()) { a ->
+            look(a)
+            assertNull(row(a).config.getOrNull(SemanticsProperties.Disabled))
+            GameSession.starts.incrementAndGet()
+            try {
+                SettingsView.search = "onboarding"; look(a) // reads it again, as the running game does in the app
+                assertTrue(row(a).words(), "Stop the running game first." in row(a).words())
+                assertNotNull("also in the search", row(a).config.getOrNull(SemanticsProperties.Disabled))
+            } finally { GameSession.starts.decrementAndGet() }
+        }
     }
 
     /** The same without the pages: a later start makes the container by itself. */
@@ -449,6 +522,8 @@ class FirstStartScreenTest {
             "3-setup-failed" to (start(FirstPage.SETUP) { begin(); fail { Lang.s(R.string.windows_not_finished) } } to Phone()),
             "4-access" to (start(FirstPage.ACCESS) to Phone().apply { filesAllowed = true }),
             "5-done" to (start(FirstPage.DONE) to Phone()),
+            "6-again-language" to ({ FirstStart.showAgain() } to Phone()),
+            "6-again-setup" to ({ FirstStart.showAgain().apply { go(FirstPage.SETUP) } } to Phone()),
         )
         fun all(device: String, qualifiers: String) {
             RuntimeEnvironment.setQualifiers("+$qualifiers")

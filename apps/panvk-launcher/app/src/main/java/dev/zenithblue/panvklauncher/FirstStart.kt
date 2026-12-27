@@ -44,8 +44,9 @@ class Space(val need: Long, val free: Long) {
 /**
  * Where a new installation is. It outlives the activity, so that a turned phone finds the running set-up again.
  * The work itself is in LauncherApp, which starts when [running] becomes true. [save] stores the mark for [firstPage].
+ * [again]: only shown once more, from the settings, with finished Windows files. Then nothing is set up and nothing is stored, see [showAgain].
  */
-class FirstStart(page: FirstPage?, begun: Boolean = false, private val save: (String) -> Unit) {
+class FirstStart(page: FirstPage?, begun: Boolean = false, val again: Boolean = false, private val save: (String) -> Unit) {
     var page by mutableStateOf(page); private set
     val open get() = page != null
     var running by mutableStateOf(begun && page == FirstPage.SETUP); private set
@@ -66,11 +67,11 @@ class FirstStart(page: FirstPage?, begun: Boolean = false, private val save: (St
     }
 
     /** False: the back key must not do anything here. */
-    val canGoBack get() = !running && (page == FirstPage.WELCOME || page == FirstPage.SETUP || page == FirstPage.DONE)
-    fun back() { if (canGoBack) go(FirstPage.entries[page!!.ordinal - 1]) }
+    val canGoBack get() = !running && (again && open || page == FirstPage.WELCOME || page == FirstPage.SETUP || page == FirstPage.DONE)
+    fun back() { if (canGoBack) if (page == FirstPage.LANGUAGE) finish() else go(FirstPage.entries[page!!.ordinal - 1]) }
 
     fun begin(fix: Fix = Fix.NONE, ours: Boolean = false) {
-        if (running || page != FirstPage.SETUP) return
+        if (running || again || page != FirstPage.SETUP) return
         this.fix = fix to ours
         failed = null
         unpacked = 0f
@@ -98,6 +99,9 @@ class FirstStart(page: FirstPage?, begun: Boolean = false, private val save: (St
     }
 
     companion object {
+        /** The pages once more. Not [current], and without a mark: after a kill the app opens as always. */
+        fun showAgain() = FirstStart(FirstPage.LANGUAGE, again = true) {}
+
         /** One unpacking of the bundled components at a time, also when Android makes the activity again. */
         val unpacking = Mutex()
         private var current: FirstStart? = null

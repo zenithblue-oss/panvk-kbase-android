@@ -352,6 +352,8 @@ class LangScreenTest {
         assertEquals("Network error: connection lost", friendlyUploadError(java.io.IOException("okhttp3.internal.x@1f")))
         assertEquals("HTTP 502: busy", friendlyUploadError(java.io.IOException("HTTP 502: busy")))
         assertEquals("rate limited", friendlyUploadError(UserMessage(R.string.upload_error_rate)))
+        val part = UserMessage(R.string.upload_error_rate)
+        assertTrue("with both languages, as a part of another message", uploadError(part) === part)
         anotherLanguage()
         assertTrue(friendlyUploadError(java.net.SocketTimeoutException("x")).startsWith("\u27e6"))
     }
@@ -473,6 +475,7 @@ class LangScreenTest {
             picturesOfTheStores(tag, mode)
             SettingsView.show(SettingsTab.GENERAL)
             picture("general-$tag-$mode", mode) { SettingsPages(false, { null }, mapOf(SettingsTab.GENERAL to { AppearanceSettings(mode, {}, true, {}) }), emptyMap(), {}) {} }
+            picture("general-off-$tag-$mode", mode) { SettingsPages(true, { null }, emptyMap(), emptyMap(), {}, off = { if (it == "first") Lang.s(R.string.common_busy) else null }) {} }
             SettingsView.show(SettingsTab.GENERAL, "language")
             for (scale in listOf(1f, 2f)) picture("languages-$tag-$mode-x${scale.toInt()}", mode) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) { SettingsPages(false, { null }, emptyMap(), emptyMap(), {}) { LanguageSettings {} } }
@@ -558,7 +561,8 @@ class LangScreenTest {
         val v = a.get().window.decorView
         repeat(10) { Thread.sleep(25); idle() } // it reads the files
         draw("requirements-$tag-$mode", v)
-        tap(v, if (Lang.rtl) v.width / app.resources.displayMetrics.density - 75 else 75f, 468f)
+        // The first button. Its place depends on the length of the texts.
+        nodes(a.get()).first { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == Lang.s(R.string.req_install) } == true && n.config.getOrNull(SemanticsActions.OnClick) != null }.config[SemanticsActions.OnClick].action!!()
         repeat(10) { Thread.sleep(25); idle() }
         draw("requirements-ask-$tag-$mode", ShadowDialog.getLatestDialog().window!!.decorView)
         a.pause().stop().destroy()

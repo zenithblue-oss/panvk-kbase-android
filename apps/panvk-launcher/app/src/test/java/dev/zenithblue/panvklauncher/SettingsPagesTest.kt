@@ -32,6 +32,7 @@ class SettingsPagesTest {
         for (s in listOf(".net", "msvcp140", "physx")) assertEquals(s, listOf("requirements"), ids(s))
         assertEquals(listOf("appearance"), ids("dark"))
         for (s in listOf("language", "Sprache") + Lang.ALL.map { it.name } + listOf("german", "chinese", "arabic")) assertEquals(s, listOf("language"), ids(s))
+        for (s in listOf("first-start", "onboarding", "welcome")) assertEquals(s, listOf("first"), ids(s))
         assertTrue("license" in ids("licence"))
         assertTrue("container" in ids("wine saves"))
         assertTrue("github" in ids("zenithblue"))

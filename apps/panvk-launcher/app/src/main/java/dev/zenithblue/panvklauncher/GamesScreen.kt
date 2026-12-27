@@ -456,21 +456,21 @@ internal fun ago(ms: Long, now: Long = System.currentTimeMillis()): String {
 
 /** A folder of the built-in tests (a DirectX version or one test), or a page of the settings. */
 @Composable
-internal fun FolderCard(title: String, lines: List<String>, icon: ImageVector = Icons.Rounded.Folder, onOpen: () -> Unit) {
+internal fun FolderCard(title: String, lines: List<String>, icon: ImageVector = Icons.Rounded.Folder, enabled: Boolean = true, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = Lang.s(R.string.games_open_spoken, title), onClick = onOpen),
+        modifier = Modifier.fillMaxWidth().clickable(enabled, onClickLabel = Lang.s(R.string.games_open_spoken, title), onClick = onOpen),
         colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
         shape = MaterialTheme.shapes.large
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = cs.primary, modifier = Modifier.size(if (icon == Icons.Rounded.Folder) 40.dp else 32.dp))
+            Icon(icon, contentDescription = null, tint = if (enabled) cs.primary else cs.onSurface.copy(alpha = 0.38f), modifier = Modifier.size(if (icon == Icons.Rounded.Folder) 40.dp else 32.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.6f))
                 lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
             }
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = cs.onSurfaceVariant)
+            if (enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = cs.onSurfaceVariant)
         }
     }
 }
