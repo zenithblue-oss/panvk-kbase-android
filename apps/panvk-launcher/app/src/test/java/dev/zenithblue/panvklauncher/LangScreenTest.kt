@@ -192,6 +192,7 @@ class LangScreenTest {
         assertEquals("5.7 GiB $before", drawn("$before ${Lang.line(listOf("5.7 GiB"))}"))
         assertEquals("the reason for the marks", "${before.reversed()} 5  ·  6 ${before.reversed()}", signs("$before \u200e5  ·  \u200e6 $before"))
         assertEquals("numbers at both sides of the dot", "${before.reversed()} 6  ·  5 ${before.reversed()}", signs(Lang.line(listOf("$before \u200e5", "\u200e6 $before"))))
+        assertTrue("a number and its unit", "\u206832.0 °C\u2069" in Lang.s(R.string.perf_temperature_value, "31.9", "32.0"))
     }
 
     /**
