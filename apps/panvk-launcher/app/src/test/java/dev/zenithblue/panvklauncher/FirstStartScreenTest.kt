@@ -33,6 +33,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -280,6 +281,7 @@ class FirstStartScreenTest {
 
     /** The real set-up without components on the storage, as after a kill: it runs by itself, fails with its reason, and stays on its page. */
     @Test fun failedSetUpInTheApp() {
+        assumeFalse("the temporary folder of this PC has less free space than the set-up needs", ContentManager.space(app).short)
         File(app.noBackupFilesDir, "first-start").writeText("SETUP begun")
         with(open()) { a ->
             repeat(50) { if (current()!!.running) wait() }
