@@ -222,8 +222,8 @@ object PerfRecorder {
     private fun toMhz(v: Double) = if (v > 1e8) v / 1e6 else if (v > 1e5) v / 1e3 else v
 }
 
-/** MB from the file of [PerfRecorder.fileReads]. */
-internal fun mappedMb(b: ByteArray): Long? = if (b.size < 8) null else java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).long shr 20
+/** MB from the file of [PerfRecorder.fileReads]. At least 1 for any use: 0 means that the game did not use it. */
+internal fun mappedMb(b: ByteArray): Long? = if (b.size < 8) null else java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).long.let { if (it > 0) maxOf(1, it shr 20) else 0 }
 
 internal fun meminfo() = try { File("/proc/meminfo").readText() } catch (_: java.io.IOException) { "" }
 

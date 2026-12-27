@@ -61,6 +61,8 @@ class FileReadsTest {
 
     @Test fun countOfTheShim() {
         assertEquals(480L, mappedMb(byteArrayOf(0, 0, 0, 0x1e, 0, 0, 0, 0)))
+        assertEquals("64 KB are not nothing", 1L, mappedMb(byteArrayOf(0, 0, 1, 0, 0, 0, 0, 0)))
+        assertEquals(0L, mappedMb(ByteArray(8)))
         assertEquals(null, mappedMb(ByteArray(0)))
     }
 }
