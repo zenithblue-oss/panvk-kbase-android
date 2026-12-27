@@ -10,7 +10,16 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
 <tr>
 <td align="center" colspan="3"><a href="https://ko-fi.com/zenithblue"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/kofi-logo-512.png" width="72" alt="Ko-fi icon"></a><br><a href="https://ko-fi.com/zenithblue"><img src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support this project on Ko-fi"></a><br><sub>Support this project</sub></td>
 </tr>
-<!-- PICTURES-TO-ADD: rows with three pictures of 1.4.1 each, in the form of panplay-1.4.0.md -->
+<tr>
+<td align="center" width="33%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-first-start.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-first-start.png" width="260" alt="First-start pages: language"></a><br><sub>First-start pages: language</sub></td>
+<td align="center" width="33%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-arabic.jpg"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-arabic.jpg" width="260" alt="Games page in Arabic"></a><br><sub>Games page in Arabic</sub></td>
+<td align="center" width="33%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-data-files.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-data-files.png" width="260" alt="Data files outside the swap"></a><br><sub>Data files outside the swap</sub></td>
+</tr>
+<tr>
+<td align="center" width="33%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-less-memory.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-less-memory.png" width="260" alt="Use less memory"></a><br><sub>Use less memory</sub></td>
+<td align="center" width="33%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-overlay.jpg"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-overlay.jpg" width="260" alt="Performance overlay with swap"></a><br><sub>Performance overlay with swap</sub></td>
+<td align="center" width="33%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-menu.jpg"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.1/panplay-menu.jpg" width="260" alt="In-game menu"></a><br><sub>In-game menu</sub></td>
+</tr>
 </table>
 
 ## What is new since 1.4.0
@@ -33,7 +42,7 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
 - **Data files outside the swap:** many Unreal games unpack their data and gain nothing.
 - **Data files outside the swap, tests:** we have not tested this form with a game above 10 GB yet. If such a game has problems, turn the switch off.
 - **Use less memory:** in one run with one game on one tablet, PanPlay itself needed about 50 MB less, with about 4 % fewer FPS.
-- **Security:** the three fixes are checked in the code and with automatic tests, not yet on a phone.
+- **Security:** the three fixes are checked in the code, with automatic tests, and by trying them on one tablet.
 
 ## Install
 
@@ -41,4 +50,4 @@ Install `PanPlay-v1.4.1.apk` over 1.4.0 (Android 10 or newer, arm64). Games and 
 
 | file | sha256 |
 |---|---|
-| `PanPlay-v1.4.1.apk` | `SHA256-TO-ADD` |
+| `PanPlay-v1.4.1.apk` | `5dbd487ebb3a1f078c86d4d877deab439706fe6f656fcf0f909a64f3790a950f` |
