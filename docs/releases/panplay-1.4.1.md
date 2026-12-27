@@ -1,0 +1,44 @@
+# PanPlay 1.4.1
+
+Windows games on Android through Wine, DXVK and vkd3d-proton, on the Mesa PanVK driver for Mali GPUs.
+
+**Everybody with 1.4.0 should update:** this version closes three security holes, see below.
+
+Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbase-android/releases/tag/panvk-kbase-v27.0.0), `git-521d5e60aa`, the same as in 1.4.0.
+
+<table>
+<tr>
+<td align="center" colspan="3"><a href="https://ko-fi.com/zenithblue"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/kofi-logo-512.png" width="72" alt="Ko-fi icon"></a><br><a href="https://ko-fi.com/zenithblue"><img src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support this project on Ko-fi"></a><br><sub>Support this project</sub></td>
+</tr>
+<!-- PICTURES-TO-ADD: rows with three pictures of 1.4.1 each, in the form of panplay-1.4.0.md -->
+</table>
+
+## What is new since 1.4.0
+
+- **Steam games without the Steam window:** games that need Steam start with Valve's own files and no window, which is faster and uses less memory. PanPlay asks you once before it gives your Steam sign-in to these files on your device.
+- **14 more languages:** Arabic, Chinese (simplified and traditional), French, German, Hindi, Indonesian, Japanese, Korean, Portuguese (Brazil), Russian, Spanish, Turkish and Vietnamese.
+- **First-start pages:** a new installation leads you through the language, the set-up and the permissions.
+- **Data files outside the swap, improved:** less swap for games that read their data in large pieces. On by default for Fallout 4 and for games above 10 GB, and you can switch it for each game.
+- **Use less memory:** a new switch in Settings, General, off by default. The in-game menu loses its blur, and Android enlarges the picture instead of PanPlay.
+- **Performance overlay:** stays in its place under the touch controls, and also shows the swap of the phone.
+- **Security:** another app on the phone could start a Windows program in PanPlay, change where logs are uploaded (only to an address on the phone itself), or start the test mode with a foreign driver file. All three are closed.
+
+**[Complete changelog](https://github.com/zenithblue-oss/panvk-kbase-android/blob/main/CHANGELOG.md)**
+
+## Good to know
+
+- **Steam without its window:** Valve does not support this way and could limit your account. Online games with anti-cheat may refuse to run and could ban you. Cloud saves are not synchronized; for them, choose Steam's normal window on the page of the game. Steam keeps its own copy of the sign-in in PanPlay's private storage, only weakly encrypted; signing out of Steam in PanPlay deletes it.
+- **Stores:** PanPlay is not made or approved by Valve, Epic or GOG. You use the stores at your own risk.
+- **Languages:** the translations are made by a machine, and no native speaker has read them. Some words may be wrong. PanPlay follows the language of the phone; choose another one in Settings, General.
+- **Data files outside the swap:** many Unreal games unpack their data and gain nothing.
+- **Data files outside the swap, tests:** we have not tested this form with a game above 10 GB yet. If such a game has problems, turn the switch off.
+- **Use less memory:** in one run with one game on one tablet, PanPlay itself needed about 50 MB less, with about 4 % fewer FPS.
+- **Security:** the three fixes are checked in the code and with automatic tests, not yet on a phone.
+
+## Install
+
+Install `PanPlay-v1.4.1.apk` over 1.4.0 (Android 10 or newer, arm64). Games and containers stay.
+
+| file | sha256 |
+|---|---|
+| `PanPlay-v1.4.1.apk` | `SHA256-TO-ADD` |
