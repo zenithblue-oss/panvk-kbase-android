@@ -18,17 +18,14 @@ object GameFolder {
     /** What PanPlay or Steam has installed: here the folder of the game is known, wherever its program is. */
     private val INSTALLED = Regex("(.*/(?:files/games/[^/]+|steamapps/common)/[^/]+)/.+")
     private val ROOT = Regex("/|/sdcard|/storage(/emulated|/self)?(/[^/]+)?|/mnt/[^/]+(/[^/]+)?|/(data|storage/.*/Android/data)/.*/files(/games(/[^/]+)?|/container)?|.*/drive_c/users/[^/]+")
-    private val SHARED = setOf(
-        "download", "downloads", "documents", "desktop", "games", "drive_c", "windows", "system32", "syswow64", "users", "program files", "program files (x86)",
-        "programdata", "steamapps", "common", "dcim", "pictures", "movies", "music"
-    )
+    private val SHARED = Regex("downloads?|documents|desktop|games|drive_c|windows|system32|syswow64|users|program files( \\(x86\\))?|programdata|steamapps|common|dcim|pictures|movies|music")
 
     /** The folder above "Binaries/Win64", "bin/x64" and the like. */
     fun of(exe: File): File = INSTALLED.matchEntire(exe.path)?.let { File(it.groupValues[1]) }
         ?: generateSequence(exe.parentFile) { it.parentFile }.first { !PROGRAMS.matches(it.name.lowercase()) }
 
     /** Not of one game: a program that lies directly there must not count what is beside it. */
-    internal fun shared(dir: File) = dir.name.lowercase() in SHARED || ROOT.matches(dir.path)
+    internal fun shared(dir: File) = SHARED.matches(dir.name.lowercase()) || ROOT.matches(dir.path)
 
     /** The folder that counts for [exe] with [args], and its size if Steam knows it. Null: none, as for Steam itself. */
     internal fun find(exe: File, args: List<String>): Pair<File, Long?>? {
