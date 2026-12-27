@@ -272,13 +272,13 @@ ID; `sources.lock` still pins the 26.3 series.
   `PAN_KMOD_BO_FLAG_LAZY_COMMIT`. Excludes dma-buf/AHB imports and coherent-pool
   promotion.
 - `0078-…`: commit the tessellation arenas (`72 MiB` CSF, `96 MiB` v9 JM) on demand
-  in `2 MiB` steps instead of committing `2 x 72 MiB` up front.
+  in `2 MiB` steps and split the `gpu_prerast` draw arena to `32 MiB` for non-GS
+  draws and `64 MiB` for GS draws. Reads arena pointers inside `gpu_prerast_lock`.
   `PANVK_TESS_ARENA_LAZY=0` disables lazy committing.
-- `0079-…`: release idle `gpu_prerast` draw and tessellation arena pages after
+- `0079-…`: per-arena idle release (`draw`, `tess0`, `tess1`) after per-`VkDevice`
   `PANVK_PRERAST_IDLE_MS` (default `10000` ms; `0` disables) freeing `8 MiB` per
-  submit. Initial Mali-G610 MC4 (`v10`, CSF uAPI `1.18`, `.so` sha256 `4e16831d…`) run:
-  PanProbe 1.4.0 **49/49 PASS**, **−202.7 MiB** after idle, **−118 MiB** peak in
-  `tess-perf`, **−52.2 MiB** peak in `d3d11scene`, VVL `0/0/0`, 0 faults.
+  submit, with lockless `ACQUIRE`/`RELEASE` fast-path and independent 4-bit CB
+  masks (`DRAW_32M`, `DRAW_64M_GS`, `TESS0`, `TESS1`).
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
