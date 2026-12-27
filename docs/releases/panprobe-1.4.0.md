@@ -6,6 +6,9 @@ Bundled driver: [Mesa PanVK 27.0.0](https://github.com/zenithblue-oss/panvk-kbas
 
 <table>
 <tr>
+<td align="center" colspan="4"><a href="https://ko-fi.com/zenithblue"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/kofi-logo-512.png" width="72" alt="Ko-fi icon"></a><br><a href="https://ko-fi.com/zenithblue"><img src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support this project on Ko-fi"></a><br><sub>Support this project</sub></td>
+</tr>
+<tr>
 <td align="center" width="25%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-results.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-results.png" width="195" alt="Results: 49 of 49 pass"></a><br><sub>Results: 49 of 49 pass</sub></td>
 <td align="center" width="25%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-running-wide.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-running-wide.png" width="195" alt="Tests are running"></a><br><sub>Tests are running</sub></td>
 <td align="center" width="25%"><a href="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-list.png"><img src="https://raw.githubusercontent.com/zenithblue-oss/panvk-kbase-android/main/docs/releases/1.4.0/panprobe-list.png" width="195" alt="Test list"></a><br><sub>Test list</sub></td>

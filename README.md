@@ -6,6 +6,10 @@
 </p>
 
 <p align="center">
+  <a href="https://ko-fi.com/zenithblue"><img src="https://img.shields.io/badge/Ko--fi-Support%20this%20project-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support this project on Ko-fi"></a>
+</p>
+
+<p align="center">
   <a href="https://t.me/+E-NhUATmkqE5ODg1"><img src="https://img.shields.io/badge/Telegram-Join%20testers-26A5E4?style=flat-square&logo=telegram&logoColor=white" alt="Join the Telegram testers group"></a>
   <a href="https://github.com/zenithblue-oss/panvk-kbase-android/releases"><img src="https://img.shields.io/github/v/release/zenithblue-oss/panvk-kbase-android?include_prereleases&sort=date&style=flat-square&label=driver&color=orange" alt="Latest driver release"></a>
   <a href="https://github.com/zenithblue-oss/panplay/releases"><img src="https://img.shields.io/github/v/release/zenithblue-oss/panplay?include_prereleases&sort=date&style=flat-square&label=PanPlay&logo=android&logoColor=white" alt="Latest PanPlay release"></a>
@@ -18,7 +22,7 @@
   <img src="https://img.shields.io/badge/Mesa-27.0--devel-6E4C9A?style=flat-square" alt="Mesa 27.0-devel">
 </p>
 
-<!-- Release rule: every release embeds the PanProbe (apps/panvk-test) and PanPlay (apps/panvk-launcher) 3D screenshots here, at the top. -->
+<!-- Release rule: every release embeds the PanProbe (apps/panvk-test) and PanPlay (apps/panvk-launcher) 3D screenshots here, at the top. Every release also has the Ko-fi button (docs/RELEASE.md). -->
 
 <p align="center">
   <img src="docs/releases/1.4.0/driver-d3d12-12_1.jpg" alt="PanPlay, driver 27.0.0: Direct3D 12 test scene, level 12_1, Mali-G720 (v12)" width="51%">
