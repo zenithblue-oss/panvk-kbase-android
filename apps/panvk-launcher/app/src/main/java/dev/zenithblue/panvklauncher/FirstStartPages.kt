@@ -4,9 +4,11 @@ package dev.zenithblue.panvklauncher
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -61,6 +63,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -116,6 +119,7 @@ open class FirstPhone(private val ctx: Context) {
     open fun space(): Space = ContentManager.space(ctx)
     open fun files() = StorageAccess.granted(ctx)
     open fun askFiles(legacy: () -> Unit) = StorageAccess.request(ctx, legacy)
+    open fun openAppDetails() { runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) } }
     /** Null: this Android shows them without a question. */
     open fun notifications(): Boolean? = if (Build.VERSION.SDK_INT < 33) null else manager().areNotificationsEnabled()
     /** Android asks once, with the first channel. After that only its settings can change the answer. */
@@ -153,7 +157,7 @@ fun FirstStartPages(first: FirstStart, phone: FirstPhone, logs: List<String>, on
             CompositionLocalProvider(LocalDensity provides Density(density.density * zoom, density.fontScale), LocalBarHeight provides LocalBarHeight.current / zoom) { when (page) {
                 FirstPage.LANGUAGE -> LanguagePage(phone) { first.go(FirstPage.WELCOME) }
                 FirstPage.WELCOME -> WelcomePage(phone) { first.go(FirstPage.SETUP) }
-                FirstPage.SETUP -> SetupPage(first, phone, logs)
+                FirstPage.SETUP -> SetupPage(first, phone, logs, onFinish)
                 FirstPage.ACCESS -> AccessPage(phone) { first.go(FirstPage.DONE) }
                 FirstPage.DONE -> Page({ Badge(Icons.Rounded.Check) }, Lang.s(R.string.first_done_title), Lang.s(R.string.first_done_text), Lang.s(R.string.first_open), onMain = onFinish)
             } }
@@ -175,11 +179,11 @@ private fun Dots(page: FirstPage, back: Boolean, onBack: () -> Unit) = Box(Modif
 
 /**
  * One page: picture, [title] and [text] above the [content], or beside it on a wide screen. All of it scrolls, the button [main] is always at the bottom.
- * No [main]: nothing to press now. [quiet]: other buttons of the page matter more.
+ * No [main]: nothing to press now. [quiet]: other buttons of the page matter more. [leave]: a way into the app without this page.
  */
 @Composable
 private fun Page(
-    picture: @Composable () -> Unit, title: String, text: String, main: String?, enabled: Boolean = true, quiet: Boolean = false, onMain: () -> Unit, content: (@Composable ColumnScope.() -> Unit)? = null
+    picture: @Composable () -> Unit, title: String, text: String, main: String?, enabled: Boolean = true, quiet: Boolean = false, leave: (() -> Unit)? = null, onMain: () -> Unit, content: (@Composable ColumnScope.() -> Unit)? = null
 ) = BoxWithConstraints(Modifier.fillMaxSize().semantics { paneTitle = title }) {
     val head: @Composable () -> Unit = {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
@@ -194,6 +198,7 @@ private fun Page(
         Column(Modifier.weight(1f).fillMaxHeight(), Arrangement.Center) {
             Scrolling(Modifier.weight(1f, fill = !roomy), fill = !roomy) { content() }
             MainButton(main, enabled, quiet, onMain)
+            LeaveButton(leave)
         }
     } else Column(Modifier.fillMaxHeight().widthIn(max = 560.dp).align(Alignment.Center).padding(horizontal = 24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Scrolling(Modifier.weight(1f, fill = !roomy), fill = !roomy) {
@@ -201,7 +206,13 @@ private fun Page(
             if (content != null) { Spacer(Modifier.size(16.dp)); content() }
         }
         MainButton(main, enabled, quiet, onMain)
+        LeaveButton(leave)
     }
+}
+
+@Composable
+private fun LeaveButton(onClick: (() -> Unit)?) {
+    if (onClick != null) TextButton(onClick, Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(min = 48.dp).focusOutline(CircleShape)) { Text(Lang.s(R.string.first_open_anyway), textAlign = TextAlign.Center) }
 }
 
 /** A tablet. There the pages are larger, and the button follows the content: at the bottom it would be far away. */
@@ -290,7 +301,7 @@ private fun WelcomePage(phone: FirstPhone, onNext: () -> Unit) {
 /** Starts with a button: it takes minutes and cannot be left, so the person first reads what it needs and chooses the moment. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SetupPage(first: FirstStart, phone: FirstPhone, logs: List<String>) {
+private fun SetupPage(first: FirstStart, phone: FirstPhone, logs: List<String>, onLeave: () -> Unit) {
     var checks by remember { mutableIntStateOf(0) }
     var space by remember { mutableStateOf<Space?>(null) }
     var showLog by remember { mutableStateOf(false) }
@@ -300,7 +311,7 @@ private fun SetupPage(first: FirstStart, phone: FirstPhone, logs: List<String>) 
     val short = !first.running && s?.short == true
     val failed = first.failed
     val main = if (first.running) null else Lang.s(if (short) R.string.first_check_again else if (failed != null) R.string.common_try_again else R.string.first_setup_start)
-    Page({ Badge(Icons.Rounded.Inventory2) }, Lang.s(R.string.first_setup_title), Lang.s(R.string.first_setup_text), main, s != null, onMain = { if (short) checks++ else first.begin() }) {
+    Page({ Badge(Icons.Rounded.Inventory2) }, Lang.s(R.string.first_setup_title), Lang.s(R.string.first_setup_text), main, s != null, leave = onLeave.takeIf { failed != null }, onMain = { if (short) checks++ else first.begin() }) {
         if (short) Info(Icons.Rounded.SdStorage, Lang.s(R.string.first_space_short_title), Lang.s(R.string.first_space_short_text, s!!.needText, s.freeText), warn = true) {
             OutlinedButton({ phone.openStorage() }, Modifier.heightIn(min = 48.dp).focusOutline(CircleShape), colors = ButtonDefaults.outlinedButtonColors(contentColor = statusColors().onWarn), border = BorderStroke(1.dp, statusColors().onWarn)) { Text(Lang.s(R.string.first_storage)) }
         } else if (failed != null) Info(Icons.Rounded.ErrorOutline, Lang.s(R.string.first_failed_title), failed() + "\n\n" + Lang.s(R.string.first_failed_text), warn = true) {
@@ -366,13 +377,19 @@ private fun AccessPage(phone: FirstPhone, onNext: () -> Unit) {
     var notes by remember { mutableStateOf(phone.notifications()) }
     fun read() { files = phone.files(); notes = phone.notifications() }
     LifecycleResumeEffect(Unit) { read(); onPauseOrDispose {} } // Android asks on a page of its own
-    val legacy = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { read() }
+    val activity = LocalActivity.current
+    var asked by remember { mutableStateOf(false) } // whether Android had a reason to ask before the last tap
+    fun mayAsk() = activity != null && StorageAccess.legacyPerms.any { activity.shouldShowRequestPermissionRationale(it) }
+    val legacy = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (StorageAccess.refusedForGood(asked, mayAsk(), r)) phone.openAppDetails()
+        read()
+    }
     val all = files && notes != false
     Page(
         { Badge(Icons.Rounded.Tune) }, Lang.s(if (notes == null) R.string.first_access_title_one else R.string.first_access_title),
         Lang.s(if (notes == null) R.string.first_access_text_one else R.string.first_access_text), Lang.s(if (all) R.string.first_next else R.string.first_later), quiet = !all, onMain = onNext
     ) {
-        Info(Icons.Rounded.Folder, Lang.s(R.string.first_files_title), Lang.s(R.string.first_files_text)) { Allow(files) { phone.askFiles { legacy.launch(StorageAccess.legacyPerms) }; read() } }
+        Info(Icons.Rounded.Folder, Lang.s(R.string.first_files_title), Lang.s(R.string.first_files_text)) { Allow(files) { phone.askFiles { asked = mayAsk(); legacy.launch(StorageAccess.legacyPerms) }; read() } }
         notes?.let { on -> Info(Icons.Rounded.Notifications, Lang.s(R.string.first_notes_title), Lang.s(R.string.first_notes_text)) { Allow(on) { phone.askNotifications(); read() } } }
     }
 }

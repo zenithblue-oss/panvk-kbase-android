@@ -17,7 +17,7 @@ enum class FirstPage { LANGUAGE, WELCOME, SETUP, ACCESS, DONE }
 
 /** In place of a page: the person has been through all of them. */
 private const val FINISHED = "finished"
-/** After the name of [FirstPage.SETUP]: the set-up was running when the app ended. */
+/** After the name of [FirstPage.SETUP]: the set-up was running when the app ended. It then goes on by itself. */
 private const val BEGUN = " begun"
 
 /**
@@ -79,7 +79,9 @@ class FirstStart(page: FirstPage?, begun: Boolean = false, private val save: (St
         running = true
     }
 
+    /** The person sees [why], so the next start of the app waits for the button. */
     fun fail(why: () -> String) {
+        save(FirstPage.SETUP.name)
         failed = why
         running = false
     }

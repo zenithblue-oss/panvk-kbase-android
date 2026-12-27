@@ -142,6 +142,12 @@ object StorageAccess {
         } catch (_: IndexOutOfBoundsException) { false } // Android has no storage volume for us at this moment and does not expect it
         else legacyPerms.all { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
 
+    /**
+     * Android 9 and 10 answer a request without a dialog after "Don't ask again". They say so only by having no rationale, which is
+     * also so before the first question: so not [before] the request, not [after] it, and [answers] with a no.
+     */
+    fun refusedForGood(before: Boolean, after: Boolean, answers: Map<String, Boolean>) = !before && !after && answers.containsValue(false)
+
     /** API 30+: open All files access settings; below: [legacy] runs the runtime-permission request. */
     fun request(ctx: Context, legacy: () -> Unit) {
         if (Build.VERSION.SDK_INT < 30) { legacy(); return }
@@ -270,10 +276,10 @@ fun LauncherApp(
                 }
             }
             return result.exceptionOrNull()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // the activity is gone, not the set-up: the next activity goes on with it
         } catch (t: Throwable) {
-            if (t !is kotlinx.coroutines.CancellationException) {
-                addLog("Container setup failed: ${t.message}")
-            }
+            addLog("Container setup failed: ${t.message}")
             return t
         } finally {
             isSettingUp = false
@@ -282,7 +288,7 @@ fun LauncherApp(
     }
 
     // The pages of the first start show a failure themselves, unless there is something to choose.
-    if (!first.open || (ContainerProblem.found?.state == ContainerCheck.State.DAMAGED && !first.running))
+    if (!first.open || ((ContainerProblem.found?.state == ContainerCheck.State.DAMAGED || ContainerProblem.instead != null) && !first.running))
         ContainerProblemDialog(onFix = { fix, ours -> if (first.open) first.begin(fix, ours) else scope.launch { setupContainer(fix, ours) } })
     OldContainerDialog(ready = isContainerSetup && !isSettingUp && !first.open)
 
@@ -1037,7 +1043,8 @@ fun LauncherApp(
             HttpLoad.cleanUp(context.cacheDir)
             ContentManager.list(context).forEach { ContentManager.ours(it) } // hashes files once, so that canStart need not
         }
-        if (!first.open) unpackBundled()
+        snapshotFlow { first.open }.first { !it } // an update of the app can come while its pages are open
+        if (first.failed == null) unpackBundled() // else the person has just seen why it does not work: again at the next start
     }
 
     // The set-up of a new installation: first all components, then the container.

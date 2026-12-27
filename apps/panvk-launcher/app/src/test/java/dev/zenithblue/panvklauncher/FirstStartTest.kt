@@ -84,6 +84,8 @@ class FirstStartTest {
         f.unpacked = 0.6f
         f.fail { "no" }
         assertFalse(f.running)
+        assertFalse("the next start waits for the button", again().running)
+        assertEquals(FirstPage.SETUP, again().page)
         assertEquals("no", f.failed!!())
         assertEquals("stays on its page", FirstPage.SETUP, f.page)
         assertTrue(f.canGoBack)
@@ -97,6 +99,15 @@ class FirstStartTest {
         val since = f.since
         f.begin()
         assertEquals("a second tap does nothing", since, f.since)
+    }
+
+    @Test fun androidThatNoLongerAsks() {
+        val no = mapOf("read" to false, "write" to false)
+        assertTrue(StorageAccess.refusedForGood(before = false, after = false, no))
+        assertFalse("the first no", StorageAccess.refusedForGood(before = false, after = true, no))
+        assertFalse("the no that is for good: Android has just asked", StorageAccess.refusedForGood(before = true, after = false, no))
+        assertFalse("allowed", StorageAccess.refusedForGood(before = false, after = false, mapOf("read" to true)))
+        assertFalse("closed without an answer", StorageAccess.refusedForGood(before = false, after = false, emptyMap()))
     }
 
     @Test fun space() {

@@ -287,6 +287,65 @@ class FirstStartScreenTest {
             assertTrue(words(a), "The set-up did not finish" in words(a) && "rootfs" in words(a))
             assertNull(ShadowDialog.getLatestDialog())
         }
+        ReflectionHelpers.setStaticField(FirstStart::class.java, "current", null) // a new process
+        with(open()) { a ->
+            assertFalse("waits for its button after a failure", current()!!.running)
+            ContainerProblem.report(UserMessage("The Proton is missing."), instead = Fix.RENEW); wait()
+            assertNotNull("a question that Try again cannot answer", ShadowDialog.getLatestDialog())
+            ContainerProblem.solved()
+            press(a, "Set up now")
+            repeat(50) { if (current()!!.running) wait() }
+            press(a, "Open PanPlay anyway")
+            assertNull(current()!!.page)
+            assertFalse("the Games page", SettingsView.open)
+        }
+        assertTrue(FirstStart.finished(app))
+        assertFalse(File(app.filesDir, "container").exists())
+    }
+
+    @Test fun closedActivityIsNoFailedSetUp() {
+        File(app.noBackupFilesDir, "first-start").writeText("SETUP begun")
+        val busy = java.util.concurrent.CountDownLatch(1)
+        val other = Thread { ContainerManager.claim { busy.await() } }.apply { start() } // the set-up of the activity before
+        while (!ContainerManager.isSettingUp()) Thread.sleep(5)
+        val c = open()
+        val first = current()!!
+        c.pause().stop().destroy(); wait()
+        assertNull(first.failed)
+        assertTrue("the next activity goes on", first.running)
+        busy.countDown(); other.join()
+    }
+
+    @Test fun anUpdateWhileThePagesAreOpen() {
+        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).lastUpdateTime = 5
+        val prefs = app.getSharedPreferences("components", Context.MODE_PRIVATE)
+        prefs.edit().putLong("bundledInstalledFor", -5).commit() // all is there, only the end of the update is missing
+        File(app.noBackupFilesDir, "first-start").writeText("DONE")
+        with(open()) {
+            assertEquals("not under the pages", -5, prefs.getLong("bundledInstalledFor", 0))
+            current()!!.finish()
+            repeat(50) { if (prefs.getLong("bundledInstalledFor", 0) != 5L) wait(1) }
+            assertEquals("in the same session", 5, prefs.getLong("bundledInstalledFor", 0))
+        }
+    }
+
+    @Test fun storageThatAndroidNoLongerAsksFor() {
+        val phone = object : FirstPhone(app) {
+            var details = 0
+            override fun files() = false
+            override fun askFiles(legacy: () -> Unit) = legacy()
+            override fun notifications(): Boolean? = null
+            override fun openAppDetails() { details++ }
+        }
+        with(Robolectric.buildActivity(ComponentActivity::class.java).setup()) { a ->
+            a.setContent { PanvkTheme("dark", false) { Surface { FirstStartPages(FirstStart(FirstPage.ACCESS) {}, phone, emptyList()) {} } } }
+            wait()
+            press(a, "Allow")
+            val r = shadowOf(a).lastRequestedPermission
+            a.onRequestPermissionsResult(r.requestCode, r.requestedPermissions, IntArray(r.requestedPermissions.size) { android.content.pm.PackageManager.PERMISSION_DENIED })
+            wait()
+            assertEquals("the page of the app in Android's settings", 1, phone.details)
+        }
     }
 
     private fun put(path: String, text: String = "x") = File(app.filesDir, path).apply { parentFile!!.mkdirs(); writeText(text) }
