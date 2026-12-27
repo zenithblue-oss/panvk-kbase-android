@@ -266,9 +266,37 @@ class LangScreenTest {
             assertEquals(tag, "NVIDIA GeForce GT 1030${comma}2 GB", plain(ShownGpu.cardOptions.first().second).replace("\u00a0", " "))
             assertEquals(tag, 2, plain(BuiltinTests.checksText("5 passed, 1 failed")).split(comma).size)
             assertEquals(tag, tag == "en", ", " in BuiltinTests.checksText("5 passed, 1 failed"))
+            assertEquals(tag, "DXVK v3.1.1-5${comma}vkd3d-proton v3.0.1", plain(gameLines(mapOf("DXVK" to "3.1.1-5", "VKD3D" to "3.0.1"), "", RenderApi.AUTO).single().second))
             val output = LaunchInfoResolver.resolve(app, game).controller.version
             assertTrue(output, "keyboard" !in output && plain(Lang.s(ControllerConfig.default(app).outputText)) in plain(output))
         }
+    }
+
+    /** The label of an [InfoRow] is readable, and breaks only between words, also with the largest system font. */
+    @Config(qualifiers = "w400dp-h2400dp-xhdpi")
+    @Test fun labelsBreakBetweenWords() {
+        val ids = listOf(R.string.component_rootfs, R.string.component_driver, R.string.game_detected_api, R.string.game_last_api, R.string.game_arch, R.string.run_duration,
+            R.string.run_average_fps, R.string.run_low_fps, R.string.session_api, R.string.run_driver, R.string.game_resolution, R.string.run_code, R.string.run_tombstone)
+        val bad = mutableListOf<String>()
+        for (scale in listOf(1f, 1.3f, 2f)) {
+            RuntimeEnvironment.setFontScale(scale)
+            for (language in Lang.ALL) {
+                Lang.set(language.tag)
+                val labels = ids.map { Lang.s(it) } + "vkd3d-proton"
+                val a = show { PanvkTheme("dark", false) { Column { labels.forEach { InfoRow(it, "x") } } } }
+                val compose = (a.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as androidx.compose.ui.node.RootForTest
+                val texts = compose.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false).filter { it.config.getOrNull(SemanticsProperties.Text)?.single()?.text in labels }
+                assertEquals(labels.size, texts.size)
+                for (n in texts) {
+                    val l = mutableListOf<androidx.compose.ui.text.TextLayoutResult>().also { n.config[SemanticsActions.GetTextLayoutResult].action!!(it) }.single()
+                    val text = l.layoutInput.text.text
+                    val dp = with(l.layoutInput.density) { l.layoutInput.style.fontSize.toDp().value }
+                    if (dp < 9.5f || l.hasVisualOverflow || (0 until l.lineCount - 1).any { text[l.getLineEnd(it) - 1].let { c -> c != ' ' && c < '\u1100' } }) bad += "${language.tag} x$scale $text: $dp dp, ${l.lineCount} lines"
+                }
+                a.pause().stop().destroy()
+            }
+        }
+        assertEquals("", bad.joinToString("\n"))
     }
 
     /** What goes into a file is the same in every language, and a name in a file has no marks. */
@@ -456,10 +484,21 @@ class LangScreenTest {
             val page: @Composable () -> Unit = { GamePages(game, emptyList(), "1280x720", false, null, null, {}, {}, {}, {}, {}, {}) }
             picture("game-$tag-$mode", mode, content = page)
             picture("game-graphics-$tag-$mode", mode, tapAt = 505, content = page)
+            for (scale in listOf(1f, 2f)) picture("labels-$tag-$mode-x${scale.toInt()}", mode) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                    Column(Modifier.padding(16.dp)) {
+                        for (id in listOf(R.string.component_driver, R.string.game_detected_api, R.string.game_last_api, R.string.game_arch)) InfoRow(Lang.s(id), "DXVK (D3D11)")
+                        InfoRow("vkd3d-proton", "v3.0.1")
+                    }
+                }
+            }
             GameSession.set(game, game.exe)
+            FpsOverlayPrefs.setOn(app, true)
+            ReflectionHelpers.setStaticField(ContainerManager::class.java, "lastComponents", mapOf("Proton" to "11.0-2-arm64ec", "DXVK" to "3.1.1-5-arm64ec", "VKD3D" to "3.0.1-452-2-g22307558"))
             for (tab in 0..4) picture("menu$tab-$tag-$mode", mode, dialog = true, tapAt = 93 + 48 * tab) {
                 GameMenu(false, {}, {}, {}, {}, {}, false, {}, {}, {})
             }
+            ReflectionHelpers.setStaticField(ContainerManager::class.java, "lastComponents", emptyMap<String, String>())
             picture("stop-$tag-$mode", mode, dialog = true) { StopGameDialog(game.name, {}, {}, glass = true) }
             val session = SessionFlow.begin(game.name, game)
             SessionFlow.result(session, RunResult("Crashed", "The run broke off without an exit code.", bad = true)) { app.filesDir } // the page before it has an endless animation: the test would hang
@@ -628,6 +667,7 @@ class LangScreenTest {
         if (tapAt != null) {
             val width = v.width / app.resources.displayMetrics.density
             tap(v, if (!dialog) width / 2 else if (Lang.rtl) width - 40 else 40f, tapAt.toFloat())
+            repeat(4) { Thread.sleep(25); idle() } // the menu reads the driver
         }
         draw(name, v)
         a.pause().stop().destroy()

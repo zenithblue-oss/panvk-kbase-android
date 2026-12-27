@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -41,11 +40,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -156,6 +159,24 @@ fun LabeledValue(label: String, value: String, modifier: Modifier = Modifier, mo
     }
 }
 
+/**
+ * [style], smaller if a word of [text] is wider than [width]: a long text wraps between its words, and with a larger system font
+ * "vkd3d-proton" gets smaller instead of a break in it.
+ */
+@Composable
+private fun wholeWords(text: String, style: TextStyle, width: Dp): TextStyle {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, style, width, density) {
+        with(density) {
+            val room = Constraints(maxWidth = width.roundToPx())
+            // In dp: with a large system font, Android makes small letters grow more than large ones.
+            generateSequence(style) { it.copy(fontSize = (it.fontSize.toDp() - 0.5.dp).toSp()) }
+                .first { s -> s.fontSize.toDp() < 10.dp || text.split(' ').all { measurer.measure(it, s, constraints = room).lineCount == 1 } }
+        }
+    }
+}
+
 /** Compact "label  value" row (value may have a dimmer second line). Read as one item by TalkBack. */
 @Composable
 fun InfoRow(label: String, value: String, sub: String = "", subIsError: Boolean = false, labelWidth: Int = 104) {
@@ -168,9 +189,7 @@ fun InfoRow(label: String, value: String, sub: String = "", subIsError: Boolean 
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            // With a larger system font, "vkd3d-proton" is wider than the column: it gets smaller instead of a second line.
-            maxLines = 1, autoSize = TextAutoSize.StepBased(5.sp, MaterialTheme.typography.labelLarge.fontSize),
+            label, style = wholeWords(label, MaterialTheme.typography.labelLarge, (labelWidth - 8).dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(labelWidth.dp).padding(end = 8.dp)
         )
         Column(Modifier.weight(1f)) {
