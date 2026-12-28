@@ -84,6 +84,13 @@ adb -s <SERIAL> shell rm -f /sdcard/Android/data/dev.zenithblue.panvktest/files/
 ./scripts/rtl-panprobe-apk.sh -d rc5 -t 600 -o test-results/<label> <SERIAL> \
   apps/panvk-test/app/build/outputs/apk/debug/app-debug.apk
 
+# Unrooted local ADB with a custom .so (debug builds only; file must be inside app external files dir)
+adb -s <SERIAL> shell am force-stop dev.zenithblue.panvktest
+adb -s <SERIAL> shell mkdir -p /sdcard/Android/data/dev.zenithblue.panvktest/files
+adb -s <SERIAL> push libvulkan_panfrost.so /sdcard/Android/data/dev.zenithblue.panvktest/files/test.so
+adb -s <SERIAL> shell am start -W -n dev.zenithblue.panvktest/.MainActivity \
+  --es import_so test.so --es autorun all --ez zip true --ez uploadDryRun true
+
 # Local ADB with env-ab passes (scenario 3: one run per env pass; debug builds)
 adb -s <SERIAL> push panprobe-env-ab.json /data/local/tmp/panprobe-env-ab.json
 adb -s <SERIAL> shell am start -a com.google.intent.action.TEST_LOOP \
@@ -105,6 +112,16 @@ gcloud firebase test android run --project panvk-device-test --type game-loop \
   --other-files "/data/local/tmp/panprobe-env-ab.json=panprobe-env-ab.json" \
   --timeout 15m --results-dir "panprobe/panther-33-$(date +%Y%m%d-%H%M%S)"
 ```
+
+`--es import_so <path>` is accepted only on debuggable builds (`FLAG_DEBUGGABLE`); non-debuggable
+(release) builds log `PANPROBE_IMPORT_SO status=IGNORED reason=not_debuggable` and leave the driver
+slot unchanged. `<path>` must resolve to a regular, non-symlink file inside the app's external
+files directory (relative path or canonical absolute path under `/sdcard/Android/data/<pkg>/files/`).
+It validates ELF64 LE `ET_DYN` `EM_AARCH64` (non-glibc) on a private copy, atomically replaces
+`files/imported/libimported.so`, selects `Imported .so`, and clears cached `vkinfo.json`. Missing or
+invalid targets fail loudly without falling back to the bundled or previously imported `.so`. Always
+run `am force-stop` before swapping drivers so in-process `swapchain_lifecycle` does not keep the
+previous `dlopen` handle.
 
 **Quick mode** runs every test, but gives the tests with a fixed run time less of it
 (`PerfRules.kt`), and the slow tests run fewer cases (`PT_QUICK=1`). A Firebase run cannot pass extras, so there use scenario 3 with
