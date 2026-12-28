@@ -273,22 +273,32 @@ ID; `sources.lock` still pins the 26.3 series.
   `0080`–`0081`, and `#94` `0082`–`0083`). Tracks each waiter with an atomic refcount and
   detaches it under `ks->mutex` (closing the duped FD and freeing after unlock) across
   `finish`, `signal`, `reset`, `set_pending`, `move`, `wait_one` completion/error, and
-  `import_sync_file`. Also switches duplication to `F_DUPFD_CLOEXEC`, recomputes `poll()`
-  timeouts inside the `EINTR`/`EAGAIN` loop (`DIV_ROUND_UP` + `INT_MAX` clamp), guards
-  `panvk_kbase_sync_peek()` from returning internal waiter pointers, and checks
-  `pending_data` before duping in `export_sync_file()`. Tested on Mali-G610 MC4 (`v10`, CSF
-  uAPI `1.18`, `.so` sha256 `3d375a68…` vs official `27.0.0` `96529f74…`, 0 GPU/CS/MMU/PAGE
-  faults): `sync_file_leak_test` drops from `+16,000` (`TEMPORARY`) / `+26,001` (permanent)
-  leaked FDs to `+0` across all 6 cases and passes `--race-stress`; VVL `1.4.370.0` reports
-  `0` errors and `0` warnings on Cases 1–4 and 6 (Case 5 `import SYNC_FD` → re-export
-  `SYNC_FD` passes 25/25 with `delta=+0`, while VVL reports duplicate-capped
+  `import_sync_file`. Also switches duplication to `F_DUPFD_CLOEXEC`, returns
+  `VK_ERROR_INVALID_EXTERNAL_HANDLE` on `EBADF`/`POLLNVAL`, preserves `errno` across
+  `mtx_unlock()` in `export_sync_file()`, adds a non-blocking `poll(POLLIN, 0)` fast-path
+  for already-signaled `sync_file` imports (skipping dup/malloc), recomputes `poll()`
+  timeouts inside the `EINTR`/`EAGAIN` loop (`DIV_ROUND_UP` + `INT_MAX` clamp, skipping
+  `os_time_get_nano()` on `abs_timeout_ns == 0`), treats `POLLNVAL` as
+  `VK_ERROR_DEVICE_LOST`, guards `panvk_kbase_sync_peek()` from returning internal waiter
+  pointers, checks `pending_data` and `KBASE_CPU_SYNC_FAILED` in `export_sync_file()`,
+  computes `timespec_from_nsec()` lazily and uses `u_cnd_monotonic_wait()` on
+  `UINT64_MAX`, and drops the redundant condition broadcast in `kbase_cpu_sync_reset()`.
+  Tested on Mali-G610 MC4 (`v10`, CSF uAPI `1.18`, `.so` sha256 `72e5d9eb…` vs official
+  `27.0.0` `96529f74…`, 0 GPU/CS/MMU/PAGE faults): `sync_file_leak_test` drops from
+  `+16,000` (`TEMPORARY`) / `+26,001` (permanent sum) leaked FDs to `+0` across all 9
+  cases (incl. `7_fast_path_signaled`, `8_invalid_fd_ebadf`, `9_wait_inf_and_zero`) and
+  passes `--race-stress`; VVL `1.4.370.0` reports `0` errors and `0` warnings on Cases
+  1–4, 6–7, and 9 (Case 8 emits the 100 expected `vk_errorf` warnings for
+  `VK_ERROR_INVALID_EXTERNAL_HANDLE`; Case 5 `import SYNC_FD` → re-export `SYNC_FD` passes
+  25/25 with `delta=+0`, while VVL reports duplicate-capped
   `VUID-VkFenceGetFdInfoKHR-handleType-01454` /
   `VUID-VkSemaphoreGetFdInfoKHR-handleType-03254`, identical to unmodified Mesa);
   `fl12_0_exec` 60/60, `fl12_1_exec` 46/46, `submit_stress 5000 1` PASS; PanPlay
-  `1.4.1-test` `d3d12` `70.2 fps` and `fl12_0` `83.3 fps`; PanProbe `1.4.0` (`imported`)
-  **49/49 PASS** (`fail=0`, `skip=0`, `0` faults). Overlaps `kbase_cpu_sync` with `#76`
-  (`0075`), where merge replaces `#76`'s `kbase_sync_file_waiter_free(ks)` calls with
-  detach + unref after unlock.
+  `1.4.1-test` `d3d12` `68.1 fps` and `fl12_0` `81.7 fps`; PanProbe `1.4.0` (`imported`,
+  `72e5d9eb…`) **49/49 PASS** (`fail=0`, `skip=0`, `0` faults). Earlier build
+  `3d375a68…` also passed PanProbe `1.4.0` 49/49. Overlaps `kbase_cpu_sync` with `#76` (`0075`, 11/17 hunks rejected, 6
+  applied cleanly), where merge replaces `#76`'s `kbase_sync_file_waiter_free(ks)` calls
+  with detach + unref after unlock.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the

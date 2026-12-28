@@ -1,6 +1,6 @@
-From b0fe9788096f8d5641a693df87f31d5cb16e0b85 Mon Sep 17 00:00:00 2001
+From e74143ffa6c5549e44ffedf981c45d971df2604f Mon Sep 17 00:00:00 2001
 From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
-Date: Mon, 28 Dec 2026 22:15:21 +0200
+Date: Mon, 28 Dec 2026 22:50:36 +0200
 Subject: [PATCH] panvk/kbase: fix sync_file waiter FD and heap leak
 
 Tracks kbase_sync_file_waiter with an atomic refcount and detaches it
@@ -9,17 +9,28 @@ signal, reset, set_pending, move, wait completion/error, and finish,
 fixing the FD and heap leak tracked in #66 without risking UAF or
 FD-reuse races when a concurrent signal races with poll().
 
-Also switches sync_file duplication to F_DUPFD_CLOEXEC, recomputes
-poll() timeouts inside the EINTR/EAGAIN loop without truncation or
-overflow (rounding sub-ms remainders up and clamping to INT_MAX),
-guards panvk_kbase_sync_peek() from exposing internal waiter pointers,
-and checks pending_data before duping in export_sync_file().
+Also:
+- Uses F_DUPFD_CLOEXEC for sync_file duplication, returns
+  VK_ERROR_INVALID_EXTERNAL_HANDLE on EBADF/POLLNVAL, and preserves
+  errno across mtx_unlock() in export_sync_file().
+- Adds a non-blocking poll(POLLIN, 0) fast-path in import_sync_file()
+  so already-signaled sync_files transition straight to SIGNALED
+  without allocating a waiter or duplicating the FD.
+- Recomputes poll() timeouts inside the EINTR/EAGAIN loop without
+  truncation or overflow (DIV_ROUND_UP + INT_MAX clamp), skips
+  os_time_get_nano() on abs_timeout_ns == 0, and treats POLLNVAL as
+  VK_ERROR_DEVICE_LOST.
+- Guards panvk_kbase_sync_peek() from exposing internal waiter pointers,
+  checks pending_data before duping and KBASE_CPU_SYNC_FAILED in
+  export_sync_file(), computes timespec_from_nsec() lazily and uses
+  u_cnd_monotonic_wait() on UINT64_MAX, and drops the redundant
+  condition broadcast in kbase_cpu_sync_reset().
 ---
- src/panfrost/vulkan/panvk_physical_device.c | 144 +++++++++++++-------
- 1 file changed, 94 insertions(+), 50 deletions(-)
+ src/panfrost/vulkan/panvk_physical_device.c | 198 ++++++++++++++------
+ 1 file changed, 139 insertions(+), 59 deletions(-)
 
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index ae5e516..722262b 100644
+index ae5e516..20c6aae 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
 @@ -16,6 +16,7 @@
@@ -90,7 +101,7 @@ index ae5e516..722262b 100644
     return VK_SUCCESS;
  }
  
-@@ -726,13 +757,16 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
+@@ -726,6 +757,7 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
     struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
     mtx_lock(&ks->mutex);
     assert(ks->state != KBASE_CPU_SYNC_WAITING);
@@ -98,16 +109,15 @@ index ae5e516..722262b 100644
     ks->state = KBASE_CPU_SYNC_RESET;
     ks->result = VK_SUCCESS;
     ks->pending_data = NULL;
-    ks->pending_wait = NULL;
+@@ -733,6 +765,7 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
     memset(ks->targets, 0, sizeof(ks->targets));
     memset(ks->target_addrs, 0, sizeof(ks->target_addrs));
-+   u_cnd_monotonic_broadcast(&ks->cond);
     mtx_unlock(&ks->mutex);
 +   kbase_sync_file_waiter_unref(old);
     return VK_SUCCESS;
  }
  
-@@ -757,6 +791,7 @@ panvk_kbase_sync_set_pending(
+@@ -757,6 +790,7 @@ panvk_kbase_sync_set_pending(
      * (e.g. a reused WSI semaphore that was CPU-waited) is legal.  Only an
      * in-progress wait on the old payload would be a genuine bug. */
     assert(ks->state != KBASE_CPU_SYNC_WAITING);
@@ -115,7 +125,7 @@ index ae5e516..722262b 100644
     ks->pending_data = data;
     ks->pending_wait = wait;
     memcpy(ks->targets, targets, sizeof(ks->targets));
-@@ -768,6 +803,7 @@ panvk_kbase_sync_set_pending(
+@@ -768,6 +802,7 @@ panvk_kbase_sync_set_pending(
     ks->state = KBASE_CPU_SYNC_PENDING;
     u_cnd_monotonic_broadcast(&ks->cond);
     mtx_unlock(&ks->mutex);
@@ -123,7 +133,7 @@ index ae5e516..722262b 100644
  }
  
  bool
-@@ -788,6 +824,10 @@ panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
+@@ -788,6 +823,10 @@ panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
        break;
     case KBASE_CPU_SYNC_PENDING:
     case KBASE_CPU_SYNC_WAITING:
@@ -134,7 +144,17 @@ index ae5e516..722262b 100644
        *data = ks->pending_data;
        memcpy(targets, ks->targets,
               sizeof(uint64_t) * PANVK_KBASE_SYNC_TARGET_COUNT);
-@@ -858,6 +898,10 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+@@ -836,9 +875,6 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+                         enum vk_sync_wait_flags wait_flags,
+                         uint64_t abs_timeout_ns)
+ {
+-   struct timespec abs_timeout_ts;
+-   timespec_from_nsec(&abs_timeout_ts, abs_timeout_ns);
+-
+    mtx_lock(&ks->mutex);
+    while (true) {
+       switch (ks->state) {
+@@ -858,6 +894,10 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
  
           panvk_kbase_sync_wait_func wait = ks->pending_wait;
           void *data = ks->pending_data;
@@ -145,7 +165,7 @@ index ae5e516..722262b 100644
           uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT];
           memcpy(targets, ks->targets, sizeof(targets));
           ks->state = KBASE_CPU_SYNC_WAITING;
-@@ -866,18 +910,31 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+@@ -866,18 +906,31 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
           VkResult result = wait(data, targets, abs_timeout_ns);
  
           mtx_lock(&ks->mutex);
@@ -187,7 +207,25 @@ index ae5e516..722262b 100644
           return result;
        }
        case KBASE_CPU_SYNC_RESET:
-@@ -992,6 +1049,7 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
+@@ -887,8 +940,15 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+             return VK_TIMEOUT;
+          }
+ 
+-         int ret = u_cnd_monotonic_timedwait(&ks->cond, &ks->mutex,
+-                                              &abs_timeout_ts);
++         int ret;
++         if (abs_timeout_ns == UINT64_MAX) {
++            ret = u_cnd_monotonic_wait(&ks->cond, &ks->mutex);
++         } else {
++            struct timespec abs_timeout_ts;
++            timespec_from_nsec(&abs_timeout_ts, abs_timeout_ns);
++            ret = u_cnd_monotonic_timedwait(&ks->cond, &ks->mutex,
++                                            &abs_timeout_ts);
++         }
+          if (ret == thrd_timedout) {
+             mtx_unlock(&ks->mutex);
+             return VK_TIMEOUT;
+@@ -992,6 +1052,7 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
     mtx_lock(&second->mutex);
     assert(ks_src->state != KBASE_CPU_SYNC_WAITING);
     assert(ks_dst->state != KBASE_CPU_SYNC_WAITING);
@@ -195,7 +233,7 @@ index ae5e516..722262b 100644
  
     ks_dst->state = ks_src->state;
     ks_dst->result = ks_src->result;
-@@ -1011,13 +1069,10 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
+@@ -1011,13 +1072,10 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
     u_cnd_monotonic_broadcast(&ks_src->cond);
     mtx_unlock(&second->mutex);
     mtx_unlock(&first->mutex);
@@ -210,7 +248,7 @@ index ae5e516..722262b 100644
  static VkResult
  kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
                            uint64_t abs_timeout_ns)
-@@ -1026,62 +1081,54 @@ kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
+@@ -1026,64 +1084,81 @@ kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
     if (waiter->fd < 0)
        return VK_ERROR_INVALID_EXTERNAL_HANDLE;
  
@@ -227,13 +265,16 @@ index ae5e516..722262b 100644
 -
     struct pollfd pfd = {
        .fd = waiter->fd,
-       .events = POLLIN | POLLERR | POLLHUP,
+-      .events = POLLIN | POLLERR | POLLHUP,
++      .events = POLLIN,
     };
  
     while (true) {
 +      int timeout_ms;
 +      if (abs_timeout_ns == UINT64_MAX) {
 +         timeout_ms = -1;
++      } else if (abs_timeout_ns == 0) {
++         timeout_ms = 0;
 +      } else {
 +         uint64_t now = os_time_get_nano();
 +         if (abs_timeout_ns <= now) {
@@ -249,7 +290,8 @@ index ae5e516..722262b 100644
 +
        int ret = poll(&pfd, 1, timeout_ms);
        if (ret > 0) {
-          if (pfd.revents & (POLLERR | POLLHUP))
+-         if (pfd.revents & (POLLERR | POLLHUP))
++         if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
              return VK_ERROR_DEVICE_LOST;
           return VK_SUCCESS;
        } else if (ret == 0) {
@@ -289,11 +331,38 @@ index ae5e516..722262b 100644
     }
  
 -   int fd = dup(sync_file);
+-   if (fd < 0)
+-      return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY, "dup() failed: %m");
++   struct pollfd pfd = {
++      .fd = sync_file,
++      .events = POLLIN,
++   };
++   int pret;
++   do {
++      pret = poll(&pfd, 1, 0);
++   } while (pret < 0 && errno == EINTR);
++   if (pret > 0) {
++      if (pfd.revents & POLLNVAL) {
++         return vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE,
++                          "Invalid sync_file fd: %d", sync_file);
++      }
++      if ((pfd.revents & POLLIN) && !(pfd.revents & (POLLERR | POLLHUP)))
++         return kbase_cpu_sync_signal(device, sync, 0);
++   }
++
 +   int fd = fcntl(sync_file, F_DUPFD_CLOEXEC, 0);
-    if (fd < 0)
-       return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY, "dup() failed: %m");
++   if (fd < 0) {
++      if (errno == EBADF) {
++         return vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE,
++                          "Invalid sync_file fd: %d", sync_file);
++      }
++      return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY,
++                       "fcntl(F_DUPFD_CLOEXEC) failed: %m");
++   }
  
-@@ -1091,13 +1138,10 @@ kbase_cpu_sync_import_sync_file(struct vk_device *device,
+    struct kbase_sync_file_waiter *waiter = malloc(sizeof(*waiter));
+    if (!waiter) {
+@@ -1091,13 +1166,10 @@ kbase_cpu_sync_import_sync_file(struct vk_device *device,
        return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY, "allocation failed");
     }
     waiter->fd = fd;
@@ -308,8 +377,15 @@ index ae5e516..722262b 100644
     panvk_kbase_sync_set_pending(sync, waiter, kbase_sync_file_wait_func, targets,
                                  NULL);
  
-@@ -1124,9 +1168,9 @@ kbase_cpu_sync_export_sync_file(struct vk_device *device,
+@@ -1122,12 +1194,20 @@ kbase_cpu_sync_export_sync_file(struct vk_device *device,
+       return result;
+ 
     mtx_lock(&ks->mutex);
++   if (ks->state == KBASE_CPU_SYNC_FAILED) {
++      VkResult err = ks->result;
++      mtx_unlock(&ks->mutex);
++      return err;
++   }
     if (ks->state == KBASE_CPU_SYNC_PENDING ||
         ks->state == KBASE_CPU_SYNC_WAITING) {
 -      if (ks->pending_wait == kbase_sync_file_wait_func) {
@@ -317,9 +393,13 @@ index ae5e516..722262b 100644
           struct kbase_sync_file_waiter *waiter = ks->pending_data;
 -         fd = dup(waiter->fd);
 +         fd = fcntl(waiter->fd, F_DUPFD_CLOEXEC, 0);
++         int dup_errno = errno;
           mtx_unlock(&ks->mutex);
++         if (fd < 0)
++            errno = dup_errno;
           goto out;
        }
+       for (unsigned i = 0; i < PANVK_KBASE_SYNC_TARGET_COUNT; i++) {
 -- 
 2.98.0
 
