@@ -148,8 +148,10 @@ Declared in `panvk_perf_knobs.h`. Each one is on unless set to `0`.
 | `PANVK_BC_SIGN_VIEWS` | `0` | Mesa 27: `1` lets an emulated BC4 or BC5 image show right texels in views of the other sign (SNORM of UNORM and back). Such images take 67 % more memory on v10 and later, 80 to 89 % more on v6 to v9 |
 | `PANVK_BC_XC_FIXED` | `1` | Fixed transcoder path |
 | `PANVK_GPU_PRERAST_ARENA` | lazy | `eager` commits the `gpu_prerast` arena at device creation |
+| `PANVK_PRERAST_IDLE_MS` | `10000` | Mesa 27 (`0079`): idle time (ms) per `VkDevice` before releasing unused `gpu_prerast` and tessellation arena pages down to one OS page (`0` disables trimming) |
 | `PANVK_GS_PT_SKIP` | `1` | Skip pass-through geometry shaders |
 | `PANVK_TESS_ARENAS` | `2` | Alternating tessellation arenas (`1` or `2`) |
+| `PANVK_TESS_ARENA_LAZY` | `1` | Mesa 27 (`0078`): commit `gpu_prerast` and tessellation arenas on demand from one OS page in `2 MiB` steps (`0` disables lazy committing and idle trimming) |
 | `PANVK_TESS_DRAWBARRIER` | `0` | Insert barrier per tessellation draw |
 | `PANVK_TESS_FUSE` | `1` | Fuse tessellation setup kernels |
 | `PANVK_TESS_FUSE_GEN_MAX` | `64` | Max gen limit for fused tessellation |
@@ -170,6 +172,7 @@ Mesa 27 has defaults per arch. A value that is set always wins over them, in bot
 | `PANVK_BC_AFRC=0` and `PANVK_BC_MODE=exact` | v10 and later with AFRC: exact BC7, more memory for all BC textures |
 | `PANVK_WLS_BUDGET_MB=0` | v10 and later: no added waits between dispatches, more memory. 1 to 4096: the limit in MiB |
 | `PANVK_WLS_CACHE_MB=0` | v10 and later: no idle workgroup memory kept for the device. 1 to 4096: the limit in MiB |
+| `PANVK_TESS_ARENA_LAZY=0` / `PANVK_PRERAST_IDLE_MS=0` | Mesa 27 (`0078`/`0079`): commit `gpu_prerast` and tessellation arenas eagerly (`LAZY=0`, also disables trimming), or keep lazy committing without idle release (`IDLE_MS=0`) |
 
 ## Command pools, logging, WSI and generic Mesa/Vulkan
 

@@ -1,7 +1,7 @@
 # Open work: vkd3d-proton readback, draw area, empty scissor
 
 0014 and 0015 passed on v11 and are in the series, see `../README.md`. This file keeps the reasons, the tests and what is open.
-The other files in this folder (`02` to `05`) are older and not part of this.
+`03a`, `04` and `05` were promoted to `../0077` to `../0079`, leaving `02` and `03b` in this folder.
 
 | File | Fixes | State |
 |---|---|---|

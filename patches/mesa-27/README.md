@@ -268,6 +268,32 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0077-…`: `KBASE_IOCTL_MEM_COMMIT` grow/shrink in-place for BOs created with
+  `PAN_KMOD_BO_FLAG_LAZY_COMMIT` (guarded in `kbase_kmod_bo_set_evictable()`).
+  Kept minimal and decoupled from `pending/03b`: `kbase_kmod_jm_idle()` lives in
+  `0079` instead.
+- `0078-…`: commit the `gpu_prerast` draw arena (`64 MiB` VA) and tessellation
+  arenas (`72 MiB` CSF, `96 MiB` v9 JM) on demand from `os_get_page_size()` in
+  `2 MiB` steps: direct non-GS draws commit exact bytes up to `32 MiB`,
+  indirect/chunk/nested non-GS draws commit `32 MiB`, and GS draws commit
+  `64 MiB`. Falls back to `lazy=false` if `panvk_priv_bo_create()` fails with
+  `LAZY_COMMIT`. `PANVK_TESS_ARENA_LAZY=0` disables lazy committing.
+- `0079-…`: per-arena idle release after `PANVK_PRERAST_IDLE_MS` (default
+  `10000` ms per `VkDevice`; `0` disables) freeing `8 MiB` per submit down to
+  `os_get_page_size()` while preserving offset `0` header. Uses per-CB
+  `prerast_need_B[3]` merged with `MAX2` in `CmdExecuteCommands` so replay
+  re-commits strictly what each command buffer needs (no record-time
+  re-commit). Keeps `kbase_kmod_jm_busy_track()` and `kbase_kmod_jm_idle()` here
+  (with `dev->ops != &kbase_kmod_ops` guards) so `0077` stays minimal, and adds
+  JM `v9` `SEQ_CST` `submitting[id]` synchronization after `sparse.gate` unlock.
+  `0077` to `0079` validated together (`.so` sha256 `ec08d6ef…`) on Mali-G610 MC4
+  (`v10`, CSF uAPI `1.18`): PanProbe 1.4.0 **49/49 PASS** (`tess_perf`
+  `def gs=1 L=16` `606.80 ms`, peak RSS `457.90 MiB`), CLI `tess-perf` 18/18
+  bit-exact hashes (**−118.14 MiB** peak RSS vs official 27.0.0 `.so` sha256 `96529f74…`), `fl12_0` 60/60,
+  `fl12_1` 46/46, `submit_stress 5000 1`, `prerast_mem_cycle_test` (**−208.67 MiB**
+  after idle down to 3×4 KiB pages, exact re-commit `+10 / +2 / +62 MiB`,
+  VVL `1.4.370.0` `0/0/0`, `PANVK_TESS_ARENA_LAZY=0` PASS), 0 GPU/CS/MMU/PAGE
+  faults. JM `v6`/`v7`/`v9` compile-checked only.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -386,9 +412,8 @@ run them too.
 
 ## Other directories
 
-`pending/`: memory patches, **never compiled**, not part of `0001`. 02, 03a, 03b
-and 04 apply on top of `0001`; 05 does not
-(`src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c`).
+`pending/`: remaining memory patches (`02`, `03b`), **never compiled**, not part
+of `0001`. `03a`, `04` and `05` were promoted to `0077` to `0079`.
 
 `port-series/`: the earlier split of the port (2026-12-21), kept for reference.
 `0001` supersedes it; do not apply both. Order: common, android, kbase-common,

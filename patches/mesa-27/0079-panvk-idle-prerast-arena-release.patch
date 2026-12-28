@@ -1,0 +1,707 @@
+From 67b6f00a5d8db75e82c2a8e749e74491958bf201 Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:27:00 +0200
+Subject: [PATCH] panvk: per-arena idle release down to one page with exact CB
+ need
+
+After PANVK_PRERAST_IDLE_MS (default 10000 ms per VkDevice; 0 disables
+trimming), idle prerast and tessellation arenas free 8 MiB per submit
+down to os_get_page_size() (preserving offset 0 header) independently.
+
+Changes in v3:
+- Replace device HWM commit_B/keep_B with per-CB prerast_need_B[3]
+  (merged with MAX2 in CmdExecuteCommands): submit commits strictly
+  MAX2(live_B, align(req_B, 2 MiB)), with no record-time re-commit.
+- Lower min_B to os_get_page_size() (4 KiB / 16 KiB safe).
+- Guard kbase_kmod_jm_busy_track() and kbase_kmod_jm_idle() with
+  dev->ops != &kbase_kmod_ops (safe on non-kbase v9 DRM builds) and
+  enable busy tracking on v9 only when idle_ns != 0 or GPU stats on.
+- Add SEQ_CST submitting[id] bracket on JM v9 and move trim after
+  sparse.gate rdunlock.
+- Force idle_ns = 0 when !lazy, eager, or decode_ctx; clear last_use_ns
+  in trim for non-lazy fallback BOs.
+- Move os_time_get_nano() after lockless trimmable pre-check and skip
+  no-op MEM_COMMIT calls.
+---
+ src/panfrost/lib/kmod/kbase_kmod.c            |  17 ++
+ src/panfrost/lib/kmod/kbase_kmod.h            |   3 +
+ src/panfrost/vulkan/csf/panvk_cmd_buffer.h    |   2 +
+ src/panfrost/vulkan/csf/panvk_queue.h         |   3 +
+ src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c |   5 +
+ src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c   |  30 ++-
+ src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c  |  66 ++++++
+ src/panfrost/vulkan/jm/panvk_cmd_buffer.h     |   2 +
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c    |   9 +-
+ src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c   |  47 +++-
+ src/panfrost/vulkan/panvk_device.h            |  20 +-
+ src/panfrost/vulkan/panvk_vX_device.c         | 205 ++++++++++++++++--
+ 12 files changed, 373 insertions(+), 36 deletions(-)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 2fa7277..08fb0f1 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -4007,10 +4007,27 @@ kbase_kmod_bo_committed_size(struct pan_kmod_dev *dev, struct pan_kmod_bo *bo)
+ void
+ kbase_kmod_jm_busy_track(struct pan_kmod_dev *dev)
+ {
++   if (dev->ops != &kbase_kmod_ops)
++      return;
+    struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
+    kd->busy_track = !kd->is_csf;
+ }
+ 
++bool
++kbase_kmod_jm_idle(struct pan_kmod_dev *dev)
++{
++   if (dev->ops != &kbase_kmod_ops)
++      return false;
++   struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
++
++   if (!kd->busy_track || kbase_drain_events(kd, 0) < 0)
++      return false;
++   simple_mtx_lock(&kd->atoms_lock);
++   const bool idle = !kd->busy_inflight;
++   simple_mtx_unlock(&kd->atoms_lock);
++   return idle;
++}
++
+ uint64_t
+ kbase_kmod_jm_busy_ns(struct pan_kmod_dev *dev)
+ {
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index 1568c59..069a08c 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -66,6 +66,9 @@ void kbase_kmod_jm_clean_imports(struct pan_kmod_dev *dev);
+  * PANVK_GPU_STATS), and read it in ns. */
+ void kbase_kmod_jm_busy_track(struct pan_kmod_dev *dev);
+ uint64_t kbase_kmod_jm_busy_ns(struct pan_kmod_dev *dev);
++/* JM only, after kbase_kmod_jm_busy_track(): whether no atom is in flight.
++ * Does not wait. */
++bool kbase_kmod_jm_idle(struct pan_kmod_dev *dev);
+ /* Bytes of the BO backed by pages (a GROW_ON_GPF region commits on GPU page
+  * faults), one KBASE_IOCTL_MEM_QUERY; the BO size off kbase or on error. */
+ uint64_t kbase_kmod_bo_committed_size(struct pan_kmod_dev *dev,
+diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+index 0260e38..79f96ff 100644
+--- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+@@ -649,6 +649,8 @@ struct panvk_cmd_buffer {
+       struct panvk_tls_state tls;
+       bool contains_timestamp_queries;
+       bool uses_poly_heap;
++      /* Peak bytes needed from each prerast/tess arena by recorded draws. */
++      uint32_t prerast_need_B[PANVK_PRERAST_ARENA_COUNT];
+       /* CPU-side estimate used by the kbase queue to choose a conservative
+        * tiler-heap renewal cadence. */
+       uint64_t tiler_work_estimate;
+diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
+index 39bd872..5b29ab7 100644
+--- a/src/panfrost/vulkan/csf/panvk_queue.h
++++ b/src/panfrost/vulkan/csf/panvk_queue.h
+@@ -173,6 +173,9 @@ struct panvk_gpu_queue {
+    /* Passes submitted to the current tiler heap. */
+    uint64_t kbase_tiler_pass_count;
+    uint64_t kbase_gpu_waits[PANVK_SUBQUEUE_COUNT][PANVK_SUBQUEUE_COUNT];
++
++   /* Sequence numbers of the last submit that used each prerast arena. */
++   uint64_t kbase_prerast_seqnos[PANVK_PRERAST_ARENA_COUNT][PANVK_SUBQUEUE_COUNT];
+    /* Which of the PANVK_KBASE_HEAP_SLOTS TILER_HEAP descriptor slots the
+     * current heap uses. */
+    uint32_t kbase_heap_slot;
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+index 84f0fce..3a2f97a 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+@@ -1854,6 +1854,11 @@ panvk_per_arch(CmdExecuteCommands)(VkCommandBuffer commandBuffer,
+          }
+       }
+ 
++      for (unsigned a = 0; a < PANVK_PRERAST_ARENA_COUNT; a++)
++         primary->state.prerast_need_B[a] =
++            MAX2(primary->state.prerast_need_B[a],
++                 secondary->state.prerast_need_B[a]);
++
+       if (UINT64_MAX - primary->state.tiler_work_estimate <
+           secondary->state.tiler_work_estimate)
+          primary->state.tiler_work_estimate = UINT64_MAX;
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 0d4d4e2..afc8d34 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -5031,6 +5031,9 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       return true;
+    }
++   cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_DRAW] =
++      MAX2(cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_DRAW],
++           (uint32_t)draw_need);
+    uint64_t records = arena + PANVK_GPU_PRERAST_RECORD_OFFSET;
+    uint64_t indices = arena + PANVK_GPU_PRERAST_INDEX_OFFSET;
+    const enum panvk_gpu_prerast_poly_mode poly_mode =
+@@ -5657,14 +5660,17 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+          gpu_prerast_unhandled("tessellation output range");
+          return;
+       }
++      const uint64_t nested_need =
++         gs ? PANVK_GPU_PRERAST_ARENA_SIZE : PANVK_GPU_PRERAST_VS_REGION_END;
+       if (!panvk_per_arch(device_prerast_arena_commit)(
+-             dev, PANVK_PRERAST_ARENA_DRAW,
+-             gs ? PANVK_GPU_PRERAST_ARENA_SIZE
+-                : PANVK_GPU_PRERAST_VS_REGION_END)) {
++             dev, PANVK_PRERAST_ARENA_DRAW, nested_need)) {
+          vk_command_buffer_set_error(&cmdbuf->vk,
+                                      VK_ERROR_OUT_OF_DEVICE_MEMORY);
+          return;
+       }
++      cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_DRAW] =
++         MAX2(cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_DRAW],
++              (uint32_t)nested_need);
+    }
+ 
+    /* csf-v11 tess-arenas: with one arena, the compute pre-pass of a tess
+@@ -5693,12 +5699,15 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+    struct panvk_gpu_prerast_tess_layout l;
+    panvk_gpu_prerast_tess_layout(arena, dev->tess_opt.vs_region_end,
+                                  max_patches, tc->stride_el * 4, &l);
+-   if (!panvk_per_arch(device_prerast_arena_commit)(
+-          dev, slot2 ? PANVK_PRERAST_ARENA_TESS1 : PANVK_PRERAST_ARENA_TESS0,
+-          l.index + l.index_size - arena)) {
++   const enum panvk_prerast_arena_id tess_id =
++      slot2 ? PANVK_PRERAST_ARENA_TESS1 : PANVK_PRERAST_ARENA_TESS0;
++   const uint64_t tess_need = l.index + l.index_size - arena;
++   if (!panvk_per_arch(device_prerast_arena_commit)(dev, tess_id, tess_need)) {
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       return;
+    }
++   cmdbuf->state.prerast_need_B[tess_id] =
++      MAX2(cmdbuf->state.prerast_need_B[tess_id], (uint32_t)tess_need);
+ 
+     struct pan_ptr td = panvk_cmd_alloc_dev_mem(
+        cmdbuf, desc, sizeof(struct panlib_tess_draw), 16);
+@@ -6299,13 +6308,16 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       return;
+    }
++   const uint64_t chunk_need =
++      gs ? PANVK_GPU_PRERAST_ARENA_SIZE : PANVK_GPU_PRERAST_VS_REGION_END;
+    if (!panvk_per_arch(device_prerast_arena_commit)(
+-          dev, PANVK_PRERAST_ARENA_DRAW,
+-          gs ? PANVK_GPU_PRERAST_ARENA_SIZE
+-             : PANVK_GPU_PRERAST_VS_REGION_END)) {
++          dev, PANVK_PRERAST_ARENA_DRAW, chunk_need)) {
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       return;
+    }
++   cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_DRAW] =
++      MAX2(cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_DRAW],
++           (uint32_t)chunk_need);
+ 
+    struct pan_ptr cd =
+       panvk_cmd_alloc_dev_mem(cmdbuf, desc, sizeof(struct panlib_chunk_draw), 16);
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index b48a2b3..d462e15 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -3421,6 +3421,31 @@ kbase_wait_sync_targets(
+    return VK_SUCCESS;
+ }
+ 
++/* No submit that uses this prerast arena is pending on any GPU queue. */
++static bool
++kbase_prerast_arena_done(struct panvk_device *dev,
++                         enum panvk_prerast_arena_id id)
++{
++   vk_foreach_queue(vk_queue, &dev->vk) {
++      if (vk_queue->queue_family_index != PANVK_QUEUE_FAMILY_GPU)
++         continue;
++
++      struct panvk_gpu_queue *queue =
++         container_of(vk_queue, struct panvk_gpu_queue, vk);
++      for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++) {
++         const volatile struct panvk_cs_sync64 *cell =
++            kbase_subqueue_seqno_cell(queue, i);
++
++         kbase_cache_invalidate_range((const void *)cell, kbase_seqno_stride());
++         if (cell->seqno <
++             __atomic_load_n(&queue->kbase_prerast_seqnos[id][i],
++                             __ATOMIC_ACQUIRE))
++            return false;
++      }
++   }
++   return true;
++}
++
+ /* Incoming CPU syncs are resolved before emission.  The new work itself is
+  * only published here; completion is represented by the seqno snapshot and
+  * consumed later by fence/semaphore waits. */
+@@ -3479,10 +3504,51 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
+          return result;
+    }
+ 
++   uint32_t req_B[PANVK_PRERAST_ARENA_COUNT] = {0};
++   for (uint32_t i = 0; i < vk_submit->command_buffer_count; i++) {
++      const struct panvk_cmd_buffer *cb =
++         container_of(vk_submit->command_buffers[i],
++                      struct panvk_cmd_buffer, vk);
++      for (unsigned a = 0; a < PANVK_PRERAST_ARENA_COUNT; a++)
++         req_B[a] = MAX2(req_B[a], cb->state.prerast_need_B[a]);
++   }
++   uint8_t arena_mask = 0;
++   for (unsigned a = 0; a < PANVK_PRERAST_ARENA_COUNT; a++) {
++      if (req_B[a])
++         arena_mask |= BITFIELD_BIT(a);
++   }
++   if (arena_mask) {
++      u_foreach_bit(id, arena_mask)
++         __atomic_fetch_add(&dev->gpu_prerast_submitting[id], 1,
++                            __ATOMIC_SEQ_CST);
++      if (!panvk_per_arch(device_prerast_use)(dev, req_B)) {
++         u_foreach_bit(id, arena_mask)
++            __atomic_fetch_sub(&dev->gpu_prerast_submitting[id], 1,
++                               __ATOMIC_SEQ_CST);
++         return panvk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      }
++   }
++
+    /* After the waits: what is held up here could be what signals them. */
+    u_rwlock_rdlock(&dev->sparse.gate);
+    result = kbase_queue_submit_jobs(submit);
+    u_rwlock_rdunlock(&dev->sparse.gate);
++
++   if (arena_mask) {
++      u_foreach_bit(id, arena_mask) {
++         for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
++            __atomic_store_n(&queue->kbase_prerast_seqnos[id][i],
++                             queue->subqueues[i].kbase.emitted_jobs,
++                             __ATOMIC_RELEASE);
++         __atomic_fetch_sub(&dev->gpu_prerast_submitting[id], 1,
++                            __ATOMIC_SEQ_CST);
++      }
++   }
++   const uint8_t unused_mask =
++      (uint8_t)(BITFIELD_MASK(PANVK_PRERAST_ARENA_COUNT) & ~arena_mask);
++   if (unused_mask)
++      panvk_per_arch(device_prerast_trim)(dev, unused_mask,
++                                          kbase_prerast_arena_done);
+    return result;
+ }
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+index 010b5ee..ca7d313 100644
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -153,6 +153,8 @@ struct panvk_cmd_buffer {
+       struct panvk_push_constant_state push_constants;
+       uint64_t descriptor_buffers[MAX_SETS];
+       bool uses_poly_heap;
++      /* v9: peak bytes needed from each prerast/tess arena. */
++      uint32_t prerast_need_B[PANVK_PRERAST_ARENA_COUNT];
+       /* For the batches to come. vtc and frag_writes grow over a whole render
+        * pass, as a draw can close a batch at any point. */
+       struct panvk_overlap_flags overlap;
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index b97ce35..257b933 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -6187,6 +6187,9 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       return;
+    }
++   cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_DRAW] =
++      MAX2(cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_DRAW],
++           (uint32_t)draw_need);
+ 
+    if (!cmdbuf->cur_batch)
+       panvk_per_arch(cmd_open_batch)(cmdbuf);
+@@ -6742,11 +6745,15 @@ v9_tess_draw(struct panvk_cmd_buffer *cmdbuf,
+    const bool indexed = draw->index.index_size != 0;
+    if (!indirect && (draw->vertex.count < ps || !draw->instance.count))
+       return;
++   const uint64_t tess_need = l.index + l.index_size - arena;
+    if (!panvk_per_arch(device_prerast_arena_commit)(
+-          dev, PANVK_PRERAST_ARENA_TESS0, l.index + l.index_size - arena)) {
++          dev, PANVK_PRERAST_ARENA_TESS0, tess_need)) {
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       return;
+    }
++   cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_TESS0] =
++      MAX2(cmdbuf->state.prerast_need_B[PANVK_PRERAST_ARENA_TESS0],
++           (uint32_t)tess_need);
+ 
+    /* The draw of the tessellator output, one index range per iteration. */
+    struct panvk_draw_info out = *draw;
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index fab3b50..f7dc755 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -488,6 +488,14 @@ panvk_jm_kbase_wait_atoms(void *data, const uint64_t targets[PANVK_KBASE_SYNC_TA
+    return VK_SUCCESS;
+ }
+ 
++#if PAN_ARCH == 9
++static bool
++jm_gpu_idle(struct panvk_device *dev, UNUSED enum panvk_prerast_arena_id id)
++{
++   return kbase_kmod_jm_idle(dev->kmod.dev);
++}
++#endif
++
+ VkResult
+ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_submit *submit)
+ {
+@@ -549,6 +557,31 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+       if (result != VK_SUCCESS)
+          return result;
+    }
++#if PAN_ARCH == 9
++   uint32_t req_B[PANVK_PRERAST_ARENA_COUNT] = {0};
++   uint8_t arena_mask = 0;
++   for (uint32_t i = 0; i < submit->command_buffer_count; i++) {
++      const struct panvk_cmd_buffer *cb =
++         container_of(submit->command_buffers[i], struct panvk_cmd_buffer, vk);
++      for (unsigned a = 0; a < PANVK_PRERAST_ARENA_COUNT; a++)
++         req_B[a] = MAX2(req_B[a], cb->state.prerast_need_B[a]);
++   }
++   for (unsigned a = 0; a < PANVK_PRERAST_ARENA_COUNT; a++) {
++      if (req_B[a])
++         arena_mask |= BITFIELD_BIT(a);
++   }
++   if (arena_mask) {
++      u_foreach_bit(id, arena_mask)
++         __atomic_fetch_add(&dev->gpu_prerast_submitting[id], 1,
++                            __ATOMIC_SEQ_CST);
++      if (!panvk_per_arch(device_prerast_use)(dev, req_B)) {
++         u_foreach_bit(id, arena_mask)
++            __atomic_fetch_sub(&dev->gpu_prerast_submitting[id], 1,
++                               __ATOMIC_SEQ_CST);
++         return panvk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      }
++   }
++#endif
+ 
+    /* After the waits: what is held up here could be what signals them. */
+    u_rwlock_rdlock(&dev->sparse.gate);
+@@ -667,6 +700,17 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+                            queue->stats_busy_ns, busy);
+       queue->stats_busy_ns = busy;
+    }
++#if PAN_ARCH == 9
++   if (arena_mask) {
++      u_foreach_bit(id, arena_mask)
++         __atomic_fetch_sub(&dev->gpu_prerast_submitting[id], 1,
++                            __ATOMIC_SEQ_CST);
++   }
++   const uint8_t unused_mask =
++      (uint8_t)(BITFIELD_MASK(PANVK_PRERAST_ARENA_COUNT) & ~arena_mask);
++   if (unused_mask)
++      panvk_per_arch(device_prerast_trim)(dev, unused_mask, jm_gpu_idle);
++#endif
+    panvk_mem_report(dev, false);
+    panvk_compile_heap_trim();
+ 
+@@ -708,7 +752,8 @@ panvk_per_arch(create_gpu_queue)(struct panvk_device *device,
+       goto err_finish_queue;
+ 
+    queue->vk.driver_submit = panvk_per_arch(gpu_queue_submit);
+-   if (panvk_gpu_stats_path())
++   /* v9: jm_gpu_idle() needs busy tracking when idle trimming is enabled. */
++   if ((PAN_ARCH == 9 && device->gpu_prerast_idle_ns) || panvk_gpu_stats_path())
+       kbase_kmod_jm_busy_track(device->kmod.dev);
+    *out_queue = &queue->vk;
+    return VK_SUCCESS;
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 80f6649..c232b8d 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -239,9 +239,14 @@ struct panvk_device {
+    /* Second tessellation arena, CSF only, at the first draw that picks it
+     * (csf-v11 tess-arenas, see device_gpu_prerast_tess_arena2()). */
+    struct panvk_priv_mem gpu_prerast_tess_arena2;
+-   /* Bytes of each arena the recorded draws need, which are committed
+-    * (panvk_per_arch(device_prerast_arena_commit)()). */
++   /* Bytes of each arena currently committed (atomic fast-path, serialized
++    * under gpu_prerast_lock). submitting[id] counts submits that have not
++    * published their seqnos/atoms yet. idle_ns is read once per VkDevice
++    * from PANVK_PRERAST_IDLE_MS (0 disables trimming and skips timestamps). */
+    uint64_t gpu_prerast_commit_B[PANVK_PRERAST_ARENA_COUNT];
++   uint64_t gpu_prerast_last_use_ns[PANVK_PRERAST_ARENA_COUNT];
++   uint32_t gpu_prerast_submitting[PANVK_PRERAST_ARENA_COUNT];
++   uint64_t gpu_prerast_idle_ns;
+    uint64_t gpu_prerast_min_B;
+    bool gpu_prerast_lazy;
+    bool gpu_prerast_wanted;
+@@ -595,6 +600,17 @@ panvk_per_arch(device_gpu_prerast_arena)(struct panvk_device *dev, bool tess);
+ struct panvk_priv_mem
+ panvk_per_arch(device_gpu_prerast_tess_arena2)(struct panvk_device *dev);
+ 
++/* Ensure each arena with req_B[id] > 0 has at least req_B[id] bytes committed
++ * and refresh its idle timestamp. False when out of memory. */
++bool panvk_per_arch(device_prerast_use)(
++   struct panvk_device *dev, const uint32_t req_B[PANVK_PRERAST_ARENA_COUNT]);
++/* Free some pages from idle arenas in unused_mask. arena_done(dev, id) reports
++ * whether no job using arena id is still pending. */
++void panvk_per_arch(device_prerast_trim)(
++   struct panvk_device *dev, uint8_t unused_mask,
++   bool (*arena_done)(struct panvk_device *dev,
++                      enum panvk_prerast_arena_id id));
++
+ /* Commit the first size_B bytes of a gpu_prerast or tessellation arena.
+  * Every draw that needs more than the initial commit calls it at record time. */
+ bool panvk_per_arch(device_prerast_arena_commit)(
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index 5acbcc5..15068c8 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -50,6 +50,7 @@
+ #include "util/os_file.h"
+ #include "util/log.h"
+ #include "util/os_misc.h"
++#include "util/os_time.h"
+ #include "util/u_debug.h"
+ #include "util/u_printf.h"
+ #include "pan_props.h"
+@@ -318,6 +319,168 @@ alloc_gpu_prerast_arena(struct panvk_device *dev, uint64_t size,
+    return mem;
+ }
+ 
++static uint64_t
++prerast_refresh_window_ns(const struct panvk_device *dev)
++{
++   return MIN2(1000000000ull, dev->gpu_prerast_idle_ns / 4);
++}
++
++/* Dekker-safe lockless check: on submit, submitting[id] is incremented with
++ * SEQ_CST before loading commit_B[id] with SEQ_CST. */
++static bool
++prerast_arena_fast_ok(const struct panvk_device *dev,
++                      enum panvk_prerast_arena_id id, uint64_t req_B)
++{
++   const uint64_t comm =
++      __atomic_load_n(&dev->gpu_prerast_commit_B[id], __ATOMIC_SEQ_CST);
++
++   if (comm < req_B)
++      return false;
++   if (!dev->gpu_prerast_idle_ns)
++      return true;
++
++   const uint64_t last =
++      __atomic_load_n(&dev->gpu_prerast_last_use_ns[id], __ATOMIC_ACQUIRE);
++   const uint64_t now = os_time_get_nano();
++
++   return last && now >= last && now - last < prerast_refresh_window_ns(dev);
++}
++
++/* Caller holds gpu_prerast_lock. */
++static bool
++prerast_use_arena_locked(struct panvk_device *dev,
++                         enum panvk_prerast_arena_id id, uint64_t req_B)
++{
++   if (dev->gpu_prerast_idle_ns)
++      __atomic_store_n(&dev->gpu_prerast_last_use_ns[id], os_time_get_nano(),
++                       __ATOMIC_RELEASE);
++
++   const struct panvk_priv_bo *bo =
++      panvk_priv_mem_bo(*prerast_arena_mem_ptr(dev, id));
++   if (!bo || !(bo->bo->flags & PAN_KMOD_BO_FLAG_LAZY_COMMIT))
++      return true;
++
++#ifdef HAVE_PAN_KMOD_KBASE
++   const uint64_t cur_B = dev->gpu_prerast_commit_B[id];
++   const uint64_t target_B =
++      MIN2(align64(req_B, TESS_ARENA_COMMIT_STEP), pan_kmod_bo_size(bo->bo));
++   if (target_B > cur_B) {
++      if (kbase_kmod_bo_commit(bo->bo, target_B))
++         return false;
++      __atomic_store_n(&dev->gpu_prerast_commit_B[id], target_B,
++                       __ATOMIC_SEQ_CST);
++   }
++#endif
++   return true;
++}
++
++bool
++panvk_per_arch(device_prerast_use)(
++   struct panvk_device *dev, const uint32_t req_B[PANVK_PRERAST_ARENA_COUNT])
++{
++   uint8_t slow_mask = 0;
++
++   for (unsigned id = 0; id < PANVK_PRERAST_ARENA_COUNT; id++) {
++      if (req_B[id] && !prerast_arena_fast_ok(dev, id, req_B[id]))
++         slow_mask |= BITFIELD_BIT(id);
++   }
++   if (!slow_mask)
++      return true;
++
++   bool ok = true;
++   simple_mtx_lock(&dev->gpu_prerast_lock);
++   u_foreach_bit(id, slow_mask) {
++      if (!prerast_use_arena_locked(dev, id, req_B[id]))
++         ok = false;
++   }
++   simple_mtx_unlock(&dev->gpu_prerast_lock);
++   return ok;
++}
++
++void
++panvk_per_arch(device_prerast_trim)(
++   struct panvk_device *dev, uint8_t unused_mask,
++   bool (*arena_done)(struct panvk_device *dev,
++                      enum panvk_prerast_arena_id id))
++{
++   const uint64_t step_B = 8ull * 1024 * 1024;
++   const uint64_t min_B = dev->gpu_prerast_min_B;
++   const uint64_t idle_ns = dev->gpu_prerast_idle_ns;
++
++   if (!idle_ns || !unused_mask)
++      return;
++
++   /* Lockless pre-check before os_time_get_nano(): skip clock_gettime when
++    * no unused arena has pages above min_B to release. */
++   uint8_t trimmable = 0;
++   u_foreach_bit(id, unused_mask) {
++      const uint64_t last =
++         __atomic_load_n(&dev->gpu_prerast_last_use_ns[id], __ATOMIC_ACQUIRE);
++      const uint64_t comm =
++         __atomic_load_n(&dev->gpu_prerast_commit_B[id], __ATOMIC_RELAXED);
++      if (last && comm > min_B)
++         trimmable |= BITFIELD_BIT(id);
++   }
++   if (!trimmable)
++      return;
++
++   const uint64_t now = os_time_get_nano();
++   uint8_t cand = 0;
++   u_foreach_bit(id, trimmable) {
++      const uint64_t last =
++         __atomic_load_n(&dev->gpu_prerast_last_use_ns[id], __ATOMIC_ACQUIRE);
++      if (last && now > last && now - last >= idle_ns)
++         cand |= BITFIELD_BIT(id);
++   }
++   if (!cand)
++      return;
++
++   simple_mtx_lock(&dev->gpu_prerast_lock);
++   u_foreach_bit(id, cand) {
++      const struct panvk_priv_bo *bo =
++         panvk_priv_mem_bo(*prerast_arena_mem_ptr(dev, id));
++      if (!bo)
++         continue;
++      if (!(bo->bo->flags & PAN_KMOD_BO_FLAG_LAZY_COMMIT)) {
++         /* Non-lazy fallback BO: clear last_use_ns so trim never re-locks. */
++         __atomic_store_n(&dev->gpu_prerast_last_use_ns[id], 0,
++                          __ATOMIC_RELEASE);
++         continue;
++      }
++
++      const uint64_t saved_last =
++         __atomic_load_n(&dev->gpu_prerast_last_use_ns[id], __ATOMIC_RELAXED);
++      const uint64_t tnow = os_time_get_nano();
++      if (!saved_last || tnow <= saved_last || tnow - saved_last < idle_ns)
++         continue;
++
++      const uint64_t cur_B = dev->gpu_prerast_commit_B[id];
++      if (cur_B <= min_B)
++         continue;
++
++      const uint64_t next_B =
++         cur_B > min_B + step_B ? cur_B - step_B : min_B;
++
++      /* Dekker publish before inspecting last_use_ns, submitting, arena_done. */
++      __atomic_store_n(&dev->gpu_prerast_commit_B[id], next_B,
++                       __ATOMIC_SEQ_CST);
++      if (__atomic_load_n(&dev->gpu_prerast_last_use_ns[id],
++                          __ATOMIC_SEQ_CST) != saved_last ||
++          __atomic_load_n(&dev->gpu_prerast_submitting[id], __ATOMIC_SEQ_CST) ||
++          !arena_done(dev, id)) {
++         __atomic_store_n(&dev->gpu_prerast_commit_B[id], cur_B,
++                          __ATOMIC_SEQ_CST);
++         continue;
++      }
++#ifdef HAVE_PAN_KMOD_KBASE
++      /* If shrink fails, some pages may be gone: keep next_B so the next use
++       * re-commits its requirement. */
++      kbase_kmod_bo_commit(bo->bo, next_B);
++#endif
++   }
++   simple_mtx_unlock(&dev->gpu_prerast_lock);
++}
++
+ struct panvk_priv_mem
+ panvk_per_arch(device_gpu_prerast_arena)(struct panvk_device *dev, bool tess)
+ {
+@@ -328,6 +491,10 @@ panvk_per_arch(device_gpu_prerast_arena)(struct panvk_device *dev, bool tess)
+    if (!(tess ? dev->gpu_prerast_tess_wanted : dev->gpu_prerast_wanted))
+       return (struct panvk_priv_mem){0};
+ 
++   const uintptr_t fast_bo = __atomic_load_n(&mem->bo, __ATOMIC_ACQUIRE);
++   if (fast_bo)
++      return (struct panvk_priv_mem){.bo = fast_bo};
++
+    simple_mtx_lock(&dev->gpu_prerast_lock);
+    if (!panvk_priv_mem_check_alloc(*mem)) {
+       const uint64_t size =
+@@ -366,6 +533,10 @@ panvk_per_arch(device_gpu_prerast_tess_arena2)(struct panvk_device *dev)
+    if (!dev->gpu_prerast_tess_wanted || dev->tess_opt.arenas < 2)
+       return (struct panvk_priv_mem){0};
+ 
++   const uintptr_t fast_bo = __atomic_load_n(&mem->bo, __ATOMIC_ACQUIRE);
++   if (fast_bo)
++      return (struct panvk_priv_mem){.bo = fast_bo};
++
+    simple_mtx_lock(&dev->gpu_prerast_lock);
+    if (!panvk_priv_mem_check_alloc(*mem)) {
+       const uint64_t size =
+@@ -396,30 +567,12 @@ panvk_per_arch(device_gpu_prerast_tess_arena2)(struct panvk_device *dev)
+ }
+ 
+ bool
+-panvk_per_arch(device_prerast_arena_commit)(struct panvk_device *dev,
+-                                            enum panvk_prerast_arena_id id,
+-                                            uint64_t size_B)
++panvk_per_arch(device_prerast_arena_commit)(UNUSED struct panvk_device *dev,
++                                            UNUSED enum panvk_prerast_arena_id id,
++                                            UNUSED uint64_t size_B)
+ {
+-   bool ok = true;
+-
+-#ifdef HAVE_PAN_KMOD_KBASE
+-   simple_mtx_lock(&dev->gpu_prerast_lock);
+-   const struct panvk_priv_mem mem = *prerast_arena_mem_ptr(dev, id);
+-   const struct panvk_priv_bo *bo = panvk_priv_mem_bo(mem);
+-   uint64_t *commit_B = &dev->gpu_prerast_commit_B[id];
+-
+-   if (bo && (bo->bo->flags & PAN_KMOD_BO_FLAG_LAZY_COMMIT)) {
+-      size_B = MIN2(align64(size_B, TESS_ARENA_COMMIT_STEP),
+-                    pan_kmod_bo_size(bo->bo));
+-      if (size_B > *commit_B) {
+-         ok = !kbase_kmod_bo_commit(bo->bo, size_B);
+-         if (ok)
+-            __atomic_store_n(commit_B, size_B, __ATOMIC_RELEASE);
+-      }
+-   }
+-   simple_mtx_unlock(&dev->gpu_prerast_lock);
+-#endif
+-   return ok;
++   /* Submit-time device_prerast_use() commits strictly each CB's need. */
++   return true;
+ }
+ #endif
+ 
+@@ -1148,6 +1301,12 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+    device->gpu_prerast_min_B = page_size;
+    device->gpu_prerast_lazy =
+       debug_get_bool_option("PANVK_TESS_ARENA_LAZY", true);
++   device->gpu_prerast_idle_ns =
++      (uint64_t)MAX2(debug_get_num_option("PANVK_PRERAST_IDLE_MS", 10000), 0) *
++      1000000ull;
++   if (!device->gpu_prerast_lazy || gpu_prerast_arena_eager() ||
++       device->debug.decode_ctx)
++      device->gpu_prerast_idle_ns = 0;
+    simple_mtx_init(&device->jm_tls_lock, mtx_plain);
+    util_dynarray_init(&device->jm_tls_bos, NULL);
+    device->tess_opt.fuse = debug_get_num_option("PANVK_TESS_FUSE", 1) != 0;
+-- 
+2.98.0
+
