@@ -268,6 +268,15 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0082-…`: enable `PANVK_BC_ALIAS=keep` by default on `v10` (`[10] = {true, false, true}`
+  in `panvk_bc_default()`), added incrementally after `0069` without modifying `0069`
+  (numbered after `0077` to `0079` and `0080` to `0081`). On Mali-G610 MC4 (`v10`, CSF
+  uAPI `1.18`), `alias_keep=true` cuts `alias=1` `2048x2048` 12-mip memory by 35.6 % to
+  78.5 % (`bc_decode paths`: 50.4 % to 84.3 % vs `PANVK_BC_ALIAS=exact`) with `BC7_UNORM`
+  unchanged per `0071`. `bc6h_astc` stays `false`: the 2-partition ASTC HDR encoder takes
+  22.7 to 24.1 ms on 4-core G610 (above the 15 ms T1 limit) and fails `d3d11scene`
+  `BC6H_AND_BC7`. `bc6h_block` remains `true`. `PANVK_BC_ALIAS=exact` remains available
+  as an explicit opt-out.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -376,7 +385,7 @@ run them too.
   sign of the image. DXVK creates typeless textures so that this can happen; no game is
   known to do it. `PANVK_BC_SIGN_VIEWS=1` (`0066`) is meant to repair it, except for
   sparse and 3D images; it has not run on a device yet.
-- With `PANVK_BC_ALIAS=keep`, the default of v7, v9 and v11 to v14 (`0069`): after a write
+- With `PANVK_BC_ALIAS=keep`, the default of v7, v9, v10 (`0082`) and v11 to v14 (`0069`): after a write
   through a UINT image on the same memory, a copy of a placed BC1 to BC5 texture shows the old
   picture, with the new blocks. Seen on v11 with `git-006626ac4a`. `PANVK_BC_ALIAS=exact`
   avoids it.
