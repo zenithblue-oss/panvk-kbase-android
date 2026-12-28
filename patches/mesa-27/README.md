@@ -268,6 +268,21 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0080-…`: CSF (`v10+`) skips layers 1..N-1 in `issue_fragment_jobs()` and
+  `setup_tiler_oom_ctx()` for passes without attachments, multiview, `VARYING_BIT_LAYER`
+  writes (VS/TES/GS, propagated from secondary command buffers), or multi-layer/non-zero
+  `cmd_run_fullscreen()` ops, while keeping `td_count` and `calc_render_descs_size()`
+  unchanged so all tiler descriptors are still finalized and released. Disabled with
+  `PANVK_CSF_DRAW_AREA=0`. Tested on Mali-G610 MC4 (`v10`, CSF uAPI `1.18`,
+  `.so` sha256 `f5ff9718…`): PanProbe 1.4.0 **49/49 PASS**, `no_attach_layer_skip_test` 6/6
+  sub-cases PASS (VVL 1.4.370.0 `0/0/0`, 0 GPU faults); with `PANVK_KBASE_TILER_IR=1`
+  A-B-B-A over 100 passes vs official 27.0.0 (`.so` sha256 `96529f74…`): `32768x32768x256` `4.463 -> 4.072 ms/pass`
+  (`-8.8%` GPU, `-10.4%` wall), `256x256x256` `0.604 -> 0.523 ms/pass` (`-13.4%` GPU,
+  `-13.2%` wall; min `0.409 -> 0.323 ms`); `fl12_0_exec` 60/60, `fl12_1_exec` 46/46;
+  PanPlay `1.4.1-test` A-B-B-A `fl12_0`/`fl12_1` 8/8 PASS at parity (`-0.9%`, within
+  thermal drift; `fl12_1` `voxelize` `30.41 -> 31.22 ms`). Without `TILER_IR` on `v10`,
+  `32768x32768x256` still hits the baseline pass-13 tiler heap OOM since `td_count` is
+  intentionally unchanged. JM (`v6`/`v7`/`v9`) is not changed.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the

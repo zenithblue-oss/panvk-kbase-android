@@ -49,7 +49,8 @@ Size of a pass without attachments, from the code. vkd3d-proton and DXVK 3.2.1 t
 The time does not depend on what is drawn. The G57 confirms the cause: 7.8 ms with 0012, 491.2 ms without. 0012 and 0014 leave
 256 small jobs.
 
-Possible next step, not written: skip the layers that no draw can reach. Without multiview, only a shader that writes the
+CSF (`v10+`) is implemented in `../0080-panvk-csf-skip-unused-layers-without-attachments.patch`; JM (`v6`/`v7`/`v9`) remains open.
+Without multiview, only a shader that writes the
 layer (`VARYING_BIT_LAYER` in the outputs of the last vertex stage) or a meta draw reaches a layer above 0. It takes:
 
 - a flag per pass, set in the same places as the draw area and merged from secondary command buffers in the same way;
@@ -57,8 +58,10 @@ layer (`VARYING_BIT_LAYER` in the outputs of the last vertex stage) or a meta dr
   in the fragment job loop of `jm/panvk_vX_cmd_buffer.c`; on v6 and v7 also in the loop that emits each draw per layer;
 - on v10 and later, a check that the tiler heap is still released for all tiler descriptors.
 
-The descriptors for 256 layers are written before the draws are known, so that cost stays. Measure first whether the 256
-small jobs matter.
+The descriptors for 256 layers are written before the draws are known, so that cost stays. Measured on Mali-G610 MC4
+(`v10`, CSF uAPI `1.18`, `PANVK_KBASE_TILER_IR=1`, 100 passes A-B-B-A): skipping the 255 empty `RUN_FRAGMENT` jobs saves
+`~0.39 ms/pass` on `32768x32768x256` (`4.463 -> 4.072 ms`, `-8.8%`) and `~0.081 ms/pass` on `256x256x256` (`0.604 -> 0.523 ms`,
+`-13.4%`; steady-state min `0.409 -> 0.323 ms`), while `fl12_1` `voxelize` (~30 ms) stays dominated by geometry/UAV work.
 
 A fix in vkd3d-proton instead (area from the scissors) would have to end and begin the pass again when a later draw is
 larger, and DXVK would need its own. So the driver is the better place. The 26.3 tree (`work/mesa`) has the same limits and
