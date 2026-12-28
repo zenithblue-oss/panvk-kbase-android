@@ -272,28 +272,44 @@ ID; `sources.lock` still pins the 26.3 series.
   numbered after `#92` `0077`–`0079`, `#93` `0080`–`0081`, `#94` `0082`–`0083`, and `#95`
   `0084`). `kbase_log_csf_notification()` now latches `csf_error` only on fatal error
   types (leaving recoverable `BASE_GPU_QUEUE_GROUP_QUEUE_ERROR_FAULT` on uAPI `>= 1.25`
-  logged without killing the device); `kbase_kmod_csf_read_event()` logs read/EOF errors
-  and `kbase_kmod_csf_wait_event_seq()` latches `csf_error` on `POLLERR | POLLHUP |
-  POLLNVAL`; adds non-blocking `kbase_kmod_csf_drain_events()` (fast unlocked `poll(0)`,
-  bounded 16-event drain under `csf_event.lock`, `POLLERR | POLLHUP | POLLNVAL` latch);
-  `kbase_kmod_csf_wait_cqs64()` polls both `{fence_fd, dev->fd}` via `ppoll()` with
-  `F_DUPFD_CLOEXEC`, unlocking `kcpu.lock` before draining CSF events and disabling the
-  stuck KCPU queue on fatal error; `kbase_subqueue_wait_seqno()` adds a zero-syscall fast
-  path for completed seqnos, checks `vk_device_is_lost()` / `kbase_kmod_csf_has_error()`,
-  and drains queued CSF events before returning `VK_TIMEOUT` or after a 20 ms KCPU
-  timeout; `gpu_queue_check_status()` drains before checking `csf_error`;
-  `panvk_query_wait_for_available()` retries immediately when `wait_event()` returns
-  `>= 0` instead of sleeping 1 ms on error notifications. Tested on Mali-G610 MC4 (`v10`,
-  CSF uAPI `1.18`, `.so` sha256 `292aad4a…` vs official `27.0.0` `96529f74…`):
-  `fault_hang_test` goes from `1/9` (`8` `SIGALRM` hangs at ~5 s) to `9/9 PASS` (`0`
-  hangs, `VK_ERROR_DEVICE_LOST` in `1.66–9.36 ms` default and `1.64–6.19 ms` with
-  `PANVK_KBASE_KCPU_SYNC=1`, `vkDestroyDevice` `5.57–8.44 ms`, post-fault control
-  `100/100 exact`); VVL `1.4.370.0` `--control-only` `errors=0 warnings=0 infos=0`;
-  `fl12_0_exec` `60/60`, `fl12_1_exec` `46/46`, `submit_stress 5000 1` PASS; PanPlay
-  `1.4.1-test` `d3d12` `64.3 fps` and `fl12_0` `70.9 fps` (`0` faults). PanProbe `1.4.0`
-  (`imported`, `292aad4a…`) **49/49 PASS** (`fail=0`, `skip=0`, `0` faults). Applies
-  cleanly with zero fuzz and zero conflicts against `#75`–`#79` and `#92`–`#95` (1–66
-  line offsets on the full non-`#76` stack).
+  logged without killing the device); `kbase_kmod_csf_read_event()` latches `csf_error`
+  on EOF or fatal read errors; `kbase_kmod_csf_wait_event_seq()` early-outs on
+  `csf_error`, and on `POLLERR | POLLHUP | POLLNVAL` latches `csf_error`, resets
+  `pollers`/`pending_ns`, and wakes futex waiters; adds non-blocking
+  `kbase_kmod_csf_drain_events()` that re-checks `poll(0)` under `csf_event.lock` and
+  preserves `0007`'s `pollers == 0` invariant (never stealing `read(dev->fd)` from live
+  pollers unless stuck `>= 20 ms`); `gpu_queue_check_status()` stays a pure atomic
+  `csf_error` check (0 syscalls, 0 locks); `kbase_kmod_csf_wait_cqs64()` skips
+  `kcpu.lock` when `!kcpu.valid`, polls both `{fence_fd, dev->fd}` via `ppoll()` with
+  `F_DUPFD_CLOEXEC`, saves `errno` before `close()`/`unlock()`, distinguishes
+  `POLLERR | POLLHUP` on the fence fd, coordinates with live `csf_event` pollers via
+  `futex_wait()` instead of stealing notifications, and disables the stuck KCPU queue
+  on fatal error; `kbase_kmod_csf_export_cqs64_fence()` refuses `count > 0` after
+  `csf_error` so the `kcpu_export` FIFO cannot wedge; `kbase_subqueue_wait_seqno()` adds
+  a zero-syscall fast path for completed seqnos and a fast `abs_timeout_ns == 0` path,
+  checks `vk_device_is_lost()` / `kbase_kmod_csf_has_error()`, drains queued CSF events
+  before returning `VK_TIMEOUT`, on 20 ms KCPU timeout, on failed re-kick, or on a
+  retired KCPU wait that did not reach `target_seqno`, and funnels CSF error loss
+  through a single cold epilogue; `gpu_queue_submit()` checks `vk_device_is_lost()` and
+  `kbase_kmod_csf_has_error()`, and `kbase_subqueue_publish*()` propagates fatal kick
+  errors; `panvk_query_wait_for_available()` retries immediately on `wait_event() >= 0`
+  or `csf_error` instead of sleeping 1 ms, and `GetQueryPoolResults()` without
+  `VK_QUERY_RESULT_WAIT_BIT` drains and checks kbase status at most once per call when
+  `!available` (CSF kbase only, 0 impact on JM/`panthor`). Tested on Mali-G610 MC4
+  (`v10`, CSF uAPI `1.18`, `.so` sha256 `0140f15d…` vs official `27.0.0` `96529f74…`):
+  `wait_latency` `0/1703` (1T) + `0/6120` (2T+4T) default (`full_20ms_slices=0` with
+  `PANVK_KBASE_WAIT_STATS=1`) and `0/1608` (1T) + `0/3606` (2T+4T) with
+  `PANVK_KBASE_KCPU_SYNC=1`; `fault_hang_test` goes from `1/13` (`12` `SIGALRM` hangs
+  at ~5 s) to `13/13 PASS` (`0` hangs, `VK_ERROR_DEVICE_LOST` in `1.89–6.08 ms` default
+  and `1.75–6.22 ms` with `PANVK_KBASE_KCPU_SYNC=1`, `vkDestroyDevice` `4.50–10.78 ms`,
+  post-fault control `100/100 exact`, `SYNC_FD` export on signaled fence unaffected);
+  VVL `1.4.370.0` `--control-only` `errors=0 warnings=0 infos=0`; `fl12_0_exec` `60/60`,
+  `fl12_1_exec` `46/46`, `submit_stress 5000 1` PASS (`2.9 s`); PanPlay `1.4.1-test`
+  `d3d12` `65.7 fps` and `fl12_0` `79.5 fps` (`6/6`, `gpu_ms=8.42`, `0` faults).
+  PanProbe `1.4.0` (`imported`, `0140f15d…`) **49/49 PASS** (`fail=0`, `skip=0`, `0`
+  faults; `wait_latency` `0/1025` 1T and `0/5134` 2T+4T). Applies cleanly
+  with zero fuzz and zero conflicts against `#75`–`#79` and `#92`–`#95` (1–66 line
+  offsets on the full non-`#76` stack).
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
