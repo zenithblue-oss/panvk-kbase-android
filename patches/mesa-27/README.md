@@ -268,6 +268,58 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0080-…`: CSF (`v10+`) skips layers 1..N-1 in `issue_fragment_jobs()` and
+  `setup_tiler_oom_ctx()` for passes without attachments, multiview, `VARYING_BIT_LAYER`
+  writes (VS/TES/GS, propagated from secondary command buffers), or multi-layer/non-zero
+  `cmd_run_fullscreen()` ops, while keeping `td_count` and `calc_render_descs_size()`
+  unchanged so all tiler descriptors are still finalized and released. Disabled with
+  `PANVK_CSF_DRAW_AREA=0`. Tested on Mali-G610 MC4 (`v10`, CSF uAPI `1.18`,
+  `.so` sha256 `f5ff9718…`): PanProbe 1.4.0 **49/49 PASS**, `no_attach_layer_skip_test` 6/6
+  sub-cases PASS (VVL 1.4.370.0 `0/0/0`, 0 GPU faults); with `PANVK_KBASE_TILER_IR=1`
+  A-B-B-A over 100 passes vs official 27.0.0 (`.so` sha256 `96529f74…`): `32768x32768x256` `4.463 -> 4.072 ms/pass`
+  (`-8.8%` GPU, `-10.4%` wall), `256x256x256` `0.604 -> 0.523 ms/pass` (`-13.4%` GPU,
+  `-13.2%` wall; min `0.409 -> 0.323 ms`); `fl12_0_exec` 60/60, `fl12_1_exec` 46/46;
+  PanPlay `1.4.1-test` A-B-B-A `fl12_0`/`fl12_1` 8/8 PASS at parity (`-0.9%`, within
+  thermal drift; `fl12_1` `voxelize` `30.41 -> 31.22 ms`). Without `TILER_IR` on `v10`,
+  `32768x32768x256` still hits the baseline pass-13 tiler heap OOM since `td_count` is
+  intentionally unchanged. JM (`v6`/`v7`/`v9`) is not changed.
+- `0081-…`: builds on `0080` to avoid redundant CSF work across layered passes:
+  `draw_idvs_count()` emits 1 `RUN_IDVS` (`TD 0`) in `launch_draw()` and
+  `launch_indirect_draw()` when `view_mask == 0` and either `rasterizer_discard_enable`
+  is set or the rasterized VS/TES/GS variant does not write `VARYING_BIT_LAYER` (32x -> 1x
+  on `v10` to `v13` 256-layer passes, matching JM's `unview_layer_count()`); reduces
+  `td_count` in `setup_tiler_oom_ctx()` and `issue_fragment_jobs()` strictly via
+  `fragment_layer_count()` (when `!bound_attachments && !view_mask`, keeping
+  `calc_render_descs_size()` unchanged); adds `panvk_note_writes_layer()` /
+  `panvk_account_tiler_work()` (moved after `split_render_ctx()` in `prepare_draw()`,
+  also called from `CmdExecuteCommands()` and `cmd_run_fullscreen()`); reuses
+  `fbds.gpu` for `ir.fbds[0..2]` when `!bound_attachments` (-75% IR FBD memory/CPU) and
+  hoists `cmd_get_frame_shaders()` out of the IR per-layer loop for all multi-layer
+  passes; restricts `cmd_fb_barrier()` to layer 0 when `!bound_attachments && !view_mask
+  && !writes_layer && !inherits_render_ctx` (disabled with `PANVK_CSF_DRAW_AREA=0`).
+  `.so` sha256 `55bf3925…`: Android Bionic (`0` warnings) + Linux `glibc` (`0` new
+  warnings, `minGlibc=2.38`), `STATIC-VALIDATION: PASS`, replay `0` fuzz / `0` offset on
+  Mesa 27.0.0 base (`3d8cf514ed` + `0001` to `0071`) and Stack B (`0072` to `0075`). Tested on Mali-G610 MC4 (`v10`,
+  CSF uAPI `1.18`, Android 16 / HyperOS 3) vs official 27.0.0 (`.so` sha256 `96529f74…`): `no_attach_layer_skip_test`
+  Cases 1 to 9 **PASS** including 100 passes `32768x32768x256` without `TILER_IR`
+  (`1.918 ms/pass`, pass-13 tiler heap OOM eliminated); VVL `1.4.370.0` `0/0/0` across
+  default/no-`TILER_IR`, `TILER_IR=1`, and `PANVK_CSF_DRAW_AREA=0` (with Case 9 using a
+  spec-valid `VkRenderPass` subpass self-dependency); CLI A-B-B-A: no-`TILER_IR` 10 passes
+  `32768x32768x256` `42.029 -> 0.819 ms/pass` (`-98.1%`, `51.3x`; wall `435.06 -> 15.52 ms`),
+  `TILER_IR=1` 100 passes `32768x32768x256` `4.243 -> 0.324 ms/pass` (`-92.4%`, `13.1x`;
+  wall `591.73 -> 63.13 ms`), `256x256x256` `0.512 -> 0.148 ms/pass` (`-71.0%`, `3.45x`;
+  wall `103.48 -> 40.08 ms`), opt-out `DRAW_AREA=1` `0.232 ms` vs `0` `1.009 ms`;
+  `fl12_0_exec` **60/60**, `fl12_1_exec` **46/46**, `0` GPU/CS/MMU/PAGE faults.
+  PanPlay `1.4.1-test` A-B-B-A (`8/8 PASS`, `0` faults): `fl12_0` `83.90 -> 84.06 fps`
+  (`+0.2%`, `gpu_ms` `8.30 -> 8.30 ms`), `fl12_1` `19.78 -> 46.18 fps` (`+133.4%`,
+  `2.33x`; `1%-low` `15.4/14.5 -> 29.9/32.9`, `gpu_ms` `50.10 -> 20.29 ms`, `voxelize`
+  `32.631 -> 3.756 ms`, `-88.5%` / `8.69x`; `opaque` `7.265 -> 6.254 ms`, peak RSS
+  `664.0 -> 634.3 MiB`, `-29.7 MiB`; startup `rov_control` `loops=8` `57.2/75.6 -> 9.2/9.0 ms`).
+  PanProbe 1.4.0 (`imported`, `soSha256=55bf3925…`): **49/49 PASS** (`fail=0`, `skip=0`,
+  `0` faults; `d3d_fl` `12_1`, `sparse_kbase` `18/18`, `fl12_0_exec` `60/60`,
+  `fl12_1_exec` `46/46`, `sparse_alias` `11/11`, `swapchain_lifecycle` `122.8`/`123.9` FPS,
+  `wait_latency` `0` waits >=18 ms (`max=4.047/5.331/7.422 ms`), `tess_perf`
+  `def gs=1 L=16` `600.35 ms` / `render hash=d4463b35`, `workload_perf` `bc_level` `537.3 ms`).
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the

@@ -1,0 +1,393 @@
+From 09300bd4abccb9ab93867abcb7fd3610652828be Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 17:19:06 +0200
+Subject: [PATCH] panvk/csf: skip redundant IDVS loops, IR FBDs, and
+ multi-layer barriers
+
+Extends the CSF unused-layer skip optimization:
+- Add draw_idvs_count() to emit a single RUN_IDVS (TD 0) in
+  launch_draw() and launch_indirect_draw() when view_mask == 0 and
+  either rasterizer_discard_enable is set or the rasterized VS/TES/GS
+  variant does not write VARYING_BIT_LAYER (matching JM's
+  unview_layer_count(), eliminating 31 redundant IDVS iterations and
+  tiler heap chunks per 256-layer pass on v10-v13).
+- Reduce td_count in setup_tiler_oom_ctx() and issue_fragment_jobs()
+  strictly from fragment_layer_count() (only when bound_attachments == 0
+  and view_mask == 0), while keeping calc_render_descs_size() intact.
+- Add panvk_note_writes_layer() / panvk_account_tiler_work() to track
+  tiler_work_estimate accurately across get_tiler_desc(),
+  prepare_draw() (moved after split_render_ctx()), cmd_run_fullscreen(),
+  and CmdExecuteCommands().
+- Reuse fbds.gpu for ir.fbds[0..2] when bound_attachments == 0, saving
+  3x IR FBD allocations/emissions per pass, and hoist
+  cmd_get_frame_shaders() out of the IR per-layer loop for all
+  multi-layer passes.
+- Limit cmd_fb_barrier() to layer 0 when bound_attachments == 0,
+  view_mask == 0, !writes_layer, and !inherits_render_ctx (respecting
+  PANVK_CSF_DRAW_AREA=0).
+---
+ src/panfrost/vulkan/csf/panvk_cmd_buffer.h    |  26 +++
+ src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c |   2 +-
+ src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c   | 153 ++++++++++--------
+ 3 files changed, 116 insertions(+), 65 deletions(-)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+index 0260e38..dbfc576 100644
+--- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+@@ -810,6 +810,32 @@ extern const struct vk_command_buffer_ops panvk_per_arch(cmd_buffer_ops);
+ 
+ void panvk_per_arch(cmd_fb_barrier)(struct panvk_cmd_buffer *cmdbuf);
+ 
++static inline void
++panvk_account_tiler_work(struct panvk_cmd_buffer *cmdbuf, uint64_t work)
++{
++   if (UINT64_MAX - cmdbuf->state.tiler_work_estimate < work)
++      cmdbuf->state.tiler_work_estimate = UINT64_MAX;
++   else
++      cmdbuf->state.tiler_work_estimate += work;
++}
++
++static inline void
++panvk_note_writes_layer(struct panvk_cmd_buffer *cmdbuf)
++{
++   struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++
++   if (render->fb.writes_layer)
++      return;
++
++   render->fb.writes_layer = true;
++   if (render->tiler != 0) {
++      uint32_t td_count =
++         DIV_ROUND_UP(render->layer_count, MAX_LAYERS_PER_TILER_DESC);
++      if (td_count > 1)
++         panvk_account_tiler_work(cmdbuf, td_count - 1);
++   }
++}
++
+ #if PAN_ARCH == 10
+ /* Match against all possible iter_sb values. The constant iter_sb value for
+  * the current match arm is in '__val'. */
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+index 505b467..76880da 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+@@ -1875,7 +1875,7 @@ panvk_per_arch(CmdExecuteCommands)(VkCommandBuffer commandBuffer,
+          panvk_add_draw_area(&primary->state.gfx.render,
+                              secondary->state.gfx.render.fb.draw_area);
+       if (secondary->state.gfx.render.fb.writes_layer)
+-         primary->state.gfx.render.fb.writes_layer = true;
++         panvk_note_writes_layer(primary);
+       const struct panvk_vmr_segment *segs = secondary->vmr_segs.data;
+       const uint32_t seg_count = util_dynarray_num_elements(
+          &secondary->vmr_segs, struct panvk_vmr_segment);
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 120b8da..a5b5108 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -1676,15 +1676,6 @@ prepare_layer_count_inherited_ctx(struct panvk_cmd_buffer *cmdbuf)
+ #endif
+ }
+ 
+-static void
+-account_tiler_work(struct panvk_cmd_buffer *cmdbuf, uint64_t work)
+-{
+-   if (UINT64_MAX - cmdbuf->state.tiler_work_estimate < work)
+-      cmdbuf->state.tiler_work_estimate = UINT64_MAX;
+-   else
+-      cmdbuf->state.tiler_work_estimate += work;
+-}
+-
+ DEBUG_GET_ONCE_BOOL_OPTION(tiler_layer_budget, "PANVK_TILER_LAYER_BUDGET", true)
+ 
+ static VkResult
+@@ -1716,7 +1707,8 @@ get_tiler_desc(struct panvk_cmd_buffer *cmdbuf)
+          return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+ 
+-   account_tiler_work(cmdbuf, td_count);
++   panvk_account_tiler_work(
++      cmdbuf, cmdbuf->state.gfx.render.fb.writes_layer ? td_count : 1);
+ 
+    const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
+ 
+@@ -2321,6 +2313,16 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
+    invalidate_unselected_crc_rts(b, &fbd_info);
+ 
+    for (uint32_t ir_pass = 0; ir_pass < PANVK_IR_PASS_COUNT; ir_pass++) {
++      static_assert(ARRAY_SIZE(cmdbuf->state.gfx.render.ir.fbds) == PANVK_IR_PASS_COUNT,
++                    "ir.fbds array size must match PANVK_IR_PASS_COUNT");
++
++      /* Without attachments, load/spill/store/resolve/CRC are all zero, so
++       * every IR FBD array is identical to fbds. */
++      if (!render->bound_attachments) {
++         cmdbuf->state.gfx.render.ir.fbds[ir_pass] = fbds.gpu;
++         continue;
++      }
++
+       struct pan_ptr ir_fbds =
+          panvk_cmd_alloc_dev_mem(cmdbuf, desc, fbds_sz, fbds_alignment);
+ 
+@@ -2342,22 +2344,23 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
+ 
+       ir_store = &ir_store_without_crc;
+ #endif
++      fbd_info.load = ir_pass == PANVK_IR_FIRST_PASS
++                         ? &render->fb.load
++                         : &render->fb.spill.load;
++      fbd_info.store = ir_store;
++
++      VkResult result = panvk_per_arch(cmd_get_frame_shaders)(
++         cmdbuf, fbd_info.fb, fbd_info.load,
++         ir_pass == PANVK_IR_LAST_PASS ? &render->fb.resolve : NULL,
++         &fbd_info.frame_shaders);
++      if (result != VK_SUCCESS)
++         return result;
++
+       for (uint32_t i = 0; i < enabled_layer_count; i++) {
+          uint32_t layer_idx = multiview ? u_bit_scan(&ir_view_mask_temp) : i;
+ 
+          fbd_info.layer = layer_idx;
+          tiler_ctx = get_tiler_context(cmdbuf, layer_idx);
+-         fbd_info.load = ir_pass == PANVK_IR_FIRST_PASS
+-                            ? &render->fb.load
+-                            : &render->fb.spill.load;
+-         fbd_info.store = ir_store;
+-
+-         VkResult result = panvk_per_arch(cmd_get_frame_shaders)(
+-            cmdbuf, fbd_info.fb, fbd_info.load,
+-            ir_pass == PANVK_IR_LAST_PASS ? &render->fb.resolve : NULL,
+-            &fbd_info.frame_shaders);
+-         if (result != VK_SUCCESS)
+-            return result;
+ 
+          const struct pan_ptr fbd = pan_ptr_offset(ir_fbds, fbd_sz * i);
+          const struct pan_fb_descs fb_descs = {
+@@ -2378,8 +2381,6 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
+          assert(new_fbd_flags == fbd_flags);
+       }
+ 
+-      static_assert(ARRAY_SIZE(cmdbuf->state.gfx.render.ir.fbds) == PANVK_IR_PASS_COUNT,
+-                    "ir.fbds array size must match PANVK_IR_PASS_COUNT");
+       cmdbuf->state.gfx.render.ir.fbds[ir_pass] = ir_fbds.gpu;
+    }
+ 
+@@ -3433,8 +3434,6 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+ 
+    if (!cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable) {
+       add_scissor_area(cmdbuf);
+-      if (hw_vs->info.outputs_written & VARYING_BIT_LAYER)
+-         cmdbuf->state.gfx.render.fb.writes_layer = true;
+ 
+       const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
+       uint32_t *nr_samples = &cmdbuf->state.gfx.render.fb.nr_samples;
+@@ -3468,6 +3467,9 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+          assert(rasterization_samples == *nr_samples);
+          assert(fb->sample_count == 0 || fb->sample_count == *nr_samples);
+       }
++
++      if (hw_vs->info.outputs_written & VARYING_BIT_LAYER)
++         panvk_note_writes_layer(cmdbuf);
+    }
+ 
+    if (reemit_render_ctx || !inherits_render_ctx(cmdbuf)) {
+@@ -3872,12 +3874,42 @@ launch_gs(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+    }
+ }
+ 
++/* Without multiview, a draw that discards or does not write VARYING_BIT_LAYER
++ * only targets layer 0 (TD 0), matching JM's unview_layer_count(). */
++static uint32_t
++draw_idvs_count(struct panvk_cmd_buffer *cmdbuf,
++                const struct panvk_shader_variant *hw_vs, bool *dynamic_out)
++{
++   *dynamic_out = false;
++
++   if (!cmdbuf->state.gfx.render.view_mask &&
++       (cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable ||
++        !(hw_vs->info.outputs_written & VARYING_BIT_LAYER)))
++      return 1;
++
++   uint32_t idvs_count = DIV_ROUND_UP(cmdbuf->state.gfx.render.layer_count,
++                                      MAX_LAYERS_PER_TILER_DESC);
++   if (idvs_count == 0 && inherits_render_ctx(cmdbuf)) {
++      /* The layer count is not part of inherited render state */
++#if PAN_ARCH >= 14
++      /* All layers always fit in one TD on v14+ */
++      return 1;
++#else
++      *dynamic_out = true;
++#endif
++   }
++
++   return idvs_count;
++}
++
+ static void
+ launch_draw(struct panvk_cmd_buffer *cmdbuf,
+             const struct panvk_draw_info *draw)
+ {
+    const struct cs_tracing_ctx *tracing_ctx =
+       &cmdbuf->state.cs[PANVK_SUBQUEUE_VERTEX_TILER].tracing;
++   const struct panvk_shader_variant *vs =
++      raster_vs_variant(cmdbuf, draw->gpu_prerast_generated);
+    struct cs_builder *b =
+       panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER);
+ 
+@@ -3903,19 +3935,8 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
+    struct mali_primitive_flags_packed flags_override =
+       get_tiler_flags_override(draw);
+ 
+-   uint32_t idvs_count = DIV_ROUND_UP(cmdbuf->state.gfx.render.layer_count,
+-                                      MAX_LAYERS_PER_TILER_DESC);
+    bool dynamic_idvs_count = false;
+-
+-   if (idvs_count == 0 && inherits_render_ctx(cmdbuf)) {
+-      /* The layer count is not part of inherited render state */
+-#if PAN_ARCH >= 14
+-      /* All layers always fit in one TD on v14+ */
+-      idvs_count = 1;
+-#else
+-      dynamic_idvs_count = true;
+-#endif
+-   }
++   uint32_t idvs_count = draw_idvs_count(cmdbuf, vs, &dynamic_idvs_count);
+ 
+    panvk_cond_render(cmdbuf, b)
+    {
+@@ -4114,23 +4135,17 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
+    struct cs_index tiler_ctx_addr = cs_sr_reg64(b, IDVS, TILER_CTX);
+    uint32_t vs_fau_count = vs->fau.total_count;
+ 
+-   uint32_t idvs_count = DIV_ROUND_UP(cmdbuf->state.gfx.render.layer_count,
+-                                      MAX_LAYERS_PER_TILER_DESC);
+    bool dynamic_idvs_count = false;
++   uint32_t idvs_count = draw_idvs_count(cmdbuf, vs, &dynamic_idvs_count);
+ 
+-   if (idvs_count == 0 && inherits_render_ctx(cmdbuf)) {
+-      /* The layer count is not part of inherited render state */
+-#if PAN_ARCH >= 14
+-      /* All layers always fit in one TD on v14+ */
+-      idvs_count = 1;
+-#else
+-      dynamic_idvs_count = true;
++#if PAN_ARCH < 14
++   if (dynamic_idvs_count) {
+       cs_add_imm64(b, tiler_ctx_addr_tmp, tiler_ctx_addr, 0);
+       cs_load32_to(b, idvs_count_reg_tmp, cs_subqueue_ctx_reg(b),
+                    offsetof(struct panvk_cs_subqueue_context,
+                             render.td_count));
+-#endif
+    }
++#endif
+ 
+    if (draw->indirect.count_buffer_dev_addr) {
+       cs_move32_to(b, max_draw_count, draw->indirect.draw_count);
+@@ -6769,10 +6784,10 @@ panvk_cmd_draw_inner(struct panvk_cmd_buffer *cmdbuf,
+    }
+ 
+    if (draw.indirect.buffer_dev_addr)
+-      account_tiler_work(cmdbuf, (uint64_t)draw.indirect.draw_count * 256);
++      panvk_account_tiler_work(cmdbuf, (uint64_t)draw.indirect.draw_count * 256);
+    else
+-      account_tiler_work(cmdbuf,
+-                         (uint64_t)draw.vertex.count * draw.instance.count);
++      panvk_account_tiler_work(
++         cmdbuf, (uint64_t)draw.vertex.count * draw.instance.count);
+ 
+    /* Needs to be done before get_fs() is called because it depends on
+     * fs.required being initialized. */
+@@ -7416,6 +7431,9 @@ set_run_fullscreen_tiler_flags(struct cs_builder *b, uint32_t layer_index,
+ #endif
+ }
+ 
++/* 0: a pass without attachments runs all layers and the whole render area */
++DEBUG_GET_ONCE_BOOL_OPTION(csf_draw_area, "PANVK_CSF_DRAW_AREA", true)
++
+ /* If layer_count is 0, then reads the layer count dynamically from the
+  * subqueue context and clears all layers. */
+ static void
+@@ -7424,7 +7442,7 @@ cmd_run_fullscreen(struct panvk_cmd_buffer *cmdbuf, uint64_t dcd,
+                    uint32_t layer_count)
+ {
+    if (base_layer > 0 || layer_count != 1)
+-      cmdbuf->state.gfx.render.fb.writes_layer = true;
++      panvk_note_writes_layer(cmdbuf);
+ 
+    const struct cs_tracing_ctx *tracing_ctx =
+       &cmdbuf->state.cs[PANVK_SUBQUEUE_VERTEX_TILER].tracing;
+@@ -7706,8 +7724,14 @@ panvk_per_arch(cmd_fb_barrier)(struct panvk_cmd_buffer *cmdbuf)
+       cfg.depth_stencil = zsd.gpu;
+    };
+ 
+-   cmd_run_fullscreen(cmdbuf, dcd.gpu, true, 0,
+-                      cmdbuf->state.gfx.render.layer_count);
++   const struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++   uint32_t barrier_layers = render->layer_count;
++   if (barrier_layers > 1 && !render->bound_attachments &&
++       !render->view_mask && !render->fb.writes_layer &&
++       !inherits_render_ctx(cmdbuf) && debug_get_option_csf_draw_area())
++      barrier_layers = 1;
++
++   cmd_run_fullscreen(cmdbuf, dcd.gpu, true, 0, barrier_layers);
+ }
+ 
+ static void
+@@ -7785,13 +7809,10 @@ wait_finish_tiling(struct panvk_cmd_buffer *cmdbuf)
+                            vt_sync_addr);
+ }
+ 
+-/* 0: a pass without attachments runs all layers and the whole render area */
+-DEBUG_GET_ONCE_BOOL_OPTION(csf_draw_area, "PANVK_CSF_DRAW_AREA", true)
+-
+ /* Without attachments, multiview, or a draw/meta op that can target a
+- * layer above 0, all primitives land on layer 0, so layers 1..N-1 are
+- * empty and need no RUN_FRAGMENT. Tiler descriptors are still finalized
+- * for all layers in issue_fragment_jobs() / Tiler OOM. */
++ * layer above 0, all primitives land on layer 0, so layers 1..N-1 and
++ * tiler descriptors 1..M-1 are empty and need no RUN_FRAGMENT or
++ * FINISH_FRAGMENT. */
+ static uint32_t
+ fragment_layer_count(struct panvk_cmd_buffer *cmdbuf)
+ {
+@@ -7812,9 +7833,9 @@ setup_tiler_oom_ctx(struct panvk_cmd_buffer *cmdbuf, uint32_t fbd_tag)
+    struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
+    struct cs_builder *b = panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_FRAGMENT);
+    /* Multiview FBD arrays contain only the enabled views. */
++   const uint32_t layer_count = fragment_layer_count(cmdbuf);
+    const uint32_t td_count =
+-      DIV_ROUND_UP(calc_enabled_layer_count(cmdbuf), MAX_LAYERS_PER_TILER_DESC);
+-   uint32_t layer_count = fragment_layer_count(cmdbuf);
++      DIV_ROUND_UP(layer_count, MAX_LAYERS_PER_TILER_DESC);
+ 
+    struct cs_index counter = cs_scratch_reg32(b, 1);
+    cs_move32_to(b, counter, 0);
+@@ -8069,10 +8090,15 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+    const uint32_t rt_count = cmdbuf->state.gfx.render.fb.layout.rt_count;
+    const uint32_t fbd_sz = get_fbd_size(has_zs_ext, rt_count);
+    const uint32_t fbd_tag = get_fbd_tag(has_zs_ext, rt_count);
++   const uint32_t frag_layers = fragment_layer_count(cmdbuf);
+    uint32_t td_count = 0;
+    if (needs_tiling) {
+-      td_count = DIV_ROUND_UP(cmdbuf->state.gfx.render.layer_count,
+-                              MAX_LAYERS_PER_TILER_DESC);
++      if (frag_layers == 1 && !cmdbuf->state.gfx.render.bound_attachments &&
++          !cmdbuf->state.gfx.render.view_mask)
++         td_count = 1;
++      else
++         td_count = DIV_ROUND_UP(cmdbuf->state.gfx.render.layer_count,
++                                 MAX_LAYERS_PER_TILER_DESC);
+    }
+ 
+    /* Update the Tiler OOM context */
+@@ -8121,7 +8147,6 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+    }
+ 
+    struct cs_index fbd_pointer = cs_sr_reg64(b, FRAGMENT, FBD_POINTER);
+-   const uint32_t frag_layers = fragment_layer_count(cmdbuf);
+ 
+    if (frag_layers <= 1) {
+ #if PAN_ARCH >= 14
+-- 
+2.98.0
+

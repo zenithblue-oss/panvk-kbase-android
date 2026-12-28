@@ -1,0 +1,142 @@
+From 59ca470019fe66d28c812452c8f4e9752732c5e0 Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 11:22:00 +0200
+Subject: [PATCH] panvk/csf: skip unused layers on passes without attachments
+
+Without attachments, multiview, or a draw/meta op that can target a layer above 0 (VARYING_BIT_LAYER on the rasterized VS/TES/GS variant, or cmd_run_fullscreen() with base_layer > 0 or layer_count != 1), all primitives land on layer 0. Emit only layer 0 in issue_fragment_jobs() and setup_tiler_oom_ctx() while keeping td_count and calc_render_descs_size() unchanged so all tiler descriptors are still finalized and released.
+
+Propagates writes_layer from secondary command buffers before cmd_prepare_exec_cmd_for_draws() (sticky across split_render_ctx(), reset in cmd_inherit_render_state() and cmd_init_render_state()). Disabled when PANVK_CSF_DRAW_AREA=0.
+---
+ src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c |  2 +
+ src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c   | 40 +++++++++++++++----
+ src/panfrost/vulkan/panvk_cmd_draw.h          |  1 +
+ 3 files changed, 36 insertions(+), 7 deletions(-)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+index 84f0fce..505b467 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+@@ -1874,6 +1874,8 @@ panvk_per_arch(CmdExecuteCommands)(VkCommandBuffer commandBuffer,
+       if (secondary->state.gfx.render.fb.has_draw_area)
+          panvk_add_draw_area(&primary->state.gfx.render,
+                              secondary->state.gfx.render.fb.draw_area);
++      if (secondary->state.gfx.render.fb.writes_layer)
++         primary->state.gfx.render.fb.writes_layer = true;
+       const struct panvk_vmr_segment *segs = secondary->vmr_segs.data;
+       const uint32_t seg_count = util_dynarray_num_elements(
+          &secondary->vmr_segs, struct panvk_vmr_segment);
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index bbc9a28..120b8da 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -3433,6 +3433,8 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+ 
+    if (!cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable) {
+       add_scissor_area(cmdbuf);
++      if (hw_vs->info.outputs_written & VARYING_BIT_LAYER)
++         cmdbuf->state.gfx.render.fb.writes_layer = true;
+ 
+       const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
+       uint32_t *nr_samples = &cmdbuf->state.gfx.render.fb.nr_samples;
+@@ -7156,6 +7158,7 @@ panvk_per_arch(cmd_inherit_render_state)(
+    assert(pBeginInfo->pInheritanceInfo);
+    cmdbuf->state.gfx.render.vmr_samples = 0;
+    cmdbuf->state.gfx.render.fb.has_draw_area = false;
++   cmdbuf->state.gfx.render.fb.writes_layer = false;
+    util_dynarray_clear(&cmdbuf->vmr_segs);
+    char gcbiar_data[VK_GCBIARR_DATA_SIZE(MAX_RTS)];
+    const VkRenderingInfo *resume_info =
+@@ -7420,6 +7423,9 @@ cmd_run_fullscreen(struct panvk_cmd_buffer *cmdbuf, uint64_t dcd,
+                    bool ignore_scissor, uint32_t base_layer,
+                    uint32_t layer_count)
+ {
++   if (base_layer > 0 || layer_count != 1)
++      cmdbuf->state.gfx.render.fb.writes_layer = true;
++
+    const struct cs_tracing_ctx *tracing_ctx =
+       &cmdbuf->state.cs[PANVK_SUBQUEUE_VERTEX_TILER].tracing;
+    struct cs_builder *b =
+@@ -7779,14 +7785,36 @@ wait_finish_tiling(struct panvk_cmd_buffer *cmdbuf)
+                            vt_sync_addr);
+ }
+ 
++/* 0: a pass without attachments runs all layers and the whole render area */
++DEBUG_GET_ONCE_BOOL_OPTION(csf_draw_area, "PANVK_CSF_DRAW_AREA", true)
++
++/* Without attachments, multiview, or a draw/meta op that can target a
++ * layer above 0, all primitives land on layer 0, so layers 1..N-1 are
++ * empty and need no RUN_FRAGMENT. Tiler descriptors are still finalized
++ * for all layers in issue_fragment_jobs() / Tiler OOM. */
++static uint32_t
++fragment_layer_count(struct panvk_cmd_buffer *cmdbuf)
++{
++   const struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++   const uint32_t layers = calc_enabled_layer_count(cmdbuf);
++
++   if (layers <= 1 || render->bound_attachments || render->view_mask ||
++       render->fb.writes_layer || inherits_render_ctx(cmdbuf) ||
++       !debug_get_option_csf_draw_area())
++      return layers;
++
++   return 1;
++}
++
+ static void
+ setup_tiler_oom_ctx(struct panvk_cmd_buffer *cmdbuf, uint32_t fbd_tag)
+ {
+    struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
+    struct cs_builder *b = panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_FRAGMENT);
+    /* Multiview FBD arrays contain only the enabled views. */
+-   uint32_t layer_count = calc_enabled_layer_count(cmdbuf);
+-   uint32_t td_count = DIV_ROUND_UP(layer_count, MAX_LAYERS_PER_TILER_DESC);
++   const uint32_t td_count =
++      DIV_ROUND_UP(calc_enabled_layer_count(cmdbuf), MAX_LAYERS_PER_TILER_DESC);
++   uint32_t layer_count = fragment_layer_count(cmdbuf);
+ 
+    struct cs_index counter = cs_scratch_reg32(b, 1);
+    cs_move32_to(b, counter, 0);
+@@ -7882,9 +7910,6 @@ pack_32_2x16(uint16_t lo, uint16_t hi)
+    return (((uint32_t)hi) << 16) | (uint32_t)lo;
+ }
+ 
+-/* 0: a pass without attachments runs the tiles of its whole render area */
+-DEBUG_GET_ONCE_BOOL_OPTION(csf_draw_area, "PANVK_CSF_DRAW_AREA", true)
+-
+ /* The pixels that the fragment jobs of the current context visit. Without
+  * attachments there is nothing to load, clear or store, so only the draws
+  * matter. The union also holds the draws of earlier contexts of the pass:
+@@ -8096,8 +8121,9 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+    }
+ 
+    struct cs_index fbd_pointer = cs_sr_reg64(b, FRAGMENT, FBD_POINTER);
++   const uint32_t frag_layers = fragment_layer_count(cmdbuf);
+ 
+-   if (cmdbuf->state.gfx.render.layer_count <= 1) {
++   if (frag_layers <= 1) {
+ #if PAN_ARCH >= 14
+       cs_update_frag_ctx(b)
+          cs_emit_layer_fragment_state(b, fbd_pointer);
+@@ -8111,7 +8137,7 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+       struct cs_index run_fragment_regs = cs_scratch_reg_tuple(b, 0, 4);
+       struct cs_index remaining_layers = cs_scratch_reg32(b, 4);
+ 
+-      cs_move32_to(b, remaining_layers, calc_enabled_layer_count(cmdbuf));
++      cs_move32_to(b, remaining_layers, frag_layers);
+       cs_while(b, MALI_CS_CONDITION_GREATER, remaining_layers) {
+          cs_add_imm32(b, remaining_layers, remaining_layers, -1);
+ 
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 95f1d6c..b69bf0b 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -112,6 +112,7 @@ struct panvk_rendering_state {
+        * attachments, see add_scissor_area(). */
+       struct pan_fb_bbox draw_area;
+       bool has_draw_area;
++      bool writes_layer;
+ #endif
+    } fb;
+ 
+-- 
+2.98.0
+
