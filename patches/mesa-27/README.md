@@ -268,6 +268,39 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0082-…`: enable `PANVK_BC_ALIAS=keep` by default on `v10` (`[10] = {true, false, true}`
+  in `panvk_bc_default()`), added incrementally after `0069` without modifying `0069`
+  (numbered after `0077` to `0079` and `0080` to `0081`). On Mali-G610 MC4 (`v10`, CSF
+  uAPI `1.18`), `alias_keep=true` cuts `alias=1` `2048x2048` 12-mip memory by 35.6 % to
+  78.5 % (`bc_decode paths`: 50.4 % to 84.3 % vs `PANVK_BC_ALIAS=exact`) with `BC7_UNORM`
+  unchanged per `0071`. `bc6h_astc` stays `false`: the 2-partition ASTC HDR encoder takes
+  22.7 to 24.1 ms on 4-core G610 (above the 15 ms T1 limit) and fails `d3d11scene`
+  `BC6H_AND_BC7`. `bc6h_block` remains `true`. `PANVK_BC_ALIAS=exact` remains available
+  as an explicit opt-out.
+- `0083-…`: add cached `PANVK_BC_BC7=astc|exact` opt-in override strictly for BC7 without
+  changing BC1 to BC6H memory or behavior when unset. `exact` decodes BC7 to lossless
+  `RGBA8` (+AFBC on `v10+`, skipping AFRC modifiers on `v11+`; linear compute decode on `v6` to `v9`) even under `PANVK_BC_MODE=lowmem`,
+  avoiding the slow ASTC 4x4 LDR encoder without raising BC1 to BC6H memory. `astc`
+  selects ASTC 4x4 LDR on non-aliased lowmem BC7 even on AFRC GPUs when
+  `PIPE_FORMAT_ASTC_4x4` is supported (`0071` keeps `VK_IMAGE_CREATE_ALIAS_BIT` BC7 exact,
+  and `PANVK_BC_MODE=exact` still wins). Unknown non-empty values log a warning and fall
+  back to default. `0082` and `0083` validated together (`.so` sha256 `d5ca4808…` vs
+  official 27.0.0 `.so` sha256 `96529f74…`) on Mali-G610 MC4 (`v10`, CSF uAPI `1.18`):
+  `bc_decode` 25/25 PASS (5 configs × 5 modes), `bc_verify.py` with `PANVK_BC_BC7=exact`
+  flips `BC7_UNORM` to `maxerr=0 / inf dB PASS` and `BC7_SRGB` to `maxerr=0.3455 / 76.6 dB PASS`
+  with BC1 to BC6H unchanged, `bcsign` 48/48 PASS (default and `bc7exact`),
+  `bc6h_t1_and_alias` (`T1 BC6H_UFLOAT` `11.88 / 11.84 ms` vs `11.80 ms`), `bc-perf`
+  (`BC7_UNORM/SRGB` `22644 KiB`, −19.4 % vs `PANVK_BC_MODE=exact` `28108 KiB`; upload
+  `66.34/72.45 → 16.94/16.98 ms`, 3.9–4.3× faster; `E_ms 1.26/1.28 → 0.96/0.92 ms`;
+  `gpu_map_KiB 36524 → 12956 KiB`, −64.5 %; BC1 to BC6H unchanged), VVL `1.4.370.0` (9
+  `bc_decode` runs, 0 `VUID-`/error/warning lines), `fl12_0_exec` 60/60, `fl12_1_exec`
+  46/46, PanPlay `1.4.1-test` A-B-B-A (`d3d12` +2.5 %, `fl12_0` +0.1 %, `fl12_1` −2.3 %,
+  `d3d11scene` parity; with `PANVK_BC_BC7=exact`, `d3d11scene` flips `BC7 soft 869/1408 → 0/1408`
+  and `BC7 hard 1408/1408 → 0/1408` with `max 0` while keeping BC1 to BC6H lowmem,
+  `114.9 fps`, `gpu_ms=4.97`), PanProbe `1.4.0` **49/49 PASS** (`d3d_fl` `12_1`,
+  `sparse_kbase` 18/18, `fl12_0` 60/60, `fl12_1` 46/46, `sparse_alias` 11/11,
+  `bc_perf` `BC7` `25.11/24.82 ms`, `gpu_map_KiB=36524`, `HWM=182288 KiB`,
+  `RSS=60796 KiB`, `workload_perf` `bc_level` `574.0 ms`), 0 GPU/CS/MMU/PAGE faults.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
@@ -376,7 +409,7 @@ run them too.
   sign of the image. DXVK creates typeless textures so that this can happen; no game is
   known to do it. `PANVK_BC_SIGN_VIEWS=1` (`0066`) is meant to repair it, except for
   sparse and 3D images; it has not run on a device yet.
-- With `PANVK_BC_ALIAS=keep`, the default of v7, v9 and v11 to v14 (`0069`): after a write
+- With `PANVK_BC_ALIAS=keep`, the default of v7, v9, v10 (`0082`) and v11 to v14 (`0069`): after a write
   through a UINT image on the same memory, a copy of a placed BC1 to BC5 texture shows the old
   picture, with the new blocks. Seen on v11 with `git-006626ac4a`. `PANVK_BC_ALIAS=exact`
   avoids it.

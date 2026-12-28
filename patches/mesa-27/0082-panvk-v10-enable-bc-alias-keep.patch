@@ -1,0 +1,39 @@
+From e9763232ca81f9a91d44adf6cdb595e1a7b7e25c Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 19:15:00 +0200
+Subject: [PATCH 82/83] panvk: enable PANVK_BC_ALIAS=keep by default on v10
+
+Mali-G610 MC4 (v10, CSF uAPI 1.18) matches v7/v9:
+- alias_keep=true cuts placed D3D12 BC1-BC5 memory by 36-84% and speeds
+  uploads 1.6-4.6x with no regressions (bc_decode 28/28, bcsign 48/48,
+  PanPlay PASS).
+- bc6h_astc stays false because the 2-partition ASTC HDR encoder takes
+  22.7-24.1 ms for a 2048x2048 12-mip chain on 4-core G610 (exceeding
+  the 15 ms T1 limit) and fails d3d11scene BC6H_AND_BC7.
+- bc6h_block remains true.
+
+PANVK_BC_ALIAS=exact remains available as an explicit opt-out.
+---
+ src/panfrost/vulkan/panvk_image.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index b9239a0..defb54d 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -1022,7 +1022,11 @@ panvk_bc_default(const struct panvk_physical_device *phys_dev)
+       [6] = {false, false, false},
+       [7] = {true, false, true},
+       [9] = {true, false, true},
+-      [10] = {false, false, true},
++      /* Mali-G610 (v10): alias_keep cuts placed D3D12 BC1-BC5 memory by
++       * 36-84% and speeds uploads 1.6-4.6x with no regressions. Keep
++       * bc6h_astc off: 2P ASTC HDR takes 22.7-24.1 ms (> 15 ms T1 limit) on
++       * 4-core G610 and fails d3d11scene BC6H_AND_BC7. */
++      [10] = {true, false, true},
+       [11] = {true, true, true},
+       [12] = {true, true, true},
+       [13] = {true, true, true},
+-- 
+2.98.0
+

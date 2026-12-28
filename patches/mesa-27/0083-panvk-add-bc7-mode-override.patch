@@ -1,0 +1,117 @@
+From 061442c753e1b2c674d0b5f09fa0b1b7748fed59 Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 21:20:47 +0200
+Subject: [PATCH 83/83] panvk/bc: add PANVK_BC_BC7=astc|exact override
+
+Adds a cached per-format override strictly for BC7 without changing
+BC1-BC6H memory or behavior when unset:
+- exact: decodes BC7 to lossless RGBA8 (+AFBC, skipping AFRC modifiers
+  on v11+) even when PANVK_BC_MODE=lowmem is active, avoiding the slow
+  ASTC 4x4 LDR encoder (~25 ms vs ~6.5-6.9 ms/mip-chain on Mali-G610)
+  without increasing BC4-BC6H VRAM.
+- astc: selects ASTC 4x4 LDR on non-aliased lowmem BC7 even on AFRC
+  GPUs when hardware supports PIPE_FORMAT_ASTC_4x4 (0071 still keeps
+  VK_IMAGE_CREATE_ALIAS_BIT BC7 exact; PANVK_BC_MODE=exact still wins).
+- Unknown non-empty values log a warning and fall back to default.
+---
+ src/panfrost/vulkan/panvk_image.c | 56 ++++++++++++++++++++++++++-----
+ 1 file changed, 48 insertions(+), 8 deletions(-)
+
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index defb54d..f7caaec 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -517,6 +517,36 @@ panvk_should_checksum(struct panvk_image *image,
+    return bytes_per_pixel <= 4;
+ }
+ 
++/* PANVK_BC_BC7: override BC7 shadow format independently of BC1-BC6H.
++ * exact: lossless RGBA8 (+AFBC, skipping AFRC on v11+) even when lowmem is on.
++ * astc: ASTC 4x4 LDR on non-aliased lowmem BC7 even on AFRC GPUs (0071 still
++ * keeps VK_IMAGE_CREATE_ALIAS_BIT BC7 exact; PANVK_BC_MODE=exact still wins). */
++enum panvk_bc_bc7_mode {
++   PANVK_BC_BC7_DEFAULT,
++   PANVK_BC_BC7_EXACT,
++   PANVK_BC_BC7_ASTC,
++};
++
++static enum panvk_bc_bc7_mode
++panvk_bc_bc7_mode(void)
++{
++   static int cached = -1;
++
++   if (p_atomic_read(&cached) < 0) {
++      const char *s = os_get_option("PANVK_BC_BC7");
++      int mode = PANVK_BC_BC7_DEFAULT;
++
++      if (s && !strcmp(s, "exact"))
++         mode = PANVK_BC_BC7_EXACT;
++      else if (s && !strcmp(s, "astc"))
++         mode = PANVK_BC_BC7_ASTC;
++      else if (s && *s)
++         mesa_logw("panvk: unknown PANVK_BC_BC7=%s, using the default", s);
++      p_atomic_set(&cached, mode);
++   }
++   return p_atomic_read(&cached);
++}
++
+ /* Internal colour image holding the decoded texels of a bc_gfx image. It is
+  * only ever a fragment-decode render target and a texture through
+  * bc_decoded. MUTABLE keeps CRC off: the decode never redraws a tile with
+@@ -590,14 +620,15 @@ panvk_bc_shadow_info(const struct panvk_image *image, VkImageCreateInfo *info,
+    const bool bc12 = image->vk.format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK &&
+                      image->vk.format <= VK_FORMAT_BC2_SRGB_BLOCK;
+    /* BC1 RGB (no alpha) and BC7: 16 (8 bpp), sampling cost unchanged. */
+-   const bool bc8 = image->vk.format == VK_FORMAT_BC1_RGB_UNORM_BLOCK ||
+-                    image->vk.format == VK_FORMAT_BC1_RGB_SRGB_BLOCK ||
+-                    image->vk.format == VK_FORMAT_BC7_UNORM_BLOCK ||
++   const bool bc7 = image->vk.format == VK_FORMAT_BC7_UNORM_BLOCK ||
+                     image->vk.format == VK_FORMAT_BC7_SRGB_BLOCK;
++   const bool bc8 = image->vk.format == VK_FORMAT_BC1_RGB_UNORM_BLOCK ||
++                    image->vk.format == VK_FORMAT_BC1_RGB_SRGB_BLOCK || bc7;
+    const unsigned cu =
+       debug_get_num_option("PANVK_BC_AFRC", bc8 ? 16 : bc12 ? 24 : 32);
+ 
+    if ((cu == 16 || cu == 24 || cu == 32) &&
++       !(bc7 && panvk_bc_bc7_mode() == PANVK_BC_BC7_EXACT) &&
+        image->bc_format == VK_FORMAT_R8G8B8A8_UNORM &&
+        !(image->vk.create_flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) &&
+        pan_query_afrc(&phys_dev->kmod.dev->props)) {
+@@ -1116,20 +1147,29 @@ panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
+ 
+ /* BC7 -> ASTC 4x4 LDR shadow (8 bits per texel, 46-69 dB against the exact
+  * decode on pictures). GPUs with AFRC keep the RGBA8 shadow at the same rate,
+- * unless PANVK_BC_AFRC=0. */
++ * unless PANVK_BC_AFRC=0. PANVK_BC_BC7=exact|astc overrides BC7 alone. */
+ static bool
+ panvk_bc_bc7_astc(const struct panvk_physical_device *phys_dev, VkFormat format)
+ {
+    if (format != VK_FORMAT_BC7_UNORM_BLOCK && format != VK_FORMAT_BC7_SRGB_BLOCK)
+       return false;
+-   if (pan_query_afrc(&phys_dev->kmod.dev->props) &&
++
++   const enum panvk_bc_bc7_mode mode = panvk_bc_bc7_mode();
++   if (mode == PANVK_BC_BC7_EXACT)
++      return false;
++   if (mode == PANVK_BC_BC7_DEFAULT &&
++       pan_query_afrc(&phys_dev->kmod.dev->props) &&
+        debug_get_num_option("PANVK_BC_AFRC", 16) != 0)
+       return false;
+ 
+    const struct pan_format fmt = phys_dev->formats.all[PIPE_FORMAT_ASTC_4x4];
+-   return fmt.hw &&
+-          (BITFIELD_BIT(fmt.texfeat_bit) &
+-           pan_query_compressed_formats(&phys_dev->kmod.dev->props));
++   if (fmt.hw && (BITFIELD_BIT(fmt.texfeat_bit) &
++                  pan_query_compressed_formats(&phys_dev->kmod.dev->props)))
++      return true;
++
++   if (mode == PANVK_BC_BC7_ASTC)
++      mesa_logw_once("panvk: this GPU does not report ASTC 4x4, BC7 stays exact");
++   return false;
+ }
+ 
+ /* Raw blocks of an image that can be read back (TRANSFER_SRC, which DXVK sets
+-- 
+2.98.0
+
