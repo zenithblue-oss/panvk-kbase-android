@@ -268,6 +268,27 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0084-…`: fixes `#66` (`kbase_sync_file_waiter` FD and heap leak in
+  `src/panfrost/vulkan/panvk_physical_device.c`, numbered after `#92` `0077`–`0079`, `#93`
+  `0080`–`0081`, and `#94` `0082`–`0083`). Tracks each waiter with an atomic refcount and
+  detaches it under `ks->mutex` (closing the duped FD and freeing after unlock) across
+  `finish`, `signal`, `reset`, `set_pending`, `move`, `wait_one` completion/error, and
+  `import_sync_file`. Also switches duplication to `F_DUPFD_CLOEXEC`, recomputes `poll()`
+  timeouts inside the `EINTR`/`EAGAIN` loop (`DIV_ROUND_UP` + `INT_MAX` clamp), guards
+  `panvk_kbase_sync_peek()` from returning internal waiter pointers, and checks
+  `pending_data` before duping in `export_sync_file()`. Tested on Mali-G610 MC4 (`v10`, CSF
+  uAPI `1.18`, `.so` sha256 `3d375a68…` vs official `27.0.0` `96529f74…`, 0 GPU/CS/MMU/PAGE
+  faults): `sync_file_leak_test` drops from `+16,000` (`TEMPORARY`) / `+26,001` (permanent)
+  leaked FDs to `+0` across all 6 cases and passes `--race-stress`; VVL `1.4.370.0` reports
+  `0` errors and `0` warnings on Cases 1–4 and 6 (Case 5 `import SYNC_FD` → re-export
+  `SYNC_FD` passes 25/25 with `delta=+0`, while VVL reports duplicate-capped
+  `VUID-VkFenceGetFdInfoKHR-handleType-01454` /
+  `VUID-VkSemaphoreGetFdInfoKHR-handleType-03254`, identical to unmodified Mesa);
+  `fl12_0_exec` 60/60, `fl12_1_exec` 46/46, `submit_stress 5000 1` PASS; PanPlay
+  `1.4.1-test` `d3d12` `70.2 fps` and `fl12_0` `83.3 fps`; PanProbe `1.4.0` (`imported`)
+  **49/49 PASS** (`fail=0`, `skip=0`, `0` faults). Overlaps `kbase_cpu_sync` with `#76`
+  (`0075`), where merge replaces `#76`'s `kbase_sync_file_waiter_free(ks)` calls with
+  detach + unref after unlock.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the

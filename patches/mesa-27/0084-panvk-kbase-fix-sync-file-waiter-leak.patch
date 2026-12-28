@@ -1,0 +1,325 @@
+From b0fe9788096f8d5641a693df87f31d5cb16e0b85 Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 22:15:21 +0200
+Subject: [PATCH] panvk/kbase: fix sync_file waiter FD and heap leak
+
+Tracks kbase_sync_file_waiter with an atomic refcount and detaches it
+under ks->mutex (closing the duped FD and freeing after unlock) across
+signal, reset, set_pending, move, wait completion/error, and finish,
+fixing the FD and heap leak tracked in #66 without risking UAF or
+FD-reuse races when a concurrent signal races with poll().
+
+Also switches sync_file duplication to F_DUPFD_CLOEXEC, recomputes
+poll() timeouts inside the EINTR/EAGAIN loop without truncation or
+overflow (rounding sub-ms remainders up and clamping to INT_MAX),
+guards panvk_kbase_sync_peek() from exposing internal waiter pointers,
+and checks pending_data before duping in export_sync_file().
+---
+ src/panfrost/vulkan/panvk_physical_device.c | 144 +++++++++++++-------
+ 1 file changed, 94 insertions(+), 50 deletions(-)
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index ae5e516..722262b 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -16,6 +16,7 @@
+ #if defined(HAVE_PAN_KMOD_KBASE)
+ #include <errno.h>
+ #include <fcntl.h>
++#include <limits.h>
+ #include <poll.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
+@@ -693,14 +694,42 @@ kbase_cpu_sync_init(struct vk_device *device, struct vk_sync *sync,
+    return VK_SUCCESS;
+ }
+ 
++struct kbase_sync_file_waiter {
++   int fd;
++   int refs;
++};
++
++static VkResult
++kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
++                          uint64_t abs_timeout_ns);
++
+ static void
+-kbase_sync_file_waiter_free(struct kbase_cpu_sync *ks);
++kbase_sync_file_waiter_unref(struct kbase_sync_file_waiter *waiter)
++{
++   if (waiter && p_atomic_dec_zero(&waiter->refs)) {
++      if (waiter->fd >= 0)
++         close(waiter->fd);
++      free(waiter);
++   }
++}
++
++static struct kbase_sync_file_waiter *
++kbase_sync_file_waiter_detach(struct kbase_cpu_sync *ks)
++{
++   if (ks->pending_wait != kbase_sync_file_wait_func || !ks->pending_data)
++      return NULL;
++
++   struct kbase_sync_file_waiter *waiter = ks->pending_data;
++   ks->pending_data = NULL;
++   ks->pending_wait = NULL;
++   return waiter;
++}
+ 
+ static void
+ kbase_cpu_sync_finish(UNUSED struct vk_device *device, struct vk_sync *sync)
+ {
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+-   kbase_sync_file_waiter_free(ks);
++   kbase_sync_file_waiter_unref(kbase_sync_file_waiter_detach(ks));
+    u_cnd_monotonic_destroy(&ks->cond);
+    mtx_destroy(&ks->mutex);
+ }
+@@ -711,12 +740,14 @@ kbase_cpu_sync_signal(UNUSED struct vk_device *device, struct vk_sync *sync,
+ {
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+    mtx_lock(&ks->mutex);
++   struct kbase_sync_file_waiter *old = kbase_sync_file_waiter_detach(ks);
+    ks->state = KBASE_CPU_SYNC_SIGNALED;
+    ks->result = VK_SUCCESS;
+    ks->pending_data = NULL;
+    ks->pending_wait = NULL;
+    u_cnd_monotonic_broadcast(&ks->cond);
+    mtx_unlock(&ks->mutex);
++   kbase_sync_file_waiter_unref(old);
+    return VK_SUCCESS;
+ }
+ 
+@@ -726,13 +757,16 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+    mtx_lock(&ks->mutex);
+    assert(ks->state != KBASE_CPU_SYNC_WAITING);
++   struct kbase_sync_file_waiter *old = kbase_sync_file_waiter_detach(ks);
+    ks->state = KBASE_CPU_SYNC_RESET;
+    ks->result = VK_SUCCESS;
+    ks->pending_data = NULL;
+    ks->pending_wait = NULL;
+    memset(ks->targets, 0, sizeof(ks->targets));
+    memset(ks->target_addrs, 0, sizeof(ks->target_addrs));
++   u_cnd_monotonic_broadcast(&ks->cond);
+    mtx_unlock(&ks->mutex);
++   kbase_sync_file_waiter_unref(old);
+    return VK_SUCCESS;
+ }
+ 
+@@ -757,6 +791,7 @@ panvk_kbase_sync_set_pending(
+     * (e.g. a reused WSI semaphore that was CPU-waited) is legal.  Only an
+     * in-progress wait on the old payload would be a genuine bug. */
+    assert(ks->state != KBASE_CPU_SYNC_WAITING);
++   struct kbase_sync_file_waiter *old = kbase_sync_file_waiter_detach(ks);
+    ks->pending_data = data;
+    ks->pending_wait = wait;
+    memcpy(ks->targets, targets, sizeof(ks->targets));
+@@ -768,6 +803,7 @@ panvk_kbase_sync_set_pending(
+    ks->state = KBASE_CPU_SYNC_PENDING;
+    u_cnd_monotonic_broadcast(&ks->cond);
+    mtx_unlock(&ks->mutex);
++   kbase_sync_file_waiter_unref(old);
+ }
+ 
+ bool
+@@ -788,6 +824,10 @@ panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
+       break;
+    case KBASE_CPU_SYNC_PENDING:
+    case KBASE_CPU_SYNC_WAITING:
++      if (ks->pending_wait == kbase_sync_file_wait_func) {
++         known = false;
++         break;
++      }
+       *data = ks->pending_data;
+       memcpy(targets, ks->targets,
+              sizeof(uint64_t) * PANVK_KBASE_SYNC_TARGET_COUNT);
+@@ -858,6 +898,10 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+ 
+          panvk_kbase_sync_wait_func wait = ks->pending_wait;
+          void *data = ks->pending_data;
++         struct kbase_sync_file_waiter *sf_waiter =
++            wait == kbase_sync_file_wait_func ? data : NULL;
++         if (sf_waiter)
++            p_atomic_inc(&sf_waiter->refs);
+          uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT];
+          memcpy(targets, ks->targets, sizeof(targets));
+          ks->state = KBASE_CPU_SYNC_WAITING;
+@@ -866,18 +910,31 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+          VkResult result = wait(data, targets, abs_timeout_ns);
+ 
+          mtx_lock(&ks->mutex);
+-         if (result == VK_SUCCESS) {
+-            ks->state = KBASE_CPU_SYNC_SIGNALED;
+-            ks->pending_data = NULL;
+-            ks->pending_wait = NULL;
+-         } else if (result == VK_TIMEOUT) {
+-            ks->state = KBASE_CPU_SYNC_PENDING;
+-         } else {
+-            ks->state = KBASE_CPU_SYNC_FAILED;
+-            ks->result = result;
++         struct kbase_sync_file_waiter *detached = NULL;
++         if (ks->state == KBASE_CPU_SYNC_WAITING && ks->pending_wait == wait &&
++             ks->pending_data == data) {
++            if (result == VK_SUCCESS) {
++               ks->state = KBASE_CPU_SYNC_SIGNALED;
++               detached = kbase_sync_file_waiter_detach(ks);
++               ks->pending_data = NULL;
++               ks->pending_wait = NULL;
++            } else if (result == VK_TIMEOUT) {
++               ks->state = KBASE_CPU_SYNC_PENDING;
++            } else {
++               ks->state = KBASE_CPU_SYNC_FAILED;
++               ks->result = result;
++               detached = kbase_sync_file_waiter_detach(ks);
++               ks->pending_data = NULL;
++               ks->pending_wait = NULL;
++            }
++            u_cnd_monotonic_broadcast(&ks->cond);
++         } else if (result == VK_TIMEOUT &&
++                    ks->state == KBASE_CPU_SYNC_SIGNALED) {
++            result = VK_SUCCESS;
+          }
+-         u_cnd_monotonic_broadcast(&ks->cond);
+          mtx_unlock(&ks->mutex);
++         kbase_sync_file_waiter_unref(detached);
++         kbase_sync_file_waiter_unref(sf_waiter);
+          return result;
+       }
+       case KBASE_CPU_SYNC_RESET:
+@@ -992,6 +1049,7 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
+    mtx_lock(&second->mutex);
+    assert(ks_src->state != KBASE_CPU_SYNC_WAITING);
+    assert(ks_dst->state != KBASE_CPU_SYNC_WAITING);
++   struct kbase_sync_file_waiter *old_dst = kbase_sync_file_waiter_detach(ks_dst);
+ 
+    ks_dst->state = ks_src->state;
+    ks_dst->result = ks_src->result;
+@@ -1011,13 +1069,10 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
+    u_cnd_monotonic_broadcast(&ks_src->cond);
+    mtx_unlock(&second->mutex);
+    mtx_unlock(&first->mutex);
++   kbase_sync_file_waiter_unref(old_dst);
+    return VK_SUCCESS;
+ }
+ 
+-struct kbase_sync_file_waiter {
+-   int fd;
+-};
+-
+ static VkResult
+ kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
+                           uint64_t abs_timeout_ns)
+@@ -1026,62 +1081,54 @@ kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
+    if (waiter->fd < 0)
+       return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+ 
+-   int timeout_ms;
+-   if (abs_timeout_ns == 0xFFFFFFFFFFFFFFFFULL) {
+-      timeout_ms = -1;
+-   } else {
+-      uint64_t now = os_time_get_nano();
+-      if (abs_timeout_ns <= now)
+-         timeout_ms = 0;
+-      else
+-         timeout_ms = (int)((abs_timeout_ns - now) / 1000000ull);
+-   }
+-
+    struct pollfd pfd = {
+       .fd = waiter->fd,
+       .events = POLLIN | POLLERR | POLLHUP,
+    };
+ 
+    while (true) {
++      int timeout_ms;
++      if (abs_timeout_ns == UINT64_MAX) {
++         timeout_ms = -1;
++      } else {
++         uint64_t now = os_time_get_nano();
++         if (abs_timeout_ns <= now) {
++            timeout_ms = 0;
++         } else {
++            uint64_t rem_ns = abs_timeout_ns - now;
++            if (rem_ns >= (uint64_t)INT_MAX * 1000000ull)
++               timeout_ms = INT_MAX;
++            else
++               timeout_ms = (int)DIV_ROUND_UP(rem_ns, 1000000ull);
++         }
++      }
++
+       int ret = poll(&pfd, 1, timeout_ms);
+       if (ret > 0) {
+          if (pfd.revents & (POLLERR | POLLHUP))
+             return VK_ERROR_DEVICE_LOST;
+          return VK_SUCCESS;
+       } else if (ret == 0) {
+-         return VK_TIMEOUT;
++         if (abs_timeout_ns != UINT64_MAX &&
++             (timeout_ms == 0 || os_time_get_nano() >= abs_timeout_ns))
++            return VK_TIMEOUT;
+       } else if (errno != EINTR && errno != EAGAIN) {
+          return VK_ERROR_UNKNOWN;
+       }
+    }
+ }
+ 
+-static void
+-kbase_sync_file_waiter_free(struct kbase_cpu_sync *ks)
+-{
+-   if (ks->pending_wait == kbase_sync_file_wait_func && ks->pending_data) {
+-      struct kbase_sync_file_waiter *waiter = ks->pending_data;
+-      if (waiter->fd >= 0)
+-         close(waiter->fd);
+-      free(waiter);
+-      ks->pending_data = NULL;
+-      ks->pending_wait = NULL;
+-   }
+-}
+-
+ static VkResult
+ kbase_cpu_sync_import_sync_file(struct vk_device *device,
+                                 struct vk_sync *sync,
+                                 int sync_file)
+ {
+-   struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+-
+    if (sync_file < 0) {
+       return vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE,
+                        "Invalid sync_file fd: %d", sync_file);
+    }
+ 
+-   int fd = dup(sync_file);
++   int fd = fcntl(sync_file, F_DUPFD_CLOEXEC, 0);
+    if (fd < 0)
+       return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY, "dup() failed: %m");
+ 
+@@ -1091,13 +1138,10 @@ kbase_cpu_sync_import_sync_file(struct vk_device *device,
+       return vk_errorf(device, VK_ERROR_OUT_OF_HOST_MEMORY, "allocation failed");
+    }
+    waiter->fd = fd;
++   p_atomic_set(&waiter->refs, 1);
+ 
+    uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT] = {0};
+ 
+-   mtx_lock(&ks->mutex);
+-   kbase_sync_file_waiter_free(ks);
+-   mtx_unlock(&ks->mutex);
+-
+    panvk_kbase_sync_set_pending(sync, waiter, kbase_sync_file_wait_func, targets,
+                                 NULL);
+ 
+@@ -1124,9 +1168,9 @@ kbase_cpu_sync_export_sync_file(struct vk_device *device,
+    mtx_lock(&ks->mutex);
+    if (ks->state == KBASE_CPU_SYNC_PENDING ||
+        ks->state == KBASE_CPU_SYNC_WAITING) {
+-      if (ks->pending_wait == kbase_sync_file_wait_func) {
++      if (ks->pending_wait == kbase_sync_file_wait_func && ks->pending_data) {
+          struct kbase_sync_file_waiter *waiter = ks->pending_data;
+-         fd = dup(waiter->fd);
++         fd = fcntl(waiter->fd, F_DUPFD_CLOEXEC, 0);
+          mtx_unlock(&ks->mutex);
+          goto out;
+       }
+-- 
+2.98.0
+
