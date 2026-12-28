@@ -20,20 +20,30 @@ object DriverImport {
     const val IMPORTED_SO = "libimported.so"
     const val IMPORTED_TMP = "libimported.so.tmp"
     const val MAX_DRIVER_BYTES = 256L * 1024 * 1024
+    private const val COPY_BUFFER_BYTES = 128 * 1024
+    private const val ELF_CHECK_BYTES = 20
     private const val MIN_ELF64_HEADER_BYTES = 64L
+    private val GLIBC_NEEDLE = "libc.so.6".toByteArray(Charsets.US_ASCII)
 
     sealed class Result {
-        data class Ok(val destFile: File, val displayName: String, val size: Long, val sha256: String) : Result()
+        data class Ok(val displayName: String, val size: Long, val sha256: String) : Result()
         data class Error(val message: String) : Result()
     }
 
     fun isDebuggable(ctx: Context): Boolean =
         (ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
+    /** ELF64, little endian, ET_DYN, EM_AARCH64 (first 20 bytes). */
+    private fun isAarch64ElfHeader(h: ByteArray): Boolean =
+        h[0] == 0x7f.toByte() && h[1] == 'E'.code.toByte() && h[2] == 'L'.code.toByte() && h[3] == 'F'.code.toByte() &&
+            h[4] == 2.toByte() && h[5] == 1.toByte() && h[16] == 3.toByte() && h[17] == 0.toByte() &&
+            h[18] == 183.toByte() && h[19] == 0.toByte()
+
     /**
-     * Copies [input] to a temporary file under app-private files/imported/, validates
-     * ELF64 LE ET_DYN EM_AARCH64 and non-glibc on that private copy (avoiding TOCTOU),
-     * then atomically replaces libimported.so.
+     * Streams [input] into an app-private temp file in a single 128 KiB pass while
+     * checking the ELF64 LE ET_DYN EM_AARCH64 header fail-fast, scanning for "libc.so.6"
+     * with zero extra heap allocation, and computing SHA-256, then atomically renames
+     * to files/imported/libimported.so.
      */
     fun installFromStream(input: InputStream, filesDir: File, displayName: String = IMPORTED_SO): Result {
         val importedDir = File(filesDir, IMPORTED_DIR).apply { mkdirs() }
@@ -42,42 +52,62 @@ object DriverImport {
         try {
             if (tmpFile.exists()) tmpFile.delete()
             val md = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(COPY_BUFFER_BYTES)
+            val header = ByteArray(ELF_CHECK_BYTES)
+            var headerRead = 0
+            var headerChecked = false
+            var glibcMatch = 0
+            val firstNeedle = GLIBC_NEEDLE[0]
             var totalBytes = 0L
             FileOutputStream(tmpFile).use { output ->
-                val buf = ByteArray(64 * 1024)
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
+                    if (n == 0) continue
                     totalBytes += n
                     if (totalBytes > MAX_DRIVER_BYTES) {
-                        tmpFile.delete()
                         return Result.Error("Driver file exceeds maximum allowed size ($MAX_DRIVER_BYTES bytes).")
+                    }
+                    if (!headerChecked) {
+                        val take = minOf(n, ELF_CHECK_BYTES - headerRead)
+                        System.arraycopy(buf, 0, header, headerRead, take)
+                        headerRead += take
+                        if (headerRead == ELF_CHECK_BYTES) {
+                            if (!isAarch64ElfHeader(header)) {
+                                return Result.Error("Not an aarch64 ELF .so (expected ELF64 LE ET_DYN EM_AARCH64). Import rejected.")
+                            }
+                            headerChecked = true
+                        }
+                    }
+                    // 'l' does not repeat in "libc.so.6", so mismatch fallback is always 0 or 1.
+                    for (i in 0 until n) {
+                        val b = buf[i]
+                        glibcMatch = when {
+                            b == GLIBC_NEEDLE[glibcMatch] -> glibcMatch + 1
+                            b == firstNeedle -> 1
+                            else -> 0
+                        }
+                        if (glibcMatch == GLIBC_NEEDLE.size) {
+                            return Result.Error("${DriverUpdate.GLIBC_MSG} Import rejected.")
+                        }
                     }
                     md.update(buf, 0, n)
                     output.write(buf, 0, n)
                 }
                 output.flush()
-                output.fd.sync()
             }
-            if (totalBytes < MIN_ELF64_HEADER_BYTES || !DriverUpdate.isAarch64So(tmpFile)) {
-                tmpFile.delete()
+            if (totalBytes < MIN_ELF64_HEADER_BYTES || !headerChecked) {
                 return Result.Error("Not an aarch64 ELF .so (expected ELF64 LE ET_DYN EM_AARCH64). Import rejected.")
             }
-            if (DriverUpdate.isGlibcSo(tmpFile)) {
-                tmpFile.delete()
-                return Result.Error("${DriverUpdate.GLIBC_MSG} Import rejected.")
-            }
             if (!tmpFile.renameTo(destFile)) {
-                tmpFile.delete()
                 return Result.Error("Could not store imported driver atomically.")
             }
             val shaHex = md.digest().joinToString("") { "%02x".format(it) }
-            return Result.Ok(destFile, displayName, totalBytes, shaHex)
+            return Result.Ok(displayName, totalBytes, shaHex)
         } catch (e: Exception) {
-            tmpFile.delete()
             return Result.Error("Import failed: ${e.message ?: e.javaClass.simpleName}")
         } finally {
-            if (tmpFile.exists()) tmpFile.delete()
+            tmpFile.delete()
         }
     }
 
@@ -115,9 +145,6 @@ object DriverImport {
         if (!canonical.path.startsWith(extPrefix)) {
             return Result.Error("import_so path must be inside $extCanonical (got $rawPath)")
         }
-        if (!candidate.exists()) {
-            return Result.Error("import_so file not found: $canonical")
-        }
         try {
             val st = Os.lstat(candidate.path)
             if (OsConstants.S_ISLNK(st.st_mode)) {
@@ -135,9 +162,12 @@ object DriverImport {
                 dir = dir.parentFile
             }
         } catch (e: ErrnoException) {
+            if (e.errno == OsConstants.ENOENT) {
+                return Result.Error("import_so file not found: $canonical")
+            }
             return Result.Error("import_so stat failed for $rawPath: ${e.message ?: e.javaClass.simpleName}")
         }
-        if (!canonical.isFile || !canonical.canRead()) {
+        if (!canonical.canRead()) {
             return Result.Error("import_so file is not readable: $canonical")
         }
         return try {

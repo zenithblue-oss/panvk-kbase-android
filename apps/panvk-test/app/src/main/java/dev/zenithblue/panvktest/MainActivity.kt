@@ -1665,14 +1665,18 @@ class MainActivity : ComponentActivity() {
                 onDownload = {
                     lifecycleScope.launch {
                         var dlSha: String? = null
-                        val ok = driverUpdate.download { f, _ ->
+                        val ok = driverUpdate.download { f, r ->
                             // Same slot as "Imported .so": imported/libimported.so (replaced atomically).
                             val dir = File(filesDir, DriverImport.IMPORTED_DIR).apply { mkdirs() }
                             val tmp = File(dir, DriverImport.IMPORTED_TMP)
                             val dest = File(dir, DriverImport.IMPORTED_SO)
-                            f.copyTo(tmp, overwrite = true)
-                            if (!tmp.renameTo(dest)) { tmp.delete(); throw java.io.IOException("Could not store driver") }
-                            dlSha = sha256(dest)
+                            try {
+                                f.copyTo(tmp, overwrite = true, bufferSize = 128 * 1024)
+                                if (!tmp.renameTo(dest)) throw java.io.IOException("Could not store driver")
+                                dlSha = r.sha256?.lowercase(Locale.US)
+                            } finally {
+                                tmp.delete()
+                            }
                         }
                         if (ok && relName != null) {
                             File(cacheDir, "vkinfo.json").delete()
