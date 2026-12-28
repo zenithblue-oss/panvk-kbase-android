@@ -120,6 +120,10 @@ data class TestResult(
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        private const val STATE_IMPORT_SO_ERROR = "import_so_error"
+    }
+
     private val testCases = listOf(
         TestCase("gpu_prerast_slice", isDraw = false),
         TestCase("clip_cull", isDraw = true),
@@ -185,6 +189,8 @@ class MainActivity : ComponentActivity() {
     private var mesaDebugEnabledState = mutableStateOf(false)
     private var mesaDebugStrState = mutableStateOf("MESA_DEBUG=1 PANVK_DEBUG=trace")
     private var importedFileNameState = mutableStateOf<String?>(null)
+    private var importedSha256State = mutableStateOf<String?>(null)
+    private var importSoErrorState = mutableStateOf<String?>(null)
     private val driverUpdate by lazy { DriverUpdate(this) }
 
     // Info tab state
@@ -227,13 +233,21 @@ class MainActivity : ComponentActivity() {
     // Firebase Test Lab game loop: Run all, upload, write the summary to intent.data, finish.
     private val gameLoop get() = intent?.action == "com.google.intent.action.TEST_LOOP"
 
-    private fun saveDriverSelection(type: DriverType, importedName: String? = null) {
+    private fun saveDriverSelection(type: DriverType, importedName: String? = null, importedSha256: String? = null) {
         val sp = getSharedPreferences("panprobe", Context.MODE_PRIVATE)
         val editor = sp.edit().putString("driver", type.name)
         if (importedName != null) {
             editor.putString("importedName", importedName)
         }
+        if (importedSha256 != null) {
+            editor.putString("importedSha256", importedSha256)
+        }
         editor.apply()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        importSoErrorState.value?.let { outState.putString(STATE_IMPORT_SO_ERROR, it) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -244,6 +258,7 @@ class MainActivity : ComponentActivity() {
         if (savedImportedName != null) {
             importedFileNameState.value = savedImportedName
         }
+        importedSha256State.value = sp.getString("importedSha256", null)
         val savedDriver = sp.getString("driver", null)
         if (savedDriver != null) {
             val loadedType = when (savedDriver.uppercase(Locale.US)) {
@@ -278,6 +293,38 @@ class MainActivity : ComponentActivity() {
                 "imported" -> {
                     driverTypeState.value = DriverType.IMPORTED
                     saveDriverSelection(DriverType.IMPORTED)
+                }
+            }
+        }
+
+        var importSoBlocked = false
+        if (intent.hasExtra("import_so")) {
+            if (!DriverImport.isDebuggable(this)) {
+                Log.w("PanProbe", "PANPROBE_IMPORT_SO status=IGNORED reason=not_debuggable")
+            } else if (savedInstanceState != null) {
+                val prevErr = savedInstanceState.getString(STATE_IMPORT_SO_ERROR)
+                if (prevErr != null) {
+                    importSoErrorState.value = prevErr
+                    importSoBlocked = true
+                }
+            } else {
+                when (val res = DriverImport.importFromExternal(this, intent.getStringExtra("import_so"))) {
+                    is DriverImport.Result.Ok -> {
+                        File(cacheDir, "vkinfo.json").delete()
+                        driverTypeState.value = DriverType.IMPORTED
+                        importedFileNameState.value = res.displayName
+                        importedSha256State.value = res.sha256
+                        importSoErrorState.value = null
+                        saveDriverSelection(DriverType.IMPORTED, res.displayName, res.sha256)
+                        Log.i("PanProbe", "PANPROBE_IMPORT_SO status=OK name=${res.displayName} size=${res.size} sha256=${res.sha256}")
+                        Log.i("PanVKTest", "IMPORT_SO OK name=${res.displayName} size=${res.size} sha256=${res.sha256}")
+                    }
+                    is DriverImport.Result.Error -> {
+                        importSoBlocked = true
+                        importSoErrorState.value = res.message
+                        Log.e("PanProbe", "PANPROBE_IMPORT_SO status=FAIL error=${res.message}")
+                        Log.e("PanVKTest", "IMPORT_SO FAIL ${res.message}")
+                    }
                 }
             }
         }
@@ -329,13 +376,25 @@ class MainActivity : ComponentActivity() {
         if (pending != null) {
             sp.edit().remove("pendingRun").apply()
             val dir = File(File(filesDir, "runs"), pending)
-            if (autorunExtra == null && autoUploadOn && dir.isDirectory) {
+            if (!importSoBlocked && autorunExtra == null && autoUploadOn && dir.isDirectory) {
                 lifecycleScope.launch(Dispatchers.IO) { autoUpload(dir, fromQueue = true) }
             }
         }
-        // autorun = "all" or a single test name (e.g. gs_viewport_depth)
-        // Game loop: a recreated activity restarts the run (the old coroutine died with lifecycleScope).
-        if (autorunExtra != null && (savedInstanceState == null || gameLoop)) {
+        if (importSoBlocked) {
+            val err = importSoErrorState.value ?: "unknown error"
+            Toast.makeText(this, "import_so failed: $err", Toast.LENGTH_LONG).show()
+            if ((autorunExtra != null || gameLoop) && savedInstanceState == null) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    say0("IMPORT_SO FAIL $err")
+                    say("AUTORUN ABORTED import_so failed: $err")
+                    Log.e("PanProbe", "PANPROBE_RESULT driver=none pass=0 fail=1 skip=0 error=import_so_failed")
+                    if (gameLoop) {
+                        writeGameLoopImportError(err)
+                        withContext(Dispatchers.Main) { finish() }
+                    }
+                }
+            }
+        } else if (autorunExtra != null && (savedInstanceState == null || gameLoop)) {
             selectedTabState.intValue = 2 // Switch UI to Tests tab
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) // live surface needs the screen on
             setShowWhenLocked(true); setTurnScreenOn(true)  // wake the display so the SurfaceView window becomes visible
@@ -1426,6 +1485,23 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) { Log.e("PanProbeGameLoop", "write result failed", e) }
     }
 
+    private fun writeGameLoopImportError(error: String) {
+        val text = JSONObject()
+            .put("app", getAppVersion())
+            .put("complete", false)
+            .put("pass", 0)
+            .put("fail", 1)
+            .put("skip", 0)
+            .put("error", "import_so failed: $error")
+            .toString(2)
+        text.lines().forEach { Log.i("PanProbeGameLoop", it) }
+        try {
+            intent.data?.let { uri -> contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } }
+        } catch (e: Exception) {
+            Log.e("PanProbeGameLoop", "write import error result failed", e)
+        }
+    }
+
     private fun updateTestStatus(testName: String, status: String) {
         testResultsState.value = testResultsState.value.map {
             if (it.name == testName) it.copy(status = status) else it
@@ -1481,16 +1557,51 @@ class MainActivity : ComponentActivity() {
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
-                Box(
+                Column(
                     modifier = Modifier
                         .widthIn(max = 760.dp)
                         .fillMaxSize()
                 ) {
-                    when (tab) {
-                        AppTab.Driver -> DriverTab()
-                        AppTab.Info -> InfoTab()
-                        AppTab.Tests -> TestsTab()
-                        AppTab.Logs -> LogsTab()
+                    importSoErrorState.value?.let { err ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Debug import_so failed",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Text(
+                                        err,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                TextButton(onClick = { importSoErrorState.value = null }) {
+                                    Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer)
+                                }
+                            }
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        when (tab) {
+                            AppTab.Driver -> DriverTab()
+                            AppTab.Info -> InfoTab()
+                            AppTab.Tests -> TestsTab()
+                            AppTab.Logs -> LogsTab()
+                        }
                     }
                 }
             }
@@ -1505,26 +1616,16 @@ class MainActivity : ComponentActivity() {
         ) { uri: Uri? ->
             if (uri != null) {
                 try {
-                    val importedDir = File(context.filesDir, "imported").apply { mkdirs() }
-                    val destFile = File(importedDir, "libimported.so")
-                    val tmpFile = File(importedDir, "libimported.so.tmp")
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        tmpFile.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                    if (!DriverUpdate.isAarch64So(tmpFile)) {
-                        tmpFile.delete()
-                        Toast.makeText(context, "Not an aarch64 ELF .so (zip or wrong file?). Import rejected.", Toast.LENGTH_LONG).show()
+                    val res = context.contentResolver.openInputStream(uri)?.use { input ->
+                        DriverImport.installFromStream(input, context.filesDir)
+                    } ?: throw java.io.IOException("Could not open selected file")
+                    if (res is DriverImport.Result.Error) {
+                        Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
                         return@rememberLauncherForActivityResult
                     }
-                    if (DriverUpdate.isGlibcSo(tmpFile)) {
-                        tmpFile.delete()
-                        Toast.makeText(context, DriverUpdate.GLIBC_MSG + " Import rejected.", Toast.LENGTH_LONG).show()
-                        return@rememberLauncherForActivityResult
-                    }
-                    if (!tmpFile.renameTo(destFile)) { tmpFile.delete(); throw java.io.IOException("Could not store driver") }
-                    var name = uri.lastPathSegment ?: "libimported.so"
+                    val ok = res as DriverImport.Result.Ok
+                    File(context.cacheDir, "vkinfo.json").delete()
+                    var name = uri.lastPathSegment ?: DriverImport.IMPORTED_SO
                     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                         val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (idx != -1 && cursor.moveToFirst()) {
@@ -1532,7 +1633,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     importedFileNameState.value = name
-                    saveDriverSelection(driverTypeState.value, name)
+                    importedSha256State.value = ok.sha256
+                    importSoErrorState.value = null
+                    saveDriverSelection(driverTypeState.value, name, ok.sha256)
                 } catch (e: Exception) {
                     importedFileNameState.value = "Error: ${e.message}"
                 }
@@ -1561,16 +1664,26 @@ class MainActivity : ComponentActivity() {
                 onCheck = { lifecycleScope.launch { driverUpdate.check(manual = true) } },
                 onDownload = {
                     lifecycleScope.launch {
-                        val ok = driverUpdate.download { f, _ ->
+                        var dlSha: String? = null
+                        val ok = driverUpdate.download { f, r ->
                             // Same slot as "Imported .so": imported/libimported.so (replaced atomically).
-                            val dir = File(filesDir, "imported").apply { mkdirs() }
-                            val tmp = File(dir, "libimported.so.tmp")
-                            f.copyTo(tmp, overwrite = true)
-                            if (!tmp.renameTo(File(dir, "libimported.so"))) { tmp.delete(); throw java.io.IOException("Could not store driver") }
+                            val dir = File(filesDir, DriverImport.IMPORTED_DIR).apply { mkdirs() }
+                            val tmp = File(dir, DriverImport.IMPORTED_TMP)
+                            val dest = File(dir, DriverImport.IMPORTED_SO)
+                            try {
+                                f.copyTo(tmp, overwrite = true, bufferSize = 128 * 1024)
+                                if (!tmp.renameTo(dest)) throw java.io.IOException("Could not store driver")
+                                dlSha = r.sha256?.lowercase(Locale.US)
+                            } finally {
+                                tmp.delete()
+                            }
                         }
                         if (ok && relName != null) {
+                            File(cacheDir, "vkinfo.json").delete()
                             importedFileNameState.value = relName
-                            saveDriverSelection(DriverType.IMPORTED, relName)
+                            importedSha256State.value = dlSha
+                            importSoErrorState.value = null
+                            saveDriverSelection(DriverType.IMPORTED, relName, dlSha)
                             selectImported()
                         }
                     }
@@ -1652,6 +1765,14 @@ class MainActivity : ComponentActivity() {
                         }
                         importedFileNameState.value?.let {
                             Text("Imported file: $it", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        importedSha256State.value?.let {
+                            Text(
+                                "sha256: ${it.take(16)}...",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

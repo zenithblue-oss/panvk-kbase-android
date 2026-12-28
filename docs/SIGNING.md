@@ -24,7 +24,7 @@ PanPlay lines, with its version and folder. `scripts/sign-release.sh` always exp
 They are `assembleRelease` outputs: release build type with the projects' release settings (neither app has a
 `release` block, so AGP defaults: no R8 minify, no resource shrinking, not debuggable), native libraries stored
 compressed (`useLegacyPackaging`), zipaligned (`zipalign -c -p 4` passes). Not being debuggable means `run-as` and the
-debug-only intent extras (PanPlay's launch-shortcut extra, PanProbe's upload dry run, the driver-version override) do
+debug-only intent extras (PanPlay's launch-shortcut extra, PanProbe's upload dry run, driver-version override, `import_so`) do
 not work in these builds; the Firebase game loop does not use them.
 PanProbe needs the Vulkan headers of a Mesa checkout: pass `-PpanvkVulkanInclude=<main checkout>/work/mesa/include`
 (untracked; the default is `work/mesa-dxint/include`), or NDK headers that lack `VK_ATTACHMENT_LOAD_OP_NONE_KHR` fail the build.
