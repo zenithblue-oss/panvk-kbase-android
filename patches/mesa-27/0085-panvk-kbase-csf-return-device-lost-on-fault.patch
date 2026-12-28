@@ -1,0 +1,498 @@
+From 59ba4f49c21fced086ae5ccd8d8d049625f828b5 Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 23:27:30 +0200
+Subject: [PATCH] panvk/kbase: return VK_ERROR_DEVICE_LOST on fatal CSF faults
+
+When a fatal CSF queue-group error occurs on kbase, the kernel terminates the CSG without updating cell->seqno or cell->error. Previously:
+- kbase_log_csf_notification() latched csf_error even for recoverable BASE_GPU_QUEUE_GROUP_QUEUE_ERROR_FAULT notifications (uAPI >= 1.25).
+- kbase_kmod_csf_wait_cqs64() only polled the KCPU sync_file fence and returned 0 on 20 ms slice timeouts, starving /dev/mali0 notification reads so csf_error stayed clear.
+- kbase_subqueue_wait_seqno() ignored vk_device_is_lost() and kbase_kmod_csf_has_error(), hanging indefinitely under short-timeout polling loops or VK_SYNC_WAIT_ANY with UINT64_MAX.
+- gpu_queue_check_status() checked csf_error without draining queued CSF notifications.
+- panvk_query_wait_for_available() slept 1 ms when wait_event() returned an error type (> 0).
+
+Fix all five paths while keeping a zero-syscall fast path for completed seqnos, ignoring recoverable faults in the fatal latch, preserving strict kcpu.lock -> (unlock) -> csf_event.lock ordering, and using F_DUPFD_CLOEXEC in kbase_kcpu_wait_locked().
+---
+ src/panfrost/lib/kmod/kbase_kmod.c           | 217 ++++++++++++++-----
+ src/panfrost/lib/kmod/kbase_kmod.h           |   9 +-
+ src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c |  54 ++++-
+ src/panfrost/vulkan/panvk_vX_query_pool.c    |   2 +-
+ 4 files changed, 219 insertions(+), 63 deletions(-)
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index ccbcad0..9241eed 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -1150,13 +1150,13 @@ kbase_log_csf_notification(struct pan_kmod_dev *dev,
+ 
+    struct kbase_kmod_dev *kbase_dev =
+       container_of(dev, struct kbase_kmod_dev, base);
+-   p_atomic_set(&kbase_dev->csf_error, true);
+ 
+    const uint8_t group_handle = event->payload.csg_error.handle;
+    const struct base_gpu_queue_group_error *error =
+       &event->payload.csg_error.error;
+ 
+    int error_type = error->error_type + 1;
++   bool fatal = true;
+ 
+    switch (error->error_type) {
+    case BASE_GPU_QUEUE_GROUP_ERROR_FATAL: {
+@@ -1196,6 +1196,7 @@ kbase_log_csf_notification(struct pan_kmod_dev *dev,
+          "recoverable fault", group_handle, payload->csi_index,
+          payload->status, payload->sideband, payload->has_extra,
+          payload->trace_id0, payload->trace_id1, payload->trace_task);
++      fatal = false;
+       break;
+    }
+ 
+@@ -1204,6 +1205,10 @@ kbase_log_csf_notification(struct pan_kmod_dev *dev,
+                 error->error_type);
+       break;
+    }
++
++   if (fatal)
++      p_atomic_set(&kbase_dev->csf_error, true);
++
+    return error_type;
+ }
+ 
+@@ -1387,6 +1392,11 @@ kbase_kmod_csf_read_event(struct kbase_kmod_dev *kbase_dev)
+       rd = read(kbase_dev->base.fd, &event, sizeof(event));
+    } while (rd < 0 && errno == EINTR);
+ 
++   if (rd != sizeof(event)) {
++      mesa_loge("kbase: failed to read CSF notification: %s",
++                rd < 0 ? strerror(errno) : "short read/EOF");
++   }
++
+    int ret = rd == sizeof(event)
+                 ? kbase_log_csf_notification(&kbase_dev->base, &event)
+                 : -1;
+@@ -1464,9 +1474,14 @@ kbase_kmod_csf_wait_event_seq(struct pan_kmod_dev *dev, uint32_t seq,
+    /* Unless another thread gave up on this one and read. */
+    if (kbase_dev->csf_event.seq == seq) {
+       kbase_dev->csf_event.pollers--;
+-      if (nfds > 0 && (pfd.revents & POLLIN) &&
+-          !kbase_dev->csf_event.pending_ns)
+-         kbase_dev->csf_event.pending_ns = os_time_get_nano();
++      if (nfds > 0 && (pfd.revents & POLLIN)) {
++         if (!kbase_dev->csf_event.pending_ns)
++            kbase_dev->csf_event.pending_ns = os_time_get_nano();
++      } else if (nfds > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
++         mesa_loge("kbase: CSF event poll failed (revents=0x%x)", pfd.revents);
++         p_atomic_set(&kbase_dev->csf_error, true);
++         ret = -1;
++      }
+       if (!kbase_dev->csf_event.pollers && kbase_dev->csf_event.pending_ns)
+          ret = kbase_kmod_csf_read_event(kbase_dev);
+    }
+@@ -1474,6 +1489,53 @@ kbase_kmod_csf_wait_event_seq(struct pan_kmod_dev *dev, uint32_t seq,
+    return ret;
+ }
+ 
++void
++kbase_kmod_csf_drain_events(struct pan_kmod_dev *dev)
++{
++   struct kbase_kmod_dev *kbase_dev =
++      container_of(dev, struct kbase_kmod_dev, base);
++
++   if (!kbase_dev->is_csf)
++      return;
++
++   struct pollfd pfd = {
++      .fd = dev->fd,
++      .events = POLLIN,
++   };
++   int nfds;
++   do {
++      nfds = poll(&pfd, 1, 0);
++   } while (nfds < 0 && errno == EINTR);
++   if (nfds <= 0)
++      return;
++
++   simple_mtx_lock(&kbase_dev->csf_event.lock);
++   for (unsigned i = 0; i < 16; i++) {
++      pfd.revents = 0;
++      do {
++         nfds = poll(&pfd, 1, 0);
++      } while (nfds < 0 && errno == EINTR);
++      if (nfds <= 0)
++         break;
++
++      if (pfd.revents & POLLIN) {
++         if (kbase_kmod_csf_read_event(kbase_dev) < 0)
++            break;
++      } else if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
++         mesa_loge("kbase: CSF event poll failed (revents=0x%x)", pfd.revents);
++         p_atomic_set(&kbase_dev->csf_error, true);
++         kbase_dev->csf_event.pollers = 0;
++         kbase_dev->csf_event.pending_ns = 0;
++         p_atomic_inc(&kbase_dev->csf_event.seq);
++         futex_wake(&kbase_dev->csf_event.seq, INT32_MAX);
++         break;
++      } else {
++         break;
++      }
++   }
++   simple_mtx_unlock(&kbase_dev->csf_event.lock);
++}
++
+ static bool
+ kbase_kcpu_lockless_enabled(void)
+ {
+@@ -1484,12 +1546,22 @@ kbase_kcpu_lockless_enabled(void)
+ }
+ 
+ static int
+-kbase_kcpu_poll_fence(int fd, int64_t timeout_ns)
++kbase_kcpu_poll_fence(int fd, int dev_fd, int64_t timeout_ns)
+ {
+-   struct pollfd pfd = {
+-      .fd = fd,
+-      .events = POLLIN,
++   if (timeout_ns < 0)
++      timeout_ns = 0;
++
++   struct pollfd pfds[2] = {
++      {
++         .fd = fd,
++         .events = POLLIN,
++      },
++      {
++         .fd = dev_fd,
++         .events = POLLIN,
++      },
+    };
++   nfds_t nfds = dev_fd >= 0 ? 2 : 1;
+    struct timespec ts = {
+       .tv_sec = timeout_ns / 1000000000,
+       .tv_nsec = timeout_ns % 1000000000,
+@@ -1497,16 +1569,81 @@ kbase_kcpu_poll_fence(int fd, int64_t timeout_ns)
+ 
+    int ret;
+    do {
+-      ret = ppoll(&pfd, 1, &ts, NULL);
++      ret = ppoll(pfds, nfds, &ts, NULL);
+    } while (ret < 0 && errno == EINTR);
+ 
+    if (ret <= 0)
+       return ret;
+ 
++   if (pfds[0].revents & POLLNVAL)
++      return -1;
++
+    /* sync_file reports a signalled fence through POLLIN.  POLLERR/HUP also
+     * retires the KCPU command; the caller reads the adjacent CQS error word
+     * before accepting queue completion. */
+-   return pfd.revents & (POLLIN | POLLERR | POLLHUP) ? 1 : -1;
++   if (pfds[0].revents & (POLLIN | POLLERR | POLLHUP))
++      return 1;
++
++   if (dev_fd >= 0 &&
++       (pfds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)))
++      return 2;
++
++   return -1;
++}
++
++/* Caller holds kbase_dev->kcpu.lock with kcpu.pending == true. */
++static int
++kbase_kcpu_wait_locked(struct kbase_kmod_dev *kbase_dev, int64_t timeout_ns,
++                       bool *should_disable)
++{
++   struct pan_kmod_dev *dev = &kbase_dev->base;
++   int poll_fd = kbase_kcpu_lockless_enabled()
++                    ? fcntl(kbase_dev->kcpu.fence_fd, F_DUPFD_CLOEXEC, 0)
++                    : -1;
++   uint64_t poll_gen = kbase_dev->kcpu.gen;
++   int ret;
++
++   if (poll_fd >= 0) {
++      simple_mtx_unlock(&kbase_dev->kcpu.lock);
++      ret = kbase_kcpu_poll_fence(poll_fd, dev->fd, timeout_ns);
++      close(poll_fd);
++      if (ret == 2)
++         kbase_kmod_csf_drain_events(dev);
++      simple_mtx_lock(&kbase_dev->kcpu.lock);
++   } else {
++      ret = kbase_kcpu_poll_fence(kbase_dev->kcpu.fence_fd, dev->fd,
++                                  timeout_ns);
++      if (ret == 2) {
++         simple_mtx_unlock(&kbase_dev->kcpu.lock);
++         kbase_kmod_csf_drain_events(dev);
++         simple_mtx_lock(&kbase_dev->kcpu.lock);
++      }
++   }
++
++   if (ret == 1) {
++      if (kbase_dev->kcpu.pending && kbase_dev->kcpu.gen == poll_gen) {
++         close(kbase_dev->kcpu.fence_fd);
++         kbase_dev->kcpu.fence_fd = -1;
++         kbase_dev->kcpu.pending = false;
++      }
++      return 1;
++   }
++
++   if (ret == 2) {
++      if (kbase_kmod_csf_has_error(dev)) {
++         *should_disable = true;
++         return -1;
++      }
++      return 0;
++   }
++
++   if (ret < 0) {
++      mesa_loge("kbase: kbase_kcpu_poll_fence failed: %s", strerror(errno));
++      if (kbase_dev->kcpu.gen == poll_gen)
++         *should_disable = true;
++   }
++
++   return ret;
+ }
+ 
+ int
+@@ -1516,12 +1653,13 @@ kbase_kmod_csf_wait_cqs64(struct pan_kmod_dev *dev, uint64_t addr,
+    struct kbase_kmod_dev *kbase_dev =
+       container_of(dev, struct kbase_kmod_dev, base);
+    int ret = -1;
++   bool should_disable = false;
+ 
+    STATIC_ASSERT(sizeof(struct base_fence) == 8);
+    STATIC_ASSERT(sizeof(struct base_cqs_wait_operation_info) == 24);
+    STATIC_ASSERT(sizeof(struct base_kcpu_command) == 24);
+ 
+-   if (!kbase_dev->is_csf || (addr & 15))
++   if (!kbase_dev->is_csf || (addr & 15) || kbase_kmod_csf_has_error(dev))
+       return -1;
+ 
+    simple_mtx_lock(&kbase_dev->kcpu.lock);
+@@ -1532,7 +1670,7 @@ kbase_kmod_csf_wait_cqs64(struct pan_kmod_dev *dev, uint64_t addr,
+     * keeping it queued across a 20 ms userspace watchdog slice avoids
+     * repeatedly creating fences for a long GPU job. */
+    if (kbase_dev->kcpu.pending) {
+-      ret = kbase_kcpu_poll_fence(kbase_dev->kcpu.fence_fd, 0);
++      ret = kbase_kcpu_poll_fence(kbase_dev->kcpu.fence_fd, -1, 0);
+       if (ret == 1) {
+          bool matches = kbase_dev->kcpu.addr == addr &&
+                         kbase_dev->kcpu.target_minus_one == target_minus_one;
+@@ -1552,27 +1690,9 @@ kbase_kmod_csf_wait_cqs64(struct pan_kmod_dev *dev, uint64_t addr,
+          ret = -1;
+          goto out;
+       } else {
+-         int poll_fd = kbase_kcpu_lockless_enabled()
+-                          ? dup(kbase_dev->kcpu.fence_fd)
+-                          : -1;
+-         uint64_t poll_gen = kbase_dev->kcpu.gen;
+-         if (poll_fd >= 0) {
+-            simple_mtx_unlock(&kbase_dev->kcpu.lock);
+-            ret = kbase_kcpu_poll_fence(poll_fd, timeout_ns);
+-            close(poll_fd);
+-            simple_mtx_lock(&kbase_dev->kcpu.lock);
+-         } else {
+-            ret = kbase_kcpu_poll_fence(kbase_dev->kcpu.fence_fd, timeout_ns);
+-         }
+-         if (ret < 0) {
+-            mesa_loge("kbase: kbase_kcpu_poll_fence (%d) failed: %s", __LINE__, strerror(errno));
+-         }
+-         if (ret == 1 && kbase_dev->kcpu.pending &&
+-             kbase_dev->kcpu.gen == poll_gen) {
+-            close(kbase_dev->kcpu.fence_fd);
+-            kbase_dev->kcpu.fence_fd = -1;
+-            kbase_dev->kcpu.pending = false;
+-         }
++         ret = kbase_kcpu_wait_locked(kbase_dev, timeout_ns, &should_disable);
++         if (should_disable)
++            goto disable;
+          goto out;
+       }
+    }
+@@ -1633,29 +1753,9 @@ kbase_kmod_csf_wait_cqs64(struct pan_kmod_dev *dev, uint64_t addr,
+    kbase_dev->kcpu.gen++;
+    kbase_dev->kcpu.fence_fd = fence.basep.fd;
+ 
+-   int poll_fd = kbase_kcpu_lockless_enabled()
+-                    ? dup(kbase_dev->kcpu.fence_fd)
+-                    : -1;
+-   uint64_t poll_gen = kbase_dev->kcpu.gen;
+-   if (poll_fd >= 0) {
+-      simple_mtx_unlock(&kbase_dev->kcpu.lock);
+-      ret = kbase_kcpu_poll_fence(poll_fd, timeout_ns);
+-      close(poll_fd);
+-      simple_mtx_lock(&kbase_dev->kcpu.lock);
+-   } else {
+-      ret = kbase_kcpu_poll_fence(fence.basep.fd, timeout_ns);
+-   }
+-   if (ret == 1) {
+-      if (kbase_dev->kcpu.pending && kbase_dev->kcpu.gen == poll_gen) {
+-         close(kbase_dev->kcpu.fence_fd);
+-         kbase_dev->kcpu.fence_fd = -1;
+-         kbase_dev->kcpu.pending = false;
+-      }
+-   } else if (ret < 0) {
+-      mesa_loge("kbase: kbase_kcpu_poll_fence failed: %s", strerror(errno));
+-      if (kbase_dev->kcpu.gen == poll_gen)
+-         goto disable;
+-   }
++   ret = kbase_kcpu_wait_locked(kbase_dev, timeout_ns, &should_disable);
++   if (should_disable)
++      goto disable;
+    goto out;
+ 
+ disable:
+@@ -1671,7 +1771,10 @@ disable:
+       ioctl(dev->fd, KBASE_IOCTL_KCPU_QUEUE_DELETE, &delete);
+       kbase_dev->kcpu.valid = false;
+    }
+-   mesa_loge("kbase: kcpu queue disabled due to error");
++   if (kbase_kmod_csf_has_error(dev))
++      mesa_logd("kbase: kcpu queue disabled after CSF error");
++   else
++      mesa_loge("kbase: kcpu queue disabled due to error");
+    ret = -1;
+ 
+ out:
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index 0de77ad..211fc35 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -181,8 +181,13 @@ int kbase_kmod_csf_export_cqs64_fence(struct pan_kmod_dev *dev,
+                                       const uint64_t *targets_minus_one,
+                                       unsigned count);
+ 
+-/* Report whether this kbase context has seen a queue-group error.  The error
+- * state is latched while completion waits consume the notification stream. */
++/* Drain any queued CSF notifications without blocking so fatal queue-group
++ * errors become visible to kbase_kmod_csf_has_error() immediately. */
++void kbase_kmod_csf_drain_events(struct pan_kmod_dev *dev);
++
++/* Report whether this kbase context has seen a fatal CSF queue-group error
++ * (recoverable BASE_GPU_QUEUE_GROUP_QUEUE_ERROR_FAULT notifications on
++ * uAPI >= 1.25 are logged without latching this flag). */
+ bool kbase_kmod_csf_has_error(const struct pan_kmod_dev *dev);
+ 
+ int kbase_kmod_csf_tiler_heap_create(struct pan_kmod_dev *dev,
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index b48a2b3..857735a 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -1008,6 +1008,13 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+    struct panvk_subqueue *subq = &queue->subqueues[subqueue];
+    volatile struct panvk_cs_sync64 *cell =
+       kbase_subqueue_seqno_cell(queue, subqueue);
++
++   if (vk_device_is_lost(&dev->vk))
++      return VK_ERROR_DEVICE_LOST;
++
++   kbase_cache_invalidate_range((const void *)cell, kbase_seqno_stride());
++   if (cell->seqno >= target_seqno)
++      return VK_SUCCESS;
+    volatile uint64_t *ls_copy =
+       (volatile uint64_t *)((volatile uint8_t *)cell +
+                             KBASE_SEQNO_LS_COPY_OFFSET);
+@@ -1045,8 +1052,10 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+     */
+    uint64_t prev_extract = 0xffffffffffffffffULL;
+    uint64_t prev_seqno = 0xffffffffffffffffULL;
+-   int prev_error_type = 0xffffffff;
+    while (true) {
++      if (vk_device_is_lost(&dev->vk))
++         return VK_ERROR_DEVICE_LOST;
++
+       /* Before the seqno check, see kbase_kmod_csf_wait_event(). */
+       const uint32_t event_seq = kbase_kmod_csf_event_seq(dev->kmod.dev);
+       uint64_t insert = *(volatile uint64_t *)(input_page +
+@@ -1066,6 +1075,13 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+           (allow_ring_drain && extract >= target_insert && !active))
+          break;
+ 
++      if (kbase_kmod_csf_has_error(dev->kmod.dev)) {
++         u_printf_with_ctx(stdout, &dev->printf.ctx);
++         return vk_queue_set_lost(
++            &queue->vk, "kbase: CSF queue-group error on subqueue %u",
++            subqueue);
++      }
++
+       if (cell->error) {
+          /* CS output block mirrors the CS registers. cell->error is only
+           * a fault flag; CS_FAULT (0x80) and CS_FAULT_INFO (0x88) carry
+@@ -1103,8 +1119,18 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+       }
+ 
+       if ((uint64_t)now >= deadline) {
+-         if (deadline < watchdog)
++         if (deadline < watchdog) {
++            kbase_kmod_csf_drain_events(dev->kmod.dev);
++            if (kbase_kmod_csf_has_error(dev->kmod.dev)) {
++               u_printf_with_ctx(stdout, &dev->printf.ctx);
++               return vk_queue_set_lost(
++                  &queue->vk, "kbase: CSF queue-group error on subqueue %u",
++                  subqueue);
++            }
++            if (vk_device_is_lost(&dev->vk))
++               return VK_ERROR_DEVICE_LOST;
+             return VK_TIMEOUT;
++         }
+ 
+          const volatile uint64_t *ring = subq->kbase.ringbuf_cpu;
+          uint64_t extract_line = extract & ~(uint64_t)63;
+@@ -1209,6 +1235,13 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                             remaining)
+                        : -1;
+ 
++      if (kbase_kmod_csf_has_error(dev->kmod.dev)) {
++         u_printf_with_ctx(stdout, &dev->printf.ctx);
++         return vk_queue_set_lost(
++            &queue->vk, "kbase: CSF queue-group error on subqueue %u",
++            subqueue);
++      }
++
+       if (cqs_ret < 0) {
+          int error_type =
+             kbase_kmod_csf_wait_event(dev->kmod.dev, event_seq, remaining);
+@@ -1230,7 +1263,21 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                                  insert - extract,
+                                  phys_dev->kmod.dev->props.gpu_id);
+          }
+-         prev_error_type = error_type;
++
++         if (kbase_kmod_csf_has_error(dev->kmod.dev)) {
++            u_printf_with_ctx(stdout, &dev->printf.ctx);
++            return vk_queue_set_lost(
++               &queue->vk, "kbase: CSF queue-group error on subqueue %u",
++               subqueue);
++         }
++      } else if (cqs_ret == 0) {
++         kbase_kmod_csf_drain_events(dev->kmod.dev);
++         if (kbase_kmod_csf_has_error(dev->kmod.dev)) {
++            u_printf_with_ctx(stdout, &dev->printf.ctx);
++            return vk_queue_set_lost(
++               &queue->vk, "kbase: CSF queue-group error on subqueue %u",
++               subqueue);
++         }
+       }
+    }
+ 
+@@ -4033,6 +4080,7 @@ panvk_per_arch(gpu_queue_check_status)(struct vk_queue *vk_queue)
+     * MEM_SYNC invalidations and reading the GPU-written subqueue contexts on
+     * every Vulkan status query. */
+    if (gpu_queue_uses_kbase(dev)) {
++      kbase_kmod_csf_drain_events(dev->kmod.dev);
+       if (kbase_kmod_csf_has_error(dev->kmod.dev)) {
+          u_printf_with_ctx(stdout, &dev->printf.ctx);
+          return vk_queue_set_lost(&queue->vk,
+diff --git a/src/panfrost/vulkan/panvk_vX_query_pool.c b/src/panfrost/vulkan/panvk_vX_query_pool.c
+index f3c725d..00ffe57 100644
+--- a/src/panfrost/vulkan/panvk_vX_query_pool.c
++++ b/src/panfrost/vulkan/panvk_vX_query_pool.c
+@@ -246,7 +246,7 @@ panvk_query_wait_for_available(struct panvk_device *dev,
+       int64_t step_ns = MIN2(abs_timeout_ns - now, 1000000);
+ #if PAN_ARCH >= 10 && defined(HAVE_PAN_KMOD_KBASE)
+       if (kbase && kbase_kmod_csf_wait_event(dev->kmod.dev, event_seq,
+-                                             step_ns) == 0)
++                                             step_ns) >= 0)
+          continue;
+ #endif
+       os_time_sleep(MAX2(step_ns / 1000, 1));
+-- 
+2.98.0
+

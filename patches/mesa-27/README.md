@@ -268,6 +268,32 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0085-…`: fixes `#72` (infinite wait after a fatal CSF queue-group error on kbase,
+  numbered after `#92` `0077`–`0079`, `#93` `0080`–`0081`, `#94` `0082`–`0083`, and `#95`
+  `0084`). `kbase_log_csf_notification()` now latches `csf_error` only on fatal error
+  types (leaving recoverable `BASE_GPU_QUEUE_GROUP_QUEUE_ERROR_FAULT` on uAPI `>= 1.25`
+  logged without killing the device); `kbase_kmod_csf_read_event()` logs read/EOF errors
+  and `kbase_kmod_csf_wait_event_seq()` latches `csf_error` on `POLLERR | POLLHUP |
+  POLLNVAL`; adds non-blocking `kbase_kmod_csf_drain_events()` (fast unlocked `poll(0)`,
+  bounded 16-event drain under `csf_event.lock`, `POLLERR | POLLHUP | POLLNVAL` latch);
+  `kbase_kmod_csf_wait_cqs64()` polls both `{fence_fd, dev->fd}` via `ppoll()` with
+  `F_DUPFD_CLOEXEC`, unlocking `kcpu.lock` before draining CSF events and disabling the
+  stuck KCPU queue on fatal error; `kbase_subqueue_wait_seqno()` adds a zero-syscall fast
+  path for completed seqnos, checks `vk_device_is_lost()` / `kbase_kmod_csf_has_error()`,
+  and drains queued CSF events before returning `VK_TIMEOUT` or after a 20 ms KCPU
+  timeout; `gpu_queue_check_status()` drains before checking `csf_error`;
+  `panvk_query_wait_for_available()` retries immediately when `wait_event()` returns
+  `>= 0` instead of sleeping 1 ms on error notifications. Tested on Mali-G610 MC4 (`v10`,
+  CSF uAPI `1.18`, `.so` sha256 `292aad4a…` vs official `27.0.0` `96529f74…`):
+  `fault_hang_test` goes from `1/9` (`8` `SIGALRM` hangs at ~5 s) to `9/9 PASS` (`0`
+  hangs, `VK_ERROR_DEVICE_LOST` in `1.66–9.36 ms` default and `1.64–6.19 ms` with
+  `PANVK_KBASE_KCPU_SYNC=1`, `vkDestroyDevice` `5.57–8.44 ms`, post-fault control
+  `100/100 exact`); VVL `1.4.370.0` `--control-only` `errors=0 warnings=0 infos=0`;
+  `fl12_0_exec` `60/60`, `fl12_1_exec` `46/46`, `submit_stress 5000 1` PASS; PanPlay
+  `1.4.1-test` `d3d12` `64.3 fps` and `fl12_0` `70.9 fps` (`0` faults). PanProbe `1.4.0`
+  (`imported`, `292aad4a…`) **49/49 PASS** (`fail=0`, `skip=0`, `0` faults). Applies
+  cleanly with zero fuzz and zero conflicts against `#75`–`#79` and `#92`–`#95` (1–66
+  line offsets on the full non-`#76` stack).
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
