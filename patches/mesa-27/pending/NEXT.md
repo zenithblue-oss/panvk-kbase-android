@@ -49,7 +49,7 @@ Size of a pass without attachments, from the code. vkd3d-proton and DXVK 3.2.1 t
 The time does not depend on what is drawn. The G57 confirms the cause: 7.8 ms with 0012, 491.2 ms without. 0012 and 0014 leave
 256 small jobs.
 
-CSF (`v10+`) is implemented in `../0080-panvk-csf-skip-unused-layers-without-attachments.patch`; JM (`v6`/`v7`/`v9`) remains open.
+CSF (`v10+`) is implemented in `../0080-panvk-csf-skip-unused-layers-without-attachments.patch` and `../0081-panvk-csf-skip-redundant-idvs-and-ir-frame-shaders.patch`; JM (`v6`/`v7`/`v9`) remains open.
 Without multiview, only a shader that writes the
 layer (`VARYING_BIT_LAYER` in the outputs of the last vertex stage) or a meta draw reaches a layer above 0. It takes:
 
@@ -62,6 +62,11 @@ The descriptors for 256 layers are written before the draws are known, so that c
 (`v10`, CSF uAPI `1.18`, `PANVK_KBASE_TILER_IR=1`, 100 passes A-B-B-A): skipping the 255 empty `RUN_FRAGMENT` jobs saves
 `~0.39 ms/pass` on `32768x32768x256` (`4.463 -> 4.072 ms`, `-8.8%`) and `~0.081 ms/pass` on `256x256x256` (`0.604 -> 0.523 ms`,
 `-13.4%`; steady-state min `0.409 -> 0.323 ms`), while `fl12_1` `voxelize` (~30 ms) stays dominated by geometry/UAV work.
+With `0081` (`RUN_IDVS` `32x -> 1x` and `td_count` reduced when `!bound_attachments && !view_mask`), `fl12_1` `voxelize` drops
+from `32.631 -> 3.756 ms` (`-88.5%`, `8.69x`), lifting `fl12_1` from `19.78 -> 46.18 fps` (`+133.4%`, `gpu_ms` `50.10 -> 20.29 ms`,
+peak RSS `664.0 -> 634.3 MiB`); without `TILER_IR`, `32768x32768x256` passes 100 consecutive passes (`1.918 ms/pass`, pass-13
+tiler heap OOM eliminated; 10-pass A-B-B-A `42.029 -> 0.819 ms/pass`, `-98.1%`); with `TILER_IR=1`, `32768x32768x256` drops
+`4.243 -> 0.324 ms/pass` (`-92.4%`) and `256x256x256` drops `0.512 -> 0.148 ms/pass` (`-71.0%`).
 
 A fix in vkd3d-proton instead (area from the scissors) would have to end and begin the pass again when a later draw is
 larger, and DXVK would need its own. So the driver is the better place. The 26.3 tree (`work/mesa`) has the same limits and
