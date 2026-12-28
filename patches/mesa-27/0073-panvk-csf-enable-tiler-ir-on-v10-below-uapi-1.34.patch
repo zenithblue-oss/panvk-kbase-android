@@ -1,0 +1,47 @@
+From 3bedfc393ce5957c01b695dd605ff10004dff9bf Mon Sep 17 00:00:00 2001
+From: MasterAlexS <40096192+MasterAlexS@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 16:56:43 +0200
+Subject: [PATCH] panvk/csf: enable PANVK_KBASE_TILER_IR on v10 below kbase
+ uAPI 1.34
+
+Include PAN_ARCH == 10 in panvk_kbase_tiler_ir() while keeping the !pan_kmod_driver_version_at_least(..., 1, 34) guard. Pass-based tiler heap renewal (0040) and timeout/renewal logging (0041) automatically activate through kbase_tiler_heap_recycles().
+
+Tested GPU: Mali-G610 MC4 (v10, CSF uAPI 1.18).
+---
+ src/panfrost/vulkan/csf/panvk_queue.h | 13 +++++++------
+ 1 file changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
+index 39bd872..10386ba 100644
+--- a/src/panfrost/vulkan/csf/panvk_queue.h
++++ b/src/panfrost/vulkan/csf/panvk_queue.h
+@@ -28,11 +28,12 @@ enum panvk_subqueue_id {
+    PANVK_SUBQUEUE_COUNT,
+ };
+ 
+-/* PANVK_KBASE_TILER_IR, see panvk_vX_gpu_queue.c.  Off by default from uAPI
+- * 1.34 on: on Mali-G715 with uAPI 1.38 only the first CS of a group runs, and
+- * vkCreateDevice fails.  1.30 is the newest version that is known to work.
+- * shortcut: a version check, replace it once the driver can use USER_IO pages
+- * that the CSs of a group share. */
++/* PANVK_KBASE_TILER_IR, see panvk_vX_gpu_queue.c.  Enabled on v10-v13 below
++ * uAPI 1.34 (validated on Mali-G610 MC4 v10 CSF uAPI 1.18).  Off by default
++ * from uAPI 1.34 on: on Mali-G715 with uAPI 1.38 only the first CS of a group
++ * runs, and vkCreateDevice fails.  1.30 is the newest version that is known to
++ * work.  shortcut: a version check, replace it once the driver can use USER_IO
++ * pages that the CSs of a group share. */
+ static inline bool
+ panvk_kbase_tiler_ir(const struct panvk_device *dev)
+ {
+@@ -42,7 +43,7 @@ panvk_kbase_tiler_ir(const struct panvk_device *dev)
+    if (v < 0) {
+       v = debug_get_bool_option(
+          "PANVK_KBASE_TILER_IR",
+-         PAN_ARCH >= 11 && PAN_ARCH <= 13 &&
++         PAN_ARCH >= 10 && PAN_ARCH <= 13 &&
+             !pan_kmod_driver_version_at_least(&dev->kmod.dev->driver, 1, 34));
+       p_atomic_set(&cached, v);
+    }
+-- 
+2.98.0
+

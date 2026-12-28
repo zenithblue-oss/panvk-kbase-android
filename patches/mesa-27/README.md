@@ -268,6 +268,11 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0073-…`: enables `PANVK_KBASE_TILER_IR` by default on v10 below kbase uAPI 1.34 (one queue
+  group for all subqueues with incremental rendering), matching v11 to v13. The pass-based
+  tiler heap renewal (`0040`) and timeout/renewal logging (`0041`) activate automatically
+  via `kbase_tiler_heap_recycles()`. Off from uAPI 1.34 on; `PANVK_KBASE_TILER_IR=0` turns
+  it off on every version.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
