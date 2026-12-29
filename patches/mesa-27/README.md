@@ -268,6 +268,45 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0086-…`: optimizes the `BC7 -> ASTC 4x4 LDR` compute transcoder (`PANVK_BC_ASTC`,
+  strictly in `src/panfrost/vulkan/bc/`; non-ASTC BC7 variants remain byte-identical;
+  numbered after `#92` `0077`–`0079`, `#93` `0080`–`0081`, `#94` `0082`–`0083`, `#95`
+  `0084`, and `#96` `0085`). Adds direct transcode paths for BC7 modes `6` (endpoint
+  tightening, symmetric `QUANT_12` fold around `32`, 1D scalar LSQ refit, void-extent
+  constant blocks), `4`/`5` (unified `bc7_mode45_astc()` with void-extent constants,
+  opaque `rot=0` layout `0` via `map2`/`map3`, and dual-plane layout `3` with native
+  channel selector `ccs`), and reserved blocks (transparent black void-extent). On
+  multi-subset modes (`0/1/2/3/7`), removes the `uint tx[16]` scratch array, guards
+  `ut`/LSQ behind `pass == 0` with early-break, adds `LDR_GOOD=512.0` early-out, uses
+  word-level `bitfieldReverse()` weight packing, compacts `ldr_code4()` and
+  `BC7_BLOCK_ROWS` to single call sites, and runs `spirv-opt -O` + `spirv-val` in
+  `gen_spv.sh` (`107,696 B` / `6,470` lines / `639` function vars -> `109,760 B` /
+  `6,275` lines / `197` vars / `0` `OpFunctionCall` / `15` `uint[64]` copies vs `28`
+  in base `opt-O`, `SpecId 0/1` preserved). Host verification against Mesa reference
+  BPTC and ASTC 4x4 LDR decoders: `+2.588 dB` mean PSNR delta (`mode 6 opaque`
+  `50.42 dB`, `mode 5` `+18.61/+16.01 dB`, `mode 4` `+5.12/+5.21 dB`, constant &
+  reserved blocks `inf dB / max 0`, modes `0/1/2/3/7` `+0.00 dB`, `0` ASTC decode
+  errors). Tested on Mali-G610 MC4 (`v10`, CSF uAPI `1.18`, base `3d8cf514ed`, `.so`
+  sha256 `90229922…` vs official `27.0.0` `96529f74…`): Valhall `shaderdb` `227 -> 206`
+  LS cycles (`-9.3%`), `81:103 -> 65:112` spills:fills (`-19.8%` spills), `59` regs,
+  `37 -> 15` uniforms; `bc-perf` A-B-B-A `BC7_UNORM` `24.540/24.641 -> 9.850/9.847 ms`
+  (`2.50x`), `BC7_SRGB` `24.423/25.171 -> 9.845/9.820 ms` (`2.52x`);
+  `bc7_multimode_bench` (2048x2048 12 mips, UNORM/SRGB medians): `mode6_opaque`
+  `16.4 -> 10.1 ms` (`1.63x`), `mode6_rgba` `24.8 -> 9.8 ms` (`2.54x`), `mode5_rot0_3`
+  `30.8 -> 8.5 ms` (`3.62x`), `mode4_rot0_3` `31.3 -> 9.3 ms` (`3.35x`),
+  `mixed_realistic_0_7` `88.0 -> 73.6 ms` (`1.19x`), `multisubset_01237` matched-OPP
+  `shaderdb` run `91.1/92.7 -> 83.9/89.8 ms` (unpaired `B1/B2` ran at lower DVFS OPP
+  after faster mode `4/5/6` runs); `bc_decode` `0/0/0/0` fails, `bc_verify.py` exact
+  match (`BC7_UNORM 22.8 dB / 151`, `BC7_SRGB 23.7 dB / 122`), VVL `1.4.370.0` `0`
+  errors/`0` warnings; PanPlay `1.4.1-test` `d3d11scene` `pass=42` (`BC7 soft`
+  `0.773/max 2/block 0.859`, `BC7 hard` `4.72/max 10/block 5.28`, `111.8 fps`),
+  `d3d12` `63.6 fps` PASS, `fl12_0` `81.4 fps` PASS (`0` faults); PanProbe `1.4.0`
+  (`imported`, `90229922…`, `verify_zip.py: OK`) **49/49 PASS** (`fail=0`, `skip=0`,
+  `0` faults; `bc_perf BC7_SRGB` `26.193 -> 9.941 ms` (`2.63x`), `BC7_UNORM`
+  `25.488 -> 18.171 ms` cold, `workload_perf bc_level` `570.8 -> 509.0 ms`, `record_ms`
+  `536.1 -> 475.6 ms`, `wait_latency` `0/1208` and `0/4678`). Applies cleanly with
+  zero fuzz and zero conflicts against `3d8cf514ed`, `#94`, `#77`–`#79` + `#92`–`#96`,
+  and the full combined stack including `#76` + `#95`.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
