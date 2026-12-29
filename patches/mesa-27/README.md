@@ -268,6 +268,64 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0086-…`: optimizes the `BC7 -> ASTC 4x4 LDR` compute transcoder (`PANVK_BC_ASTC`,
+  strictly in `src/panfrost/vulkan/bc/`; non-ASTC BC7 variants remain byte-identical;
+  numbered after `#92` `0077`–`0079`, `#93` `0080`–`0081`, `#94` `0082`–`0083`, `#95`
+  `0084`, and `#96` `0085`). Adds direct transcode paths for BC7 modes `6` (SWAR
+  constant-index / `has0`+`has15` checks, endpoint tightening, algebraic 3-scalar
+  2-pass 1D LSQ refit, `pass == 0` full-span `QUANT_12` LUT, FMA `QUANT_12` weights,
+  void-extent constants), `4`/`5` (unified `bc7_mode45_astc()` with void-extent
+  constants, generalized mode 4 constant-2b-plane -> layout `0`/`2` preserving 3-bit
+  weights across `rot != 0` and `isb == 0`, SWAR opaque layout `0`, and dual-plane
+  layout `3` with native channel selector `ccs`), `3`/`7` on the `30/64` exact
+  2-partition ASTC shapes (100% loop-free `bc7_mode37_astc()`, emitting layout `1`
+  or layout `4`), and reserved blocks (transparent black void-extent). Replaces
+  `LDR_NEAR40`/`48`/`192` and `ldr_unquant()` with fused continuous-float FMA
+  quantization/unquantization (avoiding integer double-rounding), byte-packs
+  `LDR_TRITS_P[61]`/`LDR_QUINTS_P[32]` and `LDR_PART2_V4[16]` (`3,840 -> 1,972 B`
+  constant pool, `-48.6%`), adds layout `4` (2-partition RGBA, `CEM=12`, `QUANT_16`,
+  `QUANT_4`, 0 ISE) while retaining layout `3` as fallback for non-exact mode 7 RGBA,
+  moves `ldr_tx` to `uvec4 ldr_tx[9]` (`> max_lower_array_len = 8`, placing it in
+  `144 B` TLS scratch with `LOAD.i128.tl`), hoists per-block decode for fallback
+  modes (`0/1/2` and non-exact `3/7`) with FMA interpolation, returns `uvec4` from
+  `ldr_emit()`/`ldr_emit_const()` with separate `ldr_best_err` and explicit
+  initialization in `ldr_encode()`, dispatches via a flat `switch (mode)` in `main()`
+  (cutting `block0` entry spills `21 -> 5` and eliminating cascaded PHI copies), and
+  runs `spirv-opt -O --strip-debug` + `spirv-val` in `gen_spv.sh` (`128,132 B` /
+  `32,033` words, `0` `OpFunctionCall`, `0` debug ops, `SpecId 0/1` and
+  `OpTypeArray %v4uint %uint_9` preserved). Host verification against Mesa reference
+  BPTC and ASTC 4x4 LDR decoders (30 suites): **`+2.624 dB`** mean PSNR delta (`mode 5`
+  `+18.64/+16.05 dB`, `mode 4` `+5.20/+5.23/+4.80 dB`, `mode 7 RGBA ex 30` `+8.12 dB`,
+  `mode 7 random` `+4.32 dB`, `mode 7 oth 34` `+0.43 dB` with `max=81` vs `66` where
+  layout `4` cut worst-block SSE `19,543 -> 14,519`, `mode 6 RGBA` `45.41 dB`,
+  `mode 6 random` `37.74 dB`, `mode 6 opaque` `50.42 dB`, constant & reserved blocks
+  `inf dB / max 0`, `0` ASTC decode errors). Tested on Mali-G610 MC4 (`v10`, CSF uAPI
+  `1.18`, base `3d8cf514ed`, `.so` sha256 `c5eb10d4…` vs official `27.0.0` `96529f74…`):
+  Valhall `shaderdb` `1,972 B` const (`-48.6%`), `28` loops (`-33.3%` vs initial
+  optimization pass `42`), `372` LS cycles (`-13.7%` vs `tx9` pre-cleanup `431`),
+  `136:213` spills:fills (down from `166:245` pre-cleanup; static count rises vs
+  `81:103` base due to the added direct/hoisted paths while actual throughput improves
+  sharply across every workload); `bc-perf` A-B-B-A `BC7_UNORM`
+  `24.346/25.325 -> 7.932/7.474 ms` (**`3.23x`**), `BC7_SRGB`
+  `24.514/25.089 -> 7.533/7.764 ms` (**`3.24x`**); `bc7_multimode_bench`
+  (`2048x2048` 12 mips, A-B-B-A vs official and vs earlier `90229922…`, UNORM/SRGB
+  medians): `mode6_opaque` `15.9/16.1 -> 9.2–9.4/9.2–9.4 ms` (`1.72x`), `mode6_rgba`
+  `24.9/24.6 -> 7.4–7.5/7.4 ms` (`3.35x`), `mode5_rot0_3` `31.1/30.5 -> 6.7–6.8/6.7–6.9 ms`
+  (`4.6x`, up to `800 MB/s`), `mode4_rot0_3` `31.0/31.4 -> 7.4–7.5/7.4–7.6 ms` (`4.2x`),
+  `multisubset_01237` `82.3–89.9/84.7–85.5 -> 51.1–53.6/50.9–52.7 ms` (**`1.61x`** vs
+  official, `-38%` vs `90229922…`), `mixed_realistic_0_7`
+  `94.4–97.4/91.7–95.5 -> 71.2–73.4/72.5–74.5 ms` (**`1.34x`**); `bc_decode`
+  `0/0/0/0` fails, `bc_verify.py` exact match (`BC7_UNORM 22.8 dB / 151`,
+  `BC7_SRGB 23.7 dB / 122`), VVL `1.4.370.0` `0` errors/`0` warnings; PanPlay
+  `1.4.1-test` `d3d11scene` `pass=42` (`BC7 soft` `0.766/max 2/block 0.875`,
+  `BC7 hard` `4.72/max 9/block 5.28`, `111.0 fps`), `d3d12` `70.6 -> 71.2 fps`
+  (`+0.9%`, PASS), `fl12_0` `82.9 -> 83.2 fps` (`+0.3%`, PASS, `0` faults); PanProbe
+  `1.4.0` (`imported`, `c5eb10d4…`, `verify_zip.py: OK`) **49/49 PASS** (`fail=0`,
+  `skip=0`, `0` faults; `bc_perf BC7_UNORM` `8.264 ms`, `BC7_SRGB` `8.525 ms`,
+  `SPLIT gpu_ms 5177.821`, `workload_perf bc_level 498.9 ms`, `record_ms 472.3 ms`,
+  `gpu_wait_ms 24.2 ms`, `wait_latency 0/1147` and `0/4908`). Applies cleanly with
+  zero fuzz and zero conflicts against `3d8cf514ed`, `#94`, `#77`–`#79` + `#92`–`#96`,
+  and the full combined stack including `#76` + `#95`.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
