@@ -268,6 +268,10 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0088-…`: the early pass for large constant tables runs only for the driver's own shaders.
+  Application shaders can still hold `copy_deref` there, which the pass doesn't take. Built with
+  assertions, every vkd3d test stopped at that on v10 (G610, panthor): 0 of 599 passed, 491 with
+  it. Without assertions the results are the same.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
