@@ -1,0 +1,39 @@
+Subject: [PATCH] panvk: early large constants pass only for the driver's own shaders
+
+The pass for big constant tables runs right after
+nir_lower_io_vars_to_temporaries. An application's shader can still hold
+copy_deref from it at that point, and nir_opt_large_constants doesn't take
+copy_deref: with assertions on it stops there ("Lowering of copy_deref with
+large constants is prohibited").
+
+The early pass is there for the tables of the BC transcoder, so it now runs
+only for the driver's own shaders. Others still get the pass in
+panvk_lower_nir().
+
+By grimish.
+
+Tested GPU: Mali-G610 (v10), Orange Pi 5 Plus, Linux with panthor.
+vkd3d-proton's 599 tests, driver built with assertions: all 599 stop at that
+assertion without the patch; with it 491 pass, and 44 still stop there.
+Built without assertions, all 599 give the same result with and without it.
+Not run on v6 to v9, v11 to v14, or with kbase.
+Validation test: vkd3d-proton tests, any of them, with -Db_ndebug=false
+
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 4e42beb..1376db8 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -845,8 +845,12 @@ panvk_preprocess_nir(struct vk_physical_device *vk_pdev,
+     * to 4.3 s of CPU per transcode pipeline on a G615 phone. Small tables
+     * stay for panvk_lower_nir()'s pass, after unrolling made their accesses
+     * direct.
++    * (Only the driver's own shaders: at this point others may still hold
++    * copy_deref from nir_lower_io_vars_to_temporaries, which the pass
++    * doesn't take.)
+     */
+-   NIR_PASS(_, nir, nir_opt_large_constants, NULL, 256);
++   if (nir->info.internal)
++      NIR_PASS(_, nir, nir_opt_large_constants, NULL, 256);
+ 
+    NIR_PASS(_, nir, nir_opt_copy_prop_vars);
+    NIR_PASS(_, nir, nir_opt_combine_stores, nir_var_all);
