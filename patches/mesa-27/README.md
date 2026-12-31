@@ -268,6 +268,11 @@ ID; `sources.lock` still pins the 26.3 series.
   the upload through the ASTC encoder is not measured. It takes about 40 bits per texel
   there in place of 16 (calculated). No change with AFRC and on v6 to v10. Not run on a
   device yet.
+- `0087-…`: an index outside the index buffer is read from the out of bounds address in the
+  software index fetch of the geometry route (transform feedback). Before, a NULL index buffer
+  was read at VA 0x1000 and the device was lost. From steamos-mainline (`0019` there). vkd3d
+  `test_index_buffer_edge_case_stream_output` on v10 (G610, panthor): 16 failures without it,
+  none with it.
 
 `0019` to `0031` were tested together, see the state below. The headers of these
 patches still say "Tested GPU: none yet", because a change there would change the
