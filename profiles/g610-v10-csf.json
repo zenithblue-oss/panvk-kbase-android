@@ -1,8 +1,44 @@
 {
   "profile": "g610-v10-csf",
-  "gpu": "Mali-G610",
+  "device": "Redmi Note 13 Pro+ 5G",
+  "model": "23090RA98G",
+  "codename": "zircon",
+  "soc": "MediaTek Dimensity 7200-Ultra",
+  "socId": "MT6886",
+  "gpu": "Mali-G610 MC4",
+  "gpuId": "0xa8670000",
+  "gpuIdString": "Mali-G610 4 cores r0p0 0xa8670000",
   "panArch": 10,
   "frontend": "CSF",
   "kernelInterface": "mali_kbase",
-  "status": "planned P24 (not yet validated)"
+  "node": "/dev/mali0",
+  "nodeMode": "crw-rw-rw- system graphics",
+  "android": "16 (SDK 36, HyperOS OS3.0.304.0.WNOEUXM)",
+  "kernel": "5.15.194-android13-8-00038-g853eb7b6b965-ab15936612",
+  "kbaseUapi": "1.18",
+  "nodeSeLabel": "u:object_r:gpu_device:s0",
+  "selinuxEnforcing": true,
+  "probeLog": "validation/g610-v10-csf/kbase-probe-2026-12-21.txt",
+  "probeResult": {
+    "shellUid2000": { "O_RDONLY": "OK", "O_RDWR": "OK" },
+    "appPanProbe": {
+      "O_RDWR": "OK",
+      "panProbe": "41/41 pass (cold and warm)",
+      "sparseKbase": "18/18 pass (v10 lazy-tile possible)"
+    }
+  },
+  "coreMask": "0x50005",
+  "textureFeatures0": "0xc1fe039e",
+  "nativeBcMask": "0x00000380",
+  "l2CacheKiB": 256,
+  "selectionKey": {
+    "pan_arch": 10,
+    "gpu_id": "0xa8670000",
+    "frontend": "CSF",
+    "kbase_uapi": "1.18"
+  },
+  "androidLoader": "pass",
+  "androidWsi": "pass",
+  "glibc": "pass (static validation, minGlibc 2.38)",
+  "status": "validated on Redmi Note 13 Pro+ 5G (unrooted, PanProbe 41/41 cold+warm, sparse_kbase 18/18, 2026-12-21)"
 }
