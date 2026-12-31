@@ -1,0 +1,41 @@
+From: Abraham Taketa <abraham@localhost>
+Subject: [PATCH] panvk: route out-of-bounds software index fetches to the OOB sink
+
+A NULL index buffer is bound as dev_addr 0x1000 with a zero range so the
+v10+ hardware IDVS path relies on its bounds check. The software vertex
+pull used by GPU pre-rasterization (stream output emulation) clamped OOB
+elements to 0 but still loaded element 0 from 0x1000, which is unmapped:
+TRANSLATION_FAULT at VA 0x1000 and CS_BUS_FAULT on kbase, a hang in
+test_index_buffer_edge_case_stream_output. Load from PAN_SHADER_OOB_ADDRESS
+instead when the element is out of bounds.
+
+Taken unchanged from patch 0019 of github.com/Hi5808/steamos-mainline.
+
+Tested GPU: Mali-G610 (v10), Orange Pi 5 Plus, Linux with panthor.
+test_index_buffer_edge_case_stream_output: 16 failures, page fault at VA
+0x1000 and device lost without the patch; 0 failures and no fault with it,
+in five runs each. Not run on v6 to v9, v11 to v14, or with kbase.
+Validation test: vkd3d-proton tests, test_index_buffer_edge_case_stream_output
+
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 4e42beb..bce8785 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -932,8 +932,15 @@ panvk_poly_load_raw_vertex_id(nir_builder *b, nir_def *id)
+          .align_mul = 4);
+       nir_def *oob = nir_uge(b, id, range);
+       nir_def *el_id = nir_bcsel(b, oob, nir_imm_int(b, 0), id);
+-      nir_def *addr = nir_iadd(
+-         b, index_buffer, nir_u2u64(b, nir_imul(b, el_id, index_size)));
++      /* An out-of-bounds element must not be fetched from the index buffer:
++       * a NULL index buffer is bound as dev_addr 0x1000 with a zero range
++       * (see CmdBindIndexBuffer2), so element 0 is unmapped. Route OOB
++       * fetches to the OOB sink address, which reads as zero.
++       */
++      nir_def *addr = nir_bcsel(
++         b, oob, nir_imm_int64(b, PAN_SHADER_OOB_ADDRESS),
++         nir_iadd(b, index_buffer,
++                  nir_u2u64(b, nir_imul(b, el_id, index_size))));
+       nir_def *el8;
+       nir_def *el_rest;
+       nir_if *is8 = nir_push_if(b, nir_ieq_imm(b, index_size, 1));
